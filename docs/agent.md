@@ -69,6 +69,12 @@ Until the master has answered `TASK_FORGET`, which means that the end is on reco
 agent keeps reporting it after every connect. So no exit is ever missed, whatever crashes in
 between.
 
+## Output
+
+`atlas logs` asks the leading master, which asks the agent of the task's node, which asks Docker.
+The answer goes back the same way, at most 512 KiB. Nothing of it is stored. Once the container has
+been removed its output is gone.
+
 ## When the agent is on its own
 
 Without a master, tasks keep running and the agent keeps trying to connect. When it succeeds

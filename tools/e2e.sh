@@ -1,6 +1,6 @@
 #!/bin/sh
 # End-to-end test: masters and two agents running real containers.
-# Usage: tools/e2e.sh BUILD_DIR   (needs Docker; takes about eight minutes;
+# Usage: tools/e2e.sh BUILD_DIR   (needs Docker; takes about nine minutes;
 # a Docker that is elsewhere must see the same files, in $TMPDIR)
 # Touches only containers labelled atlas.cluster=atlas-e2e.
 set -u
@@ -55,7 +55,7 @@ trap cleanup EXIT
 check() { # description, command...
     what=$1; shift
     if "$@" >/dev/null 2>&1; then echo "ok    $what"
-    else echo "FAIL  $what"; failures=$((failures + 1)); atlas tasks | sed 's/^/      /'; fi
+    else echo "FAIL  $what"; failures=$((failures + 1)); atlas tasks --all | sed 's/^/      /'; fi
 }
 # The command's output must contain the pattern, within a number of seconds.
 within() { # seconds, pattern, command...
@@ -74,7 +74,7 @@ absent() { # seconds, pattern, command...
     done
     return 1
 }
-task() { within "$1" "cli/$2 .* $3" atlas tasks; }
+task() { within "$1" "cli/$2 .* $3" atlas tasks --all; }
 
 docker rm -f $(containers -a) >/dev/null 2>&1
 docker rmi $image >/dev/null 2>&1
@@ -159,6 +159,22 @@ check "a task that does not want to stop is killed" within 1 "stubborn on e2e-2:
 took=$(($(date +%s) - began))
 check "when its time is up" [ $took -ge 3 -a $took -le 9 ]
 
+atlas run --name talk --node e2e-2 --memory 16m $image sh -c 'echo first; echo second >&2; sleep 600' >/dev/null
+check "a task's output can be read" within 5 "^first" atlas logs cli/talk
+check "both kinds" within 1 "^second" atlas logs talk
+check "or only the end" [ "$(atlas logs --lines 1 talk | wc -l)" = 1 ]
+check "a task that is not there has none" within 1 "no task or service nothing" atlas logs nothing
+check "that of one that ended too" within 1 "pull access|removed|No such container" atlas logs noimage
+check "ended tasks are hidden" [ -z "$(atlas tasks | grep exited)" ]
+check "unless asked for" within 1 exited atlas tasks --all
+atlas stop cli/talk >/dev/null
+check "a mistake in an option is named" within 1 "there is no option --prot" atlas run --prot 1:1 x
+check "and in its value" within 1 '"8080" is not a port' atlas run --port 8080 x
+check "and in a command" within 1 "there is no command frob" atlas frob
+check "also for the other parts" within 1 '"x" is not valid for --cpu' "$bin/atlas" agent --cpu x
+check "help is there" within 1 "^usage: atlas agent" "$bin/atlas" agent --help
+check "nothing is deployed yet" within 1 "nothing has been deployed" atlas status
+
 kill -9 $agent1
 sleep 1
 check "containers survive their agent" within 1 "T-a$" containers
@@ -194,7 +210,7 @@ check "a lost task stays lost" task 1 c lost
 for i in $(seq 25); do
     atlas run --name many-$i --node e2e-2 $image true >/dev/null
 done
-ended() { echo "ended: $(atlas tasks | grep -cE "cli/.* (exited|failed|lost) ")"; }
+ended() { echo "ended: $(atlas tasks --all | grep -cE "cli/.* (exited|failed|lost) ")"; }
 check "old tasks are forgotten" within 10 "ended: 20$" ended
 check "but not the last ones" task 5 many-25 exited
 check "the journal is compacted" within 1 "compacted the journal" cat "$dir/master.log"
@@ -235,10 +251,10 @@ check "one copy at a time" [ $lowest -ge 2 ]
 check "and all run again" within 15 "copies: 3" copies
 
 service 3 atlas-e2e-no-such-image:1 three
-check "a bad update fails" within 15 "web.* failed" atlas tasks
+check "a bad update fails" within 15 "web.* failed" atlas tasks --all
 sleep 15
 check "but costs only one copy" within 1 "copies: 2" copies
-check "and is not retried all the time" [ $(atlas tasks | grep -c "web.* failed") -le 5 ]
+check "and is not retried all the time" [ $(atlas tasks --all | grep -c "web.* failed") -le 5 ]
 service 3 $image two
 check "going back repairs it" within 20 "copies: 3" copies
 
@@ -262,7 +278,7 @@ slow() { # version, volume
 END
 }
 slow one e2e-none
-check "a service waits for a node that has its volume" within 10 "slow is waiting: no connected node has the volumes" cat "$dir/services.log"
+check "a service waits for a node that has its volume" within 10 "slow is waiting: no connected node has the volume e2e-none" cat "$dir/services.log"
 slow one e2e-data
 check "it runs on the one that does" within 15 "slow.* e2e-2 +running" atlas tasks
 sleep 6
@@ -362,7 +378,7 @@ check "one of three masters does nothing" within 1 "cannot reach a master" atlas
 check "but the containers run on" within 1 "T-f$" containers
 restart_master $left
 check "until there are two again" within 15 "cli/f .* running" atlas tasks
-check "what was refused did not happen" [ -z "$(atlas tasks | grep cli/g)" ]
+check "what was refused did not happen" [ -z "$(atlas tasks --all | grep cli/g)" ]
 restart_master $old
 check "three again" within 15 "^m$old .* up +yes" atlas masters
 
@@ -388,9 +404,19 @@ service 2 $image deployed
 atlas deploy services.json >/dev/null
 deployed() { echo "deployed: $(versions | grep -c V=deployed)"; }
 check "a change is carried out" within 40 "deployed: 2" deployed
+check "deploying it again has nothing to wait for" within 1 "all is well" atlas deploy services.json
+check "the status shows it" within 1 "^web +2 of 2 +running" atlas status
+check "a service's output can be read" within 1 "==> services/web" atlas logs web
+service 2 atlas-e2e-no-such-image:1 bad
+check "deploying a bad version says so" within 1 "not all is well" atlas deploy services.json
+check "and so does the status" within 1 "^web +0 of 2 +failing: .*pull access denied.*old version: 1" atlas status
+service 2 $image deployed
+check "going back repairs it" within 1 "all is well" atlas deploy services.json
+check "without waiting is possible too" [ "$(atlas deploy --no-wait services.json)" = "deployed 1 services" ]
 check "what was deployed can be seen" within 1 "V.*deployed" atlas services
 kill -9 $s1
 docker kill $(containers | grep T-web | head -n 1) >/dev/null
+check "the status shows that no scheduler is there" within 1 "No scheduler is connected|^web +. of 2" atlas status
 check "the second takes over" within 40 "connected to the master" cat "$dir/standby2.log"
 check "and replaces a copy" within 25 "copies: 2" copies
 standby 1

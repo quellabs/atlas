@@ -35,7 +35,8 @@ typedef struct link {
     uint64_t     nonce;    /* matches a pending peer to its R_ADMIT */
     int          reported; /* agent: sent its node report */
     int          watching;
-    uint64_t     change, request; /* admin: the change of masters it waits for, and what it called that */
+    char         logs_of[AT_ID_MAX + 1]; /* admin: the node it waits for, for the output of a task; or "" */
+    uint64_t     change, request;        /* admin: the change of masters it waits for, and what it called that */
 } link;
 
 static at_net     *net;
@@ -659,7 +660,105 @@ static int about_document(const link *l, const at_frame *f, at_arena *arena) {
 }
 
 /**
- * Handles an admin's message about the masters or a document.
+ * Answers an admin's question whether a scheduler is connected.
+ *
+ * @param l      the admin's link
+ * @param f      the message
+ * @param arena  owns what is decoded
+ * @return       0 if the message is not acceptable
+ */
+static int about_scheduler(const link *l, const at_frame *f, at_arena *arena) {
+    at_document m;
+    if (at_decode_document(arena, f->data, f->len, &m) != AT_OK) {
+        return 0;
+    }
+    at_master_result answer = { find_peer(AT_ROLE_SCHEDULER, m.name) != NULL, "" };
+    at_buf           b      = { 0 };
+    if (at_encode_master_result(&b, &answer) == AT_OK) {
+        at_peer_send(l->peer, AT_MSG_SCHEDULER, f->request_id, &b);
+    }
+    at_buf_free(&b);
+    return 1;
+}
+
+/**
+ * Tells an admin why it does not get the output of a task.
+ *
+ * @param l    the admin's link
+ * @param why  the reason
+ */
+static void refuse_logs(const link *l, const char *why) {
+    at_log_lines m = { 0, (const uint8_t *)why, (uint32_t)strlen(why) };
+    at_buf       b = { 0 };
+    if (at_encode_log_lines(&b, &m) == AT_OK) {
+        at_peer_send(l->peer, AT_MSG_LOG, 0, &b);
+    }
+    at_buf_free(&b);
+}
+
+/**
+ * Handles an admin's request for the output of a task: passes it on to the
+ * task's agent.
+ *
+ * @param l      the admin's link
+ * @param f      the message
+ * @param arena  owns what is decoded
+ * @return       0 if the message is not acceptable
+ */
+static int ask_logs(link *l, const at_frame *f, at_arena *arena) {
+    at_log_request m;
+    if (at_decode_log_request(arena, f->data, f->len, &m) != AT_OK) {
+        return 0;
+    }
+    const at_cluster_task *t     = at_cluster_find_task(cluster, m.task.owner, m.task.id);
+    const link            *agent = t ? find_agent(t->node->id) : NULL;
+    if (!t) {
+        refuse_logs(l, "there is no such task");
+        return 1;
+    }
+    if (!agent) {
+        refuse_logs(l, "its node is not connected");
+        return 1;
+    }
+
+    /* The agent's answer has our nonce as its request ID. */
+    at_buf b = { 0 };
+    if (at_encode_log_request(&b, &m) == AT_OK) {
+        snprintf(l->logs_of, sizeof l->logs_of, "%s", t->node->id);
+        at_peer_send(agent->peer, AT_MSG_LOGS, l->nonce, &b);
+    }
+    at_buf_free(&b);
+    return 1;
+}
+
+/**
+ * Passes the output of a task on to the admin who asked for it.
+ *
+ * @param node   the node that sent it
+ * @param f      the message
+ * @param arena  owns what is decoded
+ * @return       0 if the message is not acceptable
+ */
+static int pass_logs(const char *node, const at_frame *f, at_arena *arena) {
+    at_log_lines m;
+    at_buf       b = { 0 };
+    if (at_decode_log_lines(arena, f->data, f->len, &m) != AT_OK || at_encode_log_lines(&b, &m) != AT_OK) {
+        at_buf_free(&b);
+        return 0;
+    }
+    for (link *l = links; l; l = l->next) {
+        if (l->role == AT_ROLE_ADMIN && l->nonce == f->request_id && strcmp(l->logs_of, node) == 0) {
+            l->logs_of[0] = '\0';
+            at_peer_send(l->peer, AT_MSG_LOG, 0, &b);
+        }
+    }
+    at_buf_free(&b);
+    return 1;
+}
+
+/**
+ * Handles an admin's message about the masters or anything else
+ * that only an admin asks.
  *
  * @param l      the admin's link
  * @param f      the message
@@ -678,6 +777,12 @@ static int from_admin(link *l, const at_frame *f, at_arena *arena) {
 
     if (f->type == AT_MSG_DOCUMENT_SET || f->type == AT_MSG_DOCUMENT_GET) {
         return about_document(l, f, arena);
+    }
+    if (f->type == AT_MSG_SCHEDULER) {
+        return about_scheduler(l, f, arena);
+    }
+    if (f->type == AT_MSG_LOGS) {
+        return ask_logs(l, f, arena);
     }
 
     at_master_change m;
@@ -784,6 +889,9 @@ static int from_agent(link *l, const at_frame *f, at_arena *arena) {
         }
         commit(R_TASK_STATUS, id, 0, f->data, f->len);
         return 1;
+    }
+    if (f->type == AT_MSG_LOG) {
+        return pass_logs(id, f, arena);
     }
     return 0;
 }
@@ -893,22 +1001,25 @@ static void on_signal(uv_signal_t *s, int sig) {
     at_net_stop(net);
 }
 
+#define HELP "atlas master --help"
+
+static const char *const option_names[] = { "--name", "--listen", "--address", "--cluster", "--tls", "--journal", "--lost-after", "--compact", NULL };
+
 /**
  * Explains the options and exits.
  */
 static void usage(void) {
-    fprintf(stderr,
-            "usage: atlas master [options]\n"
-            "  --init              start a new cluster, if there is no journal yet\n"
-            "  --join              become a master of an existing one, if there is no journal yet\n"
-            "  --name ID           this master's ID, as in its certificate; default m1\n"
-            "  --listen ADDR       default 127.0.0.1:7400\n"
-            "  --address ADDR      where others reach it, if that is different\n"
-            "  --cluster NAME      default atlas\n"
-            "  --tls DIR           certificates; default $ATLAS_TLS\n"
-            "  --journal FILE      default atlas.journal\n"
-            "  --lost-after SECS   declare a disconnected node lost; default 60\n");
-    exit(2);
+    printf("usage: atlas master [options]\n"
+           "  --init              start a new cluster, if there is no journal yet\n"
+           "  --join              become a master of an existing one, if there is no journal yet\n"
+           "  --name ID           this master's ID, as in its certificate; default m1\n"
+           "  --listen ADDR       default 127.0.0.1:7400\n"
+           "  --address ADDR      where others reach it, if that is different\n"
+           "  --cluster NAME      default atlas\n"
+           "  --tls DIR           certificates; default $ATLAS_TLS\n"
+           "  --journal FILE      default atlas.journal\n"
+           "  --lost-after SECS   declare a disconnected node lost; default 60\n");
+    exit(0);
 }
 
 /**
@@ -949,6 +1060,9 @@ static int set_option(const char *name, const char *value) {
  */
 static void parse_args(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--help") == 0) {
+            usage();
+        }
         if (strcmp(argv[i], "--init") == 0) {
             options.init = 1;
         } else if (strcmp(argv[i], "--join") == 0) {
@@ -956,7 +1070,7 @@ static void parse_args(int argc, char **argv) {
         } else if (i + 1 < argc && set_option(argv[i], argv[i + 1])) {
             i++;
         } else {
-            usage();
+            at_bad_option(HELP, option_names, argv[i], argv[i + 1]);
         }
     }
 

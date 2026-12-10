@@ -71,6 +71,44 @@ void at_die(const char *fmt, ...) {
 }
 
 /**
+ * Tells a person what is wrong with the arguments, and exits.
+ *
+ * @param help  the command that explains them
+ * @param fmt   as for printf
+ */
+void at_misuse(const char *help, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+    fprintf(stderr, "\nTry: %s\n", help);
+    exit(2);
+}
+
+/**
+ * Tells a person what is wrong with an option, and exits.
+ *
+ * @param help    the command that explains them
+ * @param known   the options there are, with NULL at the end
+ * @param option  the option
+ * @param value   its value, or NULL if it has none
+ */
+void at_bad_option(const char *help, const char *const *known, const char *option, const char *value) {
+    if (option[0] != '-') {
+        at_misuse(help, "\"%s\" does not belong here", option);
+    }
+    for (; *known; known++) {
+        if (strcmp(*known, option) == 0 && value) {
+            at_misuse(help, "\"%s\" is not valid for %s", value, option);
+        }
+        if (strcmp(*known, option) == 0) {
+            at_misuse(help, "%s needs a value", option);
+        }
+    }
+    at_misuse(help, "there is no option %s", option);
+}
+
+/**
  * Allocates zeroed memory. Never returns NULL: the programs cannot continue
  * without memory.
  *

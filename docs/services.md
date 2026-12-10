@@ -28,12 +28,18 @@ reported, and the services stay as they were.
 
 ```
 atlas deploy services.json    # run these services, and no others
+atlas status                  # how they are doing
 atlas services                # print what was deployed
 ```
 
 The masters store the description, so it survives any machine, and the scheduler can run
 anywhere. They do not know what it means: to them it is a text for the scheduler with the ID
 `services`. `atlas deploy` is what checks it for mistakes.
+
+After storing it, `atlas deploy` watches until everything has run well for five seconds, or
+something has been stuck for ten. It works that out by itself, from the description and the state
+of the cluster, as `atlas status` does: the scheduler reports nothing. That one scheduler is
+connected is all it asks the masters.
 
 A file holds *all* services. One that is left out is stopped.
 
@@ -81,7 +87,7 @@ one with the fewest copies of that service, and if that is a tie, the most free
 memory. Two copies that need the same port cannot share a node. A node that turned out to have
 no room is left alone for 10 seconds.
 
-If no node will do, the service waits, and the log says why.
+If no node will do, the service waits, and `atlas status` says why.
 
 ## Updates
 

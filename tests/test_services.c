@@ -1,5 +1,6 @@
 #include "check.h"
 #include "core/util.h"
+#include "cli/progress.h"
 #include "services/plan.h"
 
 #include <string.h>
@@ -328,6 +329,77 @@ static void test_backoff(void) {
     CHECK(state.failures == 0 && state.next_start == now + 1000);
 }
 
+static int status_is(int kind, uint32_t running, const char *text) {
+    at_status st;
+    at_status_of(&view, "services", &services.items[0], 1, &st);
+    return st.kind == kind && st.running == running && strncmp(st.text, text, strlen(text)) == 0;
+}
+
+static void test_status(void) {
+    reset(WEB(", \"count\": 2"));
+    CHECK(status_is(AT_STATUS_STUCK, 0, "waiting: the scheduler"));
+    copy(NULL, "a", "n1", AT_TASK_STARTING);
+    CHECK(status_is(AT_STATUS_BUSY, 0, "starting"));
+    copy(NULL, "a", "n1", AT_TASK_RUNNING);
+    at_view_task *b = copy(NULL, "b", "n2", AT_TASK_RUNNING);
+    CHECK(status_is(AT_STATUS_WELL, 2, "running"));
+    node("n2", AT_NODE_DOWN, 0);
+    CHECK(status_is(AT_STATUS_BUSY, 2, "node n2"));
+    node("n2", AT_NODE_UP, 0);
+
+    /* One fails, and is not made good by the next that merely starts. */
+    copy(NULL, "b", "n2", AT_TASK_EXITED);
+    CHECK(status_is(AT_STATUS_STUCK, 1, "failing: the last copy ended with exit code 0"));
+    copy(NULL, "c", "n2", AT_TASK_STARTING);
+    CHECK(status_is(AT_STATUS_STUCK, 1, "failing"));
+    b->ended_before = 1;
+    CHECK(status_is(AT_STATUS_BUSY, 1, "starting"));
+    copy(NULL, "c", "n2", AT_TASK_RUNNING);
+    CHECK(status_is(AT_STATUS_WELL, 2, "running"));
+
+    /* Others on their way out. */
+    copy("00000000", "d", "n1", AT_TASK_RUNNING)->stopping = 1;
+    CHECK(status_is(AT_STATUS_BUSY, 2, "updating"));
+    copy("00000000", "d", "n1", AT_TASK_EXITED);
+    CHECK(!at_status_leftovers(&view, "services", &services));
+    use("{\"services\": {\"we\": {\"image\": \"nginx\"}}}");
+    CHECK(at_status_leftovers(&view, "services", &services) && !at_status_leftovers(&view, "other", &services));
+
+    /* A bad update leaves old copies. */
+    reset(WEB(", \"count\": 2"));
+    copy("00000000", "a", "n1", AT_TASK_RUNNING);
+    copy(NULL, "b", "n2", AT_TASK_EXITED);
+    CHECK(status_is(AT_STATUS_STUCK, 0, "failing: the last copy ended with exit code 0; see atlas logs (still running the old version: 1)"));
+
+    /* Why there is no place. */
+    reset(WEB(", \"mounts\": [\"none:/a\"]"));
+    CHECK(status_is(AT_STATUS_STUCK, 0, "waiting: no connected node has the volume none"));
+    reset(WEB(", \"memory\": \"2g\""));
+    CHECK(status_is(AT_STATUS_STUCK, 0, "waiting: no node has room for 0.10 CPU and 2048 MiB"));
+    node("n1", AT_NODE_DOWN, 0);
+    node("n2", AT_NODE_LOST, 0);
+    CHECK(status_is(AT_STATUS_STUCK, 0, "waiting: no node is connected"));
+}
+
+static void test_progress(void) {
+    at_progress p = { 0 };
+    reset(WEB(""));
+    copy(NULL, "a", "n1", AT_TASK_RUNNING);
+    CHECK(at_progress_step(&p, &view, "services", &services, 1, 1000) == AT_PROGRESS_DONE); /* nothing to do */
+    at_progress_free(&p, &services);
+
+    reset(WEB(""));
+    CHECK(at_progress_step(&p, &view, "services", &services, 1, 1000) == AT_PROGRESS_GOING);
+    CHECK(at_progress_step(&p, &view, "services", &services, 1, 11000) == AT_PROGRESS_STUCK);
+    copy(NULL, "a", "n1", AT_TASK_STARTING);
+    CHECK(at_progress_step(&p, &view, "services", &services, 1, 99000) == AT_PROGRESS_GOING); /* a slow pull */
+    copy(NULL, "a", "n1", AT_TASK_RUNNING);
+    CHECK(at_progress_step(&p, &view, "services", &services, 1, 100000) == AT_PROGRESS_GOING);
+    CHECK(at_progress_step(&p, &view, "services", &services, 1, 104999) == AT_PROGRESS_GOING);
+    CHECK(at_progress_step(&p, &view, "services", &services, 1, 105000) == AT_PROGRESS_DONE);
+    at_progress_free(&p, &services);
+}
+
 int main(void) {
     test_parse();
     test_invalid();
@@ -336,6 +408,8 @@ int main(void) {
     test_update();
     test_place();
     test_backoff();
+    test_status();
+    test_progress();
     at_view_clear(&view);
     at_services_free(&services);
     puts("test_services ok");

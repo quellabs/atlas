@@ -29,6 +29,8 @@
 #define AT_MAX_ENTRIES        1024 /* of Raft's log, in a message */
 #define AT_ADDR_MAX           63
 #define AT_MAX_DOCUMENT       (512u * 1024u)
+#define AT_MAX_LOG            (512u * 1024u)
+#define AT_MAX_LOG_LINES      10000
 
 enum at_msg_type {
     /* Session: handled by session.h, never seen by the application. */
@@ -60,6 +62,10 @@ enum at_msg_type {
     AT_MSG_MASTER_RESULT = 0x0402, /* master -> admin, once it is done or has failed */
     AT_MSG_DOCUMENT_SET  = 0x0403, /* admin -> master: an at_document; and back (empty), once it is stored */
     AT_MSG_DOCUMENT_GET  = 0x0404, /* admin -> master: an at_document without data; and the whole one back */
+    AT_MSG_SCHEDULER     = 0x0405, /* admin -> master: an at_document without data; and an at_master_result
+                                * back: whether the scheduler with that name is connected */
+    AT_MSG_LOGS          = 0x0406, /* admin -> master -> agent: an at_log_request */
+    AT_MSG_LOG           = 0x0407, /* agent -> master -> admin: an at_log_lines, with the request ID of AT_MSG_LOGS */
     /* Masters */
     AT_MSG_RAFT = 0x0500 /* an at_raft_message */
 };
@@ -354,6 +360,18 @@ typedef struct {
     uint32_t       len; /* 0 = there is none */
 } at_document;
 
+/* Asks for the last lines that a task has written. */
+typedef struct {
+    at_task_ref task;
+    uint32_t    lines;
+} at_log_request;
+
+typedef struct {
+    uint8_t        ok;
+    const uint8_t *data; /* the lines; or what went wrong */
+    uint32_t       len;
+} at_log_lines;
+
 /* ---- encoding ---- */
 
 /* Zero-initialize. Reusable: encoding overwrites it. */
@@ -397,5 +415,7 @@ AT_DECLARE_MESSAGE(master_change)
 AT_DECLARE_MESSAGE(master_result)
 AT_DECLARE_MESSAGE(raft_message)
 AT_DECLARE_MESSAGE(document)
+AT_DECLARE_MESSAGE(log_request)
+AT_DECLARE_MESSAGE(log_lines)
 
 #endif

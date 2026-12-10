@@ -219,6 +219,59 @@ const char *at_plan_node(const at_view *v, const char *owner, const at_service *
 }
 
 /**
+ * Finds a volume that a service needs and no connected node has.
+ *
+ * @param v  the view
+ * @param s  the service
+ * @return   the volume's name, or NULL if there is none
+ */
+static const char *missing_volume(const at_view *v, const at_service *s) {
+    for (uint32_t i = 0; i < s->task.nmounts; i++) {
+        size_t k = 0;
+        while (k < v->nnodes && !at_view_has_volume(v->nodes[k], s->task.mounts[i].volume)) {
+            k++;
+        }
+        if (k == v->nnodes) {
+            return s->task.mounts[i].volume;
+        }
+    }
+    return NULL;
+}
+
+/**
+ * Says why there is no place for another copy of a service.
+ *
+ * @param v     the view
+ * @param s     the service
+ * @param out   set to the reason
+ * @param size  room in out
+ */
+void at_plan_why_waiting(const at_view *v, const at_service *s, char *out, size_t size) {
+    size_t up = 0, with_volumes = 0, with_room = 0;
+    for (size_t i = 0; i < v->nnodes; i++) {
+        up += v->nodes[i]->info.status == AT_NODE_UP;
+        with_volumes += at_view_has_volumes(v->nodes[i], &s->task) != 0;
+        with_room += at_view_fits(v->nodes[i], &s->task) != 0;
+    }
+
+    const char         *volume = missing_volume(v, s);
+    const at_resources *r      = &s->task.resources;
+    if (!up) {
+        snprintf(out, size, "waiting: no node is connected");
+    } else if (volume) {
+        snprintf(out, size, "waiting: no connected node has the volume %s", volume);
+    } else if (!with_volumes) {
+        snprintf(out, size, "waiting: no connected node has all the volumes it needs");
+    } else if (!with_room) {
+        snprintf(out, size, "waiting: no node has room for %.2f CPU and %llu MiB", r->cpu_milli / 1000.0, (unsigned long long)(r->memory >> 20));
+    } else if (s->task.nports) {
+        snprintf(out, size, "waiting: its ports are taken on every node that has room");
+    } else {
+        snprintf(out, size, "waiting: the scheduler has not found it a place yet");
+    }
+}
+
+/**
  * Notes that a current copy of a service has ended by itself. If it did not
  * run for long, the next one has to wait, twice as long every time.
  *

@@ -29,6 +29,8 @@ typedef struct {
 at_plan     at_plan_service(const at_view *v, const char *owner, const at_service *s, uint64_t now);
 const char *at_plan_node(const at_view *v, const char *owner, const at_service *s, const at_service_state *state);
 
+void at_plan_why_waiting(const at_view *v, const at_service *s, char *out, size_t size);
+
 int  at_plan_is_current(const at_view_task *t, const at_service *s);
 void at_plan_ended(at_service_state *state, const at_view_task *t, uint64_t now);
 

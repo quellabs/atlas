@@ -776,6 +776,34 @@ static void x_document(codec *x, at_document *m) {
     }
 }
 
+/**
+ * Encodes or decodes a request for a task's output.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
+static void x_log_request(codec *x, at_log_request *m) {
+    x_task_ref(x, &m->task);
+    x_u32(x, &m->lines);
+    if (!x->err && (!m->lines || m->lines > AT_MAX_LOG_LINES)) {
+        fail(x, AT_ERR_INVALID);
+    }
+}
+
+/**
+ * Encodes or decodes a task's output.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
+static void x_log_lines(codec *x, at_log_lines *m) {
+    x_enum(x, &m->ok, 0, 1);
+    x_bytes(x, &m->data, &m->len);
+    if (!x->err && m->len > AT_MAX_LOG) {
+        fail(x, AT_ERR_INVALID);
+    }
+}
+
 /* Defines at_encode_name and at_decode_name, both in terms of x_name. Both
  * return AT_OK or an error. */
 #define DEFINE_MESSAGE(name)                                                        \
@@ -819,3 +847,5 @@ DEFINE_MESSAGE(master_change)
 DEFINE_MESSAGE(master_result)
 DEFINE_MESSAGE(raft_message)
 DEFINE_MESSAGE(document)
+DEFINE_MESSAGE(log_request)
+DEFINE_MESSAGE(log_lines)

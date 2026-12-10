@@ -19,6 +19,9 @@ void                           at_log_as(const char *name);
 void                           at_log(const char *fmt, ...) AT_PRINTF(1, 2);
 __attribute__((noreturn)) void at_die(const char *fmt, ...) AT_PRINTF(1, 2);
 
+__attribute__((noreturn)) void at_misuse(const char *help, const char *fmt, ...) AT_PRINTF(2, 3);
+__attribute__((noreturn)) void at_bad_option(const char *help, const char *const *known, const char *option, const char *value);
+
 void *at_xcalloc(size_t n, size_t size);
 void *at_xrealloc(void *p, size_t size);
 

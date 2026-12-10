@@ -4,9 +4,9 @@
 #include "atlas/state.h"
 #include "cli/cert.h"
 #include "cli/programs.h"
+#include "cli/progress.h"
 #include "core/util.h"
 #include "core/view.h"
-#include "services/spec.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,7 +33,9 @@ static enum {
     MASTERS,
     CHANGE_MASTERS,
     DEPLOY,
-    SERVICES
+    SERVICES,
+    STATUS,
+    LOGS
 } command;
 
 static int status = 1;
@@ -50,9 +52,21 @@ static char        stop_owner[AT_ID_MAX + 1];
 static const char *stop_id;
 /* masters add, masters remove */
 static at_master_change change;
-/* deploy, services */
+/* tasks */
+static int show_all;
+/* deploy, services, status */
 static at_document document;
-static size_t      nservices;
+static at_services services;
+static int         no_wait;
+static int         deployed;
+static int         scheduler_known, scheduler_there; /* whether we know that, and whether it is connected */
+static at_progress progress;
+static uv_timer_t  progress_timer;
+/* logs */
+static const char          *logs_name;
+static uint32_t             log_lines = 100;
+static const at_view_task **log_tasks;
+static size_t               nlog_tasks, log_next;
 
 /**
  * Ends the program.
@@ -161,13 +175,18 @@ static void print_nodes(void) {
 }
 
 /**
- * Prints the tasks.
+ * Prints the tasks; those that have ended only if asked.
  */
 static void print_tasks(void) {
     printf("%-36s %-16s %-10s %-20s %s\n", "TASK", "NODE", "STATE", "IMAGE", "DETAIL");
+    size_t hidden = 0;
     for (size_t i = 0; i < view.ntasks; i++) {
         const at_task_info *t = &view.tasks[i]->info;
-        char                name[2 * AT_ID_MAX + 2], detail[AT_TEXT_MAX + 32] = "";
+        if (!show_all && at_task_final(t->status.state)) {
+            hidden++;
+            continue;
+        }
+        char name[2 * AT_ID_MAX + 2], detail[AT_TEXT_MAX + 32] = "";
         snprintf(name, sizeof name, "%s/%s", t->status.task.owner, t->status.task.id);
         if (t->status.state == AT_TASK_EXITED) {
             snprintf(detail, sizeof detail, "code %d%s%s", t->status.exit_code, *t->status.message ? ", " : "", t->status.message);
@@ -176,6 +195,10 @@ static void print_tasks(void) {
         }
         const char *state = t->stopping && !at_task_final(t->status.state) ? "stopping" : at_task_state_name(t->status.state);
         printf("%-36s %-16s %-10s %-20s %s\n", name, t->node, state, t->image, detail);
+    }
+    if (hidden) {
+        fflush(stdout);
+        fprintf(stderr, "%zu that have ended are not shown; see atlas tasks --all\n", hidden);
     }
 }
 
@@ -322,16 +345,115 @@ static void got_master_result(const at_frame *f) {
     finish(!r.ok);
 }
 
+/* ---- deploying, and looking at services ---- */
+
 /**
- * Sends the description of the services, or asks for it.
+ * Sends a message about the services' description. It goes along only when it
+ * is to be stored.
+ *
+ * @param type  the message type
  */
-static void send_document(void) {
-    at_buf b = { 0 };
-    if (at_encode_document(&b, &document) != AT_OK) {
+static void send_document(uint16_t type) {
+    at_document m = { document.name, NULL, 0 };
+    at_buf      b = { 0 };
+    if (at_encode_document(&b, type == AT_MSG_DOCUMENT_SET ? &document : &m) != AT_OK) {
         at_die("the scheduler's ID is not valid");
     }
-    at_client_send(client, command == DEPLOY ? AT_MSG_DOCUMENT_SET : AT_MSG_DOCUMENT_GET, 1, &b);
+    at_client_send(client, type, 1, &b);
     at_buf_free(&b);
+}
+
+/**
+ * Asks for the state of the cluster, and whether the scheduler is connected.
+ */
+static void watch_services(void) {
+    at_buf empty    = { 0 };
+    scheduler_known = 0;
+    send_document(AT_MSG_SCHEDULER);
+    at_client_send(client, AT_MSG_WATCH, 0, &empty);
+}
+
+/**
+ * Handles the answer to whether the scheduler is connected.
+ *
+ * @param f  the message
+ */
+static void got_scheduler(const at_frame *f) {
+    at_arena         arena = { 0 };
+    at_master_result r;
+    if (at_decode_master_result(&arena, f->data, f->len, &r) == AT_OK) {
+        scheduler_known = 1;
+        scheduler_there = r.ok;
+    }
+    at_arena_free(&arena);
+}
+
+/**
+ * Looks how the deploy is going, until all is well or something is stuck.
+ *
+ * @param timer  the timer
+ */
+static void on_progress(uv_timer_t *timer) {
+    static unsigned ticks;
+    if (++ticks % 4 == 0) {
+        send_document(AT_MSG_SCHEDULER);
+    }
+    if (!synced || !scheduler_known) {
+        return;
+    }
+
+    int r = at_progress_step(&progress, &view, document.name, &services, scheduler_there, uv_now(timer->loop));
+    if (r == AT_PROGRESS_DONE) {
+        printf("all is well\n");
+        finish(0);
+    } else if (r == AT_PROGRESS_STUCK) {
+        fprintf(stderr, "Deployed, but not all is well. The scheduler keeps trying; see atlas status and atlas logs.\n");
+        finish(1);
+    }
+}
+
+/**
+ * Handles the news that the services have been deployed.
+ */
+static void on_deployed(void) {
+    deployed = 1;
+    printf("deployed %zu services\n", services.n);
+    fflush(stdout);
+    if (no_wait) {
+        finish(0);
+        return;
+    }
+    watch_services();
+    uv_timer_start(&progress_timer, on_progress, 0, 500);
+}
+
+/**
+ * Remembers which tasks had ended before this deploy: they do not count
+ * against it.
+ */
+static void note_ended(void) {
+    for (size_t i = 0; i < view.ntasks; i++) {
+        view.tasks[i]->ended_before = at_task_final(view.tasks[i]->info.status.state);
+    }
+}
+
+/**
+ * Remembers which services were deployed.
+ *
+ * @param f  the message with their description
+ */
+static void got_services(const at_frame *f) {
+    at_arena    arena = { 0 };
+    at_document m;
+    char        error[256];
+    if (at_decode_document(&arena, f->data, f->len, &m) != AT_OK || !m.len) {
+        fprintf(stderr, "nothing has been deployed; see atlas deploy\n");
+        finish(1);
+    } else if (!at_services_parse(&services, (const char *)m.data, m.len, error, sizeof error)) {
+        fprintf(stderr, "what was deployed is not valid: %s\n", error);
+        finish(1);
+    }
+    at_arena_free(&arena);
 }
 
 /**
@@ -355,9 +477,110 @@ static void print_document(const at_frame *f) {
     at_arena_free(&arena);
 }
 
-/* ---- session ---- */
+/* ---- the output of tasks ---- */
 
 static uv_timer_t connect_timer;
+
+/**
+ * Gives up on getting a task's output.
+ *
+ * @param t  the timer
+ */
+static void on_log_timeout(uv_timer_t *t) {
+    (void)t;
+    fprintf(stderr, "no answer from its node\n");
+    finish(1);
+}
+
+/**
+ * Asks for the output of the next task.
+ */
+static void ask_log(void) {
+    if (log_next == nlog_tasks) {
+        finish(status < 0);
+        return;
+    }
+    const at_task_info *t = &log_tasks[log_next++]->info;
+    if (nlog_tasks > 1) {
+        printf("%s==> %s/%s on %s <==\n", log_next > 1 ? "\n" : "", t->status.task.owner, t->status.task.id, t->node);
+    }
+
+    at_log_request m = { t->status.task, log_lines };
+    at_buf         b = { 0 };
+    if (at_encode_log_request(&b, &m) == AT_OK) {
+        at_client_send(client, AT_MSG_LOGS, 1, &b);
+    }
+    at_buf_free(&b);
+    uv_timer_start(&connect_timer, on_log_timeout, CONNECT_MS, 0);
+}
+
+/**
+ * Handles the output of a task.
+ *
+ * @param f  the message
+ */
+static void got_log(const at_frame *f) {
+    at_arena     arena = { 0 };
+    at_log_lines m;
+    if (at_decode_log_lines(&arena, f->data, f->len, &m) != AT_OK) {
+        at_die("bad message from the master");
+    }
+    uv_timer_stop(&connect_timer);
+    if (m.ok) {
+        fwrite(m.data, 1, m.len, stdout);
+    } else {
+        fprintf(stderr, "no output: %.*s\n", (int)m.len, (const char *)m.data);
+        status = -1; /* but go on with the others */
+    }
+    fflush(stdout);
+    at_arena_free(&arena);
+    ask_log();
+}
+
+/**
+ * Checks whether a task is meant by the name that was given: its own, or that
+ * of its service.
+ *
+ * @param t  the task
+ * @return   nonzero if it is
+ */
+static int log_wanted(const at_task_info *t) {
+    char full[2 * AT_ID_MAX + 2];
+    snprintf(full, sizeof full, "%s/%s", t->status.task.owner, t->status.task.id);
+    return strcmp(full, logs_name) == 0 || strcmp(t->status.task.id, logs_name) == 0 || strcmp(t->group, logs_name) == 0;
+}
+
+/**
+ * Finds the tasks whose output is wanted, and starts asking for it: all that
+ * have not ended, or else the one that ended last.
+ */
+static void start_logs(void) {
+    const at_view_task *ended = NULL;
+    log_tasks                 = at_xcalloc(view.ntasks + 1, sizeof *log_tasks);
+    for (size_t i = 0; i < view.ntasks; i++) {
+        const at_view_task *t = view.tasks[i];
+        if (!log_wanted(&t->info)) {
+            continue;
+        }
+        if (at_task_final(t->info.status.state)) {
+            ended = t;
+        } else {
+            log_tasks[nlog_tasks++] = t;
+        }
+    }
+
+    if (!nlog_tasks && ended) {
+        log_tasks[nlog_tasks++] = ended;
+    }
+    if (nlog_tasks) {
+        ask_log();
+    } else {
+        fprintf(stderr, "there is no task or service %s that runs or has run lately\n", logs_name);
+        finish(1);
+    }
+}
+
+/* ---- session ---- */
 
 /**
  * Called once connected: asks for what the command needs.
@@ -371,8 +594,15 @@ static void on_ready(at_client *c, void *ctx) {
     uv_timer_stop(&connect_timer);
     if (command == CHANGE_MASTERS) {
         send_change();
-    } else if (command == DEPLOY || command == SERVICES) {
-        send_document();
+    } else if (command == DEPLOY && !deployed) {
+        send_document(AT_MSG_DOCUMENT_SET);
+    } else if (command == SERVICES) {
+        send_document(AT_MSG_DOCUMENT_GET);
+    } else if (command == DEPLOY || command == STATUS) {
+        if (command == STATUS) {
+            send_document(AT_MSG_DOCUMENT_GET);
+        }
+        watch_services();
     } else {
         at_client_send(c, command == MASTERS ? AT_MSG_MASTERS : AT_MSG_WATCH, 0, &empty);
     }
@@ -400,6 +630,13 @@ static void run_task(void) {
  */
 static void on_synced(void) {
     synced = 1;
+    if (command == DEPLOY && !progress.started) {
+        note_ended();
+    } else if (command == STATUS) {
+        finish(!at_progress_print(&view, document.name, &services, scheduler_there));
+    } else if (command == LOGS) {
+        start_logs();
+    }
     if (command == NODES) {
         print_nodes();
         finish(0);
@@ -408,7 +645,7 @@ static void on_synced(void) {
         finish(0);
     } else if (command == RUN) {
         run_task();
-    } else {
+    } else if (command == STOP) {
         send_stop();
     }
 }
@@ -439,11 +676,20 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
         on_synced();
         break;
     case AT_MSG_DOCUMENT_SET:
-        printf("deployed %zu services\n", nservices);
-        finish(0);
+        on_deployed();
         break;
     case AT_MSG_DOCUMENT_GET:
-        print_document(f);
+        if (command == STATUS) {
+            got_services(f);
+        } else {
+            print_document(f);
+        }
+        break;
+    case AT_MSG_SCHEDULER:
+        got_scheduler(f);
+        break;
+    case AT_MSG_LOG:
+        got_log(f);
         break;
     case AT_MSG_MASTERS:
         print_masters(f);
@@ -469,7 +715,7 @@ static void on_down(at_client *c, int reason, void *ctx) {
     if (reason == AT_CLOSE_SHUTDOWN) {
         return;
     }
-    if (until_end && seq) { /* it may take long; whichever master comes next knows how it is going */
+    if ((until_end && seq) || deployed) { /* it may take long; whichever master comes next knows how it is going */
         synced = 0;
         at_view_clear(&view);
         fprintf(stderr, "lost the master; reconnecting\n");
@@ -508,14 +754,26 @@ static void on_connect_timeout(uv_timer_t *t) {
 
 /* ---- arguments ---- */
 
+#define HELP "atlas --help"
+
 /**
- * Explains the commands and exits.
+ * Explains the commands.
+ *
+ * @param out  where to
  */
-static void usage(void) {
-    fprintf(stderr,
+static void print_usage(FILE *out) {
+    fprintf(out,
             "usage: atlas [--master ADDR]... [--cluster NAME] [--tls DIR] COMMAND\n"
-            "  nodes                      list the nodes\n"
-            "  tasks                      list the tasks\n"
+            "\n"
+            "Services, which keep running:\n"
+            "  deploy [--no-wait] FILE [ID]\n"
+            "                             run these services and no others, and wait until they\n"
+            "                             do; ID is their scheduler's, default services\n"
+            "  status [ID]                how the services are doing\n"
+            "  logs [--lines N] NAME      what a service or task has written; default 100 lines\n"
+            "  services [ID]              print what was deployed\n"
+            "\n"
+            "Tasks, which run once:\n"
             "  run [options] IMAGE [ARG]...\n"
             "      --name ID              default: random\n"
             "      --node NODE            default: the one with the most free memory\n"
@@ -525,24 +783,26 @@ static void usage(void) {
             "                             local: only that machine can reach it\n"
             "      --mount VOLUME:PATH[:ro]\n"
             "      --stop-timeout SECS    default 10\n"
-            "      --wait                 until it has ended, and exit with its code\n"
             "      --env NAME=VALUE\n"
-            "  stop TASK                  as shown by `atlas tasks`\n"
-            "  deploy FILE [ID]           run these services, and no others; ID is that of\n"
-            "                             their scheduler, default services\n"
-            "  services [ID]              print what was deployed\n"
+            "      --wait                 until it has ended, and exit with its code\n"
+            "  stop TASK                  as shown by atlas tasks\n"
+            "  tasks [--all]              list the tasks; with --all also those that ended\n"
+            "\n"
+            "The cluster:\n"
+            "  nodes                      list the nodes\n"
             "  masters                    list the masters\n"
             "  masters add ID ADDR        add a master, which was started with --join\n"
             "  masters remove ID\n"
             "  cert create|issue ...      make certificates\n"
+            "\n"
             "These keep running. Start them with --help to see their options:\n"
             "  master                     keeps the state of the cluster\n"
             "  agent                      runs containers on this machine\n"
             "  scheduler                  keeps the services running\n"
             "  dev [AGENT OPTION]...      all three, to try Atlas on one machine\n"
+            "\n"
             "The masters' addresses can also be set in ATLAS_MASTER, separated by commas,\n"
             "and the directory with certificates in ATLAS_TLS.\n");
-    exit(2);
 }
 
 /**
@@ -553,7 +813,7 @@ static void usage(void) {
 static void add_port(const char *s) {
     at_port p;
     if (!at_parse_port(s, &p)) {
-        usage();
+        at_misuse(HELP, "\"%s\" is not a port: write HOST:CONTAINER, such as 8080:80", s);
     }
     spec.ports                = at_xrealloc(spec.ports, (spec.nports + 1) * sizeof *spec.ports);
     spec.ports[spec.nports++] = p;
@@ -567,10 +827,12 @@ static void add_port(const char *s) {
 static void add_mount(const char *s) {
     spec.mounts = at_xrealloc(spec.mounts, (spec.nmounts + 1) * sizeof *spec.mounts);
     if (!at_parse_mount(s, &spec.mounts[spec.nmounts])) {
-        usage();
+        at_misuse(HELP, "\"%s\" is not a mount: write VOLUME:PATH, such as data:/app/data", s);
     }
     spec.nmounts++;
 }
+
+static const char *const run_options[] = { "--name", "--node", "--cpu", "--memory", "--port", "--mount", "--stop-timeout", "--env", NULL };
 
 /**
  * Handles an option of the run command that has a value.
@@ -597,7 +859,7 @@ static void run_option(const char *a, const char *v) {
         spec.env              = at_xrealloc(spec.env, (spec.nenv + 1) * sizeof *spec.env);
         spec.env[spec.nenv++] = v;
     } else {
-        usage();
+        at_bad_option(HELP, run_options, a, v);
     }
 }
 
@@ -622,11 +884,11 @@ static void parse_run(int argc, char **argv, int i) {
             run_option(argv[i], argv[i + 1]);
             i += 2;
         } else {
-            usage();
+            at_bad_option(HELP, run_options, argv[i], NULL);
         }
     }
     if (i >= argc) {
-        usage();
+        at_misuse(HELP, "atlas run needs an image, such as nginx:1.29");
     }
     spec.image = argv[i++];
     spec.args  = (const char **)(argv + i);
@@ -663,20 +925,27 @@ static void add_masters(const char *list) {
  * @return      the index of the command
  */
 static int parse_options(int argc, char **argv) {
-    int i = 1;
-    for (; i + 1 < argc && argv[i][0] == '-'; i += 2) {
-        if (strcmp(argv[i], "--master") == 0) {
+    static const char *const options[] = { "--master", "--tls", "--cluster", NULL };
+    int                      i         = 1;
+    for (; i < argc && argv[i][0] == '-'; i += 2) {
+        if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
+            print_usage(stdout);
+            exit(0);
+        } else if (i + 1 == argc) {
+            at_bad_option(HELP, options, argv[i], NULL);
+        } else if (strcmp(argv[i], "--master") == 0) {
             add_masters(argv[i + 1]);
         } else if (strcmp(argv[i], "--tls") == 0) {
             tls_dir = argv[i + 1];
         } else if (strcmp(argv[i], "--cluster") == 0) {
             cluster = argv[i + 1];
         } else {
-            usage();
+            at_bad_option(HELP, options, argv[i], argv[i + 1]);
         }
     }
     if (i >= argc) {
-        usage();
+        print_usage(stderr);
+        exit(2);
     }
 
     const char *env = getenv("ATLAS_MASTER");
@@ -697,7 +966,7 @@ static int parse_options(int argc, char **argv) {
 static void parse_stop(const char *name) {
     const char *slash = strchr(name, '/');
     if (!slash || (size_t)(slash - name) > AT_ID_MAX) {
-        usage();
+        at_misuse("atlas tasks", "\"%s\" is not a task: write OWNER/ID, such as cli/hello", name);
     }
     memcpy(stop_owner, name, (size_t)(slash - name));
     stop_id = slash + 1;
@@ -711,7 +980,6 @@ static void parse_stop(const char *name) {
  * @param path  the file they are in
  */
 static void read_services(const char *path) {
-    at_services services;
     char        error[256];
     size_t      len;
     const char *text = at_read_file(path, AT_MAX_DOCUMENT, &len);
@@ -722,34 +990,89 @@ static void read_services(const char *path) {
         fprintf(stderr, "%s: %s\n", path, error);
         exit(1);
     }
-    nservices     = services.n;
     document.data = (const uint8_t *)text;
     document.len  = (uint32_t)len;
-    at_services_free(&services);
 }
 
 /**
- * Reads the command.
+ * Reads the arguments of the deploy command.
  *
  * @param argc  number of arguments after its name
  * @param argv  the name, and the arguments
+ * @return      nonzero if they are right
  */
-static void parse_command(int argc, char **argv) {
+static int parse_deploy(int argc, char **argv) {
+    if (argc && strcmp(argv[1], "--no-wait") == 0) {
+        no_wait = 1;
+        argc--;
+        argv++;
+    }
+    if (argc != 1 && argc != 2) {
+        return 0;
+    }
+    command       = DEPLOY;
+    document.name = argc == 2 ? argv[2] : "services";
+    read_services(argv[1]);
+    return 1;
+}
+
+/**
+ * Reads the arguments of the logs command.
+ *
+ * @param argc  number of arguments after its name
+ * @param argv  the name, and the arguments
+ * @return      nonzero if they are right
+ */
+static int parse_logs(int argc, char **argv) {
+    command = LOGS;
+    if (argc == 3 && strcmp(argv[1], "--lines") == 0) {
+        int n = atoi(argv[2]);
+        if (n < 1 || n > AT_MAX_LOG_LINES) {
+            at_misuse(HELP, "--lines must be from 1 to %d", AT_MAX_LOG_LINES);
+        }
+        log_lines = (uint32_t)n;
+        argc -= 2;
+        argv += 2;
+    }
+    logs_name = argv[argc];
+    return argc == 1;
+}
+
+/**
+ * Reads a command that changes nothing.
+ *
+ * @param argc  number of arguments after its name
+ * @param argv  the name, and the arguments
+ * @return      nonzero if it is one, and its arguments are right
+ */
+static int parse_look(int argc, char **argv) {
     const char *name = argv[0];
     if (strcmp(name, "nodes") == 0 && argc == 0) {
         command = NODES;
-    } else if (strcmp(name, "tasks") == 0 && argc == 0) {
-        command = TASKS;
+    } else if (strcmp(name, "tasks") == 0 && (argc == 0 || (argc == 1 && strcmp(argv[1], "--all") == 0))) {
+        command  = TASKS;
+        show_all = argc;
     } else if (strcmp(name, "masters") == 0 && argc == 0) {
         command = MASTERS;
-    } else if (strcmp(name, "services") == 0 && argc <= 1) {
-        command       = SERVICES;
+    } else if ((strcmp(name, "services") == 0 || strcmp(name, "status") == 0) && argc <= 1) {
+        command       = name[1] == 'e' ? SERVICES : STATUS;
         document.name = argc ? argv[1] : "services";
-    } else if (strcmp(name, "deploy") == 0 && (argc == 1 || argc == 2)) {
-        command       = DEPLOY;
-        document.name = argc == 2 ? argv[2] : "services";
-        read_services(argv[1]);
-    } else if (strcmp(name, "run") == 0) {
+    } else {
+        return strcmp(name, "logs") == 0 && parse_logs(argc, argv);
+    }
+    return 1;
+}
+
+/**
+ * Reads a command that changes something.
+ *
+ * @param argc  number of arguments after its name
+ * @param argv  the name, and the arguments
+ * @return      nonzero if it is one, and its arguments are right
+ */
+static int parse_act(int argc, char **argv) {
+    const char *name = argv[0];
+    if (strcmp(name, "run") == 0) {
         command = RUN;
         parse_run(argc + 1, argv, 1);
     } else if (strcmp(name, "stop") == 0 && argc == 1) {
@@ -761,8 +1084,32 @@ static void parse_command(int argc, char **argv) {
         command = CHANGE_MASTERS;
         change  = (at_master_change){ 0, argv[2], "" };
     } else {
-        usage();
+        return strcmp(name, "deploy") == 0 && parse_deploy(argc, argv);
     }
+    return 1;
+}
+
+/**
+ * Reads the command.
+ *
+ * @param argc  number of arguments after its name
+ * @param argv  the name, and the arguments
+ */
+static void parse_command(int argc, char **argv) {
+    static const char *const commands[] = { "nodes", "tasks", "masters", "services", "status", "logs", "run", "stop", "deploy", "master", "agent", "scheduler", "dev" };
+    if (argc && strcmp(argv[1], "--help") == 0) {
+        print_usage(stdout);
+        exit(0);
+    }
+    if (parse_look(argc, argv) || parse_act(argc, argv)) {
+        return;
+    }
+    for (size_t i = 0; i < sizeof commands / sizeof *commands; i++) {
+        if (strcmp(argv[0], commands[i]) == 0) {
+            at_misuse(HELP, "that is not how to use atlas %s", argv[0]);
+        }
+    }
+    at_misuse(HELP, "there is no command %s", argv[0]);
 }
 
 /**
@@ -782,9 +1129,11 @@ static void run(void) {
 
     uv_timer_init(at_net_loop(net), &connect_timer);
     uv_timer_start(&connect_timer, on_connect_timeout, CONNECT_MS, 0);
+    uv_timer_init(at_net_loop(net), &progress_timer);
     at_net_run(net);
 
     uv_close((uv_handle_t *)&connect_timer, NULL);
+    uv_close((uv_handle_t *)&progress_timer, NULL);
     at_client_stop(client);
     at_net_destroy(net);
     at_client_free(client);
@@ -838,6 +1187,9 @@ int main(int argc, char **argv) {
     run();
 
     at_view_clear(&view);
+    at_progress_free(&progress, &services);
+    at_services_free(&services);
+    free(log_tasks);
     free((char *)(uintptr_t)document.data);
     free(spec.ports);
     at_mounts_free(spec.mounts, spec.nmounts);

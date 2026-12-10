@@ -333,10 +333,14 @@ Describe them all in one file, say `services.json`. Comments are allowed:
 ```
 
 ```
-atlas deploy services.json    # run these services
-atlas services                # show what was deployed
-atlas tasks                   # show how that is going
+atlas deploy services.json    # run these services, and wait until they do
+atlas status                  # see how they are doing
+atlas logs web                # see what the copies of one have written
 ```
+
+`atlas deploy` tells what happens, and ends with an exit code of 0 once everything runs well. If
+something is stuck for ten seconds, for instance because an image does not exist, it says why and
+ends with 1; the scheduler keeps trying. With `--no-wait` it does not wait.
 
 The cluster stores the description; the file itself is no longer needed.
 
@@ -346,7 +350,7 @@ The cluster stores the description; the file itself is no longer needed.
 - **There are never too many copies.** A new one starts only after the old one has ended, so a
   service with a single copy is briefly away.
 - **You do not say where a service runs.** It runs where there is room and where its volumes are. If
-  there is no such place it waits, and the scheduler's log says why.
+  there is no such place it waits, and `atlas status` says why.
 
 [docs/services.md](docs/services.md) has the details.
 
@@ -366,9 +370,10 @@ With `--wait` the command lasts as long as the task and returns its exit code. W
 | To | Do |
 |---|---|
 | See the machines and their volumes | `atlas nodes` |
-| See what runs | `atlas tasks` |
+| See how the services are doing | `atlas status` |
+| See what runs | `atlas tasks`, or with `--all` also what has ended |
 | See the masters, and which one leads | `atlas masters` |
-| Read the output of a task | On its machine: `docker logs atlas-OWNER-T-ID` |
+| Read the output of a service or task | `atlas logs NAME` |
 | Stop a task | `atlas stop OWNER/ID`. One of a service is started again |
 | Stop a service | Remove it from the file and deploy |
 | Add a machine | Issue a certificate, start an agent |
@@ -413,7 +418,7 @@ Two things to know:
 ## What it does not do yet
 
 - **Health checks.** Atlas sees that a container runs, not that it works.
-- **Showing a task's output** (`atlas logs`).
+- **Following output as it is written.** `atlas logs` shows what there is, and is done.
 - **Updating without a gap**, by starting the new copy first.
 - **Networking between services.** There is no load balancer and no way to look up a service.
 - **Private registries.** Atlas does not log in; make sure the image is on the machine.

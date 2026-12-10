@@ -12,7 +12,7 @@ which gives everyone a certificate with two things in it:
 |---|---|
 | `agent` | Connect as the node in its certificate, and report on that node's tasks |
 | `scheduler` | Connect with the ID in its certificate, claim resources, and stop its own tasks |
-| `admin` | Run tasks, stop any task, deploy services, and add and remove masters |
+| `admin` | Run tasks, stop any task, deploy services, read the output of any task, and add and remove masters |
 | `master` | Be connected to, and take part in Raft |
 
 So a stolen agent certificate cannot be used to run anything, and only masters can

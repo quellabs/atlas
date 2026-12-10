@@ -185,21 +185,6 @@ static void claim_copy(const at_service *s, const char *node) {
 }
 
 /**
- * Says why there is no place for another copy of a service.
- *
- * @param s  the service
- * @return   the reason
- */
-static const char *why_waiting(const at_service *s) {
-    for (size_t i = 0; i < view.nnodes; i++) {
-        if (at_view_has_volumes(view.nodes[i], &s->task)) {
-            return "no node has room for another copy";
-        }
-    }
-    return s->task.nmounts ? "no connected node has the volumes it needs" : "no node is connected";
-}
-
-/**
  * Starts another copy of a service, unless that has to wait.
  *
  * @param s      the service
@@ -219,8 +204,10 @@ static void start_copy(const at_service *s, at_service_state *state) {
         state->waiting = 0;
         claim_copy(s, node);
     } else if (!state->waiting) {
+        char why[256];
         state->waiting = 1;
-        at_log("%s is waiting: %s", s->task.group, why_waiting(s));
+        at_plan_why_waiting(&view, s, why, sizeof why);
+        at_log("%s is %s", s->task.group, why);
     }
 }
 
@@ -440,18 +427,21 @@ static void on_signal(uv_signal_t *s, int sig) {
 
 /* ---- starting up ---- */
 
+#define HELP "atlas scheduler --help"
+
+static const char *const options[] = { "--master", "--cluster", "--tls", "--id", NULL };
+
 /**
  * Explains the options and exits.
  */
 static void usage(void) {
-    fprintf(stderr,
-            "usage: atlas scheduler [--master ADDR]... [--cluster NAME] [--tls DIR] [--id ID] [--standby] [FILE]\n"
-            "Keeps the services running that were deployed with `atlas deploy`, or those\n"
-            "in FILE, and follows changes to them.\n"
-            "The ID (default \"services\") tells schedulers apart: one that starts\n"
-            "with an ID that is in use takes over from the other, or with --standby waits\n"
-            "until the other is gone.\n");
-    exit(2);
+    printf("usage: atlas scheduler [--master ADDR]... [--cluster NAME] [--tls DIR] [--id ID] [--standby] [FILE]\n"
+           "Keeps the services running that were deployed with `atlas deploy`, or those\n"
+           "in FILE, and follows changes to them.\n"
+           "The ID (default \"services\") tells schedulers apart: one that starts\n"
+           "with an ID that is in use takes over from the other, or with --standby waits\n"
+           "until the other is gone.\n");
+    exit(0);
 }
 
 /**
@@ -465,11 +455,14 @@ static void usage(void) {
 static void parse_args(int argc, char **argv, const char **masters, at_client_options *o) {
     int i = 1;
     for (; i < argc && argv[i][0] == '-'; i += 2) {
+        if (strcmp(argv[i], "--help") == 0) {
+            usage();
+        }
         if (strcmp(argv[i], "--standby") == 0) {
             standby = 1;
             i--;
         } else if (i + 1 == argc) {
-            usage();
+            at_bad_option(HELP, options, argv[i], NULL);
         } else if (strcmp(argv[i], "--master") == 0) {
             masters[o->nmasters++] = argv[i + 1];
         } else if (strcmp(argv[i], "--cluster") == 0) {
@@ -479,13 +472,16 @@ static void parse_args(int argc, char **argv, const char **masters, at_client_op
         } else if (strcmp(argv[i], "--id") == 0) {
             id = argv[i + 1];
         } else {
-            usage();
+            at_bad_option(HELP, options, argv[i], argv[i + 1]);
         }
     }
 
     /* Tasks that were run by hand are not ours to manage. */
-    if (i + 1 < argc || strcmp(id, AT_ADMIN_OWNER) == 0) {
-        usage();
+    if (strcmp(id, AT_ADMIN_OWNER) == 0) {
+        at_misuse(HELP, "the ID %s is for tasks that people run", id);
+    }
+    if (i + 1 < argc) {
+        at_bad_option(HELP, options, argv[i + 1], NULL);
     }
 
     if (!o->nmasters) {

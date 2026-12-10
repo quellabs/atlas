@@ -99,6 +99,22 @@ at_view_task *at_view_got_task(at_view *v, const at_frame *f) {
 }
 
 /**
+ * Checks whether a node is connected and has a volume.
+ *
+ * @param n     the node
+ * @param name  the volume's name
+ * @return      nonzero if it has
+ */
+int at_view_has_volume(const at_view_node *n, const char *name) {
+    for (uint32_t i = 0; n->info.status == AT_NODE_UP && i < n->info.nvolumes; i++) {
+        if (strcmp(n->info.volumes[i], name) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/**
  * Checks whether a node is connected and has the volumes that a task needs.
  *
  * @param n  the node
@@ -106,16 +122,12 @@ at_view_task *at_view_got_task(at_view *v, const at_frame *f) {
  * @return   nonzero if it has
  */
 int at_view_has_volumes(const at_view_node *n, const at_task *t) {
-    uint32_t found = 0;
     for (uint32_t i = 0; i < t->nmounts; i++) {
-        for (uint32_t k = 0; k < n->info.nvolumes; k++) {
-            if (strcmp(n->info.volumes[k], t->mounts[i].volume) == 0) {
-                found++;
-                break;
-            }
+        if (!at_view_has_volume(n, t->mounts[i].volume)) {
+            return 0;
         }
     }
-    return n->info.status == AT_NODE_UP && found == t->nmounts;
+    return n->info.status == AT_NODE_UP;
 }
 
 /**

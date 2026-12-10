@@ -220,7 +220,8 @@ static int read_key(const reader *r, const char *key, yyjson_val *v) {
     if (strcmp(key, "stop_timeout") == 0) {
         return read_stop_timeout(r, v);
     }
-    return bad(r, key);
+    snprintf(r->error, r->size, "service \"%s\": there is no setting \"%s\"", s->task.group, key);
+    return 0;
 }
 
 /**
@@ -356,7 +357,8 @@ static int read_service(const reader *r, const char *name, yyjson_val *v) {
     }
 
     if (!s->task.image) {
-        return bad(r, "image");
+        snprintf(r->error, r->size, "service \"%s\" has no \"image\"", name);
+        return 0;
     }
     if (!claimable(s)) {
         snprintf(r->error, r->size, "service \"%s\": some of its text is too long", name);

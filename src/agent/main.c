@@ -860,6 +860,83 @@ static void handle_ref(const at_frame *f) {
     at_arena_free(&arena);
 }
 
+/* ---- the output of tasks ---- */
+
+/**
+ * Sends the output of a task.
+ *
+ * @param id    the request's ID
+ * @param ok    nonzero, or zero if it is not output but what went wrong
+ * @param data  the output
+ * @param len   its length; only the end is sent of what is too long
+ */
+static void send_log(uint64_t id, int ok, const char *data, size_t len) {
+    size_t       skip = len > AT_MAX_LOG ? len - AT_MAX_LOG : 0;
+    at_log_lines m    = { ok != 0, (const uint8_t *)data + skip, (uint32_t)(len - skip) };
+    at_buf       b    = { 0 };
+    if (at_encode_log_lines(&b, &m) == AT_OK) {
+        at_client_send(client, AT_MSG_LOG, id, &b);
+    }
+    at_buf_free(&b);
+}
+
+/**
+ * Called with the output of a container. Docker sends it in pieces, each after
+ * eight bytes: which of the two streams it is from, three zeroes, its length.
+ *
+ * @param status  the HTTP status, or 0 if Docker could not be reached
+ * @param body    Docker's response
+ * @param len     its length
+ * @param ctx     the request's ID
+ */
+static void on_logs(int status, const char *body, size_t len, void *ctx) {
+    uint64_t id = (uint64_t)(uintptr_t)ctx;
+    if (status != 200) {
+        char error[512];
+        error_text(status, body, len, error, sizeof error);
+        send_log(id, 0, error, strlen(error));
+        return;
+    }
+
+    char  *out = at_xcalloc(1, len + 1);
+    size_t n   = 0;
+    while (len >= 8) {
+        const uint8_t *head = (const uint8_t *)body;
+        size_t         size = (size_t)head[4] << 24 | (size_t)head[5] << 16 | (size_t)head[6] << 8 | head[7];
+        body += 8;
+        len -= 8;
+        size = size < len ? size : len;
+        memcpy(out + n, body, size);
+        n += size;
+        body += size;
+        len -= size;
+    }
+    send_log(id, 1, out, n);
+    free(out);
+}
+
+/**
+ * Handles the master's request for the output of a task.
+ *
+ * @param f  the message
+ */
+static void handle_logs(const at_frame *f) {
+    static const char gone[] = "its container has been removed";
+    at_arena          arena  = { 0 };
+    at_log_request    m;
+    if (at_decode_log_request(&arena, f->data, f->len, &m) == AT_OK) {
+        const task *t = find_task(m.task.owner, m.task.id);
+        if (t) {
+            char path[NAME_MAX_LEN + 96];
+            snprintf(path, sizeof path, "/containers/%s/logs?stdout=1&stderr=1&tail=%u", t->name, (unsigned)m.lines);
+            at_docker_request(docker, "GET", path, NULL, DOCKER_MS, 0, on_logs, (void *)(uintptr_t)f->request_id);
+        } else {
+            send_log(f->request_id, 0, gone, sizeof gone - 1);
+        }
+    }
+    at_arena_free(&arena);
+}
+
 /**
  * Handles a message from the master.
  *
@@ -874,6 +951,8 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
         handle_start(f);
     } else if (f->type == AT_MSG_TASK_STOP || f->type == AT_MSG_TASK_FORGET) {
         handle_ref(f);
+    } else if (f->type == AT_MSG_LOGS) {
+        handle_logs(f);
     } else {
         at_log("ignoring message 0x%04x", f->type);
     }
@@ -1040,23 +1119,26 @@ static void on_signal(uv_signal_t *s, int sig) {
     at_net_stop(net);
 }
 
+#define HELP "atlas agent --help"
+
+static const char *const options[] = { "--master", "--cluster", "--name", "--tls", "--docker", "--cpu", "--memory", "--volume", "--keep", NULL };
+
 /**
  * Explains the options and exits.
  */
 static void usage(void) {
-    fprintf(stderr,
-            "usage: atlas agent [options]\n"
-            "  --master ADDR     may be repeated; default 127.0.0.1:7400\n"
-            "  --cluster NAME    default atlas\n"
-            "  --name NODE       default: the host name\n"
-            "  --tls DIR         certificates; default $ATLAS_TLS\n"
-            "  --docker PATH     Docker's socket or named pipe\n"
-            "  --cpu N           offer N CPUs; default: all\n"
-            "  --memory SIZE     offer this much memory, e.g. 4g; default: all\n"
-            "  --volume NAME=PATH  offer a file or directory of this machine, by that\n"
-            "                    name; may be repeated\n"
-            "  --keep SECS       keep exited containers, and their logs; default 600\n");
-    exit(2);
+    printf("usage: atlas agent [options]\n"
+           "  --master ADDR     may be repeated; default 127.0.0.1:7400\n"
+           "  --cluster NAME    default atlas\n"
+           "  --name NODE       default: the host name\n"
+           "  --tls DIR         certificates; default $ATLAS_TLS\n"
+           "  --docker PATH     Docker's socket or named pipe\n"
+           "  --cpu N           offer N CPUs; default: all\n"
+           "  --memory SIZE     offer this much memory, e.g. 4g; default: all\n"
+           "  --volume NAME=PATH  offer a file or directory of this machine, by that\n"
+           "                    name; may be repeated\n"
+           "  --keep SECS       keep exited containers, and their logs; default 600\n");
+    exit(0);
 }
 
 /**
@@ -1096,8 +1178,11 @@ int at_agent_main(int argc, char **argv) {
     uv_os_gethostname(host, &host_len);
     copy_id(node, host);
     for (int i = 1; i < argc; i += 2) {
-        if (i + 1 >= argc) {
+        if (strcmp(argv[i], "--help") == 0) {
             usage();
+        }
+        if (i + 1 >= argc) {
+            at_bad_option(HELP, options, argv[i], NULL);
         }
         const char *a = argv[i], *v = argv[i + 1];
         if (strcmp(a, "--master") == 0 && nmasters < sizeof masters / sizeof *masters) {
@@ -1116,12 +1201,12 @@ int at_agent_main(int argc, char **argv) {
             total.memory = at_parse_memory(v);
         } else if (strcmp(a, "--volume") == 0) {
             if (!add_volume(v)) {
-                at_die("--volume %s is not valid: it must be NAME=PATH, with each name once", v);
+                at_misuse(HELP, "\"%s\" is not a volume: it must be NAME=PATH, with each name once", v);
             }
         } else if (strcmp(a, "--keep") == 0) {
             keep_ms = strtoull(v, NULL, 10) * 1000;
         } else {
-            usage();
+            at_bad_option(HELP, options, a, v);
         }
     }
     if (!nmasters) {
