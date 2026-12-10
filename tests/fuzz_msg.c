@@ -1,0 +1,38 @@
+/* Input: the first byte picks a message, the rest is its encoding. Anything that
+ * decodes must encode back to exactly the same bytes. */
+#include "atlas/msg.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#define TRY(n, name)                                                         \
+    case n: {                                                                \
+        at_##name m;                                                         \
+        if (at_decode_##name(&arena, data, size, &m) != AT_OK) break;        \
+        if (at_encode_##name(&buf, &m) != AT_OK) abort();                    \
+        if (buf.len != size || memcmp(buf.data, data, size) != 0) abort();   \
+        break;                                                               \
+    }
+
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
+    if (size < 1) return 0;
+    int pick = data[0] % 9;
+    data++;
+    size--;
+    at_arena arena = {0};
+    at_buf buf = {0};
+    switch (pick) {
+        TRY(0, hello)
+        TRY(1, welcome)
+        TRY(2, reject)
+        TRY(3, node_report)
+        TRY(4, task_start)
+        TRY(5, task_stop)
+        TRY(6, task_status)
+        TRY(7, claim)
+        TRY(8, claim_result)
+    }
+    at_arena_free(&arena);
+    at_buf_free(&buf);
+    return 0;
+}

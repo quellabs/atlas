@@ -1,0 +1,336 @@
+#include "atlas/session.h"
+
+#include <stdlib.h>
+#include <string.h>
+#include <uv.h>
+
+#define HANDSHAKE_MS 5000
+#define HANDSHAKE_PAYLOAD 4096 /* until a peer is accepted */
+#define MAX_REDIRECTS 3        /* in a row, before backing off */
+#define ADDR_MAX 63
+
+/* ---- master side ---- */
+
+enum peer_state { P_HELLO, P_PENDING, P_READY, P_DONE };
+
+struct at_peer {
+    at_server *server;
+    at_conn *conn;
+    at_peer *prev, *next;
+    enum peer_state state;
+    int announced; /* on_hello was called, so on_close must be too */
+    uint8_t role;
+    char id[AT_ID_MAX + 1];
+    uint64_t epoch;
+    void *data;
+};
+
+struct at_server {
+    char cluster[AT_ID_MAX + 1];
+    at_server_handlers h;
+    void *ctx;
+    at_peer *peers;
+};
+
+static void srv_open(at_conn *c, void *ctx) {
+    at_server *s = ctx;
+    at_peer *p = calloc(1, sizeof *p);
+    if (!p) {
+        at_close(c);
+        return;
+    }
+    p->server = s;
+    p->conn = c;
+    p->next = s->peers;
+    if (p->next) p->next->prev = p;
+    s->peers = p;
+    at_conn_set_data(c, p);
+    at_set_deadline(c, HANDSHAKE_MS);
+    at_set_max_payload(c, HANDSHAKE_PAYLOAD);
+}
+
+static void handle_hello(at_peer *p, const at_frame *f) {
+    at_server *s = p->server;
+    at_arena arena = {0};
+    at_hello m;
+    int r = f->type == AT_MSG_HELLO ? at_decode_hello(&arena, f->data, f->len, &m) : AT_ERR_INVALID;
+    if (r == AT_ERR_VERSION) {
+        at_peer_reject(p, AT_REJECT_VERSION, NULL, "protocol version mismatch");
+    } else if (r != AT_OK) {
+        p->state = P_DONE;
+        at_close(p->conn);
+    } else if (strcmp(m.cluster, s->cluster) != 0) {
+        at_peer_reject(p, AT_REJECT_CLUSTER, NULL, "wrong cluster");
+    } else {
+        p->state = P_PENDING;
+        p->announced = 1;
+        p->role = m.role;
+        strcpy(p->id, m.id); /* decoding checked the length */
+        s->h.on_hello(p, m.epoch, s->ctx);
+    }
+    at_arena_free(&arena);
+}
+
+static void srv_frame(at_conn *c, const at_frame *f, void *ctx) {
+    at_server *s = ctx;
+    at_peer *p = at_conn_data(c);
+    if (!p) return;
+    if (p->state == P_HELLO) {
+        handle_hello(p, f);
+    } else if (p->state == P_READY && f->type >= AT_MSG_APP_FIRST) {
+        s->h.on_message(p, f, s->ctx);
+    } else {
+        p->state = P_DONE; /* spoke out of turn */
+        at_close(c);
+    }
+}
+
+static void srv_close(at_conn *c, int reason, void *ctx) {
+    at_server *s = ctx;
+    at_peer *p = at_conn_data(c);
+    if (!p) return;
+    if (p->prev) p->prev->next = p->next;
+    else s->peers = p->next;
+    if (p->next) p->next->prev = p->prev;
+    p->state = P_DONE;
+    if (p->announced) s->h.on_close(p, reason, s->ctx);
+    free(p);
+}
+
+at_server *at_server_start(at_net *net, const char *addr, const char *cluster,
+                           const at_server_handlers *h, void *ctx) {
+    static const at_handlers handlers = {srv_open, srv_frame, srv_close};
+    if (!at_id_valid(cluster)) return NULL;
+    at_server *s = calloc(1, sizeof *s);
+    if (!s) return NULL;
+    strcpy(s->cluster, cluster);
+    s->h = *h;
+    s->ctx = ctx;
+    if (at_listen(net, addr, &handlers, s) != AT_OK) {
+        free(s);
+        return NULL;
+    }
+    return s;
+}
+
+void at_server_free(at_server *s) { free(s); }
+
+void at_peer_reject(at_peer *p, int code, const char *leader, const char *message) {
+    if (p->state == P_DONE) return;
+    p->state = P_DONE;
+    at_reject m = {(uint8_t)code, leader, message};
+    at_buf b = {0};
+    if (at_encode_reject(&b, &m) == AT_OK) at_send(p->conn, AT_MSG_REJECT, 0, b.data, b.len);
+    at_buf_free(&b);
+    at_close_flush(p->conn);
+}
+
+int at_peer_accept(at_peer *p, uint64_t epoch) {
+    if (p->state != P_PENDING) return AT_ERR_NOT_OPEN;
+    if (epoch == 0) return AT_ERR_INVALID;
+
+    at_peer *older = NULL;
+    for (at_peer *o = p->server->peers; o; o = o->next) /* at most one is ready */
+        if (o->state == P_READY && o->role == p->role && strcmp(o->id, p->id) == 0) older = o;
+    if (older && older->epoch > epoch) {
+        at_peer_reject(p, AT_REJECT_FENCED, NULL, "a newer instance is connected");
+        return AT_ERR_FENCED;
+    }
+    if (older && older->epoch < epoch) {
+        at_peer_reject(older, AT_REJECT_FENCED, NULL, "a newer instance has taken over");
+    } else if (older) {
+        /* The same instance reconnected before we noticed it was gone. */
+        older->state = P_DONE;
+        at_close(older->conn);
+    }
+
+    at_welcome m = {epoch};
+    at_buf b = {0};
+    int r = at_encode_welcome(&b, &m);
+    if (r == AT_OK) r = at_send(p->conn, AT_MSG_WELCOME, 0, b.data, b.len);
+    at_buf_free(&b);
+    if (r != AT_OK) {
+        p->state = P_DONE;
+        at_close(p->conn);
+        return r;
+    }
+    p->state = P_READY;
+    p->epoch = epoch;
+    at_set_deadline(p->conn, 0);
+    at_set_max_payload(p->conn, AT_FRAME_MAX_PAYLOAD);
+    return AT_OK;
+}
+
+int at_peer_send(at_peer *p, uint16_t type, uint64_t request_id, const at_buf *payload) {
+    if (p->state != P_READY) return AT_ERR_NOT_OPEN;
+    if (type < AT_MSG_APP_FIRST) return AT_ERR_INVALID;
+    return at_send(p->conn, type, request_id, payload->data, payload->len);
+}
+
+int at_peer_role(const at_peer *p) { return p->role; }
+const char *at_peer_id(const at_peer *p) { return p->id; }
+uint64_t at_peer_epoch(const at_peer *p) { return p->epoch; }
+void at_peer_set_data(at_peer *p, void *data) { p->data = data; }
+void *at_peer_data(const at_peer *p) { return p->data; }
+
+/* ---- agent and scheduler side ---- */
+
+struct at_client {
+    at_net *net;
+    uv_timer_t timer; /* next dial */
+    at_conn *conn;
+    char (*masters)[ADDR_MAX + 1];
+    size_t nmasters, next;
+    char cluster[AT_ID_MAX + 1];
+    char id[AT_ID_MAX + 1];
+    uint8_t role;
+    uint64_t epoch;
+    at_client_handlers h;
+    void *ctx;
+    at_backoff backoff;
+    char redirect[ADDR_MAX + 1]; /* "" = none */
+    int redirects;
+    int ready, stopped;
+    int fatal; /* reject code, reported once the connection has closed */
+    char message[256];
+};
+
+static void cli_open(at_conn *conn, void *ctx) {
+    at_client *c = ctx;
+    if (c->stopped) {
+        at_close(conn);
+        return;
+    }
+    c->conn = conn;
+    at_set_deadline(conn, HANDSHAKE_MS);
+    at_hello m = {c->role, c->cluster, c->id, c->epoch};
+    at_buf b = {0};
+    if (at_encode_hello(&b, &m) != AT_OK || at_send(conn, AT_MSG_HELLO, 0, b.data, b.len) != AT_OK)
+        at_close(conn);
+    at_buf_free(&b);
+}
+
+static int handle_session_frame(at_client *c, const at_frame *f) {
+    at_arena arena = {0};
+    int ok = 0;
+    if (f->type == AT_MSG_WELCOME && !c->ready) {
+        at_welcome m;
+        ok = at_decode_welcome(&arena, f->data, f->len, &m) == AT_OK;
+        if (ok) {
+            c->epoch = m.epoch;
+            c->ready = 1;
+            c->redirects = 0;
+            c->backoff = (at_backoff)AT_BACKOFF_INIT;
+            at_set_deadline(c->conn, 0);
+            c->h.on_ready(c, c->ctx);
+        }
+    } else if (f->type == AT_MSG_REJECT) {
+        at_reject m;
+        if (at_decode_reject(&arena, f->data, f->len, &m) == AT_OK) {
+            if (m.code != AT_REJECT_NOT_LEADER) {
+                c->fatal = m.code;
+                strncpy(c->message, m.message, sizeof c->message - 1);
+            } else if (strlen(m.leader) <= ADDR_MAX && at_addr_valid(m.leader)) {
+                strcpy(c->redirect, m.leader);
+            }
+        }
+    }
+    at_arena_free(&arena);
+    return ok;
+}
+
+static void cli_frame(at_conn *conn, const at_frame *f, void *ctx) {
+    at_client *c = ctx;
+    if (f->type >= AT_MSG_APP_FIRST && c->ready) c->h.on_message(c, f, c->ctx);
+    else if (!handle_session_frame(c, f)) at_close(conn);
+}
+
+static void on_dial_timer(uv_timer_t *timer);
+
+static void dial_later(at_client *c) {
+    uint32_t delay = 0;
+    if (!c->redirect[0] || c->redirects++ >= MAX_REDIRECTS) {
+        uint32_t r = 0;
+        uv_random(NULL, NULL, &r, sizeof r, 0, NULL);
+        c->redirect[0] = 0;
+        delay = at_backoff_next(&c->backoff, r);
+    }
+    uv_timer_start(&c->timer, on_dial_timer, delay, 0);
+}
+
+static void cli_close(at_conn *conn, int reason, void *ctx) {
+    (void)conn;
+    at_client *c = ctx;
+    int was_ready = c->ready;
+    c->conn = NULL;
+    c->ready = 0;
+    if (c->stopped) return;
+    if (was_ready) c->h.on_down(c, reason, c->ctx);
+    if (c->stopped) return;
+    if (c->fatal) {
+        at_client_stop(c);
+        c->h.on_fatal(c, c->fatal, c->message, c->ctx);
+    } else if (reason != AT_CLOSE_SHUTDOWN) {
+        dial_later(c);
+    }
+}
+
+static void on_dial_timer(uv_timer_t *timer) {
+    static const at_handlers handlers = {cli_open, cli_frame, cli_close};
+    at_client *c = timer->data;
+    char addr[ADDR_MAX + 1];
+    strcpy(addr, c->redirect[0] ? c->redirect : c->masters[c->next++ % c->nmasters]);
+    c->redirect[0] = 0;
+    if (at_dial(c->net, addr, &handlers, c) != AT_OK) dial_later(c);
+}
+
+at_client *at_client_start(at_net *net, const at_client_options *o,
+                           const at_client_handlers *h, void *ctx) {
+    if (!o->nmasters || !at_id_valid(o->cluster) || !at_id_valid(o->id)) return NULL;
+    if (o->role != AT_ROLE_AGENT && o->role != AT_ROLE_SCHEDULER) return NULL;
+    for (size_t i = 0; i < o->nmasters; i++)
+        if (strlen(o->masters[i]) > ADDR_MAX || !at_addr_valid(o->masters[i])) return NULL;
+
+    at_client *c = calloc(1, sizeof *c);
+    if (!c) return NULL;
+    c->masters = calloc(o->nmasters, sizeof *c->masters);
+    if (!c->masters) {
+        free(c);
+        return NULL;
+    }
+    for (size_t i = 0; i < o->nmasters; i++) strcpy(c->masters[i], o->masters[i]);
+    c->nmasters = o->nmasters;
+    strcpy(c->cluster, o->cluster);
+    strcpy(c->id, o->id);
+    c->role = o->role;
+    c->epoch = o->epoch;
+    c->net = net;
+    c->h = *h;
+    c->ctx = ctx;
+    c->backoff = (at_backoff)AT_BACKOFF_INIT;
+    uv_timer_init(at_net_loop(net), &c->timer);
+    c->timer.data = c;
+    uv_timer_start(&c->timer, on_dial_timer, 0, 0);
+    return c;
+}
+
+void at_client_stop(at_client *c) {
+    if (c->stopped) return;
+    c->stopped = 1;
+    uv_close((uv_handle_t *)&c->timer, NULL);
+    if (c->conn) at_close(c->conn);
+}
+
+void at_client_free(at_client *c) {
+    if (!c) return;
+    free(c->masters);
+    free(c);
+}
+
+int at_client_send(at_client *c, uint16_t type, uint64_t request_id, const at_buf *payload) {
+    if (!c->ready || c->stopped) return AT_ERR_NOT_OPEN;
+    if (type < AT_MSG_APP_FIRST) return AT_ERR_INVALID;
+    return at_send(c->conn, type, request_id, payload->data, payload->len);
+}
+
+uint64_t at_client_epoch(const at_client *c) { return c->epoch; }
