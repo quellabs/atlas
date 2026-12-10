@@ -6,6 +6,7 @@ machine with room, starts it there, and replaces it when the container or the ma
 It is one program, written in C, with no database or coordination service to install next to it. Linux is the main
 platform; Windows works too.
 
+- [Atlas in plain words](#atlas-in-plain-words): the master, the agent and the scheduler
 - [Where the ideas come from](#where-the-ideas-come-from): Mesos, Omega and others
 - [How it fits together](#how-it-fits-together)
 - [Building](#building)
@@ -15,6 +16,61 @@ platform; Windows works too.
 - [Daily operation](#daily-operation)
 - [When something fails](#when-something-fails)
 - [What it does not do yet](#what-it-does-not-do-yet)
+
+## Atlas in plain words
+
+Think of a small company:
+
+- **The master is the office.** It keeps the books: which machines there are, what runs where, and
+  what you asked for. It runs nothing itself.
+- **The agent is the worker.** There is one on every machine, and it starts and stops the containers
+  there.
+- **The scheduler is the planner.** It keeps comparing what you asked for with what is running, and
+  asks the master to fix any difference.
+
+You do not give these three any work directly. You start them once, leave them running, and use
+commands like `atlas deploy`.
+
+### Starting them
+
+On a single server, this is everything:
+
+```
+atlas master --init
+atlas agent --volume app-data=/srv/app/storage
+atlas scheduler
+```
+
+Each keeps running, so use three terminals, or let Linux
+[start them at boot](#starting-them-with-the-machine). `--init` is only for the first time: it
+creates a new, empty cluster. `--volume` offers a directory of this server to containers.
+
+For a second server you only start another agent there, pointing to the master. Once there is more
+than one machine, each part also needs a certificate: see [setting up a
+cluster](#setting-up-a-cluster).
+
+### Using it
+
+You write down what you want in `services.json`:
+
+```json
+{ "services": { "web": { "image": "nginx:1.29", "count": 2 } } }
+```
+
+Then you run `atlas deploy services.json`, and this happens:
+
+1. The **master** stores your file and passes it to the scheduler.
+2. The **scheduler** sees that you want two copies and none are running. It picks a machine for each
+   and tells the master: "one copy on server 1, please".
+3. The **master** checks that there is room, and tells the **agent** on that machine.
+4. The **agent** starts the container with Docker, and reports that it is running.
+
+If a container crashes that night, its agent reports it, the scheduler sees one copy instead of two,
+and it starts another. You do not have to do anything.
+
+If the master, an agent or the scheduler stops, your containers keep running. But while the master
+or the scheduler is gone, nothing that crashes is replaced. That is why a serious cluster has three
+masters and a spare scheduler.
 
 ## Where the ideas come from
 
