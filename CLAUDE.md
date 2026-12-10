@@ -1,5 +1,21 @@
 # CLAUDE.md
 
+## Proposing a plan
+
+Before proposing how something should work:
+
+1. **Start with the person using it.** Write down the shortest thing they could
+   type or do to get the result, as if nothing had been built yet. Design back
+   from that.
+2. **Question every manual step.** For each thing the plan makes a person do,
+   say why Atlas cannot do it. "It works that way now" is not a reason.
+3. **Compare with a really different approach**, not a variation, and say in a
+   sentence or two why the recommended one is better. If the simplest one for
+   the user was rejected, say so and what it would cost.
+4. **Say what was left out on purpose**, and what the user loses by that.
+
+This is for designs and new features, not for small changes or fixes.
+
 ## File formats
 
 **Never use YAML**, anywhere: not for configuration, not for examples, and no
