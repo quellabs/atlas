@@ -319,7 +319,7 @@ all=$first,$second,$third
 m1=$master m2= m3=
 start_m1() { start_master; m1=$master; }
 start_m() { # number: 2 or 3
-    "$bin/atlas" master --join --name m$1 --listen 127.0.0.1:$((port + $1 - 1)) --tls m$1 --cluster $cluster \
+    "$bin/atlas" master --name m$1 --listen 127.0.0.1:$((port + $1 - 1)) --tls m$1 --cluster $cluster \
         --journal m$1.journal --lost-after $patience --compact 4k 2>>"$dir/m$1.log" &
     eval "m$1=$!"
 }
@@ -327,8 +327,8 @@ leader() { atlas --master $all masters | sed -n 's/^m\([123]\) .* leader .*/\1/p
 kill_master() { eval "kill -9 \$m$1; wait \$m$1" 2>/dev/null; }
 restart_master() { if [ $1 = 1 ]; then start_m1; else start_m $1; fi; }
 
-(cd "$dir" && timeout 5 "$bin/atlas" master --listen $third --tls m3 --cluster $cluster --journal none.journal 2>blank.log)
-check "a master does not start a new cluster by accident" grep -q -- "Use --init" "$dir/blank.log"
+(cd "$dir" && timeout 3 "$bin/atlas" master --listen $third --tls m3 --cluster $cluster --journal none.journal 2>blank.log)
+check "a master does not start a new cluster by accident" grep -q "waiting to be added" "$dir/blank.log"
 
 # From here on, the agents and the scheduler know all three. Finding the next
 # leader can take them more than five seconds.

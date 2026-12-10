@@ -1011,8 +1011,8 @@ static const char *const option_names[] = { "--name", "--listen", "--address", "
 static void usage(void) {
     printf("usage: atlas master [options]\n"
            "  --config FILE       read the other options from a JSON file\n"
-           "  --init              start a new cluster, if there is no journal yet\n"
-           "  --join              become a master of an existing one, if there is no journal yet\n"
+           "  --init              start a new cluster, if there is no journal yet; without this\n"
+           "                      it waits to be added to one, with atlas masters add\n"
            "  --name ID           this master's ID, as in its certificate; default m1\n"
            "  --listen ADDR       default 127.0.0.1:7400\n"
            "  --address ADDR      where others reach it, if that is different\n"
@@ -1066,17 +1066,11 @@ static void parse_args(int argc, char **argv) {
         }
         if (strcmp(argv[i], "--init") == 0) {
             options.init = 1;
-        } else if (strcmp(argv[i], "--join") == 0) {
-            options.join = 1;
         } else if (i + 1 < argc && set_option(argv[i], argv[i + 1])) {
             i++;
         } else {
             at_bad_option(HELP, option_names, argv[i], argv[i + 1]);
         }
-    }
-
-    if (options.init && options.join) {
-        at_die("--init and --join exclude each other");
     }
 }
 

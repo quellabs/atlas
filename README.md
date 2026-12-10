@@ -260,12 +260,15 @@ sudo ./atlas install master m1.json --init
 ```
 
 This checks the settings, copies everything to its place, and starts the master, now and whenever
-the machine starts. `--init` starts a new cluster. Install the other two with `--join` instead, so
-that they wait to be added:
+the machine starts. `--init` starts a new cluster, so only the first master has it.
+
+On the other two servers, with their own files and without `--init`:
 
 ```
-sudo ./atlas install master m2.json --join
+sudo ./atlas install master m2.json
 ```
+
+They wait until you let them in.
 
 On your own machine, connect to the cluster:
 

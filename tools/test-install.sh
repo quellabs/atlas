@@ -41,8 +41,8 @@ check "also in the certificates" "nothing" in_box ./atlas install master bad-tls
 check "a mistake changes nothing" "No such file" in_box ls /etc/atlas
 check "not everyone may do it" "you may not do this" docker exec -u nobody $box sh -c '/usr/bin/env -C / /b/'"$2"' install agent /etc/hostname 2>&1'
 
-check "a master without its first option does not stay up" "Use --init" in_box ./atlas install master m1.json
-check "with it, it does" "atlas master runs" in_box ./atlas install master m1.json --init
+check "a new master waits, and says what to do" "atlas masters add m1 127.0.0.1:7400" in_box ./atlas install master m1.json
+check "the first one starts a cluster" "atlas master runs" in_box atlas install master --init
 check "an agent" "atlas agent runs" in_box ./atlas install agent node-1.json
 check "a scheduler" "atlas scheduler runs" in_box ./atlas install scheduler services.json
 check "one can connect" "^connected" in_box atlas connect 127.0.0.1:7400 --tls alice
@@ -56,6 +56,7 @@ check "a lost part comes back" "active" in_box sh -c 'systemctl kill -s KILL atl
 
 in_box sh -c 'rm -r m1 m1.json node-1 node-1.json services services.json'
 check "it can be upgraded without its files" "atlas master runs" in_box atlas install master
+check "which says nothing about adding it" "^no" in_box sh -c 'atlas install master | grep -q "masters add" || echo no'
 check "and settings can be changed in place" "atlas agent runs" in_box sh -c 'sed -i "s/node-1.,/node-1\", \"cpu\": 1,/" /etc/atlas/agent/config.json; atlas install agent'
 sleep 3
 check "which counts" "/ 1.00" in_box atlas nodes
@@ -70,7 +71,7 @@ check "then it is gone" "could not be found|inactive" in_box systemctl status at
 check "once" "is not installed" in_box atlas uninstall scheduler
 
 in_box sh -c 'rm /var/lib/atlas/atlas.journal; systemctl restart atlas-master; sleep 1'
-check "a master without its journal does not start a new cluster" "Use --init" in_box sh -c 'sleep 2; journalctl -u atlas-master -n 5 --no-pager'
+check "a master without its journal does not start a new cluster" "waiting to be added" in_box sh -c 'sleep 2; journalctl -u atlas-master -n 5 --no-pager'
 
 docker rm -f $box >/dev/null
 [ $failures = 0 ] && echo "all passed"

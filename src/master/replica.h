@@ -31,8 +31,7 @@ typedef struct {
     const char *id;      /* our own */
     const char *address; /* for init: where others can reach us */
     const char *path;    /* of the journal */
-    int         init;    /* without a journal: start a new cluster */
-    int         join;    /* without a journal: wait until we are added to one */
+    int         init;    /* without a journal: start a new cluster, instead of waiting to be added to one */
     size_t      compact_size;
 } at_replica_options;
 

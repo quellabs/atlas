@@ -22,9 +22,10 @@
 typedef struct {
     const char *part;
     const char *source; /* the file with settings, or NULL to keep the installed one */
-    const char *first;  /* "--init", "--join" or "" */
+    int         init;   /* it is the first master of a new cluster */
     char        folder[64], config[128], tls[128], unit[128];
     int         has_tls;
+    char        next[256]; /* what to do to let a new master take part, or "" */
 } job;
 
 /**
@@ -62,7 +63,6 @@ static void set_up(job *j, const char *part) {
         at_misuse(HELP, "this takes Linux with systemd; elsewhere, let the machine start: atlas %s --config FILE", j->part);
     }
 
-    j->first = "";
     snprintf(j->folder, sizeof j->folder, "/etc/atlas/%s", j->part);
     snprintf(j->config, sizeof j->config, "%s/config.json", j->folder);
     snprintf(j->tls, sizeof j->tls, "%s/tls", j->folder);
@@ -98,6 +98,26 @@ static void check_certificates(const char *dir) {
 }
 
 /**
+ * Finds out whether this is a new master, which has to be added to a cluster.
+ *
+ * @param j  the job
+ * @param c  the master's options
+ */
+static void set_next(job *j, const at_config *c) {
+    const char *name = at_config_option(c, "--name"), *address = at_config_option(c, "--address");
+    const char *journal = at_config_option(c, "--journal");
+    char        path[1024];
+    journal = journal ? journal : "atlas.journal";
+    snprintf(path, sizeof path, "%s%s", *journal == '/' ? "" : STATE "/", journal);
+    if (strcmp(j->part, "master") != 0 || j->init || at_path_exists(path)) {
+        return;
+    }
+
+    address = address ? address : at_config_option(c, "--listen");
+    snprintf(j->next, sizeof j->next, "atlas masters add %s %s", name ? name : "m1", address ? address : "ADDRESS");
+}
+
+/**
  * Checks the settings, and only then puts them and the certificates in their
  * place. Exits if they are not valid.
  *
@@ -124,6 +144,7 @@ static void install_settings(job *j) {
     if (dir && j->source) {
         at_copy_certificates(dir, j->tls);
     }
+    set_next(j, &c);
     at_config_free(&c);
 }
 
@@ -204,15 +225,13 @@ static int keeps_running(const job *j) {
 static int start(const job *j) {
     /* A master that has lost its journal must not start a new cluster by
      * itself. So only its first start has this. */
-    if (*j->first) {
-        char text[64];
-        snprintf(text, sizeof text, "ATLAS_START=%s\n", j->first);
-        write_text(FIRST, text);
+    if (j->init) {
+        write_text(FIRST, "ATLAS_START=--init\n");
     }
 
     int ok = run("systemctl daemon-reload && systemctl enable --quiet atlas-", j->part, "");
     ok     = ok && run("systemctl restart atlas-", j->part, "") && keeps_running(j);
-    if (*j->first) {
+    if (j->init) {
         remove(FIRST);
     }
     return ok;
@@ -235,9 +254,8 @@ static void read_args(job *j, int argc, char **argv) {
     set_up(j, argv[0]);
 
     for (int i = 1; i < argc; i++) {
-        int first = strcmp(argv[i], "--init") == 0 || strcmp(argv[i], "--join") == 0;
-        if (first && strcmp(j->part, "master") == 0 && !*j->first) {
-            j->first = argv[i];
+        if (strcmp(argv[i], "--init") == 0 && strcmp(j->part, "master") == 0) {
+            j->init = 1;
         } else if (argv[i][0] != '-' && !j->source) {
             j->source = argv[i];
         } else {
@@ -278,6 +296,10 @@ int at_install_command(int argc, char **argv) {
     printf("atlas %s runs, and starts with this machine.\n", j.part);
     printf("  settings  %s\n", j.config);
     printf("  log       journalctl -u atlas-%s\n", j.part);
+    if (*j.next) {
+        printf("\nIt is new, so it waits for your cluster to accept it. On your own computer:\n  %s\n", j.next);
+        printf("If it is the very first master, start the cluster instead:\n  sudo atlas install master --init\n");
+    }
     return 0;
 }
 

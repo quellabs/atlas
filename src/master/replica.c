@@ -751,7 +751,7 @@ const char *at_replica_change(at_replica *r, const at_master_change *change, uin
 /* ---- starting and stopping ---- */
 
 /**
- * Makes sure that we are part of a cluster, or know how to become it.
+ * Starts a cluster if we are to, or else says that we are waiting for one.
  *
  * @param r  the replica
  */
@@ -763,10 +763,8 @@ static void check_cluster(at_replica *r) {
     if (o->init) {
         at_log("starting a new cluster");
         at_raft_init(r->raft, at_random64(), o->address);
-    } else if (o->join) {
-        at_log("waiting to be added to a cluster: atlas masters add %s ADDRESS", o->id);
     } else {
-        at_die("the journal %s does not exist, or is empty. Use --init to start a new cluster, or --join to become a master of an existing one", o->path);
+        at_log("there is no cluster in the journal %s; waiting to be added to one: atlas masters add %s ADDRESS (to start a new one instead, use --init)", o->path, o->id);
     }
 }
 
