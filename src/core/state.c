@@ -150,3 +150,23 @@ int at_fence_current(const at_fence *f, int role, const char *id, uint64_t epoch
     const fence_entry *e = find(f, role, id);
     return e && e->epoch == epoch;
 }
+
+/**
+ * Lists the identities.
+ *
+ * @param f      the fence
+ * @param i      which identity, from 0
+ * @param role   set to its role
+ * @param id     set to its ID
+ * @param epoch  set to its epoch
+ * @return       nonzero, or 0 if there are no more
+ */
+int at_fence_get(const at_fence *f, size_t i, int *role, const char **id, uint64_t *epoch) {
+    if (i >= f->len) {
+        return 0;
+    }
+    *role  = f->entries[i].role;
+    *id    = f->entries[i].id;
+    *epoch = f->entries[i].epoch;
+    return 1;
+}

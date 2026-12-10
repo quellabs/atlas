@@ -37,6 +37,7 @@ FetchContent_MakeAvailable(libuv llhttp yyjson)
 
 add_library(atlas_net STATIC
   src/core/cluster.c
+  src/core/snapshot.c
   src/core/state.c
   src/core/util.c
   src/core/view.c

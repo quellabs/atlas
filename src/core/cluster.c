@@ -149,6 +149,73 @@ static void set_state(at_cluster *c, at_cluster_task *t, uint8_t state, int32_t 
 }
 
 /**
+ * Finds the task that ended first, of those whose end is confirmed.
+ *
+ * @param c     the cluster
+ * @param like  look only at the group of this task; or NULL
+ * @param n     set to the number of tasks that were looked at
+ * @return      the task, or NULL
+ */
+static at_cluster_task *first_ended(const at_cluster *c, const at_cluster_task *like, size_t *n) {
+    at_cluster_task *first = NULL;
+    *n                     = 0;
+    for (size_t i = 0; i < c->ntasks; i++) {
+        at_cluster_task *t = c->tasks[i];
+        if (!t->ended) {
+            continue;
+        }
+        if (like && (strcmp(t->spec.owner, like->spec.owner) != 0 || strcmp(t->spec.task.group, like->spec.task.group) != 0)) {
+            continue;
+        }
+        (*n)++;
+        if (!first || t->ended < first->ended) {
+            first = t;
+        }
+    }
+    return first;
+}
+
+/**
+ * Forgets a task.
+ *
+ * @param c  the cluster
+ * @param t  the task
+ */
+static void forget(at_cluster *c, at_cluster_task *t) {
+    size_t i = 0;
+    while (c->tasks[i] != t) {
+        i++;
+    }
+    c->ntasks--;
+    memmove(c->tasks + i, c->tasks + i + 1, (c->ntasks - i) * sizeof *c->tasks);
+    task_free(t);
+}
+
+/**
+ * Notes that a node has confirmed that a task has ended. Forgets another one
+ * if there are too many. The order of the tasks stays the same.
+ *
+ * @param c  the cluster
+ * @param t  the task
+ */
+static void confirm_end(at_cluster *c, at_cluster_task *t) {
+    if (t->ended) {
+        return;
+    }
+    t->ended = ++c->ended;
+
+    size_t           n;
+    at_cluster_task *first = first_ended(c, t, &n);
+    if (n > AT_KEEP_PER_GROUP) {
+        forget(c, first);
+    }
+    first = first_ended(c, NULL, &n);
+    if (n > AT_KEEP_ENDED) {
+        forget(c, first);
+    }
+}
+
+/**
  * Applies what a node says about a task. Ignored unless the task is on that
  * node and may move to that state.
  *
@@ -160,6 +227,9 @@ void at_cluster_task_status(at_cluster *c, const char *node, const at_task_statu
     at_cluster_task *t = at_cluster_find_task(c, s->task.owner, s->task.id);
     if (t && strcmp(t->node->id, node) == 0) {
         set_state(c, t, s->state, s->exit_code, s->message);
+        if (at_task_final(s->state)) {
+            confirm_end(c, t);
+        }
     }
 }
 
@@ -185,6 +255,43 @@ at_cluster_task *at_cluster_task_stop(at_cluster *c, const at_task_stop *stop) {
 /* ---- nodes ---- */
 
 /**
+ * Adds a node.
+ *
+ * @param c     the cluster
+ * @param id    the node's ID
+ * @param os    its operating system
+ * @param arch  its architecture
+ * @return      the node
+ */
+at_node *at_cluster_add_node(at_cluster *c, const char *id, const char *os, const char *arch) {
+    at_node *n = at_xcalloc(1, sizeof *n);
+    snprintf(n->id, sizeof n->id, "%s", id);
+    snprintf(n->os, sizeof n->os, "%s", os);
+    snprintf(n->arch, sizeof n->arch, "%s", arch);
+
+    c->nodes              = at_xrealloc(c->nodes, (c->nnodes + 1) * sizeof *c->nodes);
+    c->nodes[c->nnodes++] = n;
+    return n;
+}
+
+/**
+ * Checks whether a node's report mentions a task.
+ *
+ * @param r  the report
+ * @param t  the task
+ * @return   nonzero if it does
+ */
+static int mentions(const at_node_report *r, const at_cluster_task *t) {
+    for (uint32_t i = 0; i < r->ntasks; i++) {
+        const at_task_ref *ref = &r->tasks[i].task;
+        if (strcmp(ref->id, t->spec.task.id) == 0 && strcmp(ref->owner, t->spec.owner) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/**
  * Notes that a node has connected. Adds it if it is new, and catches up on
  * its tasks.
  *
@@ -195,9 +302,7 @@ at_cluster_task *at_cluster_task_stop(at_cluster *c, const at_task_stop *stop) {
 void at_cluster_node_up(at_cluster *c, const char *id, const at_node_report *r) {
     at_node *n = at_cluster_node(c, id);
     if (!n) {
-        c->nodes = at_xrealloc(c->nodes, (c->nnodes + 1) * sizeof *c->nodes);
-        n = c->nodes[c->nnodes++] = at_xcalloc(1, sizeof *n);
-        snprintf(n->id, sizeof n->id, "%s", id);
+        n = at_cluster_add_node(c, id, r->os, r->arch);
     }
     snprintf(n->os, sizeof n->os, "%s", r->os);
     snprintf(n->arch, sizeof n->arch, "%s", r->arch);
@@ -210,19 +315,15 @@ void at_cluster_node_up(at_cluster *c, const char *id, const at_node_report *r) 
     }
 
     /* A running task the node does not mention is gone. One that was not
-     * running yet may simply not have reached the node: it is sent again. */
-    for (size_t i = 0; i < c->ntasks; i++) {
+     * running yet may simply not have reached the node: it is sent again. The
+     * loop goes backward because confirming an end may remove a task. */
+    for (size_t i = c->ntasks; i-- > 0;) {
         at_cluster_task *t = c->tasks[i];
-        if (t->node != n || t->state != AT_TASK_RUNNING) {
+        if (t->node != n || t->state < AT_TASK_RUNNING || mentions(r, t)) {
             continue;
         }
-        int found = 0;
-        for (uint32_t k = 0; k < r->ntasks && !found; k++) {
-            found = strcmp(r->tasks[k].task.id, t->spec.task.id) == 0 && strcmp(r->tasks[k].task.owner, t->spec.owner) == 0;
-        }
-        if (!found) {
-            set_state(c, t, AT_TASK_LOST, -1, "the container disappeared");
-        }
+        set_state(c, t, AT_TASK_LOST, -1, "the container disappeared");
+        confirm_end(c, t);
     }
 }
 
@@ -302,6 +403,51 @@ static int fits(const at_cluster *c, const at_node *n, const at_task *t) {
 }
 
 /**
+ * Adds a claimed task, and takes its resources from its node.
+ *
+ * @param c      the cluster
+ * @param n      the node
+ * @param start  the task, which is copied
+ * @return       the task
+ */
+at_cluster_task *at_cluster_add_task(at_cluster *c, at_node *n, const at_task_start *start) {
+    /* Encoding and decoding it makes a copy that lives in the task's arena. */
+    at_cluster_task *t = at_xcalloc(1, sizeof *t);
+    at_buf           b = { 0 };
+    if (at_encode_task_start(&b, start) != AT_OK || at_decode_task_start(&t->arena, b.data, b.len, &t->spec) != AT_OK) {
+        at_die("cannot copy a claimed task");
+    }
+    at_buf_free(&b);
+
+    t->node  = n;
+    t->state = AT_TASK_CLAIMED;
+    n->used_cpu += t->spec.task.resources.cpu_milli;
+    n->used_memory += t->spec.task.resources.memory;
+
+    if (c->ntasks == c->tasks_cap) {
+        c->tasks_cap = c->tasks_cap ? c->tasks_cap * 2 : 64;
+        c->tasks     = at_xrealloc(c->tasks, c->tasks_cap * sizeof *c->tasks);
+    }
+    c->tasks[c->ntasks++] = t;
+    return t;
+}
+
+/**
+ * Sets the state of a task that has just been added, as it was saved.
+ *
+ * @param t        the task
+ * @param state    the state
+ * @param message  the reason, or ""
+ */
+void at_cluster_load_state(at_cluster_task *t, uint8_t state, const char *message) {
+    t->state = state;
+    snprintf(t->message, sizeof t->message, "%s", message);
+    if (at_task_final(state)) {
+        release(t);
+    }
+}
+
+/**
  * Adds one task of a claim to the cluster.
  *
  * @param c      the cluster
@@ -323,26 +469,10 @@ static int place(at_cluster *c, const char *owner, uint64_t epoch, uint64_t seq,
         return AT_CLAIM_NO_FIT;
     }
 
-    /* Encoding and decoding it makes a copy that lives in the task's arena. */
-    at_cluster_task *t     = at_xcalloc(1, sizeof *t);
     at_task_start    start = { owner, p->task };
-    at_buf           b     = { 0 };
-    if (at_encode_task_start(&b, &start) != AT_OK || at_decode_task_start(&t->arena, b.data, b.len, &t->spec) != AT_OK) {
-        at_die("cannot copy a claimed task");
-    }
-    at_buf_free(&b);
-    t->node  = n;
-    t->state = AT_TASK_CLAIMED;
-    t->epoch = epoch;
-    t->seq   = seq;
-    n->used_cpu += p->task.resources.cpu_milli;
-    n->used_memory += p->task.resources.memory;
-
-    if (c->ntasks == c->tasks_cap) {
-        c->tasks_cap = c->tasks_cap ? c->tasks_cap * 2 : 64;
-        c->tasks     = at_xrealloc(c->tasks, c->tasks_cap * sizeof *c->tasks);
-    }
-    c->tasks[c->ntasks++] = t;
+    at_cluster_task *t     = at_cluster_add_task(c, n, &start);
+    t->epoch               = epoch;
+    t->seq                 = seq;
     return AT_CLAIM_ACCEPTED;
 }
 

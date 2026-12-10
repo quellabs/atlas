@@ -8,6 +8,13 @@
 
 #include "atlas/state.h"
 
+/* Tasks that have ended are kept for people to look at: the last ones of each
+ * group, and the last ones of all. But one whose node has not confirmed the end
+ * is always kept. The node may be away, with the task still running, and must be
+ * told to stop it when it returns. */
+#define AT_KEEP_PER_GROUP 20
+#define AT_KEEP_ENDED     1000
+
 typedef struct {
     char         id[AT_ID_MAX + 1];
     char         os[AT_ID_MAX + 1], arch[AT_ID_MAX + 1];
@@ -27,6 +34,7 @@ typedef struct {
     uint64_t      epoch, seq; /* the claim that created it */
     int           stop;       /* its scheduler wants it stopped */
     uint32_t      grace_ms;
+    uint64_t      ended; /* its node confirmed the end; a later end has a higher number */
 } at_cluster_task;
 
 typedef struct {
@@ -41,6 +49,7 @@ typedef struct {
     at_cluster_task **tasks;
     size_t            nnodes, ntasks, tasks_cap;
     uint64_t          revision; /* raised by the caller for every change it applies */
+    uint64_t          ended;    /* the last number given to a confirmed end */
     at_cluster_events events;
 } at_cluster;
 
@@ -60,5 +69,25 @@ at_cluster_task *at_cluster_task_stop(at_cluster *c, const at_task_stop *stop);
 
 void at_cluster_claim(at_cluster *c, const char *owner, uint64_t epoch, const at_claim *claim,
                       at_claim_result *result);
+
+/* ---- saving and loading the whole state (snapshot.c) ---- */
+
+enum at_saved_kind {
+    AT_SAVED_EPOCH,
+    AT_SAVED_NODE,
+    AT_SAVED_TASK,
+    AT_SAVED_ENDED,
+    AT_SAVED_REVISION
+};
+
+typedef void (*at_save_cb)(int kind, const char *id, uint64_t num, const uint8_t *data, size_t len, void *ctx);
+
+void at_cluster_save(const at_cluster *c, at_save_cb save, void *ctx);
+int  at_cluster_load(at_cluster *c, int kind, const char *id, uint64_t num, const uint8_t *data, size_t len);
+
+/* Only for snapshot.c. */
+at_node         *at_cluster_add_node(at_cluster *c, const char *id, const char *os, const char *arch);
+at_cluster_task *at_cluster_add_task(at_cluster *c, at_node *n, const at_task_start *start);
+void             at_cluster_load_state(at_cluster_task *t, uint8_t state, const char *message);
 
 #endif

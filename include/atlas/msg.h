@@ -221,6 +221,20 @@ typedef struct {
     uint64_t revision;
 } at_synced;
 
+/* ---- saved state ---- */
+
+/* A task as the master's snapshots hold it. */
+typedef struct {
+    at_task_start start;
+    const char   *node;
+    uint8_t       state;
+    int32_t       exit_code;
+    const char   *message;
+    uint64_t      epoch, seq, ended;
+    uint8_t       stop;
+    uint32_t      grace_ms;
+} at_saved_task;
+
 /* ---- encoding ---- */
 
 /* Zero-initialize. Reusable: encoding overwrites it. */
@@ -258,5 +272,6 @@ AT_DECLARE_MESSAGE(claim_result)
 AT_DECLARE_MESSAGE(node_info)
 AT_DECLARE_MESSAGE(task_info)
 AT_DECLARE_MESSAGE(synced)
+AT_DECLARE_MESSAGE(saved_task)
 
 #endif

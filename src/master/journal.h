@@ -18,11 +18,19 @@ typedef struct {
     size_t         len;
 } at_record;
 
-/* Called for each committed record, in order. */
-typedef void (*at_journal_cb)(const at_record *r, void *ctx);
+typedef struct {
+    /* Called for each committed record, in order. */
+    void (*apply)(const at_record *r, void *ctx);
+    /* Called when the file has become too large: must call at_journal_save with
+     * records that stand for everything applied until now. They will replace it. */
+    void   (*save)(at_journal *j, void *ctx);
+    void  *ctx;
+    size_t max_size; /* bytes; more if what was saved is large */
+} at_journal_options;
 
-at_journal *at_journal_open(struct uv_loop_s *loop, const char *path, at_journal_cb cb, void *ctx);
+at_journal *at_journal_open(struct uv_loop_s *loop, const char *path, const at_journal_options *o);
 void        at_journal_append(at_journal *j, const at_record *r);
+void        at_journal_save(at_journal *j, const at_record *r);
 void        at_journal_close(at_journal *j);
 
 #endif

@@ -627,6 +627,25 @@ static void x_synced(codec *x, at_synced *m) {
     x_u64(x, &m->revision);
 }
 
+/**
+ * Encodes or decodes a saved task.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
+static void x_saved_task(codec *x, at_saved_task *m) {
+    x_task_start(x, &m->start);
+    x_id(x, &m->node);
+    x_enum(x, &m->state, AT_TASK_CLAIMED, AT_TASK_LOST);
+    x_i32(x, &m->exit_code);
+    x_text(x, &m->message);
+    x_u64(x, &m->epoch);
+    x_u64(x, &m->seq);
+    x_u64(x, &m->ended);
+    x_enum(x, &m->stop, 0, 1);
+    x_u32(x, &m->grace_ms);
+}
+
 /* Defines at_encode_name and at_decode_name, both in terms of x_name. Both
  * return AT_OK or an error. */
 #define DEFINE_MESSAGE(name)                                                        \
@@ -664,3 +683,4 @@ DEFINE_MESSAGE(claim_result)
 DEFINE_MESSAGE(node_info)
 DEFINE_MESSAGE(task_info)
 DEFINE_MESSAGE(synced)
+DEFINE_MESSAGE(saved_task)

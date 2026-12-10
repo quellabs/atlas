@@ -15,7 +15,7 @@ MSYS_NO_PATHCONV=1
 export ATLAS_MASTER=127.0.0.1:$port MSYS_NO_PATHCONV
 
 start_master() {
-    (cd "$dir" && exec "$bin/atlas-master" --listen $ATLAS_MASTER --cluster $cluster --lost-after 5 2>>master.log) &
+    (cd "$dir" && exec "$bin/atlas-master" --listen $ATLAS_MASTER --cluster $cluster --lost-after 5 --compact 4k 2>>master.log) &
     master=$!
 }
 start_agent() { # number
@@ -125,6 +125,15 @@ check "new tasks go elsewhere" within 1 "cli/d on e2e-2: running" atlas run --na
 start_agent 1
 check "a returning node stops lost tasks" absent 30 "T-c$" containers
 check "a lost task stays lost" task 1 c lost
+
+for i in $(seq 25); do
+    atlas run --name many-$i --node e2e-2 $image true >/dev/null
+done
+ended() { echo "ended: $(atlas tasks | grep -cE "cli/.* (exited|failed|lost) ")"; }
+check "old tasks are forgotten" within 10 "ended: 20$" ended
+check "but not the last ones" task 5 many-25 exited
+check "the journal is compacted" within 1 "compacted the journal" cat "$dir/master.log"
+check "and their containers are gone" absent 20 "T-many" containers -a
 
 service 2 $image one
 start_services

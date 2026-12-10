@@ -1,0 +1,146 @@
+#include "core/cluster.h"
+#include "core/util.h"
+
+/**
+ * Saves one node.
+ *
+ * @param n     the node
+ * @param save  called with what to save
+ * @param ctx   passed to save
+ */
+static void save_node(const at_node *n, at_save_cb save, void *ctx) {
+    at_resources none = { 0, 0 }; /* what is used follows from the tasks */
+    at_node_info m    = { 0, n->id, n->status, n->os, n->arch, n->total, none };
+    at_buf       b    = { 0 };
+    if (at_encode_node_info(&b, &m) != AT_OK) {
+        at_die("cannot save node %s", n->id);
+    }
+    save(AT_SAVED_NODE, n->id, 0, b.data, b.len, ctx);
+    at_buf_free(&b);
+}
+
+/**
+ * Saves one task.
+ *
+ * @param t     the task
+ * @param save  called with what to save
+ * @param ctx   passed to save
+ */
+static void save_task(const at_cluster_task *t, at_save_cb save, void *ctx) {
+    at_saved_task m = { t->spec, t->node->id, t->state, t->exit_code, t->message, t->epoch, t->seq, t->ended, (uint8_t)t->stop, t->grace_ms };
+    at_buf        b = { 0 };
+    if (at_encode_saved_task(&b, &m) != AT_OK) {
+        at_die("cannot save task %s/%s", t->spec.owner, t->spec.task.id);
+    }
+    save(AT_SAVED_TASK, "", 0, b.data, b.len, ctx);
+    at_buf_free(&b);
+}
+
+/**
+ * Saves everything in a cluster, as a number of parts.
+ *
+ * @param c     the cluster
+ * @param save  called with each part, in order
+ * @param ctx   passed to save
+ */
+void at_cluster_save(const at_cluster *c, at_save_cb save, void *ctx) {
+    int         role;
+    const char *id;
+    uint64_t    epoch;
+    for (size_t i = 0; at_fence_get(c->fence, i, &role, &id, &epoch); i++) {
+        uint8_t byte = (uint8_t)role;
+        save(AT_SAVED_EPOCH, id, epoch, &byte, 1, ctx);
+    }
+    for (size_t i = 0; i < c->nnodes; i++) {
+        save_node(c->nodes[i], save, ctx);
+    }
+    for (size_t i = 0; i < c->ntasks; i++) {
+        save_task(c->tasks[i], save, ctx);
+    }
+    save(AT_SAVED_ENDED, "", c->ended, NULL, 0, ctx);
+    save(AT_SAVED_REVISION, "", c->revision, NULL, 0, ctx);
+}
+
+/**
+ * Loads one node.
+ *
+ * @param c     the cluster
+ * @param data  the saved node
+ * @param len   its length
+ * @return      nonzero if it is valid
+ */
+static int load_node(at_cluster *c, const uint8_t *data, size_t len) {
+    at_arena     arena = { 0 };
+    at_node_info m;
+    int          ok = at_decode_node_info(&arena, data, len, &m) == AT_OK && !at_cluster_node(c, m.id);
+    if (ok) {
+        at_node *n = at_cluster_add_node(c, m.id, m.os, m.arch);
+        n->status  = m.status;
+        n->total   = m.total;
+    }
+    at_arena_free(&arena);
+    return ok;
+}
+
+/**
+ * Loads one task, whose node has been loaded already.
+ *
+ * @param c     the cluster
+ * @param data  the saved task
+ * @param len   its length
+ * @return      nonzero if it is valid
+ */
+static int load_task(at_cluster *c, const uint8_t *data, size_t len) {
+    at_arena      arena = { 0 };
+    at_saved_task m;
+    at_node      *n = NULL;
+    if (at_decode_saved_task(&arena, data, len, &m) == AT_OK) {
+        n = at_cluster_node(c, m.node);
+    }
+    if (!n || at_cluster_find_task(c, m.start.owner, m.start.task.id)) {
+        at_arena_free(&arena);
+        return 0;
+    }
+
+    at_cluster_task *t = at_cluster_add_task(c, n, &m.start);
+    t->exit_code       = m.exit_code;
+    t->epoch           = m.epoch;
+    t->seq             = m.seq;
+    t->ended           = m.ended;
+    t->stop            = m.stop;
+    t->grace_ms        = m.grace_ms;
+    at_cluster_load_state(t, m.state, m.message);
+    at_arena_free(&arena);
+    return 1;
+}
+
+/**
+ * Loads a part of a saved cluster.
+ *
+ * @param c     the cluster, empty before the first part
+ * @param kind  the kind of part
+ * @param id    its ID
+ * @param num   its number
+ * @param data  its data
+ * @param len   length of the data
+ * @return      nonzero if it is valid
+ */
+int at_cluster_load(at_cluster *c, int kind, const char *id, uint64_t num, const uint8_t *data, size_t len) {
+    uint64_t granted;
+    switch (kind) {
+    case AT_SAVED_EPOCH:
+        return len == 1 && num && at_fence_admit(c->fence, data[0], id, num, &granted) == AT_OK;
+    case AT_SAVED_NODE:
+        return load_node(c, data, len);
+    case AT_SAVED_TASK:
+        return load_task(c, data, len);
+    case AT_SAVED_ENDED:
+        c->ended = num;
+        return 1;
+    case AT_SAVED_REVISION:
+        c->revision = num;
+        return 1;
+    default:
+        return 0;
+    }
+}

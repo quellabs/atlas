@@ -232,6 +232,166 @@ static void test_report(void) {
     CHECK(state("d") == AT_TASK_CLAIMED); /* never got there; sent again */
 }
 
+static void run_and_end(uint64_t seq, const char *node, const char *id) {
+    CHECK(claim1(seq, node, id, 1, 1) == AT_CLAIM_ACCEPTED);
+    status(node, id, AT_TASK_RUNNING);
+    status(node, id, AT_TASK_EXITED);
+}
+
+static int known(const char *id) {
+    return at_cluster_find_task(c, "web", id) != NULL;
+}
+
+static void test_forgetting(void) {
+    uint64_t seq = 1;
+    char     id[32];
+    setup();
+    claim1(seq++, "n1", "long", 1, 1);
+    claim1(seq++, "n2", "away", 1, 1);
+    claim1(seq++, "n2", "back", 1, 1);
+    status("n1", "long", AT_TASK_RUNNING);
+    status("n2", "away", AT_TASK_RUNNING);
+    status("n2", "back", AT_TASK_RUNNING);
+    at_cluster_node_down(c, "n2");
+    at_cluster_node_lost(c, "n2");
+    for (int i = 0; i < AT_KEEP_PER_GROUP + 5; i++) {
+        snprintf(id, sizeof id, "t%d", i);
+        run_and_end(seq++, "n1", id);
+    }
+    CHECK(!known("t0") && !known("t4") && known("t5") && known("t24") && known("long"));
+    CHECK(at_cluster_node(c, "n1")->used_cpu == 1);
+
+    /* It is not when a task started that counts, but when it ended. */
+    status("n1", "long", AT_TASK_EXITED);
+    CHECK(known("long") && !known("t5") && known("t6"));
+
+    /* The lost ones may still be running there. Once the node says they are
+     * not, they count like the others. */
+    CHECK(known("away") && known("back") && state("away") == AT_TASK_LOST);
+    at_task_ref    ref = { "web", "back" };
+    at_task_status s   = { ref, AT_TASK_RUNNING, 0, "" };
+    up("n2", &s, 1);
+    CHECK(!known("t6") && known("t7") && known("away") && known("back"));
+    status("n2", "back", AT_TASK_EXITED);
+    CHECK(!known("t7") && state("back") == AT_TASK_LOST);
+    for (int i = 0; i < AT_KEEP_PER_GROUP; i++) {
+        snprintf(id, sizeof id, "u%d", i);
+        run_and_end(seq++, "n1", id);
+    }
+    CHECK(!known("away") && !known("back") && !known("long") && c->ntasks == AT_KEEP_PER_GROUP);
+
+    /* A report of many ended tasks at once. */
+    at_task_status many[64];
+    char           ids[64][8];
+    for (int i = 0; i < 64; i++) {
+        snprintf(ids[i], sizeof ids[i], "v%d", i);
+        CHECK(claim1(seq++, "n1", ids[i], 1, 1) == AT_CLAIM_ACCEPTED);
+        status("n1", ids[i], AT_TASK_RUNNING);
+        at_task_ref r = { "web", ids[i] };
+        many[i]       = (at_task_status){ r, AT_TASK_EXITED, 0, "" };
+    }
+    up("n1", many, 32); /* and the other half has disappeared */
+    CHECK(c->ntasks == AT_KEEP_PER_GROUP && at_cluster_node(c, "n1")->used_cpu == 0);
+
+    /* Other groups have their own share, up to a limit. */
+    for (int i = 0; i < AT_KEEP_ENDED + 10; i++) {
+        char group[32];
+        snprintf(id, sizeof id, "w%d", i);
+        snprintf(group, sizeof group, "g%d", i);
+        at_placement p = place("n1", id, 1, 1);
+        p.task.group   = group;
+        CHECK(claim_as("web", 1, seq++, &p, 1).code == AT_CLAIM_ACCEPTED);
+        status("n1", id, AT_TASK_FAILED);
+    }
+    CHECK(c->ntasks == AT_KEEP_ENDED && !known("w9") && known("w10"));
+}
+
+/* ---- snapshots ---- */
+
+typedef struct {
+    int      kind;
+    char     id[AT_ID_MAX + 1];
+    uint64_t num;
+    uint8_t  data[512];
+    size_t   len;
+} part;
+
+typedef struct {
+    part   parts[64];
+    size_t n;
+} snapshot;
+
+static void on_part(int kind, const char *id, uint64_t num, const uint8_t *data, size_t len, void *ctx) {
+    snapshot *s = ctx;
+    part     *p = &s->parts[s->n++];
+    CHECK(s->n <= 64 && len <= sizeof p->data);
+    p->kind = kind;
+    p->num  = num;
+    p->len  = len;
+    snprintf(p->id, sizeof p->id, "%s", id);
+    if (len) {
+        memcpy(p->data, data, len);
+    }
+}
+
+static void test_snapshot(void) {
+    static snapshot before, after;
+    setup();
+    at_placement p  = place("n1", "ports", 100, GB);
+    at_port      ps = { 80, 8080, AT_TCP };
+    const char  *a  = "-x";
+    p.task.ports    = &ps;
+    p.task.nports   = 1;
+    p.task.args     = &a;
+    p.task.nargs    = 1;
+    CHECK(claim_as("web", 1, 7, &p, 1).code == AT_CLAIM_ACCEPTED);
+    claim1(8, "n1", "ended", 500, GB);
+    claim1(9, "n2", "lost", 500, GB);
+    claim1(10, "n1", "stopping", 500, GB);
+    status("n1", "ended", AT_TASK_FAILED);
+    at_cluster_node_down(c, "n2");
+    at_cluster_node_lost(c, "n2");
+    at_task_stop stop = {
+        { "web", "stopping" },
+        1234
+    };
+    CHECK(at_cluster_task_stop(c, &stop));
+    c->revision = 99;
+
+    /* Loading and saving it again gives the same. */
+    at_cluster_save(c, on_part, &before);
+    at_cluster_events e = { on_node, on_task, NULL };
+    at_cluster_free(c);
+    c = at_cluster_create(&e);
+    for (size_t i = 0; i < before.n; i++) {
+        const part *q = &before.parts[i];
+        CHECK(at_cluster_load(c, q->kind, q->id, q->num, q->data, q->len));
+    }
+    at_cluster_save(c, on_part, &after);
+    CHECK(before.n == after.n && memcmp(&before, &after, sizeof before) == 0);
+
+    /* And everything still works. */
+    const at_cluster_task *t = at_cluster_find_task(c, "web", "stopping");
+    CHECK(t && t->stop && t->grace_ms == 1234 && c->revision == 99);
+    CHECK(at_cluster_node(c, "n1")->used_cpu == 600 && at_cluster_node(c, "n1")->used_memory == 2 * GB);
+    CHECK(at_cluster_node(c, "n2")->used_cpu == 0 && at_cluster_node(c, "n2")->status == AT_NODE_LOST);
+    CHECK(at_cluster_find_task(c, "web", "ended")->ended && !at_cluster_find_task(c, "web", "lost")->ended);
+    CHECK(claim_as("web", 1, 7, &p, 1).code == AT_CLAIM_ACCEPTED); /* a repeat */
+    CHECK(claim_as("web", 2, 11, &p, 1).code == AT_CLAIM_FENCED);
+    p.task.id = "ports2";
+    CHECK(claim_as("web", 1, 12, &p, 1).code == AT_CLAIM_NO_FIT); /* port taken */
+
+    /* What is not valid is refused. */
+    CHECK(!at_cluster_load(c, 99, "", 0, NULL, 0));
+    CHECK(!at_cluster_load(c, AT_SAVED_NODE, "", 0, NULL, 0) && !at_cluster_load(c, AT_SAVED_EPOCH, "x", 1, NULL, 0));
+    for (size_t i = 0; i < before.n; i++) {
+        const part *q = &before.parts[i];
+        if (q->kind == AT_SAVED_NODE || q->kind == AT_SAVED_TASK) {
+            CHECK(!at_cluster_load(c, q->kind, q->id, q->num, q->data, q->len)); /* it is there already */
+        }
+    }
+}
+
 int main(void) {
     test_resources();
     test_all_or_nothing();
@@ -242,6 +402,8 @@ int main(void) {
     test_status();
     test_node_loss();
     test_report();
+    test_forgetting();
+    test_snapshot();
     at_cluster_free(c);
     puts("test_cluster ok");
     return 0;

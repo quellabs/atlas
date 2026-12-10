@@ -21,15 +21,32 @@ typedef struct {
 } bytes;
 
 struct at_journal {
-    uv_loop_t    *loop;
-    uv_work_t     work;
-    uv_file       file;
-    at_journal_cb cb;
-    void         *ctx;
-    bytes         pending, writing;
-    int           busy;
-    int           error;
+    uv_loop_t         *loop;
+    uv_work_t          work;
+    uv_file            file;
+    char              *path;
+    char              *new_path; /* what replaces it is written here first */
+    at_journal_options options;
+    bytes              pending, writing;
+    int                busy;
+    int                error;
+    size_t             size;  /* of the file */
+    size_t             limit; /* compact it when it reaches this size */
 };
+
+/**
+ * Copies text.
+ *
+ * @param a  the text
+ * @param b  more text, to add to the copy
+ * @return   the copy, to be freed
+ */
+static char *copy_text(const char *a, const char *b) {
+    size_t size = strlen(a) + strlen(b) + 1;
+    char  *s    = at_xcalloc(1, size);
+    snprintf(s, size, "%s%s", a, b);
+    return s;
+}
 
 /**
  * Computes the checksum of a record.
@@ -116,6 +133,77 @@ static int decode(const at_frame *f, at_record *r, char id[256]) {
     return 1;
 }
 
+/* ---- files ---- */
+
+/**
+ * Opens a file.
+ *
+ * @param path   the file
+ * @param flags  how to open it
+ * @return       the file, or a negative libuv error
+ */
+static int file_open(const char *path, int flags) {
+    uv_fs_t req;
+    int     r = uv_fs_open(NULL, &req, path, flags, 0600, NULL);
+    uv_fs_req_cleanup(&req);
+    return r;
+}
+
+/**
+ * Closes a file.
+ *
+ * @param file  the file
+ */
+static void file_close(uv_file file) {
+    uv_fs_t req;
+    uv_fs_close(NULL, &req, file, NULL);
+    uv_fs_req_cleanup(&req);
+}
+
+/**
+ * Waits until a file is on disk.
+ *
+ * @param file  the file
+ * @return      0, or a negative libuv error
+ */
+static int file_sync(uv_file file) {
+    uv_fs_t req;
+    int     r = uv_fs_fsync(NULL, &req, file, NULL);
+    uv_fs_req_cleanup(&req);
+    return r;
+}
+
+/**
+ * Opens the journal's file for adding to it.
+ *
+ * @param path  the file
+ * @return      the file, or a negative libuv error
+ */
+static int open_to_append(const char *path) {
+    return file_open(path, UV_FS_O_WRONLY | UV_FS_O_CREAT | UV_FS_O_APPEND);
+}
+
+/**
+ * Waits until the name of a file is on disk: on Linux that takes a sync of
+ * its directory. Windows has no such thing, and fails to open one.
+ *
+ * @param path  the file
+ */
+static void sync_name(const char *path) {
+    char *dir   = copy_text(path, "");
+    char *slash = strrchr(dir, '/');
+    if (slash) {
+        slash[slash == dir] = '\0'; /* keep the one of "/" itself */
+    }
+
+    uv_file file = file_open(slash ? dir : ".", UV_FS_O_RDONLY);
+    if (file >= 0) {
+        file_sync(file);
+        file_close(file);
+    }
+    free(dir);
+}
+
 /* ---- writing ---- */
 
 /**
@@ -138,12 +226,11 @@ static int write_sync(uv_file file, const bytes *b) {
         }
         done += (size_t)n;
     }
-    int r = uv_fs_fsync(NULL, &req, file, NULL);
-    uv_fs_req_cleanup(&req);
-    return r;
+    return file_sync(file);
 }
 
 static void flush(at_journal *j);
+static void compact(at_journal *j);
 
 /**
  * Writes the batch, on a worker thread.
@@ -169,7 +256,7 @@ static int on_committed(const at_frame *f, void *ctx) {
     if (!decode(f, &r, id)) {
         at_die("journal record damaged in memory");
     }
-    j->cb(&r, j->ctx);
+    j->options.apply(&r, j->options.ctx);
     return 0;
 }
 
@@ -196,9 +283,30 @@ static void on_work_done(uv_work_t *w, int status) {
         at_die("journal records damaged in memory");
     }
     at_parser_free(&p);
+    j->size += j->writing.len;
     j->writing.len = 0;
     j->busy        = 0;
-    flush(j); /* what was appended meanwhile */
+
+    if (j->size >= j->limit) {
+        compact(j);
+    } else {
+        flush(j); /* what was appended meanwhile */
+    }
+}
+
+/**
+ * Starts work on a worker thread.
+ *
+ * @param j     the journal
+ * @param work  called on the worker thread
+ * @param done  called on the loop thread afterwards
+ */
+static void start_work(at_journal *j, uv_work_cb work, uv_after_work_cb done) {
+    j->busy      = 1;
+    j->work.data = j;
+    if (uv_queue_work(j->loop, &j->work, work, done) != 0) {
+        at_die("cannot write the journal");
+    }
 }
 
 /**
@@ -210,14 +318,10 @@ static void flush(at_journal *j) {
     if (j->busy || !j->pending.len) {
         return;
     }
-    bytes b      = j->writing;
-    j->writing   = j->pending;
-    j->pending   = b;
-    j->busy      = 1;
-    j->work.data = j;
-    if (uv_queue_work(j->loop, &j->work, on_work, on_work_done) != 0) {
-        at_die("cannot write the journal");
-    }
+    bytes b    = j->writing;
+    j->writing = j->pending;
+    j->pending = b;
+    start_work(j, on_work, on_work_done);
 }
 
 /**
@@ -231,6 +335,96 @@ static void flush(at_journal *j) {
 void at_journal_append(at_journal *j, const at_record *r) {
     encode(&j->pending, r);
     flush(j);
+}
+
+/* ---- compacting ---- */
+
+/**
+ * Replaces the file by the records in writing, on a worker thread. Renaming a
+ * complete file over the old one leaves one or the other, whatever happens.
+ *
+ * @param w  the work request
+ */
+static void on_compact(uv_work_t *w) {
+    at_journal *j = w->data;
+    uv_fs_t     req;
+    uv_file     file = file_open(j->new_path, UV_FS_O_WRONLY | UV_FS_O_CREAT | UV_FS_O_TRUNC);
+    if (file < 0) {
+        j->error = file;
+        return;
+    }
+    j->error = write_sync(file, &j->writing);
+    file_close(file);
+
+    /* Windows cannot replace a file that is open. */
+    if (j->error == 0) {
+        file_close(j->file);
+        j->error = uv_fs_rename(NULL, &req, j->new_path, j->path, NULL);
+        uv_fs_req_cleanup(&req);
+        sync_name(j->path);
+        j->file = open_to_append(j->path);
+    }
+}
+
+/**
+ * Called when the file has been replaced. If that failed the old one is still
+ * complete, so we carry on with it and try again later.
+ *
+ * @param w       the work request
+ * @param status  negative if nothing was done
+ */
+static void on_compacted(uv_work_t *w, int status) {
+    at_journal *j = w->data;
+    if (status == 0) {
+        status = j->error;
+    }
+    if (j->file < 0) {
+        at_die("cannot open %s: %s", j->path, uv_strerror(j->file));
+    }
+
+    if (status < 0) {
+        at_log("warning: cannot compact the journal: %s", uv_strerror(status));
+    } else {
+        at_log("compacted the journal from %zu to %zu bytes", j->size, j->writing.len);
+        j->size = j->writing.len;
+    }
+    j->limit       = j->size * 2 > j->options.max_size ? j->size * 2 : j->options.max_size;
+    j->writing.len = 0;
+    j->busy        = 0;
+    flush(j);
+}
+
+/**
+ * Adds the record that a file starts with.
+ *
+ * @param b  the bytes to write
+ */
+static void encode_version(bytes *b) {
+    at_record v = { RECORD_VERSION, AT_PROTOCOL_VERSION, "", NULL, 0 };
+    encode(b, &v);
+}
+
+/**
+ * Starts replacing the file by a smaller one. Nothing is being written now,
+ * and what is added meanwhile goes to the new file.
+ *
+ * @param j  the journal
+ */
+static void compact(at_journal *j) {
+    j->busy = 1; /* what is added from here on has to wait */
+    encode_version(&j->writing);
+    j->options.save(j, j->options.ctx);
+    start_work(j, on_compact, on_compacted);
+}
+
+/**
+ * Adds a record to the new file. Only from the save callback.
+ *
+ * @param j  the journal
+ * @param r  the record, which is copied
+ */
+void at_journal_save(at_journal *j, const at_record *r) {
+    encode(&j->writing, r);
 }
 
 /* ---- opening ---- */
@@ -261,7 +455,7 @@ static int on_replayed(const at_frame *f, void *ctx) {
         }
         rp->started = 1;
     } else {
-        rp->j->cb(&r, rp->j->ctx);
+        rp->j->options.apply(&r, rp->j->options.ctx);
     }
     rp->valid += AT_FRAME_HEADER + f->len;
     return 0;
@@ -297,76 +491,96 @@ static void read_file(const char *path, bytes *b) {
 }
 
 /**
- * Opens a journal, creating it if needed, and replays what is in it: the
- * callback runs for each record before this returns. Exits the program if the
- * journal cannot be used.
+ * Cuts damaged records off the end of the file. That is normal after a crash:
+ * the last write was cut short, and was never acted on. A copy is kept in case
+ * it is something worse.
  *
- * @param loop  the event loop
- * @param path  the file
- * @param cb    called for each committed record, in order
- * @param ctx   passed to cb
- * @return      the journal
+ * @param j     the journal
+ * @param size  size of the file
+ * @param keep  how much of it is not damaged
  */
-at_journal *at_journal_open(uv_loop_t *loop, const char *path, at_journal_cb cb, void *ctx) {
-    at_journal *j = at_xcalloc(1, sizeof *j);
-    j->loop       = loop;
-    j->cb         = cb;
-    j->ctx        = ctx;
+static void repair(const at_journal *j, size_t size, size_t keep) {
+    uv_fs_t req;
+    char   *copy = copy_text(j->path, ".damaged");
+    int     r    = uv_fs_copyfile(NULL, &req, j->path, copy, 0, NULL);
+    uv_fs_req_cleanup(&req);
+    if (r < 0) {
+        at_die("the journal is damaged, and copying it to %s failed: %s", copy, uv_strerror(r));
+    }
+    at_log("warning: dropping %zu damaged bytes at the end of the journal; the original is in %s", size - keep, copy);
+    free(copy);
 
-    bytes old = { 0 };
-    read_file(path, &old);
-    replay    rp = { j, 0, 0 };
-    at_parser p  = { 0 };
-    p.max        = MAX_PAYLOAD;
+    /* Not through j->file: on Windows, an append-only handle cannot truncate. */
+    uv_file file = file_open(j->path, UV_FS_O_RDWR);
+    r            = file;
+    if (file >= 0) {
+        r = uv_fs_ftruncate(NULL, &req, file, (int64_t)keep, NULL);
+        uv_fs_req_cleanup(&req);
+        file_close(file);
+    }
+    if (r < 0) {
+        at_die("cannot repair %s: %s", j->path, uv_strerror(r));
+    }
+}
+
+/**
+ * Reports the records in the file, and repairs it if needed.
+ *
+ * @param j  the journal
+ * @return   nonzero if the file has records
+ */
+static int read_records(at_journal *j) {
+    bytes     old = { 0 };
+    replay    rp  = { j, 0, 0 };
+    at_parser p   = { 0 };
+    p.max         = MAX_PAYLOAD;
+    read_file(j->path, &old);
     at_parser_feed(&p, old.data, old.len, on_replayed, &rp);
     at_parser_free(&p);
 
-    uv_fs_t req;
     if (rp.valid < old.len) {
-        /* Normal after a crash: the last write was cut short, and was never
-         * acted on. Keep a copy in case it is something worse. */
-        char copy[1024];
-        snprintf(copy, sizeof copy, "%s.damaged", path);
-        int r = uv_fs_copyfile(NULL, &req, path, copy, 0, NULL);
-        uv_fs_req_cleanup(&req);
-        if (r < 0) {
-            at_die("the journal is damaged, and copying it to %s failed: %s", copy, uv_strerror(r));
-        }
-        at_log("warning: dropping %zu damaged bytes at the end of the journal; the original is in %s",
-               old.len - rp.valid, copy);
+        repair(j, old.len, rp.valid);
     }
+    free(old.data);
+    j->size = rp.valid;
+    return rp.started;
+}
 
-    j->file = uv_fs_open(NULL, &req, path, UV_FS_O_WRONLY | UV_FS_O_CREAT | UV_FS_O_APPEND, 0600, NULL);
-    uv_fs_req_cleanup(&req);
+/**
+ * Opens a journal, creating it if needed, and applies the records in it
+ * before this returns. Exits the program if the journal cannot be used.
+ *
+ * @param loop  the event loop
+ * @param path  the file
+ * @param o     the options, which are copied
+ * @return      the journal
+ */
+at_journal *at_journal_open(uv_loop_t *loop, const char *path, const at_journal_options *o) {
+    at_journal *j = at_xcalloc(1, sizeof *j);
+    j->loop       = loop;
+    j->path       = copy_text(path, "");
+    j->new_path   = copy_text(path, ".new");
+    j->options    = *o;
+    j->limit      = o->max_size;
+
+    int started = read_records(j);
+    j->file     = open_to_append(path);
     if (j->file < 0) {
         at_die("cannot open %s: %s", path, uv_strerror(j->file));
     }
-    if (rp.valid < old.len) {
-        /* Not through j->file: on Windows, an append-only handle cannot truncate. */
-        uv_file t = uv_fs_open(NULL, &req, path, UV_FS_O_RDWR, 0600, NULL);
-        uv_fs_req_cleanup(&req);
-        int r = t < 0 ? t : uv_fs_ftruncate(NULL, &req, t, (int64_t)rp.valid, NULL);
-        if (t >= 0) {
-            uv_fs_req_cleanup(&req);
-            uv_fs_close(NULL, &req, t, NULL);
-            uv_fs_req_cleanup(&req);
-        }
-        if (r < 0) {
-            at_die("cannot repair %s: %s", path, uv_strerror(r));
-        }
+    if (started) {
+        return j;
     }
-    free(old.data);
 
-    if (!rp.started) {
-        bytes     b = { 0 };
-        at_record v = { RECORD_VERSION, AT_PROTOCOL_VERSION, "", NULL, 0 };
-        encode(&b, &v);
-        int r = write_sync(j->file, &b);
-        if (r < 0) {
-            at_die("cannot write %s: %s", path, uv_strerror(r));
-        }
-        free(b.data);
+    bytes b = { 0 };
+    encode_version(&b);
+    int r = write_sync(j->file, &b);
+    if (r < 0) {
+        at_die("cannot write %s: %s", path, uv_strerror(r));
     }
+    sync_name(path);
+    j->size = b.len;
+    free(b.data);
     return j;
 }
 
@@ -380,9 +594,9 @@ void at_journal_close(at_journal *j) {
     while (j->busy) {
         uv_run(j->loop, UV_RUN_ONCE);
     }
-    uv_fs_t req;
-    uv_fs_close(NULL, &req, j->file, NULL);
-    uv_fs_req_cleanup(&req);
+    file_close(j->file);
+    free(j->path);
+    free(j->new_path);
     free(j->pending.data);
     free(j->writing.data);
     free(j);

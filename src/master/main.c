@@ -21,8 +21,12 @@ enum record {
     R_NODE_LOST,   /* id */
     R_TASK_STATUS, /* id = node; data = task_status */
     R_CLAIM,       /* id = owner; num = epoch; data = claim */
-    R_TASK_STOP    /* data = task_stop */
+    R_TASK_STOP,   /* data = task_stop */
+    R_SAVED        /* this and higher: a part of a snapshot, plus its at_saved_kind */
 };
+
+/* A little less than fits in a frame, so that its tasks fit in other messages. */
+#define MAX_CLAIM (AT_FRAME_MAX_PAYLOAD - 4096u)
 
 /* A connected peer. */
 typedef struct link {
@@ -39,7 +43,8 @@ static at_journal *journal;
 static at_cluster *cluster;
 static link       *links;
 static uint64_t    last_nonce;
-static uint64_t    lost_ms = 60000;
+static uint64_t    lost_ms      = 60000;
+static size_t      compact_size = 4u << 20;
 static int         stopping;
 
 /* ---- finding and telling peers ---- */
@@ -222,7 +227,9 @@ static void send_snapshot(at_peer *p) {
  */
 static void answer_status(const char *node, const at_task_status *s) {
     const at_cluster_task *t = at_cluster_find_task(cluster, s->task.owner, s->task.id);
-    if (!t) {
+    if (!t && at_task_final(s->state)) {
+        send_ref(node, AT_MSG_TASK_FORGET, &s->task, 0); /* as we did */
+    } else if (!t) {
         /* Perhaps this master started with an empty journal. Killing what we
          * don't know would then kill everything. */
         at_log("warning: node %s has unknown task %s/%s; leaving it alone", node, s->task.owner, s->task.id);
@@ -356,6 +363,47 @@ static void apply_stop(const at_record *r) {
 }
 
 /**
+ * Applies a part of a snapshot.
+ *
+ * @param r  the record
+ */
+static void load_record(const at_record *r) {
+    if (!at_cluster_load(cluster, r->type - R_SAVED, r->id, r->num, r->data, r->len)) {
+        at_die("the journal holds a snapshot that is not valid");
+    }
+    at_node *n = at_cluster_node(cluster, r->id);
+    if (n) {
+        n->down_since = uv_now(at_net_loop(net));
+    }
+}
+
+/**
+ * Saves a part of a snapshot.
+ *
+ * @param kind  an at_saved_kind
+ * @param id    its ID
+ * @param num   its number
+ * @param data  its data
+ * @param len   length of the data
+ * @param ctx   the journal
+ */
+static void save_record(int kind, const char *id, uint64_t num, const uint8_t *data, size_t len, void *ctx) {
+    at_record r = { (uint16_t)(R_SAVED + kind), num, id, data, len };
+    at_journal_save(ctx, &r);
+}
+
+/**
+ * Saves the cluster state, to replace a journal that has become too large.
+ *
+ * @param j    the journal
+ * @param ctx  not used
+ */
+static void on_save(at_journal *j, void *ctx) {
+    (void)ctx;
+    at_cluster_save(cluster, save_record, j);
+}
+
+/**
  * Applies a record that is on disk. Also runs for old records, at startup.
  *
  * @param r    the record
@@ -364,6 +412,10 @@ static void apply_stop(const at_record *r) {
 static void on_commit(const at_record *r, void *ctx) {
     (void)ctx;
     at_node *n;
+    if (r->type >= R_SAVED) {
+        load_record(r);
+        return;
+    }
     cluster->revision++;
     switch (r->type) {
     case R_ADMIT:
@@ -515,7 +567,7 @@ static int from_scheduler(link *l, const at_frame *f, at_arena *arena) {
     }
     if (f->type == AT_MSG_CLAIM) {
         at_claim m;
-        if (at_decode_claim(arena, f->data, f->len, &m) != AT_OK) {
+        if (f->len > MAX_CLAIM || at_decode_claim(arena, f->data, f->len, &m) != AT_OK) {
             return 0;
         }
         commit(R_CLAIM, owner, admin ? 0 : at_peer_epoch(l->peer), f->data, f->len);
@@ -622,6 +674,8 @@ int main(int argc, char **argv) {
             path = value;
         } else if (strcmp(argv[i], "--lost-after") == 0 && atoi(value) > 0) {
             lost_ms = (uint64_t)atoi(value) * 1000;
+        } else if (strcmp(argv[i], "--compact") == 0 && at_parse_memory(value)) {
+            compact_size = (size_t)at_parse_memory(value);
         } else {
             usage();
         }
@@ -642,7 +696,8 @@ int main(int argc, char **argv) {
     if (!server) {
         at_die("cannot listen on %s as cluster %s", addr, name);
     }
-    journal = at_journal_open(loop, path, on_commit, NULL);
+    at_journal_options o = { on_commit, on_save, NULL, compact_size };
+    journal              = at_journal_open(loop, path, &o);
     for (size_t i = 0; i < cluster->nnodes; i++) { /* nobody is connected yet */
         if (cluster->nodes[i]->status == AT_NODE_UP) {
             commit(R_NODE_DOWN, cluster->nodes[i]->id, 0, NULL, 0);

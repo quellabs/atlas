@@ -42,9 +42,10 @@ static void on_record_echo(const at_record *r, void *ctx) {
     }
 }
 
-static void reopen(at_journal_cb cb) {
-    seen = 0;
-    j    = at_journal_open(&loop, PATH, cb, NULL);
+static void reopen(void (*cb)(const at_record *r, void *ctx)) {
+    at_journal_options o = { cb, NULL, NULL, 1 << 30 };
+    seen                 = 0;
+    j                    = at_journal_open(&loop, PATH, &o);
 }
 
 static long size(void) {
@@ -70,6 +71,78 @@ static void damage(long at, int truncate) {
     f = fopen(PATH, "wb");
     CHECK(f && fwrite(buf, 1, n, f) == n);
     fclose(f);
+}
+
+/* ---- compacting: the state is a sum, of which records are the terms ---- */
+
+static uint64_t sum;
+static int      saves;
+
+static void on_term(const at_record *r, void *ctx) {
+    CHECK(ctx == &sum && (r->type == 2 || r->type == 3));
+    sum = r->type == 2 ? sum + r->num : r->num;
+}
+
+static void add(uint64_t term) {
+    at_record r = { 2, term, "", NULL, 0 };
+    at_journal_append(j, &r);
+}
+
+static void on_save(at_journal *journal, void *ctx) {
+    CHECK(journal == j && ctx == &sum);
+    at_record r = { 3, sum, "", NULL, 0 };
+    at_journal_save(j, &r);
+    saves++;
+    add(1000000); /* while compacting: not saved, and not forgotten */
+}
+
+static uint64_t reopen_sum(void) {
+    at_journal_options o = { on_term, on_save, &sum, 1000 };
+    sum                  = 0;
+    j                    = at_journal_open(&loop, PATH, &o);
+    return sum;
+}
+
+static uint64_t add_many(void) {
+    uint64_t total = sum;
+    int      first = saves;
+    for (uint64_t i = 1; i <= 500; i++) {
+        add(i);
+        total += i;
+        if (i % 7 == 0) {
+            uv_run(&loop, i % 2 ? UV_RUN_NOWAIT : UV_RUN_ONCE);
+        }
+    }
+    at_journal_close(j);
+    total += 1000000ull * (uint64_t)(saves - first);
+    CHECK(sum == total);
+    return total;
+}
+
+static void test_compacting(void) {
+    uv_fs_t req;
+    remove(PATH);
+    CHECK(reopen_sum() == 0);
+    uint64_t total = add_many();
+    CHECK(saves > 5 && size() < 20000);
+
+    /* What a crash left behind is in nobody's way. */
+    FILE *f = fopen(PATH ".new", "wb");
+    CHECK(f && fputs("half a journal", f) >= 0 && fclose(f) == 0);
+    CHECK(reopen_sum() == total);
+    total = add_many();
+
+    /* If it cannot be done, the old file stays in use. */
+    CHECK(uv_fs_mkdir(NULL, &req, PATH ".new", 0700, NULL) == 0);
+    CHECK(reopen_sum() == total);
+    int before = saves;
+    total      = add_many();
+    CHECK(saves > before && saves < before + 20 && size() > 500 * 16);
+    CHECK(uv_fs_rmdir(NULL, &req, PATH ".new", NULL) == 0);
+    CHECK(reopen_sum() == total);
+    total = add_many();
+    CHECK(size() < 20000 && reopen_sum() == total);
+    at_journal_close(j);
 }
 
 int main(void) {
@@ -122,6 +195,7 @@ int main(void) {
     reopen(on_record);
     CHECK(seen == 61);
     at_journal_close(j);
+    test_compacting();
     CHECK(uv_loop_close(&loop) == 0);
     remove(PATH);
     remove(PATH ".damaged");
