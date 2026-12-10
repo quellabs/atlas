@@ -27,7 +27,14 @@ host=$(cygpath -m "$dir" 2>/dev/null || echo "$dir")
 mkdir "$dir/data"
 volumes() { [ $1 = 1 ] || echo "--volume e2e-data=$host/data --volume e2e-gone=$host/gone"; }
 start_agent() { # number
-    "$bin/atlas" agent --cluster $cluster --master $ATLAS_MASTER --tls e2e-$1 --name e2e-$1 --cpu 1 --memory 512m --keep 4 $(volumes $1) 2>>"$dir/agent$1.log" &
+    cat >"$dir/agent$1.json" <<END
+{
+  "name": "e2e-$1", "cluster": "$cluster", "tls": "e2e-$1", "masters": ["$ATLAS_MASTER"],
+  "cpu": 1, "memory": "512m", "keep": 4,
+  "volumes": { $([ $1 = 1 ] || echo "\"e2e-data\": \"$host/data\", \"e2e-gone\": \"$host/gone\"") }
+}
+END
+    "$bin/atlas" agent --config agent$1.json 2>>"$dir/agent$1.log" &
     eval "agent$1=$!"
 }
 start_services() {
@@ -172,6 +179,8 @@ check "a mistake in an option is named" within 1 "there is no option --prot" atl
 check "and in its value" within 1 '"8080" is not a port' atlas run --port 8080 x
 check "and in a command" within 1 "there is no command frob" atlas frob
 check "also for the other parts" within 1 '"x" is not valid for --cpu' "$bin/atlas" agent --cpu x
+echo '{ "nmae": "x" }' >"$dir/mistake.json"
+check "and in a file with options" within 1 'mistake.json: there is no setting "nmae"' "$bin/atlas" agent --config mistake.json
 check "help is there" within 1 "^usage: atlas agent" "$bin/atlas" agent --help
 check "nothing is deployed yet" within 1 "nothing has been deployed" atlas status
 

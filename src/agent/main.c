@@ -1210,6 +1210,7 @@ static const char *const options[] = { "--master", "--cluster", "--name", "--tls
  */
 static void usage(void) {
     printf("usage: atlas agent [options]\n"
+           "  --config FILE     read these options from a JSON file\n"
            "  --master ADDR     may be repeated; default 127.0.0.1:7400\n"
            "  --cluster NAME    default atlas\n"
            "  --name NODE       default: the host name\n"

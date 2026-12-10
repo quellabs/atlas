@@ -1010,6 +1010,7 @@ static const char *const option_names[] = { "--name", "--listen", "--address", "
  */
 static void usage(void) {
     printf("usage: atlas master [options]\n"
+           "  --config FILE       read the other options from a JSON file\n"
            "  --init              start a new cluster, if there is no journal yet\n"
            "  --join              become a master of an existing one, if there is no journal yet\n"
            "  --name ID           this master's ID, as in its certificate; default m1\n"

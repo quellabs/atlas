@@ -439,12 +439,13 @@ static const char *const options[] = { "--master", "--cluster", "--tls", "--id",
  * Explains the options and exits.
  */
 static void usage(void) {
-    printf("usage: atlas scheduler [--master ADDR]... [--cluster NAME] [--tls DIR] [--id ID] [--standby] [FILE]\n"
+    printf("usage: atlas scheduler [--master ADDR]... [--cluster NAME] [--tls DIR] [--id ID] [--standby] [--config FILE] [FILE]\n"
            "Keeps the services running that were deployed with `atlas deploy`, or those\n"
            "in FILE, and follows changes to them.\n"
            "The ID (default \"services\") tells schedulers apart: one that starts\n"
            "with an ID that is in use takes over from the other, or with --standby waits\n"
-           "until the other is gone.\n");
+           "until the other is gone.\n"
+           "--config reads these options from a JSON file.\n");
     exit(0);
 }
 

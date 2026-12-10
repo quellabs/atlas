@@ -240,17 +240,31 @@ needs it. **Keep `ca/` to yourself**: whoever has it can do anything in the clus
 
 ### 2. The masters
 
-On the first one:
+Every server needs three things: the `atlas` program, the certificate made for it, and a JSON file
+with its settings. For the first master that is `m1.json`:
+
+```json
+{
+  "name": "m1",
+  "tls": "m1",
+  "listen": "0.0.0.0:7400",
+  "address": "10.0.0.1:7400"
+}
+```
+
+`tls` is the directory with the certificate, next to the file. `address` is where the others can
+reach this master. Then, in the directory with those files:
 
 ```
-atlas master --init --name m1 --tls m1 --listen 0.0.0.0:7400 --address 10.0.0.1:7400
+sudo ./atlas install master m1.json --init
 ```
 
-`--address` is where the others can reach it. Start the other two with `--join`, so that they wait
-to be added (here m2; m3 goes the same way):
+This checks the settings, copies everything to its place, and starts the master, now and whenever
+the machine starts. `--init` starts a new cluster. Install the other two with `--join` instead, so
+that they wait to be added:
 
 ```
-atlas master --join --name m2 --tls m2 --listen 0.0.0.0:7400 --address 10.0.0.2:7400
+sudo ./atlas install master m2.json --join
 ```
 
 On your own machine, connect to the cluster:
@@ -273,7 +287,7 @@ It keeps the list of masters up to date when you add one or run `atlas masters`.
 another cluster, connect to that one; for one on your own machine, such as that of `atlas dev`, with
 `atlas connect 127.0.0.1:7400`. Scripts can use `--master` and `--tls`, or `ATLAS_MASTER` and
 `ATLAS_TLS`, instead. Naming a master there means that nothing in the file counts. Masters, agents
-and schedulers do not use the file at all.
+and schedulers have files of their own.
 
 Then add the other masters, one at a time. Each gets a vote once it has caught up:
 
@@ -285,46 +299,59 @@ atlas masters
 
 ### 3. The agents
 
-On every machine that is to run containers:
+On every machine that is to run containers, with `node-1.json`:
+
+```json
+{
+  "name": "node-1",
+  "tls": "node-1",
+  "masters": ["10.0.0.1:7400", "10.0.0.2:7400", "10.0.0.3:7400"],
+  "volumes": { "app-data": "/srv/app/storage" }
+}
+```
 
 ```
-atlas agent --name node-1 --tls node-1 \
-    --master 10.0.0.1:7400 --master 10.0.0.2:7400 --master 10.0.0.3:7400 \
-    --volume app-data=/srv/app/storage
+sudo ./atlas install agent node-1.json
 ```
 
-`--volume` is optional. It offers a file or directory of that machine to services, by name.
-`--cpu 2` or `--memory 4g` offer less than the whole machine.
+`volumes` is optional. It offers a file or directory of that machine to services, by name.
+`"cpu": 2` or `"memory": "4g"` offer less than the whole machine.
 
 ### 4. The scheduler
 
-On two machines, with the same certificate. One works, the other takes over if it disappears:
+On two machines, with the same certificate and the same `scheduler.json`. One works, the other takes
+over if it disappears:
 
-```
-atlas scheduler --standby --tls services \
-    --master 10.0.0.1:7400 --master 10.0.0.2:7400 --master 10.0.0.3:7400
-```
-
-### Starting them with the machine
-
-On Linux, systemd can do that. For an agent, `/etc/systemd/system/atlas-agent.service`:
-
-```ini
-[Unit]
-After=docker.service network-online.target
-Wants=docker.service network-online.target
-
-[Service]
-ExecStart=/usr/local/bin/atlas agent --name node-1 --tls /etc/atlas/node-1 --master 10.0.0.1:7400 --master 10.0.0.2:7400 --master 10.0.0.3:7400
-Restart=always
-RestartSec=2
-
-[Install]
-WantedBy=multi-user.target
+```json
+{
+  "tls": "services",
+  "masters": ["10.0.0.1:7400", "10.0.0.2:7400", "10.0.0.3:7400"],
+  "standby": true
+}
 ```
 
-The others go the same way. For a master, leave out `--init` and `--join` once it has run for the
-first time, and say where its journal goes: `--journal /var/lib/atlas/m1.journal`.
+```
+sudo ./atlas install scheduler scheduler.json
+```
+
+### Changing a server later
+
+`atlas install` copied the settings to `/etc/atlas`, the certificates too, and the program to
+`/usr/local/bin`. What you copied to the server yourself can go.
+
+| To | Do |
+|---|---|
+| Change a setting | Edit `/etc/atlas/agent/config.json`, then `sudo atlas install agent` |
+| Upgrade Atlas | Copy the new program there, then `sudo ./atlas install agent` |
+| Renew a certificate | `sudo ./atlas install agent node-1.json`, as the first time |
+| Read the log | `journalctl -u atlas-agent` |
+| Stop it for good | `sudo atlas uninstall agent` |
+
+For a master or scheduler, replace `agent`. Containers keep running throughout.
+
+`atlas install` takes Linux with systemd. Elsewhere, let something else keep
+`atlas agent --config node-1.json` running. The settings are the options that
+`atlas agent --help` lists; options that you type go before those in the file.
 
 ## Running services
 
@@ -414,7 +441,8 @@ does not copy what is in volumes.
 
 **Certificates** last five years; Atlas warns during the last thirty days.
 
-**Upgrading.** Replace the program and restart all parts; containers keep running. But if
+**Upgrading.** Replace the program and restart all parts; containers keep running. On a server that
+was set up with `atlas install`, [that does it](#changing-a-server-later). But if
 `AT_PROTOCOL_VERSION` in `include/atlas/msg.h` has changed, everything has to be upgraded together,
 with new journals: stop your services first, start the masters as if for the first time, and deploy
 again.
@@ -454,3 +482,4 @@ Anyone who may run tasks has to be trusted with the machines. See
 
 [docs/](docs/README.md) explains how Atlas works inside, and why it was built that way.
 `tools/e2e.sh build` tests everything with real containers, in about ten minutes.
+`tools/test-install.sh` tests `atlas install`.

@@ -1,5 +1,6 @@
 #include "cli/settings.h"
 
+#include "cli/files.h"
 #include "core/util.h"
 
 #include <stdio.h>
@@ -108,20 +109,6 @@ void at_settings_free(at_settings *s) {
 /* ---- where it is ---- */
 
 /**
- * Joins a directory and a name.
- *
- * @param dir   the directory
- * @param name  the name
- * @return      the path, to be freed
- */
-static char *join(const char *dir, const char *name) {
-    size_t size = strlen(dir) + strlen(name) + 2;
-    char  *path = at_xcalloc(1, size);
-    snprintf(path, size, "%s/%s", dir, name);
-    return path;
-}
-
-/**
  * Finds something in the directory with our settings. Exits if there is no
  * home directory.
  *
@@ -132,7 +119,7 @@ static char *join(const char *dir, const char *name) {
 char *at_settings_path(const char *name) {
     char   home[1024];
     size_t size = sizeof home;
-    if (name[0] == '/' || name[0] == '\\' || (name[0] && name[1] == ':')) {
+    if (at_path_absolute(name)) {
         char *copy = at_xcalloc(1, strlen(name) + 1);
         return strcpy(copy, name);
     }
@@ -140,31 +127,13 @@ char *at_settings_path(const char *name) {
         at_die("cannot find your home directory");
     }
 
-    char *folder = join(home, FOLDER);
+    char *folder = at_path_join(home, FOLDER);
     if (!*name) {
         return folder;
     }
-    char *path = join(folder, name);
+    char *path = at_path_join(folder, name);
     free(folder);
     return path;
-}
-
-/**
- * Resolves a path.
- *
- * @param path  the path
- * @return      the same without links or relative parts, to be freed; or NULL
- *              if there is nothing there
- */
-static char *resolve(const char *path) {
-    uv_fs_t req;
-    char   *out = NULL;
-    if (uv_fs_realpath(NULL, &req, path, NULL) == 0) {
-        out                  = join(req.ptr, "");
-        out[strlen(out) - 1] = '\0';
-    }
-    uv_fs_req_cleanup(&req);
-    return out;
 }
 
 /**
@@ -174,12 +143,11 @@ static char *resolve(const char *path) {
  * @return   nonzero if there are any
  */
 int at_settings_read(at_settings *s) {
-    size_t      len;
-    char        error[256];
-    char       *path  = at_settings_path("config.json");
-    char       *text  = at_read_file(path, FILE_MAX, &len);
-    const char *there = text ? NULL : resolve(path);
-    if (there) {
+    size_t len;
+    char   error[256];
+    char  *path = at_settings_path("config.json");
+    char  *text = at_read_file(path, FILE_MAX, &len);
+    if (!text && at_path_exists(path)) {
         at_die("cannot read %s", path);
     }
     if (text && !at_settings_parse(s, text, len, error, sizeof error)) {
@@ -193,49 +161,6 @@ int at_settings_read(at_settings *s) {
 }
 
 /* ---- writing ---- */
-
-/**
- * Makes a directory that only we can use, unless it exists.
- *
- * @param path  the directory
- */
-static void make_folder(const char *path) {
-    uv_fs_t req;
-    uv_fs_mkdir(NULL, &req, path, 0700, NULL); /* if it fails, so does writing to it */
-    uv_fs_req_cleanup(&req);
-}
-
-/**
- * Writes a file that only we can read, in place of the one that was there.
- *
- * @param path  the file
- * @param text  what to write
- * @param len   its length
- * @return      nonzero on success
- */
-static int replace_file(const char *path, const char *text, size_t len) {
-    char    fresh[2048];
-    uv_fs_t req;
-    if (snprintf(fresh, sizeof fresh, "%s.new", path) >= (int)sizeof fresh) {
-        return 0;
-    }
-    uv_file file = uv_fs_open(NULL, &req, fresh, UV_FS_O_WRONLY | UV_FS_O_CREAT | UV_FS_O_TRUNC, 0600, NULL);
-    uv_fs_req_cleanup(&req);
-    if (file < 0) {
-        return 0;
-    }
-
-    uv_buf_t all = uv_buf_init((char *)(uintptr_t)text, (unsigned)len);
-    int      ok  = uv_fs_write(NULL, &req, file, &all, 1, 0, NULL) == (int)len;
-    uv_fs_req_cleanup(&req);
-    ok = uv_fs_close(NULL, &req, file, NULL) == 0 && ok;
-    uv_fs_req_cleanup(&req);
-
-    /* Whoever reads it meanwhile sees either the old one or the new one. */
-    ok = ok && uv_fs_rename(NULL, &req, fresh, path, NULL) == 0;
-    uv_fs_req_cleanup(&req);
-    return ok;
-}
 
 /**
  * Writes the settings, in place of the ones that were there.
@@ -262,36 +187,14 @@ int at_settings_write(const at_settings *s) {
     char  *text   = yyjson_mut_write(doc, YYJSON_WRITE_PRETTY_TWO_SPACES | YYJSON_WRITE_NEWLINE_AT_END, &len);
     char  *folder = at_settings_path("");
     char  *path   = at_settings_path("config.json");
-    make_folder(folder);
-    int ok = text && replace_file(path, text, len);
+    at_make_folder(folder, 0700);
+    int ok = text && at_replace_file(path, text, len, AT_PRIVATE);
 
     free(path);
     free(folder);
     free(text);
     yyjson_mut_doc_free(doc);
     return ok;
-}
-
-/**
- * Copies one file.
- *
- * @param from  the directory it is in
- * @param to    the directory to copy it to
- * @param name  its name
- */
-static void copy_file(const char *from, const char *to, const char *name) {
-    size_t len    = 0;
-    char  *source = join(from, name), *target = join(to, name);
-    char  *text = at_read_file(source, FILE_MAX, &len);
-    if (!text) {
-        at_die("cannot read %s", source);
-    }
-    if (!replace_file(target, text, len)) {
-        at_die("cannot write %s", target);
-    }
-    free(text);
-    free(source);
-    free(target);
 }
 
 /**
@@ -302,7 +205,7 @@ static void copy_file(const char *from, const char *to, const char *name) {
  * @return     the name of the copy, to be freed
  */
 char *at_settings_keep_tls(const char *dir) {
-    char *from = resolve(dir);
+    char *from = at_path_resolve(dir);
     if (!from) {
         at_die("there is no %s", dir);
     }
@@ -315,14 +218,11 @@ char *at_settings_keep_tls(const char *dir) {
         }
     }
 
-    char *folder = at_settings_path(""), *to = join(folder, name);
-    make_folder(folder);
-    make_folder(to);
-    char *real = resolve(to);
+    char *folder = at_settings_path(""), *to = at_path_join(folder, name);
+    at_make_folder(folder, 0700);
+    char *real = at_path_resolve(to);
     if (!real || strcmp(real, from) != 0) {
-        copy_file(from, to, "ca.pem");
-        copy_file(from, to, "cert.pem");
-        copy_file(from, to, "key.pem");
+        at_copy_certificates(from, to);
     }
 
     char *out = at_xcalloc(1, strlen(name) + 1);

@@ -3,6 +3,8 @@
 #include "atlas/session.h"
 #include "atlas/state.h"
 #include "cli/cert.h"
+#include "cli/config.h"
+#include "cli/install.h"
 #include "cli/programs.h"
 #include "cli/progress.h"
 #include "cli/settings.h"
@@ -915,6 +917,13 @@ static void print_usage(FILE *out) {
             "  scheduler                  keeps the services running\n"
             "  dev [AGENT OPTION]...      all three, to try Atlas on one machine\n"
             "\n"
+            "To let a server run one of these from now on, also after a restart:\n"
+            "  install master FILE --init|--join\n"
+            "  install agent|scheduler FILE\n"
+            "                             FILE has its options, as JSON. Later, without FILE,\n"
+            "                             this upgrades it, or applies changed settings\n"
+            "  uninstall master|agent|scheduler\n"
+            "\n"
             "For scripts: --master and --tls, or ATLAS_MASTER (separated by commas) and ATLAS_TLS,\n"
             "go before what atlas connect has remembered.\n");
 }
@@ -1322,7 +1331,12 @@ static int run_part(int argc, char **argv) {
     for (size_t i = 0; argc > 1 && i < sizeof parts / sizeof *parts; i++) {
         if (strcmp(argv[1], parts[i].name) == 0) {
             at_log_as(parts[i].name);
-            return parts[i].run(argc - 1, argv + 1);
+            argc--;
+            argv++;
+            if (parts[i].run != at_dev_main) {
+                argv = at_config_args(parts[i].name, &argc, argv);
+            }
+            return parts[i].run(argc, argv);
         }
     }
     return -1;
@@ -1344,6 +1358,12 @@ int main(int argc, char **argv) {
     int i = parse_options(argc, argv);
     if (strcmp(argv[i], "cert") == 0) {
         return at_cert_command(argc - i - 1, argv + i + 1);
+    }
+    if (strcmp(argv[i], "install") == 0) {
+        return at_install_command(argc - i - 1, argv + i + 1);
+    }
+    if (strcmp(argv[i], "uninstall") == 0) {
+        return at_uninstall_command(argc - i - 1, argv + i + 1);
     }
     parse_command(argc - i - 1, argv + i);
     choose_cluster();

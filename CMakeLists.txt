@@ -72,7 +72,10 @@ add_executable(atlas
   src/agent/docker.c
   src/agent/main.c
   src/cli/cert.c
+  src/cli/config.c
   src/cli/dev.c
+  src/cli/files.c
+  src/cli/install.c
   src/cli/main.c
   src/cli/progress.c
   src/cli/settings.c
@@ -90,7 +93,7 @@ target_link_libraries(atlas PRIVATE atlas_net llhttp_static yyjson)
 target_compile_options(atlas PRIVATE -Wall -Wextra -Wshadow)
 
 enable_testing()
-foreach(name test_cluster test_frame test_journal test_msg test_raft test_services test_session test_settings test_tls test_transport)
+foreach(name test_cluster test_config test_frame test_journal test_msg test_raft test_services test_session test_settings test_tls test_transport)
   add_executable(${name} tests/${name}.c)
   target_include_directories(${name} PRIVATE src)
   target_link_libraries(${name} PRIVATE atlas_net)
@@ -102,7 +105,9 @@ endforeach()
 target_sources(test_journal PRIVATE src/master/journal.c)
 target_sources(test_services PRIVATE src/services/plan.c src/services/spec.c src/services/status.c src/cli/progress.c)
 target_link_libraries(test_services PRIVATE yyjson)
-target_sources(test_settings PRIVATE src/cli/settings.c)
+target_sources(test_config PRIVATE src/cli/config.c src/cli/files.c)
+target_link_libraries(test_config PRIVATE yyjson)
+target_sources(test_settings PRIVATE src/cli/files.c src/cli/settings.c)
 target_link_libraries(test_settings PRIVATE yyjson)
 
 if(ATLAS_FUZZ)
