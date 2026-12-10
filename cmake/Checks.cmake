@@ -68,7 +68,8 @@ endif()
 find_program(CLANG clang HINTS "C:/Program Files/LLVM/bin")
 if(CLANG AND Python3_FOUND)
   set(flags -std=gnu11 -Iinclude -Isrc -Itests)
-  foreach(dep libuv-src/include llhttp-src/include yyjson-src/src)
+  foreach(dep libuv-src/include llhttp-src/include yyjson-src/src mbedtls-src/include
+      mbedtls-src/tf-psa-crypto/include mbedtls-src/tf-psa-crypto/drivers/builtin/include)
     list(APPEND flags -isystem ${CMAKE_BINARY_DIR}/_deps/${dep})
   endforeach()
   if(MINGW) # use GCC's system headers; clang would look for Visual Studio's

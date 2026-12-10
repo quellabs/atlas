@@ -1,17 +1,23 @@
 #include "atlas/net.h"
+#include "core/util.h"
 #include "net/frame.h"
+#include "net/tls.h"
 
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <uv.h>
 
-#define BACKLOG     1024
-#define READ_BUFFER 65536
-#define FLUSH_MS    2000
+#define BACKLOG      1024
+#define READ_BUFFER  65536
+#define FLUSH_MS     2000
+#define HANDSHAKE_MS 5000
+#define CONNECT_MS   3000
+#define PLAIN_BUFFER 16384 /* a TLS record */
 
 enum conn_state {
     CONNECTING,
+    HANDSHAKING, /* TLS */
     OPEN,
     FLUSHING,
     CLOSING
@@ -27,6 +33,7 @@ struct at_conn {
     void           *ctx;
     void           *data;
     at_parser       parser;
+    at_tls_session *tls; /* or NULL */
     uint64_t        last_rx, last_tx;
     uint64_t        deadline; /* 0 = none */
     enum conn_state state;
@@ -54,12 +61,14 @@ struct at_net {
     int            stopping;
     /* libuv calls the read callback straight after the alloc callback, so all
      * connections can share one buffer. */
-    char read_buf[READ_BUFFER];
+    char     read_buf[READ_BUFFER];
+    uint8_t  plain_buf[PLAIN_BUFFER]; /* after decryption */
+    uint64_t last_warning;
 };
 
 typedef struct {
     uv_write_t req;
-    uint8_t    bytes[]; /* header + payload */
+    uint8_t   *data;
 } write_op;
 
 /**
@@ -78,6 +87,7 @@ const char *at_close_reason_name(int reason) {
         "protocol",
         "error",
         "shutdown",
+        "insecure",
     };
     return reason >= 0 && reason < AT_CLOSE_REASONS ? names[reason] : "unknown";
 }
@@ -89,7 +99,7 @@ const char *at_close_reason_name(int reason) {
  * @return  the options
  */
 at_net_options at_net_defaults(void) {
-    at_net_options o = { 5000, 15000, 8u * 1024u * 1024u };
+    at_net_options o = { 5000, 15000, 8u * 1024u * 1024u, NULL };
     return o;
 }
 
@@ -115,6 +125,7 @@ static void on_conn_closed(uv_handle_t *handle) {
     net->handles--;
 
     at_parser_free(&c->parser);
+    at_tls_close(c->tls);
     if (!c->silent && c->h.on_close) {
         c->h.on_close(c, c->reason, c->ctx);
     }
@@ -237,6 +248,144 @@ static int on_parsed(const at_frame *f, void *ctx) {
 }
 
 /**
+ * Handles bytes from a peer, after decryption if any.
+ *
+ * @param c     the connection
+ * @param data  the bytes
+ * @param n     how many
+ */
+static void receive(at_conn *c, const uint8_t *data, size_t n) {
+    int r = at_parser_feed(&c->parser, data, n, on_parsed, c);
+    if (r == AT_PARSE_BAD) {
+        conn_close(c, AT_CLOSE_PROTOCOL);
+    } else if (r == AT_PARSE_NOMEM) {
+        conn_close(c, AT_CLOSE_ERROR);
+    }
+}
+
+/* ---- TLS ---- */
+
+static void send_bytes(at_conn *c, uint8_t *data, size_t n);
+
+/**
+ * Closes a connection that could not be made secure. The log says why, at most
+ * once a second: anyone can make us log this.
+ *
+ * @param c    the connection
+ * @param why  the reason
+ */
+static void conn_insecure(at_conn *c, const char *why) {
+    uint64_t now = uv_now(&c->net->loop);
+    if (now - c->net->last_warning >= 1000) {
+        struct sockaddr_storage sa;
+        char                    host[64] = "someone";
+        int                     len      = sizeof sa;
+        if (uv_tcp_getpeername(&c->tcp, (struct sockaddr *)&sa, &len) == 0) {
+            uv_ip_name((const struct sockaddr *)&sa, host, sizeof host);
+        }
+        at_log("no secure connection with %s: %s", host, why);
+        c->net->last_warning = now;
+    }
+    conn_close(c, AT_CLOSE_INSECURE);
+}
+
+/**
+ * Sends what TLS has to send.
+ *
+ * @param c  the connection
+ */
+static void flush_tls(at_conn *c) {
+    size_t   n;
+    uint8_t *data = at_tls_take(c->tls, &n);
+    if (data && c->state != CLOSING) {
+        send_bytes(c, data, n);
+    } else {
+        free(data);
+    }
+}
+
+/**
+ * Starts using a connection, which is secure now if it has to be.
+ *
+ * @param c  the connection
+ */
+static void conn_open(at_conn *c) {
+    c->state    = OPEN;
+    c->silent   = 0;
+    c->deadline = 0;
+    if (c->h.on_open) {
+        c->h.on_open(c, c->ctx);
+    }
+}
+
+/**
+ * Continues the TLS handshake.
+ *
+ * @param c  the connection
+ */
+static void handshake(at_conn *c) {
+    int r = at_tls_handshake(c->tls);
+    flush_tls(c);
+    if (c->state != HANDSHAKING) {
+        return;
+    }
+    if (r < 0) {
+        conn_insecure(c, at_tls_error(c->tls));
+    } else if (r > 0) {
+        conn_open(c);
+    }
+}
+
+/**
+ * Handles encrypted bytes from a peer.
+ *
+ * @param c     the connection
+ * @param data  the bytes
+ * @param n     how many
+ */
+static void receive_tls(at_conn *c, const uint8_t *data, size_t n) {
+    at_tls_feed(c->tls, data, n);
+    if (c->state == HANDSHAKING) {
+        handshake(c);
+    }
+
+    uint8_t *plain = c->net->plain_buf;
+    while (c->state == OPEN) {
+        int r = at_tls_read(c->tls, plain, PLAIN_BUFFER);
+        if (r == AT_TLS_FAIL) {
+            conn_insecure(c, at_tls_error(c->tls));
+        } else if (r == AT_TLS_END) {
+            conn_close(c, AT_CLOSE_PEER);
+        }
+        if (r <= 0) {
+            break;
+        }
+        receive(c, plain, (size_t)r);
+    }
+    flush_tls(c);
+}
+
+/**
+ * Tells the role in the peer's certificate.
+ *
+ * @param c  the connection
+ * @return   the role, or NULL without TLS
+ */
+const char *at_conn_peer_role(const at_conn *c) {
+    return c->tls ? at_tls_peer_role(c->tls) : NULL;
+}
+
+/**
+ * Tells the ID in the peer's certificate.
+ *
+ * @param c  the connection
+ * @return   the ID, or NULL without TLS
+ */
+const char *at_conn_peer_id(const at_conn *c) {
+    return c->tls ? at_tls_peer_id(c->tls) : NULL;
+}
+
+/**
  * Called when bytes have arrived, or the connection has ended.
  *
  * @param stream  the connection's handle
@@ -248,19 +397,23 @@ static void on_read(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf) {
     if (c->state == FLUSHING && nread < 0) {
         conn_close(c, AT_CLOSE_LOCAL);
     }
-    if (c->state != OPEN || nread == 0) {
+    if ((c->state != OPEN && c->state != HANDSHAKING) || nread == 0) {
+        return;
+    }
+    if (nread < 0 && c->state == HANDSHAKING) {
+        conn_insecure(c, "the other side closed the connection; perhaps it does not use TLS");
         return;
     }
     if (nread < 0) {
         conn_close(c, nread == UV_EOF ? AT_CLOSE_PEER : AT_CLOSE_ERROR);
         return;
     }
+
     c->last_rx = uv_now(&c->net->loop);
-    int r      = at_parser_feed(&c->parser, (const uint8_t *)buf->base, (size_t)nread, on_parsed, c);
-    if (r == AT_PARSE_BAD) {
-        conn_close(c, AT_CLOSE_PROTOCOL);
-    } else if (r == AT_PARSE_NOMEM) {
-        conn_close(c, AT_CLOSE_ERROR);
+    if (c->tls) {
+        receive_tls(c, (const uint8_t *)buf->base, (size_t)nread);
+    } else {
+        receive(c, (const uint8_t *)buf->base, (size_t)nread);
     }
 }
 
@@ -308,11 +461,31 @@ int at_resume(at_conn *c) {
  * @param status  negative if it failed
  */
 static void on_written(uv_write_t *req, int status) {
-    /* A no-op if it is already closing. */
+    write_op *op = (write_op *)req; /* its first member */
     if (status < 0) {
-        conn_close(req->handle->data, AT_CLOSE_ERROR);
+        conn_close(req->handle->data, AT_CLOSE_ERROR); /* unless it is closing already */
     }
-    free(req); /* first member of write_op */
+    free(op->data);
+    free(op);
+}
+
+/**
+ * Sends bytes. If that fails the connection closes.
+ *
+ * @param c     the connection
+ * @param data  the bytes, which will be freed
+ * @param n     how many
+ */
+static void send_bytes(at_conn *c, uint8_t *data, size_t n) {
+    write_op *op  = at_xcalloc(1, sizeof *op);
+    uv_buf_t  buf = uv_buf_init((char *)data, (unsigned)n);
+    op->data      = data;
+    if (uv_write(&op->req, (uv_stream_t *)&c->tcp, &buf, 1, on_written) != 0) {
+        free(data);
+        free(op);
+        conn_close(c, AT_CLOSE_ERROR);
+    }
+    /* Otherwise libuv holds op until on_written frees it. */
 }
 
 /**
@@ -336,25 +509,28 @@ static int send_frame(at_conn *c, uint16_t type, uint64_t id, const void *data, 
         return AT_ERR_SLOW;
     }
 
-    write_op *op = malloc(sizeof *op + total);
-    if (!op) {
+    uint8_t *bytes = malloc(total);
+    if (!bytes) {
         return AT_ERR_NOMEM;
     }
-    at_frame_write_header(op->bytes, type, id, len);
+    at_frame_write_header(bytes, type, id, len);
     if (len) {
-        memcpy(op->bytes + AT_FRAME_HEADER, data, len);
+        memcpy(bytes + AT_FRAME_HEADER, data, len);
     }
 
-    uv_buf_t buf = uv_buf_init((char *)op->bytes, (unsigned)total);
-    if (uv_write(&op->req, (uv_stream_t *)&c->tcp, &buf, 1, on_written) != 0) {
-        free(op);
-        conn_close(c, AT_CLOSE_ERROR);
-        return AT_ERR_IO;
+    if (!c->tls) {
+        send_bytes(c, bytes, total);
+    } else {
+        int r = at_tls_write(c->tls, bytes, total);
+        free(bytes);
+        if (r < 0) {
+            conn_insecure(c, at_tls_error(c->tls));
+        } else {
+            flush_tls(c);
+        }
     }
     c->last_tx = uv_now(&c->net->loop);
-    /* libuv holds op until on_written frees it. */
-    // cppcheck-suppress memleak
-    return AT_OK;
+    return c->state == OPEN ? AT_OK : AT_ERR_IO;
 }
 
 /**
@@ -427,6 +603,34 @@ int at_addr_valid(const char *addr) {
 }
 
 /**
+ * Checks whether an address is one of this machine that others cannot use.
+ *
+ * @param sa  the address
+ * @return    nonzero if it is
+ */
+static int is_loopback(const struct sockaddr_storage *sa) {
+    if (sa->ss_family == AF_INET) {
+        const uint8_t *ip = (const uint8_t *)&((const struct sockaddr_in *)sa)->sin_addr;
+        return ip[0] == 127;
+    }
+    static const uint8_t one[16] = { [15] = 1 }; /* ::1 */
+    return memcmp(&((const struct sockaddr_in6 *)sa)->sin6_addr, one, sizeof one) == 0;
+}
+
+/**
+ * Checks whether an address is valid, and whether it may be used: without
+ * certificates only those on this machine may.
+ *
+ * @param net   the network
+ * @param addr  the address
+ * @return      nonzero if so
+ */
+int at_addr_allowed(const at_net *net, const char *addr) {
+    struct sockaddr_storage sa;
+    return parse_addr(addr, &sa) == AT_OK && (net->opt.tls || is_loopback(&sa));
+}
+
+/**
  * Creates a connection, not connected to anything yet.
  *
  * @param net  the network
@@ -459,19 +663,35 @@ static at_conn *conn_new(at_net *net, const at_handlers *h, void *ctx) {
 }
 
 /**
- * Starts using a connection that has been established. On failure the caller
- * decides how to close it.
+ * Handles a connection that has been established: opens it, or makes it
+ * secure first. On failure the caller decides how to close it.
  *
- * @param c  the connection
- * @return   nonzero on success
+ * @param c       the connection
+ * @param server  nonzero for the end that accepted it
+ * @return        nonzero on success
  */
-static int conn_start(at_conn *c) {
+static int conn_start(at_conn *c, int server) {
     uv_tcp_nodelay(&c->tcp, 1);
     if (uv_read_start((uv_stream_t *)&c->tcp, on_alloc, on_read) != 0) {
         return 0;
     }
-    c->state   = OPEN;
     c->last_rx = c->last_tx = uv_now(&c->net->loop);
+    c->deadline             = 0;
+    if (!c->net->opt.tls) {
+        conn_open(c);
+        return 1;
+    }
+
+    c->tls = at_tls_open(c->net->opt.tls, server);
+    if (!c->tls) {
+        return 0;
+    }
+    c->state  = HANDSHAKING;
+    c->silent = server; /* the application does not know of it yet */
+    at_set_deadline(c, HANDSHAKE_MS);
+    if (!server) {
+        handshake(c);
+    }
     return 1;
 }
 
@@ -486,12 +706,8 @@ static void on_connected(uv_connect_t *req, int status) {
     if (c->state == CLOSING) {
         return;
     }
-    if (status < 0 || !conn_start(c)) {
+    if (status < 0 || !conn_start(c, 0)) {
         conn_close(c, AT_CLOSE_CONNECT_FAILED);
-        return;
-    }
-    if (c->h.on_open) {
-        c->h.on_open(c, c->ctx);
     }
 }
 
@@ -504,7 +720,13 @@ static void on_connected(uv_connect_t *req, int status) {
  * @return      AT_OK or an error
  */
 static int check_addr(const at_net *net, const char *addr, struct sockaddr_storage *out) {
-    return net->stopping ? AT_ERR_NOT_OPEN : parse_addr(addr, out);
+    if (net->stopping) {
+        return AT_ERR_NOT_OPEN;
+    }
+    if (parse_addr(addr, out) != AT_OK) {
+        return AT_ERR_INVALID;
+    }
+    return at_addr_allowed(net, addr) ? AT_OK : AT_ERR_INSECURE;
 }
 
 /**
@@ -527,6 +749,7 @@ int at_dial(at_net *net, const char *addr, const at_handlers *h, void *ctx) {
     if (!c) {
         return AT_ERR_NOMEM;
     }
+    at_set_deadline(c, CONNECT_MS);
     if (uv_tcp_connect(&c->connect_req, &c->tcp, (const struct sockaddr *)&sa, on_connected) != 0) {
         c->silent = 1;
         conn_close(c, AT_CLOSE_CONNECT_FAILED);
@@ -550,13 +773,9 @@ static void on_connection(uv_stream_t *server, int status) {
     if (!c) {
         return;
     }
-    if (uv_accept(server, (uv_stream_t *)&c->tcp) != 0 || !conn_start(c)) {
+    if (uv_accept(server, (uv_stream_t *)&c->tcp) != 0 || !conn_start(c, 1)) {
         c->silent = 1;
         conn_close(c, AT_CLOSE_ERROR);
-        return;
-    }
-    if (c->h.on_open) {
-        c->h.on_open(c, c->ctx);
     }
 }
 
@@ -666,9 +885,10 @@ static void on_sweep(uv_timer_t *timer) {
             c->last_rx = now;
         }
         if (c->deadline && !stalled && now >= c->deadline) {
-            conn_close(c, c->state == FLUSHING ? AT_CLOSE_LOCAL : AT_CLOSE_TIMEOUT);
+            conn_close(c, c->state == FLUSHING ? AT_CLOSE_LOCAL : c->state == CONNECTING ? AT_CLOSE_CONNECT_FAILED
+                                                                                         : AT_CLOSE_TIMEOUT);
         } else if (timeout && !c->paused && now - c->last_rx >= timeout) {
-            conn_close(c, c->state == CONNECTING ? AT_CLOSE_CONNECT_FAILED : AT_CLOSE_TIMEOUT);
+            conn_close(c, c->state < OPEN ? AT_CLOSE_CONNECT_FAILED : AT_CLOSE_TIMEOUT);
         } else if (net->opt.ping_ms && c->state == OPEN && now - c->last_tx >= net->opt.ping_ms) {
             send_frame(c, AT_FRAME_PING, 0, NULL, 0);
         }
@@ -792,6 +1012,7 @@ void at_net_destroy(at_net *net) {
     while (uv_loop_close(&net->loop) == UV_EBUSY) {
         uv_run(&net->loop, UV_RUN_NOWAIT);
     }
+    at_tls_free(net->opt.tls);
     free(net);
 }
 

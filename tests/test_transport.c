@@ -20,6 +20,7 @@ static struct {
 } t;
 
 static uv_timer_t timer;
+static int        secure;   /* run the tests over TLS */
 #define CLIENT ((void *)&t) /* ctx for the dialing side; the server's is NULL */
 
 static void on_close(at_conn *c, int reason, void *ctx) {
@@ -51,7 +52,13 @@ static void client_open(at_conn *c, void *ctx) {
 static void setup(const at_net_options *o) {
     memset(&t, 0, sizeof t);
     t.client_reason = t.server_reason = -1;
-    t.net                             = at_net_create(o);
+    at_net_options options            = o ? *o : at_net_defaults();
+    if (secure) {
+        char error[256];
+        options.tls = at_tls_load("transport-cert", error, sizeof error);
+        CHECK(options.tls);
+    }
+    t.net = at_net_create(&options);
     CHECK(t.net);
     uv_timer_init(at_net_loop(t.net), &timer);
 }
@@ -164,7 +171,7 @@ static void test_close_in_callback(void) {
 /* -- failed dials -- */
 
 static void test_dial_errors(void) {
-    at_net_options o = { 0, 5000, 1 << 20 };
+    at_net_options o = { 0, 5000, 1 << 20, NULL };
     setup(&o);
     at_handlers c     = { client_open, NULL, on_close };
     const char *bad[] = { "", "127.0.0.1", "127.0.0.1:", "127.0.0.1:70000", "127.0.0.1:1x", "host:80", "[::1:80" };
@@ -199,7 +206,7 @@ static void flood(uv_timer_t *x) {
 }
 
 static void test_slow_peer(void) {
-    at_net_options o = { 0, 0, 1 << 20 };
+    at_net_options o = { 0, 0, 1 << 20, NULL };
     setup(&o);
     at_handlers s = { server_open, NULL, on_close }, c = { slow_open, NULL, on_close };
     connect_pair(ADDR, &s, &c);
@@ -214,7 +221,7 @@ static void test_slow_peer(void) {
 
 static void test_keepalive(void) {
     at_handlers    s = { server_open, NULL, on_close }, c = { client_open, NULL, on_close };
-    at_net_options o = { 50, 200, 1 << 20 };
+    at_net_options o = { 50, 200, 1 << 20, NULL };
     setup(&o);
     connect_pair(ADDR, &s, &c);
     run_for(1000);
@@ -238,7 +245,7 @@ static void stall(uv_timer_t *x) {
 }
 
 static void test_stall(void) {
-    at_net_options o = { 50, 200, 1 << 20 };
+    at_net_options o = { 50, 200, 1 << 20, NULL };
     setup(&o);
     at_handlers s = { server_open, NULL, on_close }, c = { client_open, NULL, on_close };
     connect_pair(ADDR, &s, &c);
@@ -270,7 +277,8 @@ static void test_garbage(void) {
     uv_tcp_init(at_net_loop(t.net), &raw);
     uv_tcp_connect(&raw_connect, &raw, (const struct sockaddr *)&sa, raw_connected);
     run_for(500);
-    CHECK(t.server_reason == AT_CLOSE_PROTOCOL);
+    CHECK(t.server_reason == (secure ? -1 : AT_CLOSE_PROTOCOL));
+    CHECK(t.opens == !secure); /* with TLS, the application never sees it */
     uv_close((uv_handle_t *)&raw, NULL);
     teardown();
 }
@@ -300,7 +308,35 @@ static int have_ipv6(void) {
     return found;
 }
 
-int main(void) {
+/* -- without certificates, only this machine -- */
+
+static void test_addresses(void) {
+    static const char *const local[] = { "127.0.0.1:17498", "127.1.2.3:17498", "[::1]:17498" };
+    static const char *const other[] = { "0.0.0.0:17498", "10.0.0.1:17498", "128.0.0.1:17498", "[::]:17498", "[fe80::1]:17498" };
+    at_handlers              h       = { NULL, NULL, NULL };
+    setup(NULL);
+    for (size_t i = 0; i < 3; i++) {
+        CHECK(at_addr_allowed(t.net, local[i]));
+    }
+    for (size_t i = 0; i < 5; i++) {
+        CHECK(at_addr_valid(other[i]) && at_addr_allowed(t.net, other[i]) == secure);
+        if (!secure) {
+            CHECK(at_listen(t.net, other[i], &h, NULL) == AT_ERR_INSECURE);
+            CHECK(at_dial(t.net, other[i], &h, NULL) == AT_ERR_INSECURE);
+        }
+    }
+    CHECK(!at_addr_allowed(t.net, "nonsense"));
+    teardown();
+}
+
+static void remove_certificates(void) {
+    static const char *const files[] = { "transport-ca/ca.pem", "transport-ca/ca-key.pem", "transport-cert/ca.pem", "transport-cert/cert.pem", "transport-cert/key.pem" };
+    for (size_t i = 0; i < sizeof files / sizeof *files; i++) {
+        remove(files[i]);
+    }
+}
+
+static void test_all(void) {
     test_echo(ADDR);
     if (have_ipv6()) {
         test_echo("[::1]:17400");
@@ -313,7 +349,21 @@ int main(void) {
     test_keepalive();
     test_stall();
     test_garbage();
+    test_addresses();
+}
+
+int main(void) {
+    char error[256];
+    test_all();
     test_backoff();
+
+    /* A master's certificate can be used at both ends. */
+    remove_certificates();
+    CHECK(at_cert_create_ca("transport-ca", error, sizeof error));
+    CHECK(at_cert_issue("transport-ca", "master", "m1", "transport-cert", 1, error, sizeof error));
+    secure = 1;
+    test_all();
+    remove_certificates();
     puts("test_transport ok");
     return 0;
 }

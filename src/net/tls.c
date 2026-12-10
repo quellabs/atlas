@@ -1,0 +1,434 @@
+#include "net/tls.h"
+
+#include "core/util.h"
+
+#include <mbedtls/oid.h>
+#include <mbedtls/ssl.h>
+#include <psa/crypto.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#define WARN_DAYS 30 /* before our certificate expires */
+
+struct at_tls {
+    mbedtls_x509_crt   ca, cert;
+    mbedtls_pk_context key;
+    mbedtls_ssl_config client, server;
+};
+
+struct at_tls_session {
+    mbedtls_ssl_context ssl;
+    const uint8_t      *in; /* received and not yet read by mbedTLS */
+    size_t              in_len;
+    uint8_t            *out; /* to be sent */
+    size_t              out_len, out_cap;
+    char                role[AT_TLS_NAME_MAX + 1], id[AT_TLS_NAME_MAX + 1];
+    char                error[256];
+};
+
+/* ---- certificates ---- */
+
+/**
+ * Copies a part of a certificate's subject, which must occur exactly once.
+ *
+ * @param cert  the certificate
+ * @param oid   which part
+ * @param len   length of oid
+ * @param out   set to its text
+ * @return      nonzero on success
+ */
+static int subject_part(const mbedtls_x509_crt *cert, const char *oid, size_t len, char out[AT_TLS_NAME_MAX + 1]) {
+    int found = 0;
+    for (const mbedtls_x509_name *n = &cert->subject; n; n = n->next) {
+        if (n->oid.len != len || memcmp(n->oid.p, oid, len) != 0) {
+            continue;
+        }
+        if (found++ || n->val.len > AT_TLS_NAME_MAX || memchr(n->val.p, '\0', n->val.len)) {
+            return 0;
+        }
+        memcpy(out, n->val.p, n->val.len);
+        out[n->val.len] = '\0';
+    }
+    return found && *out;
+}
+
+/**
+ * Reads the role and ID in a certificate.
+ *
+ * @param cert  the certificate
+ * @param role  set to the role
+ * @param id    set to the ID
+ * @return      nonzero on success
+ */
+static int read_names(const mbedtls_x509_crt *cert, char role[AT_TLS_NAME_MAX + 1], char id[AT_TLS_NAME_MAX + 1]) {
+    return subject_part(cert, MBEDTLS_OID_AT_ORG_UNIT, MBEDTLS_OID_SIZE(MBEDTLS_OID_AT_ORG_UNIT), role) && subject_part(cert, MBEDTLS_OID_AT_CN, MBEDTLS_OID_SIZE(MBEDTLS_OID_AT_CN), id);
+}
+
+/**
+ * Explains what is wrong with a certificate.
+ *
+ * @param out    set to the explanation
+ * @param size   room in out
+ * @param flags  mbedTLS's findings
+ */
+static void explain(char *out, size_t size, uint32_t flags) {
+    mbedtls_x509_crt_verify_info(out, size, "", flags);
+    for (char *p = strchr(out, '\n'); p; p = strchr(p, '\n')) {
+        *p = p[1] ? ' ' : '\0';
+    }
+}
+
+/* ---- loading ---- */
+
+/**
+ * Reads one of the files.
+ *
+ * @param t     where to put it
+ * @param dir   the directory
+ * @param name  the file's name
+ * @return      nonzero on success
+ */
+static int load_file(at_tls *t, const char *dir, const char *name) {
+    char path[1024];
+    if (snprintf(path, sizeof path, "%s/%s", dir, name) >= (int)sizeof path) {
+        return 0;
+    }
+    if (strcmp(name, "key.pem") == 0) {
+        return mbedtls_pk_parse_keyfile(&t->key, path, NULL) == 0;
+    }
+    return mbedtls_x509_crt_parse_file(strcmp(name, "ca.pem") == 0 ? &t->ca : &t->cert, path) == 0;
+}
+
+/**
+ * Checks our own certificate, so that a mistake shows at once and not when
+ * someone refuses us.
+ *
+ * @param t      what has been loaded
+ * @param error  set to what is wrong
+ * @param size   room in error
+ * @return       nonzero if it is right
+ */
+static int check_own(at_tls *t, char *error, size_t size) {
+    uint32_t flags = 0;
+    if (mbedtls_x509_crt_verify(&t->cert, &t->ca, NULL, NULL, &flags, NULL, NULL) != 0) {
+        char why[256];
+        explain(why, sizeof why, flags);
+        snprintf(error, size, "cert.pem is not valid: %s", why);
+        return 0;
+    }
+    if (mbedtls_pk_check_pair(&t->cert.pk, &t->key) != 0) {
+        snprintf(error, size, "key.pem does not belong to cert.pem");
+        return 0;
+    }
+
+    char role[AT_TLS_NAME_MAX + 1], id[AT_TLS_NAME_MAX + 1];
+    if (!read_names(&t->cert, role, id)) {
+        snprintf(error, size, "cert.pem has no role and ID");
+        return 0;
+    }
+
+    mbedtls_x509_time soon;
+    if (mbedtls_x509_time_gmtime(time(NULL) + WARN_DAYS * 86400, &soon) == 0 && mbedtls_x509_time_cmp(&t->cert.valid_to, &soon) < 0) {
+        const mbedtls_x509_time *end = &t->cert.valid_to;
+        at_log("warning: the certificate of %s %s expires on %04d-%02d-%02d", role, id, end->year, end->mon, end->day);
+    }
+    return 1;
+}
+
+/**
+ * Prepares one kind of connection.
+ *
+ * @param t         the certificates
+ * @param c         set to the configuration
+ * @param endpoint  MBEDTLS_SSL_IS_CLIENT or MBEDTLS_SSL_IS_SERVER
+ * @return          nonzero on success
+ */
+static int configure(at_tls *t, mbedtls_ssl_config *c, int endpoint) {
+    if (mbedtls_ssl_config_defaults(c, endpoint, MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT) != 0) {
+        return 0;
+    }
+    mbedtls_ssl_conf_min_tls_version(c, MBEDTLS_SSL_VERSION_TLS1_3);
+    mbedtls_ssl_conf_max_tls_version(c, MBEDTLS_SSL_VERSION_TLS1_3);
+
+    /* Required on both sides: this is what makes it mutual. */
+    mbedtls_ssl_conf_authmode(c, MBEDTLS_SSL_VERIFY_REQUIRED);
+    mbedtls_ssl_conf_ca_chain(c, &t->ca, NULL);
+    return mbedtls_ssl_conf_own_cert(c, &t->cert, &t->key) == 0;
+}
+
+/**
+ * Loads the certificates in a directory.
+ *
+ * @param dir    the directory
+ * @param error  set to what is wrong
+ * @param size   room in error
+ * @return       the certificates, or NULL
+ */
+at_tls *at_tls_load(const char *dir, char *error, size_t size) {
+    static const char *const files[] = { "ca.pem", "cert.pem", "key.pem" };
+
+    at_tls *t = at_xcalloc(1, sizeof *t);
+    mbedtls_x509_crt_init(&t->ca);
+    mbedtls_x509_crt_init(&t->cert);
+    mbedtls_pk_init(&t->key);
+    mbedtls_ssl_config_init(&t->client);
+    mbedtls_ssl_config_init(&t->server);
+
+    int ok = psa_crypto_init() == PSA_SUCCESS;
+    snprintf(error, size, "cannot initialize cryptography");
+    for (size_t i = 0; ok && i < sizeof files / sizeof *files; i++) {
+        ok = load_file(t, dir, files[i]);
+        snprintf(error, size, "cannot read %s/%s", dir, files[i]);
+    }
+
+    ok = ok && check_own(t, error, size);
+    if (ok && (!configure(t, &t->client, MBEDTLS_SSL_IS_CLIENT) || !configure(t, &t->server, MBEDTLS_SSL_IS_SERVER))) {
+        snprintf(error, size, "cannot set up TLS");
+        ok = 0;
+    }
+    if (!ok) {
+        at_tls_free(t);
+        return NULL;
+    }
+    return t;
+}
+
+/**
+ * Frees certificates. Nothing may be using them.
+ *
+ * @param t  the certificates, or NULL
+ */
+void at_tls_free(at_tls *t) {
+    if (!t) {
+        return;
+    }
+    mbedtls_ssl_config_free(&t->client);
+    mbedtls_ssl_config_free(&t->server);
+    mbedtls_x509_crt_free(&t->ca);
+    mbedtls_x509_crt_free(&t->cert);
+    mbedtls_pk_free(&t->key);
+    free(t);
+}
+
+/* ---- sessions ---- */
+
+/**
+ * Takes bytes that mbedTLS wants to send.
+ *
+ * @param ctx   the session
+ * @param data  the bytes
+ * @param n     how many
+ * @return      how many were taken: all of them
+ */
+static int on_send(void *ctx, const unsigned char *data, size_t n) {
+    at_tls_session *s = ctx;
+    if (s->out_len + n > s->out_cap) {
+        s->out_cap = (s->out_len + n) * 2;
+        s->out     = at_xrealloc(s->out, s->out_cap);
+    }
+    memcpy(s->out + s->out_len, data, n);
+    s->out_len += n;
+    return (int)n; /* a record, so 16 KiB or so */
+}
+
+/**
+ * Gives mbedTLS bytes that were received.
+ *
+ * @param ctx   the session
+ * @param buf   where to put them
+ * @param size  how many it wants
+ * @return      how many there are
+ */
+static int on_receive(void *ctx, unsigned char *buf, size_t size) {
+    at_tls_session *s = ctx;
+    size_t          n = s->in_len < size ? s->in_len : size;
+    if (n == 0) {
+        return MBEDTLS_ERR_SSL_WANT_READ;
+    }
+    memcpy(buf, s->in, n);
+    s->in += n;
+    s->in_len -= n;
+    return (int)n;
+}
+
+/**
+ * Starts a session.
+ *
+ * @param t       the certificates, which must outlive it
+ * @param server  nonzero for the end that accepted the connection
+ * @return        the session, or NULL
+ */
+at_tls_session *at_tls_open(at_tls *t, int server) {
+    at_tls_session *s = at_xcalloc(1, sizeof *s);
+    mbedtls_ssl_init(&s->ssl);
+
+    /* There is no host name to check: what matters is the role, which the
+     * session layer looks at. mbedTLS wants to be told so. */
+    if (mbedtls_ssl_setup(&s->ssl, server ? &t->server : &t->client) != 0 || (!server && mbedtls_ssl_set_hostname(&s->ssl, NULL) != 0)) {
+        at_tls_close(s);
+        return NULL;
+    }
+    mbedtls_ssl_set_bio(&s->ssl, s, on_send, on_receive, NULL);
+    return s;
+}
+
+/**
+ * Frees a session.
+ *
+ * @param s  the session, or NULL
+ */
+void at_tls_close(at_tls_session *s) {
+    if (!s) {
+        return;
+    }
+    mbedtls_ssl_free(&s->ssl);
+    free(s->out);
+    free(s);
+}
+
+/**
+ * Gives a session bytes that were received. They must stay where they are
+ * until it has read them all.
+ *
+ * @param s     the session
+ * @param data  the bytes
+ * @param n     how many
+ */
+void at_tls_feed(at_tls_session *s, const uint8_t *data, size_t n) {
+    s->in     = data;
+    s->in_len = n;
+}
+
+/**
+ * Notes why a session failed.
+ *
+ * @param s  the session
+ * @param r  mbedTLS's error
+ * @return   AT_TLS_FAIL
+ */
+static int failed(at_tls_session *s, int r) {
+    uint32_t flags = mbedtls_ssl_get_verify_result(&s->ssl);
+    if (flags != 0 && flags != UINT32_MAX) { /* the maximum: not checked yet */
+        explain(s->error, sizeof s->error, flags);
+    } else if (r == MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE) {
+        snprintf(s->error, sizeof s->error, "the other side refused us; perhaps our certificate has expired or is of another cluster");
+    } else if (r == MBEDTLS_ERR_SSL_NO_CLIENT_CERTIFICATE) {
+        snprintf(s->error, sizeof s->error, "the other side has no certificate");
+    } else if (r == MBEDTLS_ERR_SSL_INVALID_RECORD) {
+        snprintf(s->error, sizeof s->error, "this is not TLS");
+    } else {
+        snprintf(s->error, sizeof s->error, "TLS error -0x%04x", (unsigned)-r);
+    }
+    return AT_TLS_FAIL;
+}
+
+/**
+ * Continues the handshake.
+ *
+ * @param s  the session
+ * @return   1 if it is done, 0 if it needs more bytes, or AT_TLS_FAIL
+ */
+int at_tls_handshake(at_tls_session *s) {
+    int r = mbedtls_ssl_handshake(&s->ssl);
+    if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) {
+        return 0;
+    }
+    if (r != 0) {
+        return failed(s, r);
+    }
+
+    const mbedtls_x509_crt *cert = mbedtls_ssl_get_peer_cert(&s->ssl);
+    if (!cert || !read_names(cert, s->role, s->id)) {
+        snprintf(s->error, sizeof s->error, "the other side's certificate has no role and ID");
+        return AT_TLS_FAIL;
+    }
+    return 1;
+}
+
+/**
+ * Reads what the other end wrote.
+ *
+ * @param s     the session
+ * @param buf   where to put it
+ * @param size  room in buf
+ * @return      how many bytes, 0 if it needs more, AT_TLS_END or AT_TLS_FAIL
+ */
+int at_tls_read(at_tls_session *s, uint8_t *buf, size_t size) {
+    int r = mbedtls_ssl_read(&s->ssl, buf, size);
+    if (r > 0) {
+        return r;
+    }
+    if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) {
+        return 0;
+    }
+    return r == 0 || r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY ? AT_TLS_END : failed(s, r);
+}
+
+/**
+ * Writes to the other end.
+ *
+ * @param s     the session
+ * @param data  the bytes
+ * @param n     how many
+ * @return      0, or AT_TLS_FAIL
+ */
+int at_tls_write(at_tls_session *s, const uint8_t *data, size_t n) {
+    while (n > 0) {
+        int r = mbedtls_ssl_write(&s->ssl, data, n);
+        if (r <= 0) {
+            return failed(s, r);
+        }
+        data += r;
+        n -= (size_t)r;
+    }
+    return 0;
+}
+
+/**
+ * Takes the bytes that are to be sent.
+ *
+ * @param s  the session
+ * @param n  set to how many there are
+ * @return   the bytes, to be freed, or NULL if there are none
+ */
+uint8_t *at_tls_take(at_tls_session *s, size_t *n) {
+    uint8_t *out = s->out_len ? s->out : NULL;
+    *n           = s->out_len;
+    if (out) {
+        s->out     = NULL;
+        s->out_len = s->out_cap = 0;
+    }
+    return out;
+}
+
+/**
+ * Tells why a session failed.
+ *
+ * @param s  the session
+ * @return   the reason
+ */
+const char *at_tls_error(const at_tls_session *s) {
+    return s->error;
+}
+
+/**
+ * Tells the role of the other end, after the handshake.
+ *
+ * @param s  the session
+ * @return   the role
+ */
+const char *at_tls_peer_role(const at_tls_session *s) {
+    return s->role;
+}
+
+/**
+ * Tells the ID of the other end, after the handshake.
+ *
+ * @param s  the session
+ * @return   the ID
+ */
+const char *at_tls_peer_id(const at_tls_session *s) {
+    return s->id;
+}

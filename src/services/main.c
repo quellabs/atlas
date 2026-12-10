@@ -18,6 +18,7 @@
 static at_net     *net;
 static at_client  *client;
 static const char *id = "services";
+static const char *tls_dir;
 static int         exit_status;
 
 static at_view           view;
@@ -412,7 +413,7 @@ static void on_signal(uv_signal_t *s, int sig) {
  */
 static void usage(void) {
     fprintf(stderr,
-            "usage: atlas-services [--master ADDR]... [--cluster NAME] [--id ID] FILE\n"
+            "usage: atlas-services [--master ADDR]... [--cluster NAME] [--tls DIR] [--id ID] FILE\n"
             "Keeps the services in FILE running, and follows changes to it.\n"
             "The ID (default \"services\") tells schedulers apart: one that starts\n"
             "with an ID that is in use takes over from the other.\n");
@@ -434,6 +435,8 @@ static void parse_args(int argc, char **argv, const char **masters, at_client_op
             masters[o->nmasters++] = argv[i + 1];
         } else if (strcmp(argv[i], "--cluster") == 0) {
             o->cluster = argv[i + 1];
+        } else if (strcmp(argv[i], "--tls") == 0) {
+            tls_dir = argv[i + 1];
         } else if (strcmp(argv[i], "--id") == 0) {
             id = argv[i + 1];
         } else {
@@ -461,10 +464,10 @@ static void parse_args(int argc, char **argv, const char **masters, at_client_op
  */
 static void run(const at_client_options *o) {
     static const at_client_handlers handlers = { on_ready, on_message, on_down, on_fatal };
-    net                                      = at_net_create(NULL);
-    client                                   = net ? at_client_start(net, o, &handlers, NULL) : NULL;
+    net                                      = at_open_net(tls_dir);
+    client                                   = at_client_start(net, o, &handlers, NULL);
     if (!client) {
-        at_die("a master's address, the cluster's name or the ID is not valid");
+        at_die("a master's address, the cluster's name or the ID is not valid; or a master is on another machine, which takes --tls");
     }
 
     uv_loop_t  *loop = at_net_loop(net);
@@ -496,7 +499,7 @@ static void run(const at_client_options *o) {
  */
 int main(int argc, char **argv) {
     const char      **masters = at_xcalloc((size_t)argc + 1, sizeof *masters);
-    at_client_options o       = { .cluster = "atlas", .role = AT_ROLE_SCHEDULER };
+    at_client_options o       = { .cluster = "atlas", .role = AT_ROLE_SCHEDULER, .max_backoff_ms = 5000 };
     parse_args(argc, argv, masters, &o);
     if (!load()) {
         at_die("cannot read the services from %s", path);

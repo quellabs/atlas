@@ -30,8 +30,12 @@ struct at_journal {
     bytes              pending, writing;
     int                busy;
     int                error;
-    size_t             size;  /* of the file */
-    size_t             limit; /* compact it when it reaches this size */
+    uint64_t           appended;   /* the number of the last record */
+    uint64_t           writing_to; /* that of the last one being written */
+    int                replace;    /* the file has to be replaced */
+    int                replacing;  /* it is being replaced, which must not fail */
+    size_t             size;       /* of the file */
+    size_t             limit;      /* compact it when it reaches this size */
 };
 
 /**
@@ -243,26 +247,8 @@ static void on_work(uv_work_t *w) {
 }
 
 /**
- * Reports a record that is now on disk.
- *
- * @param f    the frame
- * @param ctx  the journal
- * @return     0, to continue
- */
-static int on_committed(const at_frame *f, void *ctx) {
-    at_journal *j = ctx;
-    at_record   r;
-    char        id[256];
-    if (!decode(f, &r, id)) {
-        at_die("journal record damaged in memory");
-    }
-    j->options.apply(&r, j->options.ctx);
-    return 0;
-}
-
-/**
- * Called when a batch is on disk: reports its records, then writes what was
- * added meanwhile. A failed write ends the program, since continuing would
+ * Called when a batch is on disk: reports that, then writes what was added
+ * meanwhile. A failed write ends the program, since continuing would
  * mean promising things we cannot remember.
  *
  * @param w       the work request
@@ -277,17 +263,12 @@ static void on_work_done(uv_work_t *w, int status) {
     if (status < 0) {
         at_die("cannot write the journal: %s", uv_strerror(status));
     }
-    at_parser p = { 0 };
-    p.max       = MAX_PAYLOAD;
-    if (at_parser_feed(&p, j->writing.data, j->writing.len, on_committed, j) != AT_PARSE_OK || p.len) {
-        at_die("journal records damaged in memory");
-    }
-    at_parser_free(&p);
     j->size += j->writing.len;
     j->writing.len = 0;
-    j->busy        = 0;
 
-    if (j->size >= j->limit) {
+    j->options.stored(j->writing_to, j->options.ctx);
+    j->busy = 0;
+    if (j->replace || j->size >= j->limit) {
         compact(j);
     } else {
         flush(j); /* what was appended meanwhile */
@@ -318,9 +299,10 @@ static void flush(at_journal *j) {
     if (j->busy || !j->pending.len) {
         return;
     }
-    bytes b    = j->writing;
-    j->writing = j->pending;
-    j->pending = b;
+    bytes b       = j->writing;
+    j->writing    = j->pending;
+    j->pending    = b;
+    j->writing_to = j->appended;
     start_work(j, on_work, on_work_done);
 }
 
@@ -331,10 +313,13 @@ static void flush(at_journal *j) {
  *
  * @param j  the journal
  * @param r  the record
+ * @return   its number
  */
-void at_journal_append(at_journal *j, const at_record *r) {
+uint64_t at_journal_append(at_journal *j, const at_record *r) {
     encode(&j->pending, r);
+    j->appended++;
     flush(j);
+    return j->appended;
 }
 
 /* ---- compacting ---- */
@@ -382,7 +367,9 @@ static void on_compacted(uv_work_t *w, int status) {
         at_die("cannot open %s: %s", j->path, uv_strerror(j->file));
     }
 
-    if (status < 0) {
+    if (status < 0 && j->replacing) {
+        at_die("cannot replace the journal: %s", uv_strerror(status));
+    } else if (status < 0) {
         at_log("warning: cannot compact the journal: %s", uv_strerror(status));
     } else {
         at_log("compacted the journal from %zu to %zu bytes", j->size, j->writing.len);
@@ -390,8 +377,16 @@ static void on_compacted(uv_work_t *w, int status) {
     }
     j->limit       = j->size * 2 > j->options.max_size ? j->size * 2 : j->options.max_size;
     j->writing.len = 0;
-    j->busy        = 0;
-    flush(j);
+
+    if (j->replacing) {
+        j->options.stored(j->writing_to, j->options.ctx);
+    }
+    j->busy = 0;
+    if (j->replace) {
+        compact(j);
+    } else {
+        flush(j);
+    }
 }
 
 /**
@@ -406,15 +401,39 @@ static void encode_version(bytes *b) {
 
 /**
  * Starts replacing the file by a smaller one. Nothing is being written now,
- * and what is added meanwhile goes to the new file.
+ * and what is added meanwhile goes to the new file. What was waiting does so
+ * too, though it is part of what is saved: if this fails, the old file needs
+ * it. But if this must not fail it is dropped.
  *
  * @param j  the journal
  */
 static void compact(at_journal *j) {
-    j->busy = 1; /* what is added from here on has to wait */
+    j->busy      = 1; /* what is added from here on has to wait */
+    j->replacing = j->replace;
+    j->replace   = 0;
+    if (j->replacing) {
+        j->pending.len = 0;
+        j->writing_to  = j->appended;
+    }
     encode_version(&j->writing);
     j->options.save(j, j->options.ctx);
     start_work(j, on_compact, on_compacted);
+}
+
+/**
+ * Replaces everything in the file by what the save callback saves. That may be
+ * called at once, or after what is being written now.
+ *
+ * @param j  the journal
+ * @return   the number that will be reported as stored once this is done
+ */
+uint64_t at_journal_replace(at_journal *j) {
+    uint64_t number = ++j->appended;
+    j->replace      = 1;
+    if (!j->busy) {
+        compact(j);
+    }
+    return number;
 }
 
 /**
@@ -455,7 +474,7 @@ static int on_replayed(const at_frame *f, void *ctx) {
         }
         rp->started = 1;
     } else {
-        rp->j->options.apply(&r, rp->j->options.ctx);
+        rp->j->options.load(&r, rp->j->options.ctx);
     }
     rp->valid += AT_FRAME_HEADER + f->len;
     return 0;
@@ -547,7 +566,7 @@ static int read_records(at_journal *j) {
 }
 
 /**
- * Opens a journal, creating it if needed, and applies the records in it
+ * Opens a journal, creating it if needed, and loads the records in it
  * before this returns. Exits the program if the journal cannot be used.
  *
  * @param loop  the event loop

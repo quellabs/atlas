@@ -1,4 +1,6 @@
 /* Atlas transport: framed messages over TCP, on a single event-loop thread.
+ * With certificates (see tls.h) every connection uses mutual TLS. Without them
+ * none does, and only programs on the same machine can connect.
  *
  * Rules:
  *  1. Every function and callback runs on the loop thread.
@@ -10,6 +12,8 @@
  */
 #ifndef ATLAS_NET_H
 #define ATLAS_NET_H
+
+#include "atlas/tls.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -42,7 +46,8 @@ enum at_error {
     AT_ERR_NOMEM    = -4,
     AT_ERR_IO       = -5,
     AT_ERR_FENCED   = -6, /* a newer instance has taken over this identity */
-    AT_ERR_VERSION  = -7  /* the peer speaks another protocol version */
+    AT_ERR_VERSION  = -7, /* the peer speaks another protocol version */
+    AT_ERR_INSECURE = -8  /* another machine, and no certificates */
 };
 
 enum at_close_reason {
@@ -54,6 +59,7 @@ enum at_close_reason {
     AT_CLOSE_PROTOCOL,       /* the peer sent an invalid frame */
     AT_CLOSE_ERROR,          /* socket or memory error */
     AT_CLOSE_SHUTDOWN,       /* at_net_stop */
+    AT_CLOSE_INSECURE,       /* TLS failed, e.g. a certificate was not accepted */
     AT_CLOSE_REASONS
 };
 
@@ -70,6 +76,7 @@ typedef struct {
     uint32_t ping_ms;    /* ping after this long without sending; 0 = never */
     uint32_t timeout_ms; /* close after this long without receiving; 0 = never */
     size_t   max_queue;  /* close when this many unsent bytes are queued */
+    at_tls  *tls;        /* our certificates, freed with the network; NULL = none */
 } at_net_options;
 
 at_net_options at_net_defaults(void);
@@ -81,6 +88,7 @@ void              at_net_stop(at_net *net);
 void              at_net_destroy(at_net *net);
 
 int at_addr_valid(const char *addr);
+int at_addr_allowed(const at_net *net, const char *addr);
 int at_listen(at_net *net, const char *addr, const at_handlers *h, void *ctx);
 int at_dial(at_net *net, const char *addr, const at_handlers *h, void *ctx);
 
@@ -96,6 +104,10 @@ int  at_resume(at_conn *c);
 
 void  at_conn_set_data(at_conn *c, void *data);
 void *at_conn_data(const at_conn *c);
+
+/* From the peer's certificate, or NULL without TLS. */
+const char *at_conn_peer_role(const at_conn *c);
+const char *at_conn_peer_id(const at_conn *c);
 
 /* Reconnect delay: random in [0, cap], where cap doubles on each call. */
 typedef struct {

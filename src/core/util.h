@@ -21,10 +21,14 @@ __attribute__((noreturn)) void at_die(const char *fmt, ...) AT_PRINTF(1, 2);
 void *at_xcalloc(size_t n, size_t size);
 void *at_xrealloc(void *p, size_t size);
 
+void at_buf_add(at_buf *b, const void *data, size_t len);
+
 uint32_t at_parse_cpu(const char *s);
 uint64_t at_parse_memory(const char *s);
 int      at_parse_port(const char *s, at_port *out);
 
 uint64_t at_random64(void);
+
+at_net *at_open_net(const char *tls_dir);
 
 #endif

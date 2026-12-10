@@ -9,7 +9,7 @@
 #include "atlas/net.h"
 
 /* Both sides must match. Raise it whenever an encoding changes. */
-#define AT_PROTOCOL_VERSION 2
+#define AT_PROTOCOL_VERSION 3
 
 #define AT_ID_MAX             63 /* [a-z0-9][a-z0-9._-]* */
 #define AT_TEXT_MAX           1024
@@ -20,6 +20,9 @@
 #define AT_MAX_PLACEMENTS     256
 #define AT_MAX_CONDITIONS     256
 #define AT_MAX_REPORTED_TASKS 4096
+#define AT_MAX_MASTERS        9
+#define AT_MAX_ENTRIES        1024 /* of Raft's log, in a message */
+#define AT_ADDR_MAX           63
 
 enum at_msg_type {
     /* Session: handled by session.h, never seen by the application. */
@@ -41,7 +44,13 @@ enum at_msg_type {
     AT_MSG_WATCH  = 0x0302,
     AT_MSG_NODE   = 0x0303, /* an at_node_info */
     AT_MSG_TASK   = 0x0304, /* an at_task_info */
-    AT_MSG_SYNCED = 0x0305
+    AT_MSG_SYNCED = 0x0305,
+    /* Admins */
+    AT_MSG_MASTERS       = 0x0400, /* admin -> master (empty), and an at_master_list back */
+    AT_MSG_MASTER_CHANGE = 0x0401, /* admin -> master */
+    AT_MSG_MASTER_RESULT = 0x0402, /* master -> admin, once it is done or has failed */
+    /* Masters */
+    AT_MSG_RAFT = 0x0500 /* an at_raft_message */
 };
 
 /* ---- session ---- */
@@ -51,7 +60,8 @@ enum at_msg_type {
 enum at_role {
     AT_ROLE_AGENT     = 1,
     AT_ROLE_SCHEDULER = 2,
-    AT_ROLE_ADMIN     = 3
+    AT_ROLE_ADMIN     = 3,
+    AT_ROLE_MASTER    = 4
 };
 
 #define AT_ADMIN_OWNER "cli"
@@ -221,6 +231,84 @@ typedef struct {
     uint64_t revision;
 } at_synced;
 
+/* ---- masters ---- */
+
+enum at_master_status {
+    AT_MASTER_DOWN,
+    AT_MASTER_UP,
+    AT_MASTER_LEADER
+};
+
+typedef struct {
+    const char *id, *addr;
+    uint8_t     voter;  /* 0 = still catching up */
+    uint8_t     status; /* enum at_master_status; not used in Raft's log */
+} at_master;
+
+typedef struct {
+    uint64_t   cluster; /* a random number that identifies it */
+    at_master *masters;
+    uint32_t   nmasters;
+} at_master_list;
+
+typedef struct {
+    uint8_t     add; /* else remove */
+    const char *id;
+    const char *addr; /* only to add */
+} at_master_change;
+
+typedef struct {
+    uint8_t     ok;
+    const char *message;
+} at_master_result;
+
+/* ---- Raft: see docs/raft.md ---- */
+
+enum at_raft_message_kind {
+    AT_RAFT_ASK = 1, /* would you vote for me? */
+    AT_RAFT_ASK_REPLY,
+    AT_RAFT_VOTE,
+    AT_RAFT_VOTE_REPLY,
+    AT_RAFT_APPEND,
+    AT_RAFT_APPEND_REPLY,
+    AT_RAFT_SNAPSHOT,
+    AT_RAFT_SNAPSHOT_REPLY
+};
+
+enum at_entry_kind {
+    AT_ENTRY_RECORD = 1,
+    AT_ENTRY_EMPTY,
+    AT_ENTRY_MASTERS /* an at_master_list */
+};
+
+typedef struct {
+    uint64_t       term;
+    uint8_t        kind; /* enum at_entry_kind */
+    const uint8_t *data;
+    uint32_t       len;
+} at_entry;
+
+/* After decoding, data points into the message that was decoded. */
+typedef struct {
+    uint8_t        kind; /* enum at_raft_message_kind */
+    const char    *to;
+    uint64_t       cluster; /* 0 = not known yet */
+    uint64_t       term;
+    uint64_t       index, log_term; /* ask, vote: the sender's last entry. Append: the entry before
+                                  * these. Snapshot: the last entry in it. Replies: index is the
+                                  * last one that matches or, if not ok, the one that does not */
+    uint64_t       commit;          /* append: the last committed entry */
+    uint64_t       offset;          /* snapshot: where the data goes. Its reply: how much has arrived.
+                                  * Append's reply, if not ok: try after this entry */
+    uint64_t       total;           /* snapshot: its size */
+    uint8_t        ok;              /* replies */
+    uint8_t        voter;           /* append, snapshot: the receiver has a vote */
+    at_entry      *entries;         /* append */
+    uint32_t       nentries;
+    const uint8_t *data; /* snapshot */
+    uint32_t       len;
+} at_raft_message;
+
 /* ---- saved state ---- */
 
 /* A task as the master's snapshots hold it. */
@@ -273,5 +361,9 @@ AT_DECLARE_MESSAGE(node_info)
 AT_DECLARE_MESSAGE(task_info)
 AT_DECLARE_MESSAGE(synced)
 AT_DECLARE_MESSAGE(saved_task)
+AT_DECLARE_MESSAGE(master_list)
+AT_DECLARE_MESSAGE(master_change)
+AT_DECLARE_MESSAGE(master_result)
+AT_DECLARE_MESSAGE(raft_message)
 
 #endif

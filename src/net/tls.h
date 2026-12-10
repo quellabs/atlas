@@ -1,0 +1,28 @@
+/* One end of a TLS connection, without the network: bytes go in and come out.
+ * Used by the transport. */
+#ifndef ATLAS_NET_TLS_H
+#define ATLAS_NET_TLS_H
+
+#include "atlas/tls.h"
+
+#include <stdint.h>
+
+#define AT_TLS_END  (-1) /* the other end closed the connection properly */
+#define AT_TLS_FAIL (-2) /* see at_tls_error */
+
+typedef struct at_tls_session at_tls_session;
+
+at_tls_session *at_tls_open(at_tls *t, int server);
+void            at_tls_close(at_tls_session *s);
+
+void     at_tls_feed(at_tls_session *s, const uint8_t *data, size_t n);
+int      at_tls_handshake(at_tls_session *s);
+int      at_tls_read(at_tls_session *s, uint8_t *buf, size_t size);
+int      at_tls_write(at_tls_session *s, const uint8_t *data, size_t n);
+uint8_t *at_tls_take(at_tls_session *s, size_t *n);
+
+const char *at_tls_error(const at_tls_session *s);
+const char *at_tls_peer_role(const at_tls_session *s);
+const char *at_tls_peer_id(const at_tls_session *s);
+
+#endif

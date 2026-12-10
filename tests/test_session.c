@@ -133,7 +133,7 @@ static const at_client_handlers client_handlers = { on_ready, on_message, on_dow
 
 static void start(cli *x, const char *cluster, uint64_t epoch) {
     static const char *const masters[] = { ADDR };
-    at_client_options        o         = { masters, 1, cluster, "web", AT_ROLE_SCHEDULER, epoch };
+    at_client_options        o         = { masters, 1, cluster, "web", AT_ROLE_SCHEDULER, epoch, 0 };
     x->client                          = at_client_start(net, &o, &client_handlers, x);
     CHECK(x->client);
 }
@@ -370,7 +370,7 @@ static void test_bad_handshakes(void) {
 static void test_options(void) {
     setup();
     const char *const good[] = { ADDR }, *const bad[] = { "localhost:1" };
-    at_client_options o = { bad, 1, "test", "web", AT_ROLE_AGENT, 0 };
+    at_client_options o = { bad, 1, "test", "web", AT_ROLE_AGENT, 0, 0 };
     CHECK(!at_client_start(net, &o, &client_handlers, &a));
     o.masters = good;
     o.id      = "Web";

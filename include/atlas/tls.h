@@ -1,0 +1,22 @@
+/* Mutual TLS: both ends of a connection prove who they are.
+ *
+ * A cluster has its own certificate authority (CA). It gives everyone who may
+ * connect a certificate, which says what they are (a role: master, agent,
+ * scheduler or admin) and what they are called (an ID). Each of them keeps
+ * three files in a directory: ca.pem, cert.pem and key.pem. */
+#ifndef ATLAS_TLS_H
+#define ATLAS_TLS_H
+
+#include <stddef.h>
+
+#define AT_TLS_NAME_MAX 63
+
+typedef struct at_tls at_tls;
+
+at_tls *at_tls_load(const char *dir, char *error, size_t size);
+void    at_tls_free(at_tls *t);
+
+int at_cert_create_ca(const char *dir, char *error, size_t size);
+int at_cert_issue(const char *ca_dir, const char *role, const char *id, const char *dir, int days, char *error, size_t size);
+
+#endif

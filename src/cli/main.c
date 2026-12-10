@@ -1,6 +1,7 @@
 /* atlas: look at the cluster, and run and stop tasks by hand. */
 #include "atlas/session.h"
 #include "atlas/state.h"
+#include "cli/cert.h"
 #include "core/util.h"
 #include "core/view.h"
 
@@ -9,7 +10,8 @@
 #include <string.h>
 #include <uv.h>
 
-#define CONNECT_MS 10000
+#define CONNECT_MS     10000
+#define MAX_BACKOFF_MS 1000
 
 static at_net    *net;
 static at_client *client;
@@ -19,7 +21,9 @@ static enum {
     NODES,
     TASKS,
     RUN,
-    STOP
+    STOP,
+    MASTERS,
+    CHANGE_MASTERS
 } command;
 
 static int status = 1;
@@ -32,6 +36,8 @@ static uint64_t    seq;
 /* stop */
 static char        stop_owner[AT_ID_MAX + 1];
 static const char *stop_id;
+/* master add, master remove */
+static at_master_change change;
 
 /**
  * Ends the program.
@@ -213,12 +219,70 @@ static void send_stop(void) {
     at_buf_free(&b);
 }
 
+/**
+ * Prints the masters.
+ *
+ * @param f  the message with the list
+ */
+static void print_masters(const at_frame *f) {
+    at_arena       arena = { 0 };
+    at_master_list list;
+    if (at_decode_master_list(&arena, f->data, f->len, &list) != AT_OK) {
+        at_die("bad message from the master");
+    }
+    printf("%-20s %-24s %-7s %s\n", "MASTER", "ADDRESS", "STATUS", "VOTES");
+    for (uint32_t i = 0; i < list.nmasters; i++) {
+        const at_master *m     = &list.masters[i];
+        const char      *state = m->status == AT_MASTER_LEADER ? "leader" : m->status == AT_MASTER_UP ? "up"
+                                                                                                      : "down";
+        printf("%-20s %-24s %-7s %s\n", m->id, m->addr, state, m->voter ? "yes" : "not yet");
+    }
+    at_arena_free(&arena);
+    finish(0);
+}
+
+/**
+ * Asks the master to add or remove a master.
+ */
+static void send_change(void) {
+    at_buf b = { 0 };
+    if (at_encode_master_change(&b, &change) == AT_OK) {
+        at_client_send(client, AT_MSG_MASTER_CHANGE, 1, &b);
+    } else {
+        fprintf(stderr, "the ID or address is not valid\n");
+        finish(2);
+    }
+    at_buf_free(&b);
+}
+
+/**
+ * Handles the answer to that.
+ *
+ * @param f  the message
+ */
+static void got_master_result(const at_frame *f) {
+    at_arena         arena = { 0 };
+    at_master_result r;
+    if (at_decode_master_result(&arena, f->data, f->len, &r) != AT_OK) {
+        at_die("bad message from the master");
+    }
+    if (!r.ok) {
+        fprintf(stderr, "refused: %s\n", r.message);
+    } else if (change.add) {
+        printf("%s added; it gets a vote once it has caught up\n", change.id);
+    } else {
+        printf("%s removed\n", change.id);
+    }
+    at_arena_free(&arena);
+    finish(!r.ok);
+}
+
 /* ---- session ---- */
 
 static uv_timer_t connect_timer;
 
 /**
- * Called once connected: asks for the state of the cluster.
+ * Called once connected: asks for what the command needs.
  *
  * @param c    the session with the master
  * @param ctx  not used
@@ -227,7 +291,29 @@ static void on_ready(at_client *c, void *ctx) {
     (void)ctx;
     at_buf empty = { 0 };
     uv_timer_stop(&connect_timer);
-    at_client_send(c, AT_MSG_WATCH, 0, &empty);
+    if (command == CHANGE_MASTERS) {
+        send_change();
+    } else {
+        at_client_send(c, command == MASTERS ? AT_MSG_MASTERS : AT_MSG_WATCH, 0, &empty);
+    }
+}
+
+/**
+ * Carries out the command, now that we know the state of the cluster.
+ */
+static void on_synced(void) {
+    synced = 1;
+    if (command == NODES) {
+        print_nodes();
+        finish(0);
+    } else if (command == TASKS) {
+        print_tasks();
+        finish(0);
+    } else if (command == RUN) {
+        send_claim();
+    } else {
+        send_stop();
+    }
 }
 
 /**
@@ -253,18 +339,13 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
         got_result(f);
         break;
     case AT_MSG_SYNCED:
-        synced = 1;
-        if (command == NODES) {
-            print_nodes();
-            finish(0);
-        } else if (command == TASKS) {
-            print_tasks();
-            finish(0);
-        } else if (command == RUN) {
-            send_claim();
-        } else {
-            send_stop();
-        }
+        on_synced();
+        break;
+    case AT_MSG_MASTERS:
+        print_masters(f);
+        break;
+    case AT_MSG_MASTER_RESULT:
+        got_master_result(f);
         break;
     default:
         break;
@@ -311,7 +392,7 @@ static void on_fatal(at_client *c, int code, const char *message, void *ctx) {
  */
 static void on_connect_timeout(uv_timer_t *t) {
     (void)t;
-    fprintf(stderr, "cannot reach the master\n");
+    fprintf(stderr, "cannot reach a master that leads\n");
     finish(1);
 }
 
@@ -322,7 +403,7 @@ static void on_connect_timeout(uv_timer_t *t) {
  */
 static void usage(void) {
     fprintf(stderr,
-            "usage: atlas [--master ADDR] [--cluster NAME] COMMAND\n"
+            "usage: atlas [--master ADDR]... [--cluster NAME] [--tls DIR] COMMAND\n"
             "  nodes                      list the nodes\n"
             "  tasks                      list the tasks\n"
             "  run [options] IMAGE [ARG]...\n"
@@ -333,7 +414,12 @@ static void usage(void) {
             "      --port HOST:CONTAINER[/udp]\n"
             "      --env NAME=VALUE\n"
             "  stop TASK                  as shown by `atlas tasks`\n"
-            "The master's address can also be set in ATLAS_MASTER.\n");
+            "  masters                    list the masters\n"
+            "  master add ID ADDR         add a master, which was started with --join\n"
+            "  master remove ID\n"
+            "  cert create|issue ...      make certificates\n"
+            "The masters' addresses can also be set in ATLAS_MASTER, separated by commas,\n"
+            "and the directory with certificates in ATLAS_TLS.\n");
     exit(2);
 }
 
@@ -394,22 +480,42 @@ static void parse_run(int argc, char **argv, int i) {
     spec.nargs = (uint32_t)(argc - i);
 }
 
+/* ---- main ---- */
+
+static const char *masters[AT_MAX_MASTERS];
+static size_t      nmasters;
+static const char *cluster = "atlas", *tls_dir;
+
 /**
- * Runs a command.
+ * Adds addresses of masters.
+ *
+ * @param list  the addresses, separated by commas
+ */
+static void add_masters(const char *list) {
+    char *copy = at_xcalloc(1, strlen(list) + 1); /* stays for good */
+    strcpy(copy, list);
+    for (const char *addr = strtok(copy, ","); addr; addr = strtok(NULL, ",")) {
+        if (nmasters == AT_MAX_MASTERS) {
+            at_die("too many masters");
+        }
+        masters[nmasters++] = addr;
+    }
+}
+
+/**
+ * Reads the options before the command.
  *
  * @param argc  number of arguments
  * @param argv  the arguments
- * @return      the exit status
+ * @return      the index of the command
  */
-int main(int argc, char **argv) {
-    const char *master = getenv("ATLAS_MASTER"), *cluster = "atlas";
-    if (!master) {
-        master = "127.0.0.1:7400";
-    }
+static int parse_options(int argc, char **argv) {
     int i = 1;
     for (; i + 1 < argc && argv[i][0] == '-'; i += 2) {
         if (strcmp(argv[i], "--master") == 0) {
-            master = argv[i + 1];
+            add_masters(argv[i + 1]);
+        } else if (strcmp(argv[i], "--tls") == 0) {
+            tls_dir = argv[i + 1];
         } else if (strcmp(argv[i], "--cluster") == 0) {
             cluster = argv[i + 1];
         } else {
@@ -419,38 +525,77 @@ int main(int argc, char **argv) {
     if (i >= argc) {
         usage();
     }
-    const char *name = argv[i++];
-    if (strcmp(name, "nodes") == 0 && i == argc) {
+
+    const char *env = getenv("ATLAS_MASTER");
+    if (!nmasters && env) {
+        add_masters(env);
+    }
+    if (!nmasters) {
+        add_masters("127.0.0.1:7400");
+    }
+    return i;
+}
+
+/**
+ * Reads the arguments of the stop command.
+ *
+ * @param name  the task, as OWNER/ID
+ */
+static void parse_stop(const char *name) {
+    const char *slash = strchr(name, '/');
+    if (!slash || (size_t)(slash - name) > AT_ID_MAX) {
+        usage();
+    }
+    memcpy(stop_owner, name, (size_t)(slash - name));
+    stop_id = slash + 1;
+    command = STOP;
+}
+
+/**
+ * Reads the command.
+ *
+ * @param argc  number of arguments after its name
+ * @param argv  the name, and the arguments
+ */
+static void parse_command(int argc, char **argv) {
+    const char *name = argv[0];
+    if (strcmp(name, "nodes") == 0 && argc == 0) {
         command = NODES;
-    } else if (strcmp(name, "tasks") == 0 && i == argc) {
+    } else if (strcmp(name, "tasks") == 0 && argc == 0) {
         command = TASKS;
+    } else if (strcmp(name, "masters") == 0 && argc == 0) {
+        command = MASTERS;
     } else if (strcmp(name, "run") == 0) {
         command = RUN;
-        parse_run(argc, argv, i);
-    } else if (strcmp(name, "stop") == 0 && i + 1 == argc) {
-        command           = STOP;
-        const char *slash = strchr(argv[i], '/');
-        if (!slash || (size_t)(slash - argv[i]) > AT_ID_MAX) {
-            usage();
-        }
-        memcpy(stop_owner, argv[i], (size_t)(slash - argv[i]));
-        stop_id = slash + 1;
+        parse_run(argc + 1, argv, 1);
+    } else if (strcmp(name, "stop") == 0 && argc == 1) {
+        parse_stop(argv[1]);
+    } else if (strcmp(name, "master") == 0 && argc == 3 && strcmp(argv[1], "add") == 0) {
+        command = CHANGE_MASTERS;
+        change  = (at_master_change){ 1, argv[2], argv[3] };
+    } else if (strcmp(name, "master") == 0 && argc == 2 && strcmp(argv[1], "remove") == 0) {
+        command = CHANGE_MASTERS;
+        change  = (at_master_change){ 0, argv[2], "" };
     } else {
         usage();
     }
+}
 
-    net = at_net_create(NULL);
-    if (!net) {
-        at_die("cannot create the event loop");
-    }
-    char id[32];
-    snprintf(id, sizeof id, "cli-%016llx", (unsigned long long)at_random64());
+/**
+ * Connects to the master, and runs until the command is done.
+ */
+static void run(void) {
     static const at_client_handlers handlers = { on_ready, on_message, on_down, on_fatal };
-    at_client_options               o        = { &master, 1, cluster, id, AT_ROLE_ADMIN, 0 };
-    client                                   = at_client_start(net, &o, &handlers, NULL);
+
+    char id[32];
+    net = at_open_net(tls_dir);
+    snprintf(id, sizeof id, "cli-%016llx", (unsigned long long)at_random64());
+    at_client_options o = { masters, nmasters, cluster, id, AT_ROLE_ADMIN, 0, MAX_BACKOFF_MS };
+    client              = at_client_start(net, &o, &handlers, NULL);
     if (!client) {
-        at_die("the master address or cluster name is not valid");
+        at_die("a master's address or the cluster name is not valid; or a master is on another machine, which takes --tls");
     }
+
     uv_timer_init(at_net_loop(net), &connect_timer);
     uv_timer_start(&connect_timer, on_connect_timeout, CONNECT_MS, 0);
     at_net_run(net);
@@ -459,6 +604,23 @@ int main(int argc, char **argv) {
     at_client_stop(client);
     at_net_destroy(net);
     at_client_free(client);
+}
+
+/**
+ * Runs a command.
+ *
+ * @param argc  number of arguments
+ * @param argv  the arguments
+ * @return      the exit status
+ */
+int main(int argc, char **argv) {
+    int i = parse_options(argc, argv);
+    if (strcmp(argv[i], "cert") == 0) {
+        return at_cert_command(argc - i - 1, argv + i + 1);
+    }
+    parse_command(argc - i - 1, argv + i);
+    run();
+
     at_view_clear(&view);
     free(spec.ports);
     free(spec.env);

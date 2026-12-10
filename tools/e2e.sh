@@ -1,6 +1,6 @@
 #!/bin/sh
-# End-to-end test: a master and two agents running real containers.
-# Usage: tools/e2e.sh BUILD_DIR   (needs Docker; takes about four minutes)
+# End-to-end test: masters and two agents running real containers.
+# Usage: tools/e2e.sh BUILD_DIR   (needs Docker; takes about six minutes)
 # Touches only containers labelled atlas.cluster=atlas-e2e.
 set -u
 bin=$(cd "$1" && pwd)
@@ -13,17 +13,19 @@ failures=0
 services=
 MSYS_NO_PATHCONV=1
 export ATLAS_MASTER=127.0.0.1:$port MSYS_NO_PATHCONV
+cd "$dir" # certificates are in directories here, by their role or name
+export ATLAS_TLS=admin
 
 start_master() {
-    (cd "$dir" && exec "$bin/atlas-master" --listen $ATLAS_MASTER --cluster $cluster --lost-after 5 --compact 4k 2>>master.log) &
+    (cd "$dir" && exec "$bin/atlas-master" --init --listen 127.0.0.1:$port --tls master --cluster $cluster --lost-after 5 --compact 4k 2>>master.log) &
     master=$!
 }
 start_agent() { # number
-    "$bin/atlas-agent" --cluster $cluster --master $ATLAS_MASTER --name e2e-$1 --cpu 1 --memory 512m --keep 4 2>>"$dir/agent$1.log" &
+    "$bin/atlas-agent" --cluster $cluster --master $ATLAS_MASTER --tls e2e-$1 --name e2e-$1 --cpu 1 --memory 512m --keep 4 2>>"$dir/agent$1.log" &
     eval "agent$1=$!"
 }
 start_services() {
-    (cd "$dir" && exec "$bin/atlas-services" --cluster $cluster --master $ATLAS_MASTER services.json 2>>services.log) &
+    (cd "$dir" && exec "$bin/atlas-services" --cluster $cluster --master $ATLAS_MASTER --tls services services.json 2>>services.log) &
     services=$!
 }
 # Describes a service that stops quickly when asked to.
@@ -38,9 +40,9 @@ versions() { docker inspect -f '{{.Config.Env}}' $(containers | grep T-web); }
 atlas() { "$bin/atlas" --cluster $cluster "$@" 2>&1 | tr -d '\r'; }
 containers() { docker ps "$@" --filter "$label" --format '{{.Names}}'; }
 cleanup() {
-    kill -9 $master $agent1 $agent2 $services 2>/dev/null
+    kill -9 $master ${m1:-} ${m2:-} ${m3:-} $agent1 $agent2 $services 2>/dev/null
     docker rm -f $(containers -a) >/dev/null 2>&1
-    [ $failures -gt 0 ] || { sleep 1; rm -rf "$dir"; }
+    [ $failures -gt 0 ] || { sleep 1; cd /; rm -rf "$dir"; }
 }
 trap cleanup EXIT
 
@@ -70,10 +72,37 @@ task() { within "$1" "cli/$2 .* $3" atlas tasks; }
 
 docker rm -f $(containers -a) >/dev/null 2>&1
 docker rmi $image >/dev/null 2>&1
+cert() { "$bin/atlas" cert "$@" 2>&1 | tr -d '\r'; }
+cert create ca
+cert issue ca master m1 master
+cert issue ca master m2 m2
+cert issue ca master m3 m3
+cert issue ca agent e2e-1 e2e-1
+cert issue ca agent e2e-2 e2e-2
+cert issue ca scheduler services services
+cert issue ca admin me admin
+cert create ca2
+cert issue ca2 admin me stranger
 start_master; start_agent 1; start_agent 2
 
 check "both nodes connect" within 15 "e2e-1 +up" atlas nodes
 check "both nodes connect (2)" within 15 "e2e-2 +up" atlas nodes
+
+with() { # certificates, command...
+    tls=$1; shift
+    if [ "$tls" ]; then timeout 5 "$bin/atlas" --cluster $cluster --tls "$tls" "$@" 2>&1
+    else ATLAS_TLS= timeout 5 "$bin/atlas" --cluster $cluster "$@" 2>&1; fi
+}
+refuses() { # certificates: they must not be able to run anything
+    with "$1" run --name evil --node e2e-1 $image true >evil.log
+    ! atlas tasks | grep -q evil
+}
+check "an agent's certificate is refused" within 1 "another role" with e2e-1 nodes
+check "an agent cannot run tasks" refuses e2e-1
+check "another cluster's certificate cannot run tasks" refuses stranger
+check "without a certificate one cannot run tasks" refuses ""
+check "without a certificate one cannot connect elsewhere" within 1 "takes --tls" with "" --master 192.0.2.1:7700 nodes
+check "a key is never replaced" within 1 "will not replace" cert issue ca admin me admin
 
 check "a task pulls its image and runs" within 1 "cli/a on e2e-1: running" atlas run --name a --node e2e-1 --cpu 0.25 --memory 32m --env X=1 $image sleep 600
 check "in a labelled container with limits" within 1 "^250000000 33554432 .*X=1" \
@@ -182,21 +211,116 @@ check "a service moves off a dead node" within 25 "copies: 3" copies e2e-2
 start_agent 1
 check "its old copies are stopped" absent 30 "T-web" sh -c "docker ps --filter '$label' --filter label=atlas.node=e2e-1 --format '{{.Names}}'"
 
-kill -9 $master
+kill -9 $master; wait $master 2>/dev/null # its port must be free
 start_master
 sleep 8
 check "nothing changes when the master restarts" within 5 "copies: 3" copies
 echo '{ "services": {} }' >"$dir/services.json"
 check "removing a service stops it" absent 15 T-web containers
 
-"$bin/atlas-agent" --cluster $cluster --master $ATLAS_MASTER --name e2e-2 2>>"$dir/twin.log" &
+"$bin/atlas-agent" --cluster $cluster --master $ATLAS_MASTER --tls e2e-2 --name e2e-2 2>>"$dir/twin.log" &
 twin=$!
 check "an agent whose name is taken over exits" within 10 "newer instance has taken over" cat "$dir/agent2.log"
 kill -9 $twin 2>/dev/null
 check "its containers keep running" within 1 "T-d$" containers
 
-kill $master $agent1 $services 2>/dev/null # a clean exit, so that sanitizers report leaks
-wait $master $agent1 $services 2>/dev/null
+# Three masters.
+first=127.0.0.1:$port second=127.0.0.1:$((port + 1)) third=127.0.0.1:$((port + 2))
+all=$first,$second,$third
+m1=$master m2= m3=
+start_m1() { start_master; m1=$master; }
+start_m() { # number: 2 or 3
+    "$bin/atlas-master" --join --name m$1 --listen 127.0.0.1:$((port + $1 - 1)) --tls m$1 --cluster $cluster \
+        --journal m$1.journal --lost-after 5 --compact 4k 2>>"$dir/m$1.log" &
+    eval "m$1=$!"
+}
+leader() { atlas --master $all masters | sed -n 's/^m\([123]\) .* leader .*/\1/p'; }
+kill_master() { eval "kill -9 \$m$1; wait \$m$1" 2>/dev/null; }
+restart_master() { if [ $1 = 1 ]; then start_m1; else start_m $1; fi; }
+
+(cd "$dir" && timeout 5 "$bin/atlas-master" --listen $third --tls m3 --cluster $cluster --journal none.journal 2>blank.log)
+check "a master does not start a new cluster by accident" grep -q -- "Use --init" "$dir/blank.log"
+
+# From here on, the agents and the scheduler know all three.
+kill $agent1 $services; wait $agent1 $services 2>/dev/null
+start_agent() {
+    "$bin/atlas-agent" --cluster $cluster --master $first --master $second --master $third --tls e2e-$1 --name e2e-$1 --cpu 1 --memory 512m --keep 4 2>>"$dir/agent$1.log" &
+    eval "agent$1=$!"
+}
+start_services() {
+    (cd "$dir" && exec "$bin/atlas-services" --cluster $cluster --master $first --master $second --master $third --tls services services.json 2>>services.log) &
+    services=$!
+}
+service 2 $image one
+start_agent 1; start_agent 2; start_services
+check "a service runs" within 20 "copies: 2" copies
+
+check "one master, to begin with" within 5 "^m1 .* leader +yes" atlas masters
+check "a master is added" within 1 "m2 added" atlas master add m2 $second
+check "it has no vote while it is not there" within 1 "^m2 .* not yet" atlas masters
+check "one at a time" within 1 "refused: " atlas master add m2 $second
+start_m 2
+check "once it is there it gets one" within 10 "^m2 .* up +yes" atlas masters
+start_m 3
+check "a third" within 5 "m3 added" atlas master add m3 $third
+check "gets one too" within 10 "^m3 .* up +yes" atlas masters
+check "a master that does not lead knows who does" within 1 "e2e-1 +up" atlas --master $third nodes
+check "a certificate of an agent does not make a master" [ -z "$(atlas masters | grep e2e)" ]
+
+old=$(leader)
+kill_master $old
+check "another one takes over" within 10 "^m[^$old] .* leader" atlas --master $all masters
+check "the agents find it" within 12 "e2e-1 +up" atlas --master $all nodes
+check "both of them" within 12 "e2e-2 +up" atlas --master $all nodes
+export ATLAS_MASTER=$all
+check "and nothing has happened to the service" within 2 "copies: 2" copies
+check "it accepts claims" within 1 "cli/f on e2e-1: running" atlas run --name f --node e2e-1 $image sleep 600
+docker kill $(containers | grep T-web | head -n 1) >/dev/null
+check "a copy that dies is replaced" within 25 "copies: 2" copies
+sleep 12
+check "no node was lost in between" [ -z "$(atlas nodes | grep lost)" ]
+
+restart_master $old
+check "the old one returns" within 10 "^m$old .* up +yes" atlas masters
+old=$(leader)
+kill_master $old
+check "and can be needed at once" within 15 "cli/f .* running" atlas tasks
+check "the service is still there" within 15 "copies: 2" copies
+
+left=$(for i in 1 2 3; do [ $i = $old ] || echo $i; done | head -n 1)
+kill_master $left
+check "one of three masters does nothing" within 1 "cannot reach a master|lost the master" atlas run --name g $image true
+check "but the containers run on" within 1 "T-f$" containers
+restart_master $left
+check "until there are two again" within 15 "cli/f .* running" atlas tasks
+check "what was refused did not happen" [ -z "$(atlas tasks | grep cli/g)" ]
+restart_master $old
+check "three again" within 15 "^m$old .* up +yes" atlas masters
+
+# One loses its disk. Not the first: that has --init.
+lost=2; [ "$(leader)" = 2 ] && lost=3
+kill_master $lost
+rm "$dir/m$lost.journal"
+start_m $lost
+check "a master without its journal does not take part" within 10 "its journal is gone" cat "$dir/m$lost.log"
+check "it is removed" within 2 "m$lost removed" atlas master remove m$lost
+check "and added again" within 5 "m$lost added" atlas master add m$lost 127.0.0.1:$((port + lost - 1))
+check "it gets the whole state" within 15 "^m$lost .* up +yes" atlas masters
+
+old=$(leader)
+check "a leader can be removed" within 5 "m$old removed" atlas master remove m$old
+check "another takes its place" within 15 "^m[^$old] .* leader" atlas masters
+check "and it is not in the list" [ -z "$(atlas masters | grep "^m$old ")" ]
+check "the service has not noticed" within 15 "copies: 2" copies
+sleep 2
+check "the masters' state is the same" within 1 "cli/f .* running" atlas tasks
+
+check "no master failed" [ -z "$(grep -lE 'assert|not valid$' "$dir"/m?.log "$dir/master.log")" ]
+echo '{ "services": {} }' >"$dir/services.json"
+atlas stop cli/f >/dev/null
+
+kill $m1 $m2 $m3 $agent1 $agent2 $services 2>/dev/null # a clean exit, so that sanitizers report leaks
+wait $m1 $m2 $m3 $agent1 $agent2 $services 2>/dev/null
 grep -hE 'ERROR|runtime error|Sanitizer' "$dir"/*.log && failures=$((failures + 1))
 if [ $failures -gt 0 ]; then
     echo "$failures failed"

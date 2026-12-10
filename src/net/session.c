@@ -1,5 +1,7 @@
 #include "atlas/session.h"
 
+#include "core/util.h"
+
 #include <stdlib.h>
 #include <string.h>
 #include <uv.h>
@@ -63,6 +65,23 @@ static void srv_open(at_conn *c, void *ctx) {
 }
 
 /**
+ * Checks a peer's hello against its certificate. An admin's ID does not
+ * matter: it is different every time.
+ *
+ * @param c  the connection
+ * @param m  the hello
+ * @return   nonzero if it may connect
+ */
+static int authorized(const at_conn *c, const at_hello *m) {
+    static const char *const roles[] = { [AT_ROLE_AGENT] = "agent", [AT_ROLE_SCHEDULER] = "scheduler", [AT_ROLE_ADMIN] = "admin", [AT_ROLE_MASTER] = "master" };
+    const char              *role    = at_conn_peer_role(c);
+    if (!role) {
+        return 1; /* on this machine, without TLS */
+    }
+    return strcmp(role, roles[m->role]) == 0 && (m->role == AT_ROLE_ADMIN || strcmp(at_conn_peer_id(c), m->id) == 0);
+}
+
+/**
  * Handles the first frame from a peer, which must be HELLO.
  *
  * @param p  the peer
@@ -80,6 +99,8 @@ static void handle_hello(at_peer *p, const at_frame *f) {
         at_close(p->conn);
     } else if (strcmp(m.cluster, s->cluster) != 0) {
         at_peer_reject(p, AT_REJECT_CLUSTER, NULL, "wrong cluster");
+    } else if (!authorized(p->conn, &m)) {
+        at_peer_reject(p, AT_REJECT_DENIED, NULL, "the certificate is for another role or ID");
     } else {
         p->state     = P_PENDING;
         p->announced = 1;
@@ -341,6 +362,7 @@ struct at_client {
     at_client_handlers h;
     void              *ctx;
     at_backoff         backoff;
+    at_backoff         first_backoff;          /* after a connection that worked */
     char               redirect[ADDR_MAX + 1]; /* "" = none */
     int                redirects;
     int                ready, stopped;
@@ -361,6 +383,14 @@ static void cli_open(at_conn *conn, void *ctx) {
         return;
     }
     c->conn = conn;
+
+    /* Only a master may act as one. */
+    const char *role = at_conn_peer_role(conn);
+    if (role && strcmp(role, "master") != 0) {
+        at_log("no secure connection: the certificate of the other side is not a master's");
+        at_close(conn);
+        return;
+    }
     at_set_deadline(conn, HANDSHAKE_MS);
     at_hello m = { c->role, c->cluster, c->id, c->epoch };
     at_buf   b = { 0 };
@@ -387,7 +417,7 @@ static int handle_session_frame(at_client *c, const at_frame *f) {
             c->epoch     = m.epoch;
             c->ready     = 1;
             c->redirects = 0;
-            c->backoff   = (at_backoff)AT_BACKOFF_INIT;
+            c->backoff   = c->first_backoff;
             at_set_deadline(c->conn, 0);
             c->h.on_ready(c, c->ctx);
         }
@@ -501,11 +531,11 @@ at_client *at_client_start(at_net *net, const at_client_options *o,
     if (!o->nmasters || !at_id_valid(o->cluster) || !at_id_valid(o->id)) {
         return NULL;
     }
-    if (o->role < AT_ROLE_AGENT || o->role > AT_ROLE_ADMIN) {
+    if (o->role < AT_ROLE_AGENT || o->role > AT_ROLE_MASTER) {
         return NULL;
     }
     for (size_t i = 0; i < o->nmasters; i++) {
-        if (strlen(o->masters[i]) > ADDR_MAX || !at_addr_valid(o->masters[i])) {
+        if (strlen(o->masters[i]) > ADDR_MAX || !at_addr_allowed(net, o->masters[i])) {
             return NULL;
         }
     }
@@ -531,6 +561,10 @@ at_client *at_client_start(at_net *net, const at_client_options *o,
     c->h       = *h;
     c->ctx     = ctx;
     c->backoff = (at_backoff)AT_BACKOFF_INIT;
+    if (o->max_backoff_ms) {
+        c->backoff.max_ms = o->max_backoff_ms;
+    }
+    c->first_backoff = c->backoff;
     uv_timer_init(at_net_loop(net), &c->timer);
     c->timer.data = c;
     uv_timer_start(&c->timer, on_dial_timer, 0, 0);

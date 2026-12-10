@@ -33,7 +33,16 @@ FetchContent_Declare(yyjson
   GIT_REPOSITORY https://github.com/ibireme/yyjson.git
   GIT_TAG 6447536015f3d600f3d65323b10976103b337ca7 # 0.13.0
 )
-FetchContent_MakeAvailable(libuv llhttp yyjson)
+set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
+set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
+set(MBEDTLS_FATAL_WARNINGS OFF CACHE BOOL "" FORCE)
+set(TF_PSA_CRYPTO_FATAL_WARNINGS OFF CACHE BOOL "" FORCE)
+set(MBEDTLS_USER_CONFIG_FILE ${CMAKE_SOURCE_DIR}/cmake/mbedtls_config.h CACHE FILEPATH "" FORCE)
+FetchContent_Declare(mbedtls # supported until March 2029
+  URL https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-4.1.2/mbedtls-4.1.2.tar.bz2
+  URL_HASH SHA256=392215e5e4846df04e2f4c4516079303bd73edde837d8f3e68fb4d4d7ddf0126
+)
+FetchContent_MakeAvailable(libuv llhttp yyjson mbedtls)
 
 add_library(atlas_net STATIC
   src/core/cluster.c
@@ -41,24 +50,28 @@ add_library(atlas_net STATIC
   src/core/state.c
   src/core/util.c
   src/core/view.c
+  src/net/cert.c
   src/net/frame.c
   src/net/msg.c
   src/net/session.c
+  src/net/tls.c
   src/net/transport.c
+  src/raft/log.c
+  src/raft/raft.c
 )
 target_include_directories(atlas_net PUBLIC include PRIVATE src)
-target_link_libraries(atlas_net PUBLIC uv_a)
+target_link_libraries(atlas_net PUBLIC uv_a PRIVATE mbedtls mbedx509)
 target_compile_options(atlas_net PRIVATE -Wall -Wextra -Wshadow -Wconversion)
 
 add_executable(netload tools/netload.c)
 target_link_libraries(netload PRIVATE atlas_net)
 target_compile_options(netload PRIVATE -Wall -Wextra)
 
-add_executable(atlas-master src/master/main.c src/master/journal.c)
+add_executable(atlas-master src/master/main.c src/master/journal.c src/master/record.c src/master/replica.c)
 target_link_libraries(atlas-master PRIVATE atlas_net)
 add_executable(atlas-agent src/agent/main.c src/agent/docker.c)
 target_link_libraries(atlas-agent PRIVATE atlas_net llhttp_static yyjson)
-add_executable(atlas src/cli/main.c)
+add_executable(atlas src/cli/main.c src/cli/cert.c)
 target_link_libraries(atlas PRIVATE atlas_net)
 add_executable(atlas-services src/services/main.c src/services/plan.c src/services/spec.c)
 target_link_libraries(atlas-services PRIVATE atlas_net yyjson)
@@ -68,7 +81,7 @@ foreach(name atlas-master atlas-agent atlas atlas-services)
 endforeach()
 
 enable_testing()
-foreach(name test_cluster test_frame test_journal test_msg test_services test_session test_transport)
+foreach(name test_cluster test_frame test_journal test_msg test_raft test_services test_session test_tls test_transport)
   add_executable(${name} tests/${name}.c)
   target_include_directories(${name} PRIVATE src)
   target_link_libraries(${name} PRIVATE atlas_net)

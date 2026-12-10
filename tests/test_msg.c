@@ -117,7 +117,7 @@ static void test_invalid(void) {
     }
     CHECK(at_id_valid("a12345678901234567890123456789012345678901234567890123456789012"));
 
-    at_hello role = { 4, "prod", "a", 0 };
+    at_hello role = { 5, "prod", "a", 0 };
     CHECK(at_encode_hello(&b, &role) == AT_ERR_INVALID);
     at_welcome zero = { 0 };
     CHECK(at_encode_welcome(&b, &zero) == AT_ERR_INVALID);
@@ -202,7 +202,39 @@ static void test_fence(void) {
     at_fence_free(f);
 }
 
+static void test_masters(void) {
+    at_buf    b       = { 0 };
+    at_arena  owner   = { 0 };
+    at_master items[] = {
+        { "m1", "10.0.0.1:7400", 1, AT_MASTER_LEADER },
+        { "m2", "[::1]:7400",    0, AT_MASTER_DOWN   }
+    };
+    at_master_list   list   = { 1ull << 63, items, 2 }, list2;
+    at_master_change change = { 1, "m3", "10.0.0.3:7400" }, change2;
+    at_master_result result = { 0, "no" }, result2;
+    CHECK(at_encode_master_list(&b, &list) == AT_OK && at_decode_master_list(&owner, b.data, b.len, &list2) == AT_OK);
+    CHECK(list2.cluster == list.cluster && list2.nmasters == 2 && !list2.masters[1].voter);
+    CHECK(strcmp(list2.masters[0].addr, "10.0.0.1:7400") == 0 && list2.masters[0].status == AT_MASTER_LEADER);
+    CHECK(at_encode_master_change(&b, &change) == AT_OK && at_decode_master_change(&owner, b.data, b.len, &change2) == AT_OK);
+    CHECK(change2.add && strcmp(change2.id, "m3") == 0 && strcmp(change2.addr, change.addr) == 0);
+    CHECK(at_encode_master_result(&b, &result) == AT_OK && at_decode_master_result(&owner, b.data, b.len, &result2) == AT_OK);
+    CHECK(!result2.ok && strcmp(result2.message, "no") == 0);
+
+    at_entry entries[] = {
+        { 3, AT_ENTRY_RECORD, (const uint8_t *)"abc", 3 },
+        { 4, AT_ENTRY_EMPTY,  NULL,                   0 }
+    };
+    at_raft_message m = { .kind = AT_RAFT_APPEND, .to = "m2", .cluster = 7, .term = 4, .index = 9, .log_term = 3, .commit = 8, .entries = entries, .nentries = 2 }, m2;
+    CHECK(at_encode_raft_message(&b, &m) == AT_OK && at_decode_raft_message(&owner, b.data, b.len, &m2) == AT_OK);
+    CHECK(strcmp(m2.to, "m2") == 0 && m2.cluster == 7 && m2.index == 9 && m2.commit == 8 && m2.nentries == 2);
+    CHECK(m2.entries[0].len == 3 && memcmp(m2.entries[0].data, "abc", 3) == 0 && m2.entries[1].term == 4);
+    CHECK(at_decode_raft_message(&owner, b.data, b.len - 1, &m2) != AT_OK);
+    at_arena_free(&owner);
+    at_buf_free(&b);
+}
+
 int main(void) {
+    test_masters();
     test_round_trips();
     test_invalid();
     test_transitions();

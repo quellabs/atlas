@@ -1,0 +1,102 @@
+# Architecture
+
+```
+   atlas (CLI)     atlas-services     other schedulers
+        \                |                /
+         \  claims       |               /
+          v              v              v
+       +-----------------------------------+
+       |  atlas-master   (leader)          |      cluster state:
+       |    ^  Raft  v                     |      nodes, tasks, epochs
+       |  atlas-master   atlas-master      |
+       +-----------------------------------+
+            |  start, stop       ^  status
+            v                    |
+       atlas-agent          atlas-agent         one on every node
+            |                    |
+          Docker               Docker
+```
+
+## The programs
+
+**atlas-master** holds the state of the cluster, and is the only one that can
+change it. It decides whether a claim is accepted. It does *not* decide what
+should run or where: it knows nothing about services. Several masters keep the
+same state; one of them, the leader, does the talking.
+
+**atlas-agent** runs on every node. It starts and stops containers as it is told
+to, and reports what became of them.
+
+**Schedulers** decide what runs where. `atlas-services` is one: it reads a file
+that describes services and keeps them running. The `atlas` command is one too,
+in a small way: `atlas run` picks a node. Others can be added without changing
+the master.
+
+## Small kernel, independent schedulers
+
+Mesos, which inspired Atlas, has the master *offer* resources to schedulers, one
+at a time. A scheduler sees only what it is offered, and holds up the others
+while it thinks.
+
+Atlas does what Google's Omega did instead. Every scheduler sees the whole state
+of the cluster, decides for itself, and submits a **claim**: "task X on node 3".
+The master checks the claim against the state as it is *now*. If someone else got
+there first the claim is rejected, and the scheduler, which has seen the change
+by then, tries again.
+
+- Schedulers do not wait for each other.
+- The rules that protect the cluster (no overcommitted nodes, no port used twice)
+  are in one place, whatever mistakes a scheduler makes.
+- The cost is that some claims are rejected. That is cheap, and rare as long as
+  nodes have room.
+
+## Rules that the rest follows from
+
+1. **The state changes in one place.** Every change is a record. It is stored
+   first and applied afterwards, and applying it is deterministic: the same
+   records in the same order give the same state. That is how a master rebuilds
+   its state when it starts, and how several masters stay identical.
+   See [state.md](state.md).
+
+2. **Nothing is forgotten by disconnecting.** Every program reconnects by itself
+   and then reports its whole situation: an agent all of its containers, a master
+   the whole state. There are no messages that must not be lost, so there is no
+   bookkeeping of which ones were.
+
+3. **Containers outlive everything.** Stopping or crashing an agent, a master or
+   a scheduler stops no containers. They carry labels, by which a restarted agent
+   recognizes them.
+
+4. **One holder per name.** Everyone who connects has an ID. If two try to use the
+   same one, the newest wins and the other is told to stop. See
+   [fencing](state.md#fencing).
+
+5. **When in doubt, leave it running.** An agent that loses the master keeps its
+   tasks going. A container nobody knows is left alone, not killed.
+
+6. **One thread.** Each program runs on one event loop (libuv), so there are no
+   locks. Only writing to disk happens on another thread.
+
+## Dependencies
+
+C11, and four libraries, all built from source at a fixed version:
+
+| Library | For |
+|---|---|
+| libuv | Event loop, network, files |
+| mbedTLS | TLS and certificates |
+| llhttp | Reading Docker's HTTP responses |
+| yyjson | JSON, for Docker and the services file |
+
+Linux is the main platform; Windows works too.
+
+## Where things are
+
+| Directory | Contents |
+|---|---|
+| `include/atlas` | What schedulers written by others would need: messages, sessions |
+| `src/net` | Frames, connections, TLS, sessions, message encoding |
+| `src/core` | The cluster state and its rules; shared helpers |
+| `src/raft` | Raft itself, without any input or output |
+| `src/master`, `src/agent`, `src/services`, `src/cli` | The programs |
+| `tests` | Unit tests; `tools/e2e.sh` tests everything with real containers |

@@ -1,0 +1,211 @@
+/* Who may connect to whom. The bytes themselves are covered by test_transport. */
+#include "atlas/session.h"
+#include "check.h"
+
+#include <string.h>
+#include <uv.h>
+
+#define ADDR "127.0.0.1:17420"
+
+static at_net *server_net, *client_net;
+
+static struct {
+    int hellos, accepted, messages; /* at the server */
+    int ready, fatal, received;     /* at the client */
+} seen;
+
+/* ---- certificates ---- */
+
+static const char *const dirs[] = { "tls-ca", "tls-ca2", "tls-master", "tls-agent", "tls-agent2", "tls-scheduler", "tls-admin", "tls-stranger", "tls-old" };
+
+static void clean_up(void) {
+    static const char *const files[] = { "ca.pem", "ca-key.pem", "cert.pem", "key.pem" };
+    for (size_t i = 0; i < sizeof dirs / sizeof *dirs; i++) {
+        uv_fs_t req;
+        char    path[64];
+        for (size_t k = 0; k < sizeof files / sizeof *files; k++) {
+            snprintf(path, sizeof path, "%s/%s", dirs[i], files[k]);
+            remove(path);
+        }
+        uv_fs_rmdir(NULL, &req, dirs[i], NULL);
+        uv_fs_req_cleanup(&req);
+    }
+}
+
+static int issue(const char *ca, const char *role, const char *id, const char *dir, int days) {
+    char error[512] = "";
+    int  ok         = at_cert_issue(ca, role, id, dir, days, error, sizeof error);
+    CHECK(ok == !*error);
+    return ok;
+}
+
+static at_tls *load(const char *dir) {
+    char    error[512] = "";
+    at_tls *t          = at_tls_load(dir, error, sizeof error);
+    if (!t) {
+        CHECK(*error);
+    }
+    return t;
+}
+
+static void test_certificates(void) {
+    char error[512];
+    CHECK(at_cert_create_ca("tls-ca", error, sizeof error) && at_cert_create_ca("tls-ca2", error, sizeof error));
+    CHECK(!at_cert_create_ca("tls-ca", error, sizeof error)); /* never replaced */
+
+    CHECK(issue("tls-ca", "master", "m1", "tls-master", 10));
+    CHECK(issue("tls-ca", "agent", "node-1", "tls-agent", 10));
+    CHECK(issue("tls-ca", "agent", "node-2", "tls-agent2", 10));
+    CHECK(issue("tls-ca", "scheduler", "services", "tls-scheduler", 10));
+    CHECK(issue("tls-ca", "admin", "floris", "tls-admin", 10));
+    CHECK(issue("tls-ca2", "agent", "node-1", "tls-stranger", 10));
+    CHECK(issue("tls-ca", "agent", "node-1", "tls-old", -1));
+
+    CHECK(!issue("tls-ca", "agent", "node-1", "tls-agent", 10)); /* never replaced */
+    CHECK(!issue("tls-ca", "king", "node-1", "tls-x", 10));
+    CHECK(!issue("tls-ca", "agent", "node,OU=admin", "tls-x", 10));
+    CHECK(!issue("tls-ca", "agent", "", "tls-x", 10));
+    CHECK(!issue("tls-agent", "agent", "node-1", "tls-x", 10)); /* not a CA */
+
+    at_tls *good = load("tls-agent");
+    CHECK(good);
+    at_tls_free(good);
+    CHECK(!load("tls-old")); /* expired */
+    CHECK(!load("tls-nowhere"));
+    CHECK(rename("tls-agent/key.pem", "tls-agent/x") == 0 && rename("tls-agent2/key.pem", "tls-agent/key.pem") == 0);
+    CHECK(!load("tls-agent")); /* another one's key */
+    CHECK(rename("tls-agent/key.pem", "tls-agent2/key.pem") == 0 && rename("tls-agent/x", "tls-agent/key.pem") == 0);
+}
+
+/* ---- connecting ---- */
+
+static void on_hello(at_peer *p, uint64_t epoch, void *ctx) {
+    (void)epoch;
+    (void)ctx;
+    seen.hellos++;
+    seen.accepted += at_peer_accept(p, 1) == AT_OK;
+}
+
+static void on_peer_message(at_peer *p, const at_frame *f, void *ctx) {
+    (void)ctx;
+    at_buf b = { (uint8_t *)(uintptr_t)f->data, f->len, f->len };
+    seen.messages++;
+    CHECK(at_peer_send(p, f->type, f->request_id, &b) == AT_OK);
+}
+
+static void on_peer_close(at_peer *p, int reason, void *ctx) {
+    (void)p;
+    (void)reason;
+    (void)ctx;
+}
+
+static void on_ready(at_client *c, void *ctx) {
+    (void)ctx;
+    static uint8_t data[100000];
+    at_buf         b = { data, sizeof data, sizeof data };
+    seen.ready++;
+    for (int i = 0; i < 20; i++) {
+        CHECK(at_client_send(c, AT_MSG_CLAIM, 0, &b) == AT_OK);
+    }
+}
+
+static void on_message(at_client *c, const at_frame *f, void *ctx) {
+    (void)c;
+    (void)ctx;
+    CHECK(f->len == 100000);
+    seen.received++;
+}
+
+static void on_down(at_client *c, int reason, void *ctx) {
+    (void)c;
+    (void)reason;
+    (void)ctx;
+}
+
+static void on_fatal(at_client *c, int code, const char *message, void *ctx) {
+    (void)c;
+    (void)message;
+    (void)ctx;
+    seen.fatal = code;
+}
+
+static at_net *make_net(const char *dir) {
+    at_net_options o = at_net_defaults();
+    o.tls            = dir ? load(dir) : NULL;
+    CHECK(!dir || o.tls);
+    at_net *net = at_net_create(&o);
+    CHECK(net);
+    return net;
+}
+
+/* Lets a client connect to a server, both with the certificates in a directory,
+ * or NULL. They have networks of their own, which take turns. */
+static void try_connect(const char *server_dir, const char *client_dir, uint8_t role, const char *id) {
+    static const at_server_handlers sh        = { on_hello, on_peer_message, on_peer_close };
+    static const at_client_handlers ch        = { on_ready, on_message, on_down, on_fatal };
+    static const char *const        masters[] = { ADDR };
+    memset(&seen, 0, sizeof seen);
+    server_net               = make_net(server_dir);
+    client_net               = make_net(client_dir);
+    at_server        *server = at_server_start(server_net, ADDR, "test", &sh, NULL);
+    at_client_options o      = { masters, 1, "test", id, role, 0, 0 };
+    at_client        *client = at_client_start(client_net, &o, &ch, NULL);
+    CHECK(server && client);
+
+    for (int i = 0; i < 400 && seen.received < 20 && !seen.fatal; i++) {
+        uv_run(at_net_loop(server_net), UV_RUN_NOWAIT);
+        uv_run(at_net_loop(client_net), UV_RUN_NOWAIT);
+        uv_sleep(1);
+    }
+    at_client_stop(client);
+    at_net_destroy(client_net);
+    at_net_destroy(server_net);
+    at_client_free(client);
+    at_server_free(server);
+}
+
+static int connects(const char *server_dir, const char *client_dir, uint8_t role, const char *id) {
+    try_connect(server_dir, client_dir, role, id);
+    if (seen.received == 20) {
+        CHECK(seen.accepted == 1 && seen.ready == 1 && seen.messages == 20);
+        return 1;
+    }
+    CHECK(seen.accepted == 0 && seen.ready == 0 && seen.messages == 0);
+    return 0;
+}
+
+static void test_roles(void) {
+    CHECK(connects("tls-master", "tls-agent", AT_ROLE_AGENT, "node-1"));
+    CHECK(connects("tls-master", "tls-scheduler", AT_ROLE_SCHEDULER, "services"));
+    CHECK(connects("tls-master", "tls-admin", AT_ROLE_ADMIN, "cli-1234"));
+
+    /* A certificate is good for one role and ID only. */
+    CHECK(!connects("tls-master", "tls-agent", AT_ROLE_AGENT, "node-2") && seen.fatal == AT_REJECT_DENIED);
+    CHECK(!connects("tls-master", "tls-agent", AT_ROLE_SCHEDULER, "node-1") && seen.fatal == AT_REJECT_DENIED);
+    CHECK(!connects("tls-master", "tls-agent", AT_ROLE_ADMIN, "node-1") && seen.fatal == AT_REJECT_DENIED);
+    CHECK(!connects("tls-master", "tls-scheduler", AT_ROLE_ADMIN, "services") && seen.fatal == AT_REJECT_DENIED);
+    CHECK(!connects("tls-master", "tls-master", AT_ROLE_ADMIN, "m1") && seen.fatal == AT_REJECT_DENIED);
+
+    /* Only a master can be connected to. Here the impostor's own mbedTLS already
+     * refuses; that the client does too takes other software to see (openssl
+     * s_server, with an agent's certificate). */
+    CHECK(!connects("tls-agent", "tls-agent2", AT_ROLE_AGENT, "node-2") && seen.hellos == 0);
+    CHECK(!connects("tls-admin", "tls-agent", AT_ROLE_AGENT, "node-1") && seen.hellos == 0);
+
+    /* Another CA, whichever side it is on. */
+    CHECK(!connects("tls-master", "tls-stranger", AT_ROLE_AGENT, "node-1") && seen.hellos == 0 && !seen.fatal);
+
+    /* TLS on one side only. */
+    CHECK(!connects("tls-master", NULL, AT_ROLE_AGENT, "node-1") && seen.hellos == 0);
+    CHECK(!connects(NULL, "tls-agent", AT_ROLE_AGENT, "node-1") && seen.hellos == 0);
+    CHECK(connects(NULL, NULL, AT_ROLE_AGENT, "node-1"));
+}
+
+int main(void) {
+    clean_up();
+    test_certificates();
+    test_roles();
+    clean_up();
+    puts("test_tls ok");
+    return 0;
+}

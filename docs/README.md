@@ -1,0 +1,33 @@
+# Atlas: design
+
+Atlas runs Docker containers on a group of machines. You tell it what should
+run; it decides where, starts it, and keeps it running when containers or
+machines fail.
+
+These documents describe how it works and why it was built that way. What each
+function does is in the code, above the function.
+
+| Document | What is in it |
+|---|---|
+| [architecture.md](architecture.md) | The programs, what each one is responsible for, and the main ideas |
+| [network.md](network.md) | How programs talk: connections, sessions and messages |
+| [security.md](security.md) | Certificates, and who may do what |
+| [state.md](state.md) | What the cluster knows, how it changes, and how claims are decided |
+| [raft.md](raft.md) | Several masters: how they agree, and how one takes over from another |
+| [agent.md](agent.md) | How containers are run, and what happens when an agent or Docker fails |
+| [services.md](services.md) | How services are kept running and updated |
+
+## A cluster in five minutes
+
+On one machine, without certificates:
+
+```
+atlas-master --init
+atlas-agent
+atlas run nginx:1.29
+atlas tasks
+```
+
+Without certificates Atlas refuses to talk to other machines. See
+[security.md](security.md) for making them, and [raft.md](raft.md#operating) for
+running more than one master.

@@ -478,7 +478,7 @@ static void x_hello(codec *x, at_hello *m) {
     if (!x->err && version != AT_PROTOCOL_VERSION) {
         fail(x, AT_ERR_VERSION);
     }
-    x_enum(x, &m->role, AT_ROLE_AGENT, AT_ROLE_ADMIN);
+    x_enum(x, &m->role, AT_ROLE_AGENT, AT_ROLE_MASTER);
     x_id(x, &m->cluster);
     x_id(x, &m->id);
     x_u64(x, &m->epoch);
@@ -646,6 +646,109 @@ static void x_saved_task(codec *x, at_saved_task *m) {
     x_u32(x, &m->grace_ms);
 }
 
+/**
+ * Encodes or decodes a master.
+ *
+ * @param x  the codec
+ * @param m  the master
+ */
+static void x_master(codec *x, at_master *m) {
+    x_id(x, &m->id);
+    x_str(x, &m->addr, AT_ADDR_MAX);
+    x_enum(x, &m->voter, 0, 1);
+    x_enum(x, &m->status, AT_MASTER_DOWN, AT_MASTER_LEADER);
+}
+
+/**
+ * Encodes or decodes a list of masters.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
+static void x_master_list(codec *x, at_master_list *m) {
+    x_u64(x, &m->cluster);
+    X_LIST(x, m, masters, nmasters, AT_MAX_MASTERS, x_master);
+}
+
+/**
+ * Encodes or decodes MASTER_CHANGE.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
+static void x_master_change(codec *x, at_master_change *m) {
+    x_enum(x, &m->add, 0, 1);
+    x_id(x, &m->id);
+    x_str(x, &m->addr, AT_ADDR_MAX);
+}
+
+/**
+ * Encodes or decodes MASTER_RESULT.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
+static void x_master_result(codec *x, at_master_result *m) {
+    x_enum(x, &m->ok, 0, 1);
+    x_text(x, &m->message);
+}
+
+/**
+ * Encodes or decodes bytes. Decoded ones stay where they are.
+ *
+ * @param x     the codec
+ * @param data  the bytes
+ * @param len   how many
+ */
+static void x_bytes(codec *x, const uint8_t **data, uint32_t *len) {
+    x_u32(x, len);
+    if (x->err) {
+        return;
+    }
+    if (x->decoding) {
+        *data = take(x, *len);
+        return;
+    }
+    uint8_t *p = append(x, *len);
+    if (p && *len && *data) {
+        memcpy(p, *data, *len);
+    }
+}
+
+/**
+ * Encodes or decodes an entry of Raft's log.
+ *
+ * @param x  the codec
+ * @param e  the entry
+ */
+static void x_entry(codec *x, at_entry *e) {
+    x_u64(x, &e->term);
+    x_enum(x, &e->kind, AT_ENTRY_RECORD, AT_ENTRY_MASTERS);
+    x_bytes(x, &e->data, &e->len);
+}
+
+/**
+ * Encodes or decodes RAFT.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
+static void x_raft_message(codec *x, at_raft_message *m) {
+    x_enum(x, &m->kind, AT_RAFT_ASK, AT_RAFT_SNAPSHOT_REPLY);
+    x_id(x, &m->to);
+    x_u64(x, &m->cluster);
+    x_u64(x, &m->term);
+    x_u64(x, &m->index);
+    x_u64(x, &m->log_term);
+    x_u64(x, &m->commit);
+    x_u64(x, &m->offset);
+    x_u64(x, &m->total);
+    x_enum(x, &m->ok, 0, 1);
+    x_enum(x, &m->voter, 0, 1);
+    X_LIST(x, m, entries, nentries, AT_MAX_ENTRIES, x_entry);
+    x_bytes(x, &m->data, &m->len);
+}
+
 /* Defines at_encode_name and at_decode_name, both in terms of x_name. Both
  * return AT_OK or an error. */
 #define DEFINE_MESSAGE(name)                                                        \
@@ -684,3 +787,7 @@ DEFINE_MESSAGE(node_info)
 DEFINE_MESSAGE(task_info)
 DEFINE_MESSAGE(synced)
 DEFINE_MESSAGE(saved_task)
+DEFINE_MESSAGE(master_list)
+DEFINE_MESSAGE(master_change)
+DEFINE_MESSAGE(master_result)
+DEFINE_MESSAGE(raft_message)

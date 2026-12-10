@@ -1,0 +1,62 @@
+# Security
+
+## Every connection is mutual TLS
+
+Both ends prove who they are. A cluster has its own **certificate authority** (CA),
+which gives everyone a certificate with two things in it:
+
+- a **role**: `master`, `agent`, `scheduler` or `admin` (the subject's `OU`)
+- an **ID**: the name of the node, scheduler or master (the subject's `CN`)
+
+| Who | May |
+|---|---|
+| `agent` | Connect as the node in its certificate, and report on that node's tasks |
+| `scheduler` | Connect with the ID in its certificate, claim resources, and stop its own tasks |
+| `admin` | Run tasks, stop any task, and add and remove masters |
+| `master` | Be connected to, and take part in Raft |
+
+So a stolen agent certificate cannot be used to run anything, and only masters can
+pose as one. This is checked twice: a certificate that is not a master's does not
+allow being a TLS server at all, and the session looks at the role.
+
+Only TLS 1.3 is used, with ECDSA P-256 keys. Session resumption is left out, and so
+is everything in mbedTLS that Atlas does not need (`cmake/mbedtls_config.h`).
+
+Host names are not checked: addresses change, and what matters is the role.
+
+## Without certificates
+
+Atlas then listens on, and connects to, this machine only (127.0.0.1 or ::1). Any
+other address is refused, so that forgetting the certificates cannot expose a
+cluster.
+
+Anyone who can log in to that machine can then use the cluster. This is meant for
+trying things out.
+
+## Making certificates
+
+```
+atlas cert create ca                          # once; keep ca/ to yourself
+atlas cert issue ca master    m1       m1     # role, ID, directory to put it in
+atlas cert issue ca agent     node-1   node-1
+atlas cert issue ca scheduler services services
+atlas cert issue ca admin     alice    alice
+```
+
+Each directory has `ca.pem`, `cert.pem` and `key.pem`. Copy it to the machine where
+it is needed and pass it as `--tls DIR`, or set `ATLAS_TLS`.
+
+A CA is valid for 20 years and a certificate for 5, unless you say otherwise.
+Programs warn when they start with one that expires within 30 days. Existing files
+are never replaced.
+
+## What it does not do yet
+
+- **Certificates cannot be revoked.** Someone with a stolen agent certificate can
+  pose as that node until the CA is replaced. They cannot run tasks, but they can
+  receive tasks meant for that node, *including the environment variables in them*.
+- **On Windows, key files are not protected** beyond what their directory is. On
+  Linux only their owner can read them.
+- **There are no separate permissions for admins.** An admin may do everything.
+- **Tasks are not kept from the Docker host** beyond what Docker itself does. Whoever
+  may run tasks has to be trusted with the nodes.

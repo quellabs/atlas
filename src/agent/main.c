@@ -15,10 +15,11 @@
 #include <uv.h>
 #include <yyjson.h>
 
-#define POLL_MS      2000
-#define DOCKER_MS    60000
-#define PULL_MS      (30 * 60 * 1000)
-#define NAME_MAX_LEN (2 * AT_ID_MAX + 16)
+#define MAX_BACKOFF_MS 5000 /* when a master fails, the others must not declare us lost */
+#define POLL_MS        2000
+#define DOCKER_MS      60000
+#define PULL_MS        (30 * 60 * 1000)
+#define NAME_MAX_LEN   (2 * AT_ID_MAX + 16)
 
 typedef struct task {
     struct task *next;
@@ -855,10 +856,10 @@ static void on_adopt(int status, const char *body, size_t len, void *ctx) {
            (unsigned)(total.cpu_milli % 1000), (unsigned long long)(total.memory >> 20), adopted);
 
     static const at_client_handlers handlers = { on_ready, on_message, on_down, on_fatal };
-    at_client_options               o        = { masters, nmasters, cluster, node, AT_ROLE_AGENT, 0 };
+    at_client_options               o        = { masters, nmasters, cluster, node, AT_ROLE_AGENT, 0, MAX_BACKOFF_MS };
     client                                   = at_client_start(net, &o, &handlers, NULL);
     if (!client) {
-        at_die("a master address, the cluster name or the node name is not valid");
+        at_die("a master address, the cluster name or the node name is not valid; or a master is on another machine, which takes --tls");
     }
     uv_timer_start(&poll_timer, on_poll, POLL_MS, POLL_MS);
 }
@@ -956,6 +957,7 @@ static void usage(void) {
             "  --master ADDR     may be repeated; default 127.0.0.1:7400\n"
             "  --cluster NAME    default atlas\n"
             "  --name NODE       default: the host name\n"
+            "  --tls DIR         certificates; default $ATLAS_TLS\n"
             "  --docker PATH     Docker's socket or named pipe\n"
             "  --cpu N           offer N CPUs; default: all\n"
             "  --memory SIZE     offer this much memory, e.g. 4g; default: all\n"
@@ -971,9 +973,9 @@ static void usage(void) {
  * @return      the exit status
  */
 int main(int argc, char **argv) {
-    const char *docker_path = NULL;
-    char        host[256]   = "";
-    size_t      host_len    = sizeof host;
+    const char *docker_path = NULL, *tls_dir = NULL;
+    char        host[256] = "";
+    size_t      host_len  = sizeof host;
     uv_os_gethostname(host, &host_len);
     copy_id(node, host);
     for (int i = 1; i < argc; i += 2) {
@@ -987,6 +989,8 @@ int main(int argc, char **argv) {
             cluster = v;
         } else if (strcmp(a, "--name") == 0 && at_id_valid(v)) {
             snprintf(node, sizeof node, "%s", v);
+        } else if (strcmp(a, "--tls") == 0) {
+            tls_dir = v;
         } else if (strcmp(a, "--docker") == 0) {
             docker_path = v;
         } else if (strcmp(a, "--cpu") == 0 && at_parse_cpu(v)) {
@@ -1003,10 +1007,7 @@ int main(int argc, char **argv) {
         masters[nmasters++] = "127.0.0.1:7400";
     }
 
-    net = at_net_create(NULL);
-    if (!net) {
-        at_die("cannot create the event loop");
-    }
+    net    = at_open_net(tls_dir);
     loop   = at_net_loop(net);
     docker = at_docker_create(loop, docker_path);
     uv_signal_t sigint, sigterm;

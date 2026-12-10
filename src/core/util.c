@@ -177,3 +177,48 @@ uint64_t at_random64(void) {
     }
     return r;
 }
+
+/**
+ * Adds bytes to a buffer. Unlike a message, it can become any size.
+ *
+ * @param b     the buffer
+ * @param data  the bytes
+ * @param len   how many
+ */
+void at_buf_add(at_buf *b, const void *data, size_t len) {
+    if (b->len + len > b->cap) {
+        b->cap  = (b->len + len) * 2;
+        b->data = at_xrealloc(b->data, b->cap);
+    }
+    if (len) {
+        memcpy(b->data + b->len, data, len);
+    }
+    b->len += len;
+}
+
+/**
+ * Creates the network of a program, or exits.
+ *
+ * @param tls_dir  the directory with its certificates; NULL means the one in
+ *                 ATLAS_TLS, if any
+ * @return         the network
+ */
+at_net *at_open_net(const char *tls_dir) {
+    at_net_options o = at_net_defaults();
+    if (!tls_dir) {
+        tls_dir = getenv("ATLAS_TLS");
+    }
+    if (tls_dir && *tls_dir) {
+        char error[512];
+        o.tls = at_tls_load(tls_dir, error, sizeof error);
+        if (!o.tls) {
+            at_die("%s: %s", tls_dir, error);
+        }
+    }
+
+    at_net *net = at_net_create(&o);
+    if (!net) {
+        at_die("cannot create the event loop");
+    }
+    return net;
+}

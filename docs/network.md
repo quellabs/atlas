@@ -1,0 +1,80 @@
+# Network
+
+Three layers, each with its own header:
+
+| Layer | Header | Knows about |
+|---|---|---|
+| Transport | `atlas/net.h` | Connections and frames |
+| Session | `atlas/session.h` | Who is at the other end |
+| Messages | `atlas/msg.h` | What is said |
+
+Everyone connects to the master; the master connects to nobody but other masters.
+Agents can be behind a firewall that lets nothing in.
+
+## Transport
+
+TCP, carrying frames. All numbers are big-endian.
+
+```
+ 0        4      6      8                 16
+ +--------+------+------+------------------+-----------
+ | length | type | flags|    request ID    | payload ...
+ +--------+------+------+------------------+-----------
+```
+
+The payload is at most 1 MiB. Types below `0x0100` are the transport's own.
+
+- **Silence is noticed.** A side that has sent nothing for 5 seconds sends a ping;
+  a side that has heard nothing for 15 closes the connection. There is no reply
+  to a ping: both sides send their own.
+- **Slow readers are dropped.** A peer that lets 8 MiB pile up is disconnected,
+  rather than letting it use up the memory of the master. Reconnecting gives it
+  the state afresh, so nothing is lost.
+- **Reading can be paused**, which makes TCP slow the sender down.
+- **Callbacks are predictable.** Sending and closing never call back directly, and
+  every connection's close is reported exactly once.
+
+Reconnecting waits a random time, up to a limit that doubles from half a second to
+5 seconds, or 2 between masters. The randomness keeps a thousand agents from returning
+all at once; the limit is low so that a new leader hears from them before it declares
+their nodes lost.
+
+With certificates, TLS comes between TCP and the frames. See
+[security.md](security.md).
+
+## Sessions
+
+```
+   peer                              master
+    | ---- HELLO  role, ID, epoch ----> |
+    | <--- WELCOME  epoch ------------- |
+    |  or  REJECT   reason ------------ |
+```
+
+HELLO starts with a fixed number and the protocol version, so that a mismatch is
+recognized whatever else changes. Both sides must have the same version.
+
+Reasons for REJECT:
+
+| Reason | What the peer does |
+|---|---|
+| Not the leader | Connects to the leader, whose address it may have been told |
+| Fenced: a newer instance has the ID | Stops |
+| Wrong version, wrong cluster, denied | Stops |
+
+The roles are agent, scheduler, admin (the `atlas` command) and master.
+
+## Messages
+
+| From | To | Messages |
+|---|---|---|
+| Agent | Master | `NODE_REPORT` after every connect: the node, and all its containers. `TASK_STATUS` when one changes |
+| Master | Agent | `TASK_START`, `TASK_STOP`, and `TASK_FORGET`: the end of this task is on record |
+| Scheduler | Master | `WATCH`, `CLAIM`, `TASK_STOP` |
+| Master | Scheduler | After `WATCH`: a `NODE` and a `TASK` for everything there is, then `SYNCED`, then every change as it happens. `CLAIM_RESULT` |
+| Admin | Master | What a scheduler sends, and `MASTERS` and `MASTER_CHANGE` |
+| Master | Master | `RAFT`. See [raft.md](raft.md) |
+
+Each message has one function that both encodes and decodes it, so the two cannot
+drift apart. Decoding rejects anything malformed, out of range or left over: a
+message that decodes is valid. The decoders are fuzzed.

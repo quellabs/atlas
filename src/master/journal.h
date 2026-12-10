@@ -1,35 +1,30 @@
-/* The master's durable log. Every change to the cluster state is a record here
- * first, and takes effect only once it is on disk. Raft will replace this; the
- * append-then-commit shape is the same. */
+/* A file of records that survives crashes. What the records mean is up to
+ * whoever uses it. */
 #ifndef ATLAS_JOURNAL_H
 #define ATLAS_JOURNAL_H
 
-#include <stddef.h>
-#include <stdint.h>
+#include "master/record.h"
 
 struct uv_loop_s;
 typedef struct at_journal at_journal;
 
+/* Records have a type of 2 or higher, and are numbered from 1 as they are
+ * appended, starting anew when the file is opened. */
 typedef struct {
-    uint16_t       type; /* 2 or higher */
-    uint64_t       num;
-    const char    *id; /* at most 255 bytes */
-    const uint8_t *data;
-    size_t         len;
-} at_record;
-
-typedef struct {
-    /* Called for each committed record, in order. */
-    void (*apply)(const at_record *r, void *ctx);
-    /* Called when the file has become too large: must call at_journal_save with
-     * records that stand for everything applied until now. They will replace it. */
+    /* Called at the start for each record in the file, in order. */
+    void (*load)(const at_record *r, void *ctx);
+    /* Called when records are on disk: all up to and including this one. */
+    void (*stored)(uint64_t number, void *ctx);
+    /* Called when the file has become too large, or is to be replaced. Must call
+     * at_journal_save with records that stand for everything appended until now. */
     void   (*save)(at_journal *j, void *ctx);
     void  *ctx;
     size_t max_size; /* bytes; more if what was saved is large */
 } at_journal_options;
 
 at_journal *at_journal_open(struct uv_loop_s *loop, const char *path, const at_journal_options *o);
-void        at_journal_append(at_journal *j, const at_record *r);
+uint64_t    at_journal_append(at_journal *j, const at_record *r);
+uint64_t    at_journal_replace(at_journal *j);
 void        at_journal_save(at_journal *j, const at_record *r);
 void        at_journal_close(at_journal *j);
 

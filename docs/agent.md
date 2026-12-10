@@ -1,0 +1,61 @@
+# The agent
+
+`atlas-agent` runs on every node. It talks to Docker through its socket (a named pipe on
+Windows), and to the master.
+
+## Containers
+
+Each task is one container, called `atlas-OWNER-T-ID`. It has the task's CPU and memory
+limits, its environment and its ports, and four labels:
+
+| Label | |
+|---|---|
+| `atlas.cluster` | The cluster |
+| `atlas.node` | The node |
+| `atlas.owner`, `atlas.task` | The task |
+
+An agent that starts looks for containers with its cluster and node in their labels, and
+takes them over. So the agent can be stopped, upgraded or crash without a task noticing.
+The agent touches no other containers.
+
+## Starting
+
+1. Create the container.
+2. If Docker does not have the image: pull it, and create the container again.
+3. Start it.
+
+If any of these fails, so does the task, with Docker's explanation as its message. A task
+that is stopped while it starts is given up at the next step.
+
+## Noticing what happens
+
+Every two seconds the agent asks Docker for its containers and compares them with what it
+thinks is running. Docker can also report changes as they happen, but such a report can be
+missed; a comparison cannot be. A container that has stopped is looked at for its exit
+code. One that is gone means the task is lost.
+
+If Docker itself does not answer, the agent changes nothing and keeps trying.
+
+## Ending
+
+A task that ends is reported to the master. The container stays for 10 minutes (`--keep`),
+so that people can look at its logs.
+
+Until the master has answered `TASK_FORGET`, which means that the end is on record, the
+agent keeps reporting it after every connect. So no exit is ever missed, whatever crashes in
+between.
+
+## When the agent is on its own
+
+Without a master, tasks keep running and the agent keeps trying to connect. When it succeeds
+it reports everything, and the master answers what it wants done:
+
+| The agent has | The master says |
+|---|---|
+| A task that is in order | Nothing |
+| A task that was declared lost, or is somewhere else | Stop it |
+| A task that has ended, and is on record | Forget it |
+| A task the master does not know | Nothing; it logs a warning |
+
+The last is deliberate. A master that lost its journal knows no tasks at all, and would
+otherwise kill everything in the cluster.

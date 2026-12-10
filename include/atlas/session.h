@@ -53,7 +53,8 @@ typedef struct {
     const char        *cluster;
     const char        *id;
     uint8_t            role;
-    uint64_t           epoch; /* normally 0: take over from any older instance */
+    uint64_t           epoch;          /* normally 0: take over from any older instance */
+    uint32_t           max_backoff_ms; /* between attempts to connect; 0 = the default */
 } at_client_options;
 
 /* All are required. Any of them may call at_client_stop. */

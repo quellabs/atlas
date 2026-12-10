@@ -1,12 +1,12 @@
 /* atlas-master: keeps the cluster state and decides on claims.
  *
- * Nothing changes the state directly. A change is appended to the journal; once
- * it is on disk, on_commit applies it and tells the peers concerned. Replaying
- * the journal at startup runs the same code with nobody connected. */
+ * Nothing changes the state directly. A change is proposed to the masters; once
+ * most of them have it, on_commit applies it and tells the peers concerned. The
+ * masters that do not lead run the same code with nobody connected. */
 #include "atlas/session.h"
 #include "core/cluster.h"
 #include "core/util.h"
-#include "master/journal.h"
+#include "master/replica.h"
 
 #include <signal.h>
 #include <stdio.h>
@@ -25,9 +25,6 @@ enum record {
     R_SAVED        /* this and higher: a part of a snapshot, plus its at_saved_kind */
 };
 
-/* A little less than fits in a frame, so that its tasks fit in other messages. */
-#define MAX_CLAIM (AT_FRAME_MAX_PAYLOAD - 4096u)
-
 /* A connected peer. */
 typedef struct link {
     struct link *next;
@@ -36,16 +33,19 @@ typedef struct link {
     uint64_t     nonce;    /* matches a pending peer to its R_ADMIT */
     int          reported; /* agent: sent its node report */
     int          watching;
+    uint64_t     change, request; /* admin: the change of masters it waits for, and what it called that */
 } link;
 
 static at_net     *net;
-static at_journal *journal;
+static at_replica *replica;
 static at_cluster *cluster;
 static link       *links;
 static uint64_t    last_nonce;
-static uint64_t    lost_ms      = 60000;
-static size_t      compact_size = 4u << 20;
+static uint64_t    lost_ms = 60000;
 static int         stopping;
+
+static const char        *listen_addr = "127.0.0.1:7400", *tls_dir;
+static at_replica_options options     = { .cluster = "atlas", .id = "m1", .path = "atlas.journal", .compact_size = 4u << 20 };
 
 /* ---- finding and telling peers ---- */
 
@@ -229,11 +229,11 @@ static void answer_status(const char *node, const at_task_status *s) {
     const at_cluster_task *t = at_cluster_find_task(cluster, s->task.owner, s->task.id);
     if (!t && at_task_final(s->state)) {
         send_ref(node, AT_MSG_TASK_FORGET, &s->task, 0); /* as we did */
-    } else if (!t) {
+    } else if (!t && at_replica_leading(replica)) {
         /* Perhaps this master started with an empty journal. Killing what we
          * don't know would then kill everything. */
         at_log("warning: node %s has unknown task %s/%s; leaving it alone", node, s->task.owner, s->task.id);
-    } else if (strcmp(t->node->id, node) != 0 || at_task_final(t->state)) {
+    } else if (t && (strcmp(t->node->id, node) != 0 || at_task_final(t->state))) {
         send_ref(node, at_task_final(s->state) ? AT_MSG_TASK_FORGET : AT_MSG_TASK_STOP, &s->task, 10000);
     }
 }
@@ -369,7 +369,7 @@ static void apply_stop(const at_record *r) {
  */
 static void load_record(const at_record *r) {
     if (!at_cluster_load(cluster, r->type - R_SAVED, r->id, r->num, r->data, r->len)) {
-        at_die("the journal holds a snapshot that is not valid");
+        at_die("the saved state is not valid");
     }
     at_node *n = at_cluster_node(cluster, r->id);
     if (n) {
@@ -385,26 +385,56 @@ static void load_record(const at_record *r) {
  * @param num   its number
  * @param data  its data
  * @param len   length of the data
- * @param ctx   the journal
+ * @param ctx   the buffer
  */
 static void save_record(int kind, const char *id, uint64_t num, const uint8_t *data, size_t len, void *ctx) {
     at_record r = { (uint16_t)(R_SAVED + kind), num, id, data, len };
-    at_journal_save(ctx, &r);
+    at_record_write(ctx, &r);
 }
 
 /**
- * Saves the cluster state, to replace a journal that has become too large.
+ * Saves the cluster state.
  *
- * @param j    the journal
+ * @param out  the buffer to add it to
  * @param ctx  not used
  */
-static void on_save(at_journal *j, void *ctx) {
+static void on_save(at_buf *out, void *ctx) {
     (void)ctx;
-    at_cluster_save(cluster, save_record, j);
+    at_cluster_save(cluster, save_record, out);
 }
 
 /**
- * Applies a record that is on disk. Also runs for old records, at startup.
+ * Creates the cluster state, without anything in it.
+ */
+static void create_cluster(void) {
+    at_cluster_events events = { on_node_changed, on_task_changed, NULL };
+    cluster                  = at_cluster_create(&events);
+}
+
+/**
+ * Replaces the cluster state.
+ *
+ * @param data  a saved one
+ * @param len   its length
+ * @param ctx   not used
+ */
+static void on_restore(const uint8_t *data, size_t len, void *ctx) {
+    (void)ctx;
+    at_record r;
+    char      id[AT_RECORD_ID_MAX + 1];
+    at_cluster_free(cluster);
+    create_cluster();
+    while (len) {
+        if (!at_record_read(&data, &len, &r, id) || r.type < R_SAVED) {
+            at_die("the saved state is not valid");
+        }
+        load_record(&r);
+    }
+}
+
+/**
+ * Applies a record that has been committed. Also runs for old records, after
+ * a start.
  *
  * @param r    the record
  * @param ctx  not used
@@ -412,10 +442,6 @@ static void on_save(at_journal *j, void *ctx) {
 static void on_commit(const at_record *r, void *ctx) {
     (void)ctx;
     at_node *n;
-    if (r->type >= R_SAVED) {
-        load_record(r);
-        return;
-    }
     cluster->revision++;
     switch (r->type) {
     case R_ADMIT:
@@ -448,7 +474,8 @@ static void on_commit(const at_record *r, void *ctx) {
 }
 
 /**
- * Records a change. It takes effect once it is on disk.
+ * Records a change. It takes effect once most masters have it. If we do not
+ * lead any more nothing happens: whoever asked will ask the new leader.
  *
  * @param type  the kind of record
  * @param id    its ID
@@ -458,7 +485,132 @@ static void on_commit(const at_record *r, void *ctx) {
  */
 static void commit(int type, const char *id, uint64_t num, const void *data, size_t len) {
     at_record r = { (uint16_t)type, num, id, data, len };
-    at_journal_append(journal, &r);
+    at_replica_propose(replica, &r);
+}
+
+/* ---- leading ---- */
+
+/**
+ * Sends a peer to the leader.
+ *
+ * @param p  the peer
+ */
+static void send_to_leader(at_peer *p) {
+    at_peer_reject(p, AT_REJECT_NOT_LEADER, at_replica_leader_address(replica), "this master is not the leader");
+}
+
+/**
+ * Starts leading. All agents will connect to us, so until then no node is up.
+ */
+static void start_leading(void) {
+    at_log("leading cluster %s: %zu nodes, %zu tasks", options.cluster, cluster->nnodes, cluster->ntasks);
+    for (size_t i = 0; i < cluster->nnodes; i++) {
+        at_node *n    = cluster->nodes[i];
+        n->down_since = uv_now(at_net_loop(net));
+        if (n->status == AT_NODE_UP) {
+            commit(R_NODE_DOWN, n->id, 0, NULL, 0);
+        }
+    }
+}
+
+/**
+ * Called when we have become the leader, or are it no longer.
+ *
+ * @param leading  which of these
+ * @param ctx      not used
+ */
+static void on_lead(int leading, void *ctx) {
+    (void)ctx;
+    if (leading) {
+        start_leading();
+        return;
+    }
+    for (const link *l = links; l; l = l->next) {
+        if (l->role != AT_ROLE_MASTER) {
+            send_to_leader(l->peer);
+        }
+    }
+}
+
+/* ---- adding and removing masters ---- */
+
+/**
+ * Tells an admin how a change of masters went.
+ *
+ * @param l      the admin's link
+ * @param error  what went wrong, or NULL
+ */
+static void answer_change(link *l, const char *error) {
+    at_master_result m = { error == NULL, error ? error : "" };
+    at_buf           b = { 0 };
+    if (at_encode_master_result(&b, &m) == AT_OK) {
+        at_peer_send(l->peer, AT_MSG_MASTER_RESULT, l->request, &b);
+    }
+    at_buf_free(&b);
+    l->change = 0;
+}
+
+/**
+ * Called when a list of masters has been committed.
+ *
+ * @param index  the number of its entry
+ * @param ctx    not used
+ */
+static void on_masters(uint64_t index, void *ctx) {
+    (void)ctx;
+    for (link *l = links; l; l = l->next) {
+        if (l->change == index) {
+            answer_change(l, NULL);
+        }
+    }
+}
+
+/**
+ * Sends a message to a master that has connected to us.
+ *
+ * @param id   the master's ID
+ * @param b    the message
+ * @param ctx  not used
+ */
+static void send_to_master(const char *id, const at_buf *b, void *ctx) {
+    (void)ctx;
+    for (const link *l = links; l; l = l->next) {
+        if (l->role == AT_ROLE_MASTER && is_accepted(l) && strcmp(at_peer_id(l->peer), id) == 0) {
+            at_peer_send(l->peer, AT_MSG_RAFT, 0, b);
+        }
+    }
+}
+
+/**
+ * Handles an admin's message about the masters.
+ *
+ * @param l      the admin's link
+ * @param f      the message
+ * @param arena  owns what is decoded
+ * @return       0 if the message is not acceptable
+ */
+static int from_admin(link *l, const at_frame *f, at_arena *arena) {
+    if (f->type == AT_MSG_MASTERS) {
+        at_buf b = { 0 };
+        if (at_replica_list(replica, &b)) {
+            at_peer_send(l->peer, AT_MSG_MASTERS, f->request_id, &b);
+        }
+        at_buf_free(&b);
+        return 1;
+    }
+
+    at_master_change m;
+    if (f->type != AT_MSG_MASTER_CHANGE || l->change || at_decode_master_change(arena, f->data, f->len, &m) != AT_OK) {
+        return 0;
+    }
+    l->request        = f->request_id;
+    const char *error = at_id_valid(m.id) ? at_replica_change(replica, &m, &l->change) : "that ID is not valid";
+    if (error) {
+        answer_change(l, error);
+    } else {
+        at_log("%s master %s", m.add ? "adding" : "removing", m.id);
+    }
+    return 1;
 }
 
 /* ---- peers ---- */
@@ -481,7 +633,11 @@ static void on_hello(at_peer *p, uint64_t epoch, void *ctx) {
     at_peer_set_data(p, l);
 
     const char *id = at_peer_id(p);
-    if (l->role == AT_ROLE_ADMIN) {
+    if (l->role == AT_ROLE_MASTER) {
+        at_peer_accept(p, 1);
+    } else if (!at_replica_leading(replica)) {
+        send_to_leader(p);
+    } else if (l->role == AT_ROLE_ADMIN) {
         at_peer_accept(p, 1);
     } else if (l->role == AT_ROLE_SCHEDULER && strcmp(id, AT_ADMIN_OWNER) == 0) {
         at_peer_reject(p, AT_REJECT_DENIED, NULL, "this scheduler ID is reserved");
@@ -520,7 +676,7 @@ static void on_close(at_peer *p, int reason, void *ctx) {
 
 /**
  * Handles a message from an agent. It is decoded here as well as when it is
- * applied, so that only valid messages reach the journal.
+ * applied, so that only valid messages are recorded.
  *
  * @param l      the peer's link
  * @param f      the message
@@ -531,7 +687,7 @@ static int from_agent(link *l, const at_frame *f, at_arena *arena) {
     const char *id = at_peer_id(l->peer);
     if (f->type == AT_MSG_NODE_REPORT) {
         at_node_report m;
-        if (at_decode_node_report(arena, f->data, f->len, &m) != AT_OK) {
+        if (f->len > AT_MAX_RECORD || at_decode_node_report(arena, f->data, f->len, &m) != AT_OK) {
             return 0;
         }
         l->reported = 1;
@@ -567,7 +723,7 @@ static int from_scheduler(link *l, const at_frame *f, at_arena *arena) {
     }
     if (f->type == AT_MSG_CLAIM) {
         at_claim m;
-        if (f->len > MAX_CLAIM || at_decode_claim(arena, f->data, f->len, &m) != AT_OK) {
+        if (f->len > AT_MAX_RECORD || at_decode_claim(arena, f->data, f->len, &m) != AT_OK) {
             return 0;
         }
         commit(R_CLAIM, owner, admin ? 0 : at_peer_epoch(l->peer), f->data, f->len);
@@ -584,7 +740,7 @@ static int from_scheduler(link *l, const at_frame *f, at_arena *arena) {
         commit(R_TASK_STOP, "", 0, f->data, f->len);
         return 1;
     }
-    return 0;
+    return admin && from_admin(l, f, arena);
 }
 
 /**
@@ -598,7 +754,16 @@ static void on_message(at_peer *p, const at_frame *f, void *ctx) {
     (void)ctx;
     link    *l     = at_peer_data(p);
     at_arena arena = { 0 };
-    int      ok    = l->role == AT_ROLE_AGENT ? from_agent(l, f, &arena) : from_scheduler(l, f, &arena);
+    if (stopping) {
+        return;
+    }
+    if (l->role == AT_ROLE_MASTER) {
+        if (f->type == AT_MSG_RAFT) {
+            at_replica_receive(replica, at_peer_id(p), f);
+        }
+        return;
+    }
+    int ok = l->role == AT_ROLE_AGENT ? from_agent(l, f, &arena) : from_scheduler(l, f, &arena);
     if (!ok) {
         at_log("unacceptable message 0x%04x from %s", f->type, at_peer_id(p));
         at_peer_reject(p, AT_REJECT_DENIED, NULL, "unacceptable message");
@@ -615,6 +780,9 @@ static void on_message(at_peer *p, const at_frame *f, void *ctx) {
  */
 static void on_lost_timer(uv_timer_t *timer) {
     uint64_t now = uv_now(timer->loop);
+    if (!at_replica_leading(replica)) {
+        return;
+    }
     for (size_t i = 0; i < cluster->nnodes; i++) {
         at_node *n = cluster->nodes[i];
         if (n->status != AT_NODE_DOWN || now - n->down_since < lost_ms) {
@@ -645,11 +813,114 @@ static void on_signal(uv_signal_t *s, int sig) {
 static void usage(void) {
     fprintf(stderr,
             "usage: atlas-master [options]\n"
+            "  --init              start a new cluster, if there is no journal yet\n"
+            "  --join              become a master of an existing one, if there is no journal yet\n"
+            "  --name ID           this master's ID, as in its certificate; default m1\n"
             "  --listen ADDR       default 127.0.0.1:7400\n"
+            "  --address ADDR      where others reach it, if that is different\n"
             "  --cluster NAME      default atlas\n"
+            "  --tls DIR           certificates; default $ATLAS_TLS\n"
             "  --journal FILE      default atlas.journal\n"
             "  --lost-after SECS   declare a disconnected node lost; default 60\n");
     exit(2);
+}
+
+/**
+ * Handles an option that has a value.
+ *
+ * @param name   the option
+ * @param value  its value
+ * @return       nonzero if it is valid
+ */
+static int set_option(const char *name, const char *value) {
+    if (strcmp(name, "--name") == 0 && at_id_valid(value)) {
+        options.id = value;
+    } else if (strcmp(name, "--listen") == 0 && strlen(value) <= AT_ADDR_MAX) {
+        listen_addr = value;
+    } else if (strcmp(name, "--address") == 0 && strlen(value) <= AT_ADDR_MAX) {
+        options.address = value;
+    } else if (strcmp(name, "--cluster") == 0) {
+        options.cluster = value;
+    } else if (strcmp(name, "--tls") == 0) {
+        tls_dir = value;
+    } else if (strcmp(name, "--journal") == 0) {
+        options.path = value;
+    } else if (strcmp(name, "--lost-after") == 0 && atoi(value) > 0) {
+        lost_ms = (uint64_t)atoi(value) * 1000;
+    } else if (strcmp(name, "--compact") == 0 && at_parse_memory(value)) {
+        options.compact_size = (size_t)at_parse_memory(value);
+    } else {
+        return 0;
+    }
+    return 1;
+}
+
+/**
+ * Reads the arguments.
+ *
+ * @param argc  number of arguments
+ * @param argv  the arguments
+ */
+static void parse_args(int argc, char **argv) {
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--init") == 0) {
+            options.init = 1;
+        } else if (strcmp(argv[i], "--join") == 0) {
+            options.join = 1;
+        } else if (i + 1 < argc && set_option(argv[i], argv[i + 1])) {
+            i++;
+        } else {
+            usage();
+        }
+    }
+
+    if (options.init && options.join) {
+        at_die("--init and --join exclude each other");
+    }
+}
+
+/**
+ * Checks the addresses.
+ */
+static void check_addresses(void) {
+    if (!at_addr_allowed(net, listen_addr)) {
+        at_die("cannot listen on %s: it is not valid, or it is not on this machine only, which takes --tls", listen_addr);
+    }
+    if (!options.address) {
+        options.address = listen_addr;
+    }
+    if (!at_addr_allowed(net, options.address)) {
+        at_die("%s is not a valid address", options.address);
+    }
+
+    /* Everyone would be sent to their own machine. */
+    if (options.init && (strncmp(options.address, "0.0.0.0:", 8) == 0 || strncmp(options.address, "[::]:", 5) == 0)) {
+        at_die("with --init and --listen %s, give the address where others can reach this master: --address ADDR", listen_addr);
+    }
+}
+
+/**
+ * Runs until told to stop.
+ */
+static void run(void) {
+    uv_loop_t *loop = at_net_loop(net);
+    /* Closing them ends after this has returned. */
+    static uv_timer_t  lost_timer;
+    static uv_signal_t sigint, sigterm;
+    uv_timer_init(loop, &lost_timer);
+    uv_timer_start(&lost_timer, on_lost_timer, 1000, 1000);
+    uv_signal_init(loop, &sigint);
+    uv_signal_init(loop, &sigterm);
+    uv_signal_start(&sigint, on_signal, SIGINT);
+    uv_signal_start(&sigterm, on_signal, SIGTERM);
+
+    at_log("master %s of cluster %s listening on %s", options.id, options.cluster, listen_addr);
+    at_net_run(net);
+    at_log("stopping");
+
+    uv_close((uv_handle_t *)&lost_timer, NULL);
+    uv_close((uv_handle_t *)&sigint, NULL);
+    uv_close((uv_handle_t *)&sigterm, NULL);
 }
 
 /**
@@ -660,69 +931,27 @@ static void usage(void) {
  * @return      the exit status
  */
 int main(int argc, char **argv) {
-    const char *addr = "127.0.0.1:7400", *name = "atlas", *path = "atlas.journal";
-    for (int i = 1; i < argc; i += 2) {
-        if (i + 1 >= argc) {
-            usage();
-        }
-        const char *value = argv[i + 1];
-        if (strcmp(argv[i], "--listen") == 0) {
-            addr = value;
-        } else if (strcmp(argv[i], "--cluster") == 0) {
-            name = value;
-        } else if (strcmp(argv[i], "--journal") == 0) {
-            path = value;
-        } else if (strcmp(argv[i], "--lost-after") == 0 && atoi(value) > 0) {
-            lost_ms = (uint64_t)atoi(value) * 1000;
-        } else if (strcmp(argv[i], "--compact") == 0 && at_parse_memory(value)) {
-            compact_size = (size_t)at_parse_memory(value);
-        } else {
-            usage();
-        }
-    }
+    static const at_server_handlers  handlers = { on_hello, on_message, on_close };
+    static const at_replica_handlers changes  = { on_commit, on_save, on_restore, on_lead, on_masters, send_to_master };
+    parse_args(argc, argv);
+    net        = at_open_net(tls_dir);
+    last_nonce = at_random64(); /* other masters see our nonces too */
+    check_addresses();
+    create_cluster();
 
-    net = at_net_create(NULL);
-    if (!net) {
-        at_die("cannot create the event loop");
-    }
-    uv_loop_t        *loop   = at_net_loop(net);
-    at_cluster_events events = { on_node_changed, on_task_changed, NULL };
-    cluster                  = at_cluster_create(&events);
-
-    static const at_server_handlers handlers = { on_hello, on_message, on_close };
     /* Listening comes first: it keeps a second master off the same journal. No
      * connection is handled until the loop runs. */
-    at_server *server = at_server_start(net, addr, name, &handlers, NULL);
+    at_server *server = at_server_start(net, listen_addr, options.cluster, &handlers, NULL);
     if (!server) {
-        at_die("cannot listen on %s as cluster %s", addr, name);
+        at_die("cannot listen on %s as cluster %s", listen_addr, options.cluster);
     }
-    at_journal_options o = { on_commit, on_save, NULL, compact_size };
-    journal              = at_journal_open(loop, path, &o);
-    for (size_t i = 0; i < cluster->nnodes; i++) { /* nobody is connected yet */
-        if (cluster->nodes[i]->status == AT_NODE_UP) {
-            commit(R_NODE_DOWN, cluster->nodes[i]->id, 0, NULL, 0);
-        }
-    }
+    replica = at_replica_start(net, &options, &changes, NULL);
+    run();
 
-    uv_timer_t  lost_timer;
-    uv_signal_t sigint, sigterm;
-    uv_timer_init(loop, &lost_timer);
-    uv_timer_start(&lost_timer, on_lost_timer, 1000, 1000);
-    uv_signal_init(loop, &sigint);
-    uv_signal_init(loop, &sigterm);
-    uv_signal_start(&sigint, on_signal, SIGINT);
-    uv_signal_start(&sigterm, on_signal, SIGTERM);
-
-    at_log("cluster %s listening on %s: %zu nodes, %zu tasks", name, addr, cluster->nnodes, cluster->ntasks);
-    at_net_run(net);
-    at_log("stopping");
-
-    uv_close((uv_handle_t *)&lost_timer, NULL);
-    uv_close((uv_handle_t *)&sigint, NULL);
-    uv_close((uv_handle_t *)&sigterm, NULL);
-    at_journal_close(journal);
+    at_replica_stop(replica);
     at_net_destroy(net);
     at_server_free(server);
+    at_replica_free(replica);
     at_cluster_free(cluster);
     return 0;
 }

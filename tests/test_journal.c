@@ -9,6 +9,7 @@
 static uv_loop_t   loop;
 static at_journal *j;
 static int         seen;
+static uint64_t    stored;
 static int         echo; /* append this many more from inside the callback */
 
 static void on_record(const at_record *r, void *ctx) {
@@ -34,17 +35,20 @@ static void append(int n) {
     at_journal_append(j, &r);
 }
 
-static void on_record_echo(const at_record *r, void *ctx) {
-    on_record(r, ctx);
+static void on_stored(uint64_t upto, void *ctx) {
+    (void)ctx;
+    CHECK(upto > stored);
+    stored = upto;
     if (echo > 0) {
         echo--;
-        append(seen);
+        append(50 + (int)upto);
     }
 }
 
-static void reopen(void (*cb)(const at_record *r, void *ctx)) {
-    at_journal_options o = { cb, NULL, NULL, 1 << 30 };
+static void reopen(void) {
+    at_journal_options o = { on_record, on_stored, NULL, NULL, 1 << 30 };
     seen                 = 0;
+    stored               = 0;
     j                    = at_journal_open(&loop, PATH, &o);
 }
 
@@ -75,48 +79,55 @@ static void damage(long at, int truncate) {
 
 /* ---- compacting: the state is a sum, of which records are the terms ---- */
 
-static uint64_t sum;
+static uint64_t sum, terms; /* terms are numbered, since some occur twice */
 static int      saves;
 
 static void on_term(const at_record *r, void *ctx) {
     CHECK(ctx == &sum && (r->type == 2 || r->type == 3));
-    sum = r->type == 2 ? sum + r->num : r->num;
+    uint64_t n = strtoull(r->id, NULL, 10);
+    if (r->type == 3) {
+        sum = r->num;
+    } else if (n > terms) {
+        CHECK(n == terms + 1);
+        sum += r->num;
+    }
+    terms = r->type == 3 || n > terms ? n : terms;
 }
 
 static void add(uint64_t term) {
-    at_record r = { 2, term, "", NULL, 0 };
+    char id[32];
+    snprintf(id, sizeof id, "%llu", (unsigned long long)++terms);
+    at_record r = { 2, term, id, NULL, 0 };
     at_journal_append(j, &r);
+    sum += term;
 }
 
 static void on_save(at_journal *journal, void *ctx) {
     CHECK(journal == j && ctx == &sum);
-    at_record r = { 3, sum, "", NULL, 0 };
+    char id[32];
+    snprintf(id, sizeof id, "%llu", (unsigned long long)terms);
+    at_record r = { 3, sum, id, NULL, 0 };
     at_journal_save(j, &r);
     saves++;
     add(1000000); /* while compacting: not saved, and not forgotten */
 }
 
 static uint64_t reopen_sum(void) {
-    at_journal_options o = { on_term, on_save, &sum, 1000 };
-    sum                  = 0;
+    at_journal_options o = { on_term, on_stored, on_save, &sum, 1000 };
+    sum = terms = stored = 0;
     j                    = at_journal_open(&loop, PATH, &o);
     return sum;
 }
 
 static uint64_t add_many(void) {
-    uint64_t total = sum;
-    int      first = saves;
     for (uint64_t i = 1; i <= 500; i++) {
         add(i);
-        total += i;
         if (i % 7 == 0) {
             uv_run(&loop, i % 2 ? UV_RUN_NOWAIT : UV_RUN_ONCE);
         }
     }
     at_journal_close(j);
-    total += 1000000ull * (uint64_t)(saves - first);
-    CHECK(sum == total);
-    return total;
+    return sum;
 }
 
 static void test_compacting(void) {
@@ -145,57 +156,85 @@ static void test_compacting(void) {
     at_journal_close(j);
 }
 
+/* Replacing: what was appended before it is gone, what comes after it is not. */
+static void test_replacing(void) {
+    remove(PATH);
+    CHECK(reopen_sum() == 0);
+    add(1);
+    add(2);
+    sum        = 100;
+    uint64_t n = at_journal_replace(j); /* while the first is being written */
+    CHECK(n == 3);
+    add(7);
+    while (stored < 4) {
+        uv_run(&loop, UV_RUN_ONCE);
+    }
+    uint64_t total = sum;
+    at_journal_close(j);
+    CHECK(reopen_sum() == total);
+
+    sum = 5;
+    CHECK(at_journal_replace(j) == 1); /* while idle */
+    sum   = 6;
+    total = sum;
+    CHECK(at_journal_replace(j) > 1); /* and again, meanwhile */
+    at_journal_close(j);
+    CHECK(reopen_sum() == total + 1000000);
+    at_journal_close(j);
+}
+
 int main(void) {
     remove(PATH);
     CHECK(uv_loop_init(&loop) == 0);
 
     /* Nothing takes effect before it is on disk. */
-    reopen(on_record);
+    reopen();
     CHECK(seen == 0);
     for (int i = 0; i < 50; i++) {
         append(i);
     }
-    CHECK(seen == 0);
+    CHECK(stored == 0);
     at_journal_close(j);
-    CHECK(seen == 50);
+    CHECK(stored == 50 && seen == 0);
 
     /* Replay, then carry on; appending from the callback works too. */
-    reopen(on_record_echo);
+    reopen();
     CHECK(seen == 50);
     echo = 9;
     append(50);
     uv_run(&loop, UV_RUN_DEFAULT);
-    CHECK(seen == 60);
+    CHECK(stored == 10);
     at_journal_close(j);
     long whole = size();
 
     /* A write cut short, at any byte of the last record: the rest survives. */
-    reopen(on_record);
+    reopen();
     append(60);
     at_journal_close(j);
     long longer = size();
     for (long cut = whole; cut < longer; cut++) {
         damage(cut, 1);
-        reopen(on_record);
+        reopen();
         CHECK(seen == 60);
         append(60); /* and the journal is usable again */
         at_journal_close(j);
-        CHECK(seen == 61 && size() == longer);
+        CHECK(size() == longer);
     }
 
     /* A flipped bit in the last record is noticed, wherever it is. */
     for (long at = whole; at < longer; at++) {
         damage(at, 0);
-        reopen(on_record);
+        reopen();
         CHECK(seen == 60);
         append(60);
         at_journal_close(j);
     }
 
-    reopen(on_record);
+    reopen();
     CHECK(seen == 61);
     at_journal_close(j);
     test_compacting();
+    test_replacing();
     CHECK(uv_loop_close(&loop) == 0);
     remove(PATH);
     remove(PATH ".damaged");
