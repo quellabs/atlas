@@ -196,7 +196,24 @@ curl http://127.0.0.1:8080
 atlas stop cli/hello
 ```
 
-Options go to the agent, for instance `atlas dev --volume data=/srv/data`. The state is kept in
+The first command starts one nginx web server in a container:
+
+| Part | Meaning |
+|---|---|
+| `atlas run` | Start one container now |
+| `--name hello` | Call it `hello`. Atlas lists it as `cli/hello`; `cli` means that a person started it |
+| `--port 8080:80/local` | Port 8080 on the machine leads to port 80 in the container, where nginx listens. `/local` means that other machines cannot reach it |
+| `nginx:1.29` | The Docker image to run: nginx, version 1.29. Docker downloads it if it is not there yet |
+
+Nothing says on which machine, so Atlas picks the one with the most free memory that has room;
+`atlas tasks` shows which. Nothing sets limits either, so it gets the defaults: 0.1 CPU and 64 MB of
+memory.
+
+The command returns once the container is running, and the container stays up until you stop it. If
+it crashes, **Atlas does not start it again**: `atlas run` is for one-off things. What has to stay
+up is a [service](#running-services).
+
+Options of `atlas dev` go to the agent, for instance `atlas dev --volume data=/srv/data`. The state is kept in
 `atlas.journal`, in the directory where you started it.
 
 ## Setting up a cluster
