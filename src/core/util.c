@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
+#include <string.h>
+#include <uv.h>
 
 /**
  * Writes a line with the time to stderr.
@@ -131,4 +133,47 @@ uint64_t at_parse_memory(const char *s) {
         return 0;
     }
     return (uint64_t)v << shift;
+}
+
+/**
+ * Reads a port, such as "8080:80" or "53:53/udp".
+ *
+ * @param s    the text, as HOST:CONTAINER[/PROTOCOL]
+ * @param out  set to the port
+ * @return     nonzero if the text is valid
+ */
+int at_parse_port(const char *s, at_port *out) {
+    unsigned host = 0, container = 0;
+    char     protocol[4] = "tcp", extra;
+    int      n           = sscanf(s, "%5u:%5u/%3s%c", &host, &container, protocol, &extra);
+    int      udp         = strcmp(protocol, "udp") == 0;
+    if (n < 2 || n > 3 || !host || !container || host > 65535 || container > 65535) {
+        return 0;
+    }
+    if (!udp && strcmp(protocol, "tcp") != 0) {
+        return 0;
+    }
+    /* "80:80x" and "80:80/" also scan as two numbers. */
+    size_t digits = strspn(s, "0123456789:");
+    if (n == 2 ? s[digits] != '\0' : s[digits] != '/') {
+        return 0;
+    }
+
+    out->host      = (uint16_t)host;
+    out->container = (uint16_t)container;
+    out->protocol  = udp ? AT_UDP : AT_TCP;
+    return 1;
+}
+
+/**
+ * Makes a random number.
+ *
+ * @return  the number
+ */
+uint64_t at_random64(void) {
+    uint64_t r = 0;
+    if (uv_random(NULL, NULL, &r, sizeof r, 0, NULL) != 0) {
+        at_die("no random numbers available");
+    }
+    return r;
 }

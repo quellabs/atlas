@@ -1,6 +1,6 @@
 #!/bin/sh
 # End-to-end test: a master and two agents running real containers.
-# Usage: tools/e2e.sh BUILD_DIR   (needs Docker; takes about two minutes)
+# Usage: tools/e2e.sh BUILD_DIR   (needs Docker; takes about four minutes)
 # Touches only containers labelled atlas.cluster=atlas-e2e.
 set -u
 bin=$(cd "$1" && pwd)
@@ -10,6 +10,7 @@ port=17700
 label="label=atlas.cluster=$cluster"
 image=busybox:1.36.0-musl
 failures=0
+services=
 MSYS_NO_PATHCONV=1
 export ATLAS_MASTER=127.0.0.1:$port MSYS_NO_PATHCONV
 
@@ -21,10 +22,23 @@ start_agent() { # number
     "$bin/atlas-agent" --cluster $cluster --master $ATLAS_MASTER --name e2e-$1 --cpu 1 --memory 512m --keep 4 2>>"$dir/agent$1.log" &
     eval "agent$1=$!"
 }
+start_services() {
+    (cd "$dir" && exec "$bin/atlas-services" --cluster $cluster --master $ATLAS_MASTER services.json 2>>services.log) &
+    services=$!
+}
+# Describes a service that stops quickly when asked to.
+service() { # count, image, version
+    cat >"$dir/services.json" <<END
+{ "services": { "web": { "image": "$2", "count": $1, "memory": "16m", "env": { "V": "$3" },
+    "args": ["sh", "-c", "trap exit TERM; while :; do sleep 0.2; done"] } } }
+END
+}
+copies() { echo "copies: $(atlas tasks | grep "services/web.* running" | grep -c "${1:-}")"; }
+versions() { docker inspect -f '{{.Config.Env}}' $(containers | grep T-web); }
 atlas() { "$bin/atlas" --cluster $cluster "$@" 2>&1 | tr -d '\r'; }
 containers() { docker ps "$@" --filter "$label" --format '{{.Names}}'; }
 cleanup() {
-    kill -9 $master $agent1 $agent2 2>/dev/null
+    kill -9 $master $agent1 $agent2 $services 2>/dev/null
     docker rm -f $(containers -a) >/dev/null 2>&1
     [ $failures -gt 0 ] || { sleep 1; rm -rf "$dir"; }
 }
@@ -112,14 +126,68 @@ start_agent 1
 check "a returning node stops lost tasks" absent 30 "T-c$" containers
 check "a lost task stays lost" task 1 c lost
 
+service 2 $image one
+start_services
+check "a service gets its copies" within 15 "copies: 2" copies
+check "on different nodes" within 1 "copies: 1" copies e2e-1
+sleep 3
+check "and no more than that" within 1 "copies: 2" copies
+docker kill $(containers | grep T-web | head -n 1) >/dev/null
+check "a copy that dies is noticed" within 5 "copies: 1" copies
+check "and replaced" within 10 "copies: 2" copies
+service 3 $image one
+check "scaling up" within 15 "copies: 3" copies
+
+kill -9 $services
+docker kill $(containers | grep T-web | head -n 1) >/dev/null
+check "copies survive their scheduler" within 5 "copies: 2" copies
+start_services
+check "a restarted scheduler picks up where it was" within 15 "copies: 3" copies
+
+echo '{ "services": {' >"$dir/services.json"
+check "an invalid file is reported" within 5 "services.json: line" cat "$dir/services.log"
+check "and changes nothing" within 1 "copies: 3" copies
+
+service 3 $image two
+lowest=3
+for i in $(seq 90); do
+    n=$(copies); n=${n#copies: }
+    [ "$n" -lt "$lowest" ] && lowest=$n
+    versions 2>/dev/null | grep -q V=one || break
+    sleep 0.5
+done
+check "an update reaches every copy" absent 1 V=one versions
+check "one copy at a time" [ $lowest -ge 2 ]
+check "and all run again" within 15 "copies: 3" copies
+
+service 3 atlas-e2e-no-such-image:1 three
+check "a bad update fails" within 15 "web.* failed" atlas tasks
+sleep 15
+check "but costs only one copy" within 1 "copies: 2" copies
+check "and is not retried all the time" [ $(atlas tasks | grep -c "web.* failed") -le 5 ]
+service 3 $image two
+check "going back repairs it" within 20 "copies: 3" copies
+
+kill -9 $agent1
+check "a service moves off a dead node" within 25 "copies: 3" copies e2e-2
+start_agent 1
+check "its old copies are stopped" absent 30 "T-web" sh -c "docker ps --filter '$label' --filter label=atlas.node=e2e-1 --format '{{.Names}}'"
+
+kill -9 $master
+start_master
+sleep 8
+check "nothing changes when the master restarts" within 5 "copies: 3" copies
+echo '{ "services": {} }' >"$dir/services.json"
+check "removing a service stops it" absent 15 T-web containers
+
 "$bin/atlas-agent" --cluster $cluster --master $ATLAS_MASTER --name e2e-2 2>>"$dir/twin.log" &
 twin=$!
 check "an agent whose name is taken over exits" within 10 "newer instance has taken over" cat "$dir/agent2.log"
 kill -9 $twin 2>/dev/null
 check "its containers keep running" within 1 "T-d$" containers
 
-kill $master $agent1 2>/dev/null # a clean exit, so that sanitizers report leaks
-wait $master $agent1 2>/dev/null
+kill $master $agent1 $services 2>/dev/null # a clean exit, so that sanitizers report leaks
+wait $master $agent1 $services 2>/dev/null
 grep -hE 'ERROR|runtime error|Sanitizer' "$dir"/*.log && failures=$((failures + 1))
 if [ $failures -gt 0 ]; then
     echo "$failures failed"

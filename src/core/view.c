@@ -1,0 +1,146 @@
+#include "core/view.h"
+
+#include "core/util.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+/**
+ * Finds a node.
+ *
+ * @param v   the view
+ * @param id  its ID
+ * @return    the node, or NULL
+ */
+at_view_node *at_view_find_node(const at_view *v, const char *id) {
+    for (size_t i = 0; i < v->nnodes; i++) {
+        if (strcmp(v->nodes[i]->info.id, id) == 0) {
+            return v->nodes[i];
+        }
+    }
+    return NULL;
+}
+
+/**
+ * Finds a task.
+ *
+ * @param v      the view
+ * @param owner  the scheduler that owns it
+ * @param id     its ID
+ * @return       the task, or NULL
+ */
+at_view_task *at_view_find_task(const at_view *v, const char *owner, const char *id) {
+    for (size_t i = 0; i < v->ntasks; i++) {
+        const at_task_ref *ref = &v->tasks[i]->info.status.task;
+        if (strcmp(ref->owner, owner) == 0 && strcmp(ref->id, id) == 0) {
+            return v->tasks[i];
+        }
+    }
+    return NULL;
+}
+
+/**
+ * Remembers what the master says about a node.
+ *
+ * @param v  the view
+ * @param f  the master's message
+ * @return   the node, or NULL if the message is not valid
+ */
+at_view_node *at_view_got_node(at_view *v, const at_frame *f) {
+    at_arena     arena = { 0 };
+    at_node_info info;
+    if (at_decode_node_info(&arena, f->data, f->len, &info) != AT_OK) {
+        at_arena_free(&arena);
+        return NULL;
+    }
+
+    at_view_node *n = at_view_find_node(v, info.id);
+    if (!n) {
+        n                     = at_xcalloc(1, sizeof *n);
+        v->nodes              = at_xrealloc(v->nodes, (v->nnodes + 1) * sizeof *v->nodes);
+        v->nodes[v->nnodes++] = n;
+    }
+
+    at_arena_free(&n->arena);
+    n->arena = arena;
+    n->info  = info;
+    return n;
+}
+
+/**
+ * Remembers what the master says about a task.
+ *
+ * @param v  the view
+ * @param f  the master's message
+ * @return   the task, or NULL if the message is not valid
+ */
+at_view_task *at_view_got_task(at_view *v, const at_frame *f) {
+    at_arena     arena = { 0 };
+    at_task_info info;
+    if (at_decode_task_info(&arena, f->data, f->len, &info) != AT_OK) {
+        at_arena_free(&arena);
+        return NULL;
+    }
+
+    at_view_task *t = at_view_find_task(v, info.status.task.owner, info.status.task.id);
+    if (!t) {
+        t                     = at_xcalloc(1, sizeof *t);
+        v->tasks              = at_xrealloc(v->tasks, (v->ntasks + 1) * sizeof *v->tasks);
+        v->tasks[v->ntasks++] = t;
+    }
+
+    at_arena_free(&t->arena);
+    t->arena = arena;
+    t->info  = info;
+    return t;
+}
+
+/**
+ * Checks whether a node is connected and has enough free resources.
+ *
+ * @param n  the node
+ * @param r  the resources needed
+ * @return   nonzero if it has
+ */
+int at_view_fits(const at_view_node *n, const at_resources *r) {
+    const at_resources *total = &n->info.total, *used = &n->info.used;
+    if (n->info.status != AT_NODE_UP || used->cpu_milli > total->cpu_milli || used->memory > total->memory) {
+        return 0;
+    }
+    return r->cpu_milli <= total->cpu_milli - used->cpu_milli && r->memory <= total->memory - used->memory;
+}
+
+/**
+ * Forgets a task.
+ *
+ * @param v  the view
+ * @param t  the task
+ */
+void at_view_remove_task(at_view *v, at_view_task *t) {
+    size_t i = 0;
+    while (v->tasks[i] != t) {
+        i++;
+    }
+    v->tasks[i] = v->tasks[--v->ntasks];
+    at_arena_free(&t->arena);
+    free(t);
+}
+
+/**
+ * Forgets everything.
+ *
+ * @param v  the view
+ */
+void at_view_clear(at_view *v) {
+    for (size_t i = 0; i < v->nnodes; i++) {
+        at_arena_free(&v->nodes[i]->arena);
+        free(v->nodes[i]);
+    }
+    for (size_t i = 0; i < v->ntasks; i++) {
+        at_arena_free(&v->tasks[i]->arena);
+        free(v->tasks[i]);
+    }
+    free(v->nodes);
+    free(v->tasks);
+    memset(v, 0, sizeof *v);
+}

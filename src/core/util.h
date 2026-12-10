@@ -2,6 +2,8 @@
 #ifndef ATLAS_UTIL_H
 #define ATLAS_UTIL_H
 
+#include "atlas/msg.h"
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -13,13 +15,16 @@
 #define AT_PRINTF(f, a)
 #endif
 
-void at_log(const char *fmt, ...) AT_PRINTF(1, 2);
-void at_die(const char *fmt, ...) AT_PRINTF(1, 2);
+void                           at_log(const char *fmt, ...) AT_PRINTF(1, 2);
+__attribute__((noreturn)) void at_die(const char *fmt, ...) AT_PRINTF(1, 2);
 
 void *at_xcalloc(size_t n, size_t size);
 void *at_xrealloc(void *p, size_t size);
 
 uint32_t at_parse_cpu(const char *s);
 uint64_t at_parse_memory(const char *s);
+int      at_parse_port(const char *s, at_port *out);
+
+uint64_t at_random64(void);
 
 #endif

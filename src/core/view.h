@@ -1,0 +1,39 @@
+/* The cluster as seen by someone who watches it: the nodes and tasks that the
+ * master told us about. */
+#ifndef ATLAS_VIEW_H
+#define ATLAS_VIEW_H
+
+#include "atlas/msg.h"
+
+typedef struct {
+    at_arena     arena;
+    at_node_info info;
+} at_view_node;
+
+typedef struct {
+    at_arena     arena;
+    at_task_info info;
+    /* For the scheduler's own use; kept when the task changes. */
+    uint64_t running_since; /* when we first saw it running, or 0 */
+    int      stopping;      /* we asked the master to stop it */
+} at_view_task;
+
+/* Zero-initialize. */
+typedef struct {
+    at_view_node **nodes;
+    at_view_task **tasks;
+    size_t         nnodes, ntasks;
+} at_view;
+
+at_view_node *at_view_got_node(at_view *v, const at_frame *f);
+at_view_task *at_view_got_task(at_view *v, const at_frame *f);
+
+at_view_node *at_view_find_node(const at_view *v, const char *id);
+at_view_task *at_view_find_task(const at_view *v, const char *owner, const char *id);
+
+int at_view_fits(const at_view_node *n, const at_resources *r);
+
+void at_view_remove_task(at_view *v, at_view_task *t);
+void at_view_clear(at_view *v);
+
+#endif

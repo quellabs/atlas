@@ -39,6 +39,7 @@ add_library(atlas_net STATIC
   src/core/cluster.c
   src/core/state.c
   src/core/util.c
+  src/core/view.c
   src/net/frame.c
   src/net/msg.c
   src/net/session.c
@@ -58,13 +59,15 @@ add_executable(atlas-agent src/agent/main.c src/agent/docker.c)
 target_link_libraries(atlas-agent PRIVATE atlas_net llhttp_static yyjson)
 add_executable(atlas src/cli/main.c)
 target_link_libraries(atlas PRIVATE atlas_net)
-foreach(name atlas-master atlas-agent atlas)
+add_executable(atlas-services src/services/main.c src/services/plan.c src/services/spec.c)
+target_link_libraries(atlas-services PRIVATE atlas_net yyjson)
+foreach(name atlas-master atlas-agent atlas atlas-services)
   target_include_directories(${name} PRIVATE src)
   target_compile_options(${name} PRIVATE -Wall -Wextra -Wshadow)
 endforeach()
 
 enable_testing()
-foreach(name test_cluster test_frame test_journal test_msg test_session test_transport)
+foreach(name test_cluster test_frame test_journal test_msg test_services test_session test_transport)
   add_executable(${name} tests/${name}.c)
   target_include_directories(${name} PRIVATE src)
   target_link_libraries(${name} PRIVATE atlas_net)
@@ -74,6 +77,8 @@ foreach(name test_cluster test_frame test_journal test_msg test_session test_tra
 endforeach()
 
 target_sources(test_journal PRIVATE src/master/journal.c)
+target_sources(test_services PRIVATE src/services/plan.c src/services/spec.c)
+target_link_libraries(test_services PRIVATE yyjson)
 
 if(ATLAS_FUZZ)
   foreach(name frame msg)

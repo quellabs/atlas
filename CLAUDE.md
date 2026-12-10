@@ -1,5 +1,11 @@
 # CLAUDE.md
 
+## File formats
+
+**Never use YAML**, anywhere: not for configuration, not for examples, and no
+dependency that needs it. Files that people write are JSON, in which Atlas also
+accepts comments and trailing commas.
+
 ## Code style
 
 Rules for all C code in `src/` and `include/`. The build checks the ones marked

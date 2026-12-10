@@ -1,0 +1,48 @@
+/* The services to run, as described by a JSON file:
+ *
+ *   {
+ *     "services": {
+ *       "web": {
+ *         "image":  "nginx:1.29",
+ *         "count":  3,                      how many copies; default 1
+ *         "cpu":    0.5,                    CPUs; default 0.1
+ *         "memory": "256m",                 default "64m"
+ *         "args":   ["nginx", "-g", "..."], default: the image's
+ *         "env":    { "NAME": "value" },
+ *         "ports":  ["8080:80", "53:53/udp"]
+ *       }
+ *     }
+ *   }
+ *
+ * Anything unknown, duplicate or out of range makes the whole file invalid. */
+#ifndef ATLAS_SPEC_H
+#define ATLAS_SPEC_H
+
+#include "atlas/msg.h"
+
+/* A task is called SERVICE.HASH.COPY, where COPY is random. */
+#define AT_HASH_LEN       8
+#define AT_COPY_LEN       8
+#define AT_SERVICE_ID_MAX (AT_ID_MAX - AT_HASH_LEN - AT_COPY_LEN - 2)
+
+#define AT_SERVICES_MAX 1000
+#define AT_COPIES_MAX   1000
+
+typedef struct {
+    at_task  task; /* its group is the service's name; its ID is not set */
+    uint32_t count;
+    char     hash[AT_HASH_LEN + 1]; /* differs when the task does */
+} at_service;
+
+typedef struct {
+    struct yyjson_doc *doc; /* owns most text */
+    at_service        *items;
+    size_t             n;
+} at_services;
+
+int  at_services_parse(at_services *out, const char *text, size_t len, char *error, size_t size);
+void at_services_free(at_services *s);
+
+const at_service *at_services_find(const at_services *s, const char *name);
+
+#endif

@@ -1,0 +1,236 @@
+#include "services/plan.h"
+
+#include "atlas/state.h"
+
+#include <stdio.h>
+#include <string.h>
+
+/**
+ * Checks whether a task is a copy of a service, and has not ended.
+ *
+ * @param t      the task
+ * @param owner  the scheduler that runs the service
+ * @param s      the service
+ * @return       nonzero if it is
+ */
+static int is_copy(const at_view_task *t, const char *owner, const at_service *s) {
+    const at_task_status *status = &t->info.status;
+    return !at_task_final(status->state) && strcmp(status->task.owner, owner) == 0 && strcmp(t->info.group, s->task.group) == 0;
+}
+
+/**
+ * Checks whether a copy was made from the service's current description, going
+ * by its ID.
+ *
+ * @param t  the copy
+ * @param s  the service
+ * @return   nonzero if it was
+ */
+int at_plan_is_current(const at_view_task *t, const at_service *s) {
+    char prefix[AT_ID_MAX + 1];
+    int  n = snprintf(prefix, sizeof prefix, "%s.%s.", s->task.group, s->hash);
+    return strncmp(t->info.status.task.id, prefix, (size_t)n) == 0;
+}
+
+/**
+ * Counts the copies of a service on a node, also those that are stopping.
+ *
+ * @param v      the view
+ * @param owner  the scheduler that runs the service
+ * @param s      the service
+ * @param node   the node's ID
+ * @return       the number of copies
+ */
+static size_t copies_on(const at_view *v, const char *owner, const at_service *s, const char *node) {
+    size_t n = 0;
+    for (size_t i = 0; i < v->ntasks; i++) {
+        n += is_copy(v->tasks[i], owner, s) && strcmp(v->tasks[i]->info.node, node) == 0;
+    }
+    return n;
+}
+
+/**
+ * Checks whether a copy runs, as far as we know.
+ *
+ * @param t  the copy
+ * @return   nonzero if it does
+ */
+static int is_running(const at_view_task *t) {
+    return t->info.status.state == AT_TASK_RUNNING;
+}
+
+/**
+ * Checks whether a copy has run for long enough to trust it.
+ *
+ * @param t    the copy
+ * @param now  the time
+ * @return     nonzero if it has
+ */
+static int has_settled(const at_view_task *t, uint64_t now) {
+    return t->running_since && now - t->running_since >= AT_SETTLE_MS;
+}
+
+/**
+ * Checks whether a copy does not run yet, though its node is connected.
+ * Stopping it takes nothing away.
+ *
+ * @param v  the view
+ * @param t  the copy
+ * @return   nonzero if so
+ */
+static int is_idle(const at_view *v, const at_view_task *t) {
+    const at_view_node *n = at_view_find_node(v, t->info.node);
+    return !is_running(t) && n && n->info.status == AT_NODE_UP;
+}
+
+/**
+ * Checks whether a copy is known to run well.
+ *
+ * @param v    the view
+ * @param t    the copy
+ * @param now  the time
+ * @return     nonzero if it is
+ */
+static int is_well(const at_view *v, const at_view_task *t, uint64_t now) {
+    const at_view_node *n = at_view_find_node(v, t->info.node);
+    return is_running(t) && has_settled(t, now) && n && n->info.status == AT_NODE_UP;
+}
+
+/**
+ * Rates how well a copy can be missed: first those that do not run, then
+ * those out of date, then those on a node with many copies.
+ *
+ * @param v      the view
+ * @param owner  the scheduler that runs the service
+ * @param s      the service
+ * @param t      the copy
+ * @return       the rating; higher goes first
+ */
+static size_t expendable(const at_view *v, const char *owner, const at_service *s, const at_view_task *t) {
+    size_t rating = copies_on(v, owner, s, t->info.node);
+    if (!is_running(t)) {
+        rating += 1000000;
+    }
+    if (!at_plan_is_current(t, s)) {
+        rating += 100000;
+    }
+    return rating;
+}
+
+/**
+ * Decides what to do about a service. An update replaces one copy at a time,
+ * and only while all copies run well, so that a bad one costs only one copy.
+ *
+ * @param v      the view
+ * @param owner  the scheduler that runs the service
+ * @param s      the service
+ * @param now    the time
+ * @return       what to do
+ */
+at_plan at_plan_service(const at_view *v, const char *owner, const at_service *s, uint64_t now) {
+    at_plan       plan  = { 0, NULL };
+    at_view_task *worst = NULL, *old = NULL;
+    size_t        copies = 0, highest = 0;
+    int           all_well = 1;
+    for (size_t i = 0; i < v->ntasks; i++) {
+        at_view_task *t = v->tasks[i];
+        if (!is_copy(t, owner, s) || t->stopping) {
+            continue;
+        }
+        copies++;
+        all_well = all_well && is_well(v, t, now);
+
+        /* Find the first to go, and one to replace: an idle one, if any. */
+        size_t rating = expendable(v, owner, s, t);
+        if (rating > highest) {
+            worst   = t;
+            highest = rating;
+        }
+        if (!at_plan_is_current(t, s) && (!old || is_idle(v, t))) {
+            old = t;
+        }
+    }
+
+    if (copies < s->count) {
+        plan.start = 1;
+    } else if (copies > s->count) {
+        plan.stop = worst;
+    } else if (old && (all_well || is_idle(v, old))) {
+        plan.stop = old;
+    }
+    return plan;
+}
+
+/**
+ * Checks whether a node can have another copy of a service.
+ *
+ * @param n       the node
+ * @param s       the service
+ * @param state   what we remember about it
+ * @param copies  how many copies the node has
+ * @return        nonzero if it can
+ */
+static int has_place(const at_view_node *n, const at_service *s, const at_service_state *state, size_t copies) {
+    for (size_t i = 0; i < state->navoid; i++) {
+        if (strcmp(state->avoid[i], n->info.id) == 0) {
+            return 0;
+        }
+    }
+
+    /* Two copies cannot have the same port of the same node. */
+    return at_view_fits(n, &s->task.resources) && (copies == 0 || s->task.nports == 0);
+}
+
+/**
+ * Chooses a node for another copy of a service: the one with the fewest copies,
+ * and of those the one with the most free memory.
+ *
+ * @param v      the view
+ * @param owner  the scheduler that runs the service
+ * @param s      the service
+ * @param state  what we remember about it
+ * @return       the node's ID, or NULL if there is no place now
+ */
+const char *at_plan_node(const at_view *v, const char *owner, const at_service *s, const at_service_state *state) {
+    const char *best   = NULL;
+    size_t      fewest = 0;
+    uint64_t    most   = 0;
+    for (size_t i = 0; i < v->nnodes; i++) {
+        const at_view_node *n      = v->nodes[i];
+        size_t              copies = copies_on(v, owner, s, n->info.id);
+        if (!has_place(n, s, state, copies)) {
+            continue;
+        }
+
+        uint64_t memory = n->info.total.memory - n->info.used.memory;
+        if (!best || copies < fewest || (copies == fewest && memory > most)) {
+            best   = n->info.id;
+            fewest = copies;
+            most   = memory;
+        }
+    }
+    return best;
+}
+
+/**
+ * Notes that a current copy of a service has ended by itself. If it did not
+ * run for long, the next one has to wait, twice as long every time.
+ *
+ * @param state  what we remember about the service
+ * @param t      the copy
+ * @param now    the time
+ */
+void at_plan_ended(at_service_state *state, const at_view_task *t, uint64_t now) {
+    uint64_t delay = 1000;
+    if (t->info.status.state == AT_TASK_LOST) {
+        return; /* not the service's fault */
+    }
+
+    if (has_settled(t, now)) {
+        state->failures = 0;
+    } else {
+        state->failures++;
+        delay = state->failures > 6 ? AT_MAX_BACKOFF_MS : 1000ull << (state->failures - 1);
+    }
+    state->next_start = now + delay;
+}

@@ -1,0 +1,515 @@
+/* atlas-services: keeps services running. It reads what should run from a file,
+ * compares that with what does run, and starts and stops tasks to match. */
+#include "atlas/session.h"
+#include "atlas/state.h"
+#include "core/util.h"
+#include "services/plan.h"
+
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <uv.h>
+
+#define TICK_MS       1000
+#define STOP_GRACE_MS 10000
+#define MAX_FILE      (4u << 20)
+
+static at_net     *net;
+static at_client  *client;
+static const char *id = "services";
+static int         exit_status;
+
+static at_view           view;
+static int               synced; /* the view is complete */
+static at_services       services;
+static at_service_state *states; /* one for each of the services */
+
+static const char *path;
+static char       *file_text; /* the file as last read, valid or not */
+static size_t      file_len;
+
+/* The claim we are waiting for. One at a time: the next one can then see what
+ * the last one took. */
+static struct {
+    uint64_t seq; /* 0 if there is none */
+    char     service[AT_ID_MAX + 1];
+    char     node[AT_ID_MAX + 1];
+} claimed;
+
+/**
+ * Returns the time.
+ *
+ * @return  milliseconds since some moment
+ */
+static uint64_t now_ms(void) {
+    return uv_now(at_net_loop(net));
+}
+
+/* ---- the file ---- */
+
+/**
+ * Reads the file, if it can be read and is not too large.
+ *
+ * @param len  set to its length
+ * @return     its contents, to be freed, or NULL
+ */
+static char *read_text(size_t *len) {
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        return NULL;
+    }
+
+    char *text = at_xcalloc(1, MAX_FILE + 1);
+    *len       = fread(text, 1, MAX_FILE + 1, f);
+    int failed = ferror(f);
+    fclose(f);
+
+    if (failed || *len > MAX_FILE) {
+        free(text);
+        return NULL;
+    }
+    return at_xrealloc(text, *len + 1);
+}
+
+/**
+ * Replaces the services by those just read. What we remember about a service
+ * is kept, if its description has not changed.
+ *
+ * @param fresh  the new services
+ */
+static void replace_services(const at_services *fresh) {
+    at_service_state *fresh_states = at_xcalloc(fresh->n + 1, sizeof *fresh_states);
+    for (size_t i = 0; i < services.n; i++) {
+        const at_service *s = at_services_find(fresh, services.items[i].task.group);
+        if (s && strcmp(s->hash, services.items[i].hash) == 0) {
+            fresh_states[s - fresh->items] = states[i];
+        } else {
+            free(states[i].avoid);
+        }
+    }
+
+    free(states);
+    at_services_free(&services);
+    states   = fresh_states;
+    services = *fresh;
+}
+
+/**
+ * Reads the services if the file has changed. If it is not valid, the services
+ * stay as they were.
+ *
+ * @return  nonzero, unless the file cannot be read or is not valid
+ */
+static int load(void) {
+    size_t len;
+    char  *text = read_text(&len);
+    if (!text) {
+        return 0;
+    }
+    if (file_text && len == file_len && memcmp(text, file_text, len) == 0) {
+        free(text);
+        return 1;
+    }
+    free(file_text);
+    file_text = text;
+    file_len  = len;
+
+    at_services fresh;
+    char        error[256];
+    if (!at_services_parse(&fresh, text, len, error, sizeof error)) {
+        at_log("%s: %s", path, error);
+        return 0;
+    }
+    replace_services(&fresh);
+    at_log("%s: %zu services", path, services.n);
+    return 1;
+}
+
+/* ---- starting and stopping ---- */
+
+/**
+ * Asks the master to stop a task.
+ *
+ * @param t    the task
+ * @param why  the reason, for the log
+ */
+static void stop(at_view_task *t, const char *why) {
+    at_task_stop m = { t->info.status.task, STOP_GRACE_MS };
+    at_buf       b = { 0 };
+    at_log("stopping %s on %s: %s", m.task.id, t->info.node, why);
+    if (at_encode_task_stop(&b, &m) == AT_OK) {
+        at_client_send(client, AT_MSG_TASK_STOP, 0, &b);
+    }
+    at_buf_free(&b);
+    t->stopping = 1;
+}
+
+/**
+ * Claims resources for another copy of a service.
+ *
+ * @param s     the service
+ * @param node  where to run it
+ */
+static void claim_copy(const at_service *s, const char *node) {
+    char     task_id[AT_ID_MAX + 1];
+    unsigned copy = (unsigned)(at_random64() & 0xffffffffu);
+    snprintf(task_id, sizeof task_id, "%s.%s.%08x", s->task.group, s->hash, copy);
+    snprintf(claimed.service, sizeof claimed.service, "%s", s->task.group);
+    snprintf(claimed.node, sizeof claimed.node, "%s", node);
+    claimed.seq = at_random64() | 1;
+
+    /* With ports, a second copy on the node could not start. */
+    at_placement p = { node, s->task };
+    at_condition k = { AT_IF_GROUP_ABSENT, node, s->task.group };
+    at_claim     m = { claimed.seq, &p, &k, 1, s->task.nports > 0 };
+    at_buf       b = { 0 };
+    p.task.id      = task_id;
+    if (at_encode_claim(&b, &m) != AT_OK) {
+        at_die("cannot encode a claim for %s", s->task.group);
+    }
+
+    at_log("starting %s on %s", task_id, node);
+    at_client_send(client, AT_MSG_CLAIM, claimed.seq, &b);
+    at_buf_free(&b);
+}
+
+/**
+ * Starts another copy of a service, unless that has to wait.
+ *
+ * @param s      the service
+ * @param state  what we remember about it
+ */
+static void start_copy(const at_service *s, at_service_state *state) {
+    uint64_t now = now_ms();
+    if (claimed.seq || now < state->next_start) {
+        return;
+    }
+    if (now >= state->avoid_until) {
+        state->navoid = 0;
+    }
+
+    const char *node = at_plan_node(&view, id, s, state);
+    if (node) {
+        state->waiting = 0;
+        claim_copy(s, node);
+    } else if (!state->waiting) {
+        state->waiting = 1;
+        at_log("%s is waiting: no node has room for another copy", s->task.group);
+    }
+}
+
+/**
+ * Brings what runs closer to what should run.
+ */
+static void reconcile(void) {
+    if (!synced) {
+        return;
+    }
+
+    for (size_t i = 0; i < view.ntasks; i++) {
+        at_view_task *t = view.tasks[i];
+        if (!t->stopping && !at_services_find(&services, t->info.group)) {
+            stop(t, "its service was removed");
+        }
+    }
+
+    for (size_t i = 0; i < services.n; i++) {
+        const at_service *s    = &services.items[i];
+        at_plan           plan = at_plan_service(&view, id, s, now_ms());
+        while (plan.stop) {
+            stop(plan.stop, at_plan_is_current(plan.stop, s) ? "there are too many copies" : "it is out of date");
+            plan = at_plan_service(&view, id, s, now_ms());
+        }
+        if (plan.start) {
+            start_copy(s, &states[i]);
+        }
+    }
+}
+
+/* ---- what the master told us ---- */
+
+/**
+ * Handles the end of one of our tasks.
+ *
+ * @param t  the task
+ */
+static void on_ended(const at_view_task *t) {
+    const at_task_status *status = &t->info.status;
+    at_log("%s on %s: %s%s%s", status->task.id, t->info.node, at_task_state_name(status->state), *status->message ? ", " : "", status->message);
+
+    /* One of an older description says nothing about the current one. */
+    const at_service *s = at_services_find(&services, t->info.group);
+    if (s && !t->stopping && at_plan_is_current(t, s)) {
+        at_plan_ended(&states[s - services.items], t, now_ms());
+    }
+}
+
+/**
+ * Handles what the master says about a task. We remember only tasks that are
+ * ours and have not ended.
+ *
+ * @param f  the message
+ */
+static void got_task(const at_frame *f) {
+    size_t        before = view.ntasks;
+    at_view_task *t      = at_view_got_task(&view, f);
+    if (!t) {
+        at_die("bad message from the master");
+    }
+
+    int is_new = view.ntasks > before;
+    int ended  = at_task_final(t->info.status.state);
+    int ours   = strcmp(t->info.status.task.owner, id) == 0;
+    if (ours && ended && !is_new) {
+        on_ended(t);
+    }
+
+    if (!ours || ended) {
+        at_view_remove_task(&view, t);
+    } else if (t->info.status.state == AT_TASK_RUNNING && !t->running_since) {
+        t->running_since = now_ms();
+    }
+}
+
+/**
+ * Handles the answer to our claim. If it was accepted, the task has been
+ * announced already.
+ *
+ * @param r  the answer
+ */
+static void on_result(const at_claim_result *r) {
+    if (!claimed.seq || r->seq != claimed.seq) {
+        return;
+    }
+    claimed.seq = 0;
+    if (r->code == AT_CLAIM_FENCED) {
+        at_die("a newer instance has taken over");
+    }
+    if (r->code == AT_CLAIM_ACCEPTED) {
+        return;
+    }
+
+    /* Try other nodes first; this one may have a place later. */
+    at_log("no place for %s on %s: %s", claimed.service, claimed.node, r->message);
+    const at_service *s = at_services_find(&services, claimed.service);
+    if (s) {
+        at_service_state *state = &states[s - services.items];
+        state->avoid            = at_xrealloc(state->avoid, (state->navoid + 1) * sizeof *state->avoid);
+        snprintf(state->avoid[state->navoid++], sizeof *state->avoid, "%s", claimed.node);
+        state->avoid_until = now_ms() + AT_AVOID_MS;
+    }
+}
+
+/* ---- session ---- */
+
+/**
+ * Called after every connect: asks for the state of the cluster.
+ *
+ * @param c    the session with the master
+ * @param ctx  not used
+ */
+static void on_ready(at_client *c, void *ctx) {
+    (void)ctx;
+    at_buf empty = { 0 };
+    at_log("connected to the master");
+    at_view_clear(&view);
+    at_client_send(c, AT_MSG_WATCH, 0, &empty);
+}
+
+/**
+ * Handles a message from the master.
+ *
+ * @param c    the session with the master
+ * @param f    the message
+ * @param ctx  not used
+ */
+static void on_message(at_client *c, const at_frame *f, void *ctx) {
+    (void)c;
+    (void)ctx;
+    at_arena        arena = { 0 };
+    at_claim_result result;
+    if (f->type == AT_MSG_NODE) {
+        if (!at_view_got_node(&view, f)) {
+            at_die("bad message from the master");
+        }
+    } else if (f->type == AT_MSG_TASK) {
+        got_task(f);
+    } else if (f->type == AT_MSG_SYNCED) {
+        synced = 1;
+    } else if (f->type == AT_MSG_CLAIM_RESULT) {
+        if (at_decode_claim_result(&arena, f->data, f->len, &result) != AT_OK) {
+            at_die("bad message from the master");
+        }
+        on_result(&result);
+        at_arena_free(&arena);
+    }
+    reconcile();
+}
+
+/**
+ * Called when the connection to the master is lost. Whether a claim got
+ * through will show after reconnecting.
+ *
+ * @param c       the session with the master
+ * @param reason  why, an at_close_reason
+ * @param ctx     not used
+ */
+static void on_down(at_client *c, int reason, void *ctx) {
+    (void)c;
+    (void)ctx;
+    synced      = 0;
+    claimed.seq = 0;
+    if (reason != AT_CLOSE_SHUTDOWN) {
+        at_log("lost the master (%s); reconnecting", at_close_reason_name(reason));
+    }
+}
+
+/**
+ * Called when the master refuses this scheduler for good.
+ *
+ * @param c        the session with the master
+ * @param code     why, an at_reject_code
+ * @param message  the same in words
+ * @param ctx      not used
+ */
+static void on_fatal(at_client *c, int code, const char *message, void *ctx) {
+    (void)c;
+    (void)code;
+    (void)ctx;
+    at_log("the master refused: %s", message);
+    exit_status = 1;
+    at_net_stop(net);
+}
+
+/**
+ * Looks at the file and the services, every second.
+ *
+ * @param timer  the timer
+ */
+static void on_tick(uv_timer_t *timer) {
+    (void)timer;
+    load();
+    reconcile();
+}
+
+/**
+ * Stops the scheduler. What it started keeps running.
+ *
+ * @param s    the signal handle
+ * @param sig  the signal
+ */
+static void on_signal(uv_signal_t *s, int sig) {
+    (void)s;
+    (void)sig;
+    at_net_stop(net);
+}
+
+/* ---- starting up ---- */
+
+/**
+ * Explains the options and exits.
+ */
+static void usage(void) {
+    fprintf(stderr,
+            "usage: atlas-services [--master ADDR]... [--cluster NAME] [--id ID] FILE\n"
+            "Keeps the services in FILE running, and follows changes to it.\n"
+            "The ID (default \"services\") tells schedulers apart: one that starts\n"
+            "with an ID that is in use takes over from the other.\n");
+    exit(2);
+}
+
+/**
+ * Reads the arguments.
+ *
+ * @param argc     number of arguments
+ * @param argv     the arguments
+ * @param masters  set to the masters' addresses; has room for argc of them
+ * @param o        set to the client's options
+ */
+static void parse_args(int argc, char **argv, const char **masters, at_client_options *o) {
+    int i = 1;
+    for (; i + 1 < argc && argv[i][0] == '-'; i += 2) {
+        if (strcmp(argv[i], "--master") == 0) {
+            masters[o->nmasters++] = argv[i + 1];
+        } else if (strcmp(argv[i], "--cluster") == 0) {
+            o->cluster = argv[i + 1];
+        } else if (strcmp(argv[i], "--id") == 0) {
+            id = argv[i + 1];
+        } else {
+            usage();
+        }
+    }
+
+    /* Tasks that were run by hand are not ours to manage. */
+    if (i + 1 != argc || argv[i][0] == '-' || strcmp(id, AT_ADMIN_OWNER) == 0) {
+        usage();
+    }
+
+    if (!o->nmasters) {
+        masters[o->nmasters++] = "127.0.0.1:7400";
+    }
+    path       = argv[i];
+    o->masters = masters;
+    o->id      = id;
+}
+
+/**
+ * Connects to the master, and runs until told to stop.
+ *
+ * @param o  the client's options
+ */
+static void run(const at_client_options *o) {
+    static const at_client_handlers handlers = { on_ready, on_message, on_down, on_fatal };
+    net                                      = at_net_create(NULL);
+    client                                   = net ? at_client_start(net, o, &handlers, NULL) : NULL;
+    if (!client) {
+        at_die("a master's address, the cluster's name or the ID is not valid");
+    }
+
+    uv_loop_t  *loop = at_net_loop(net);
+    uv_timer_t  tick;
+    uv_signal_t signals[2];
+    uv_timer_init(loop, &tick);
+    uv_timer_start(&tick, on_tick, TICK_MS, TICK_MS);
+    for (int i = 0; i < 2; i++) {
+        uv_signal_init(loop, &signals[i]);
+        uv_signal_start(&signals[i], on_signal, i ? SIGTERM : SIGINT);
+    }
+    at_net_run(net);
+
+    at_log("stopping; the services keep running");
+    uv_close((uv_handle_t *)&tick, NULL);
+    uv_close((uv_handle_t *)&signals[0], NULL);
+    uv_close((uv_handle_t *)&signals[1], NULL);
+    at_client_stop(client);
+    at_net_destroy(net);
+    at_client_free(client);
+}
+
+/**
+ * Runs the scheduler.
+ *
+ * @param argc  number of arguments
+ * @param argv  the arguments
+ * @return      the exit status
+ */
+int main(int argc, char **argv) {
+    const char      **masters = at_xcalloc((size_t)argc + 1, sizeof *masters);
+    at_client_options o       = { .cluster = "atlas", .role = AT_ROLE_SCHEDULER };
+    parse_args(argc, argv, masters, &o);
+    if (!load()) {
+        at_die("cannot read the services from %s", path);
+    }
+    run(&o);
+
+    at_view_clear(&view);
+    for (size_t i = 0; i < services.n; i++) {
+        free(states[i].avoid);
+    }
+    free(states);
+    at_services_free(&services);
+    free(file_text);
+    free(masters);
+    return exit_status;
+}
