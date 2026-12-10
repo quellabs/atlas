@@ -78,7 +78,7 @@ at_node *at_cluster_node(const at_cluster *c, const char *id) {
  * Finds a task.
  *
  * @param c      the cluster
- * @param owner  the scheduler that owns the task
+ * @param owner  the supervisor that owns the task
  * @param id     its ID
  * @return       the task, or NULL
  */
@@ -549,7 +549,7 @@ void at_cluster_load_state(at_cluster_task *t, uint8_t state, const char *messag
  * Adds one task of a claim to the cluster.
  *
  * @param c      the cluster
- * @param owner  the scheduler that owns the task
+ * @param owner  the supervisor that owns the task
  * @param epoch  the owner's epoch, or 0 if it is not fenced
  * @param seq    the claim's number
  * @param p      the task, and where it goes
@@ -581,7 +581,7 @@ static int place(at_cluster *c, const char *owner, uint64_t epoch, uint64_t seq,
  * Checks a condition of a claim.
  *
  * @param c      the cluster
- * @param owner  the scheduler that owns the task
+ * @param owner  the supervisor that owns the task
  * @param k      the condition
  * @return       nonzero if it holds
  */
@@ -599,7 +599,7 @@ static int holds(const at_cluster *c, const char *owner, const at_condition *k) 
  * Checks whether a claim is a repeat of one that was accepted.
  *
  * @param c      the cluster
- * @param owner  the scheduler that owns the task
+ * @param owner  the supervisor that owns the task
  * @param epoch  the owner's epoch, or 0 if it is not fenced
  * @param claim  the claim
  * @return       nonzero if it is
@@ -619,7 +619,7 @@ static int already_accepted(const at_cluster *c, const char *owner, uint64_t epo
  * again, without effect.
  *
  * @param c       the cluster
- * @param owner   the scheduler that owns the task
+ * @param owner   the supervisor that owns the task
  * @param epoch   the owner's epoch, or 0 if it is not fenced
  * @param claim   the claim
  * @param result  set to the answer
@@ -642,7 +642,7 @@ void at_cluster_claim(at_cluster *c, const char *owner, uint64_t epoch, const at
 
     int    code  = AT_CLAIM_ACCEPTED;
     size_t first = c->ntasks;
-    if (epoch && !at_fence_current(c->fence, AT_ROLE_SCHEDULER, owner, epoch)) {
+    if (epoch && !at_fence_current(c->fence, AT_ROLE_SUPERVISOR, owner, epoch)) {
         code = AT_CLAIM_FENCED;
     } else if (!already_accepted(c, owner, epoch, claim)) {
         for (uint32_t i = 0; i < claim->nconditions && code == AT_CLAIM_ACCEPTED; i++) {

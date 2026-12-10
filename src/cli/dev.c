@@ -1,5 +1,5 @@
 /* atlas dev: a whole cluster on this machine, for trying things out. It starts
- * a master, an agent and a scheduler, and stops them again. */
+ * a master, a worker and a supervisor, and stops them again. */
 #include "cli/programs.h"
 #include "core/util.h"
 
@@ -106,7 +106,7 @@ static void start_part(int i, const char *exe, char **args) {
 /**
  * Starts all parts.
  *
- * @param argc  number of arguments for the agent, plus one
+ * @param argc  number of arguments for the worker, plus one
  * @param argv  a name, and those arguments
  */
 static void start_parts(int argc, char **argv) {
@@ -116,29 +116,29 @@ static void start_parts(int argc, char **argv) {
         at_die("cannot find this program");
     }
 
-    char  *master[]    = { exe, "master", "--init", NULL };
-    char  *scheduler[] = { exe, "scheduler", NULL };
-    char **agent       = at_xcalloc((size_t)argc + 2, sizeof *agent);
-    agent[0]           = exe;
-    agent[1]           = "agent";
+    char  *master[]     = { exe, "master", "--init", NULL };
+    char  *supervisor[] = { exe, "supervisor", NULL };
+    char **worker       = at_xcalloc((size_t)argc + 2, sizeof *worker);
+    worker[0]           = exe;
+    worker[1]           = "worker";
     for (int i = 1; i < argc; i++) {
-        agent[i + 1] = argv[i];
+        worker[i + 1] = argv[i];
     }
 
     start_part(0, exe, master);
-    start_part(1, exe, agent);
-    start_part(2, exe, scheduler);
+    start_part(1, exe, worker);
+    start_part(2, exe, supervisor);
     if (stopping) {
         stop_parts();
     }
-    free(agent);
+    free(worker);
 }
 
 /**
  * Runs a cluster on this machine until told to stop.
  *
  * @param argc  number of arguments
- * @param argv  the arguments, which are for the agent
+ * @param argv  the arguments, which are for the worker
  * @return      the exit status
  */
 int at_dev_main(int argc, char **argv) {

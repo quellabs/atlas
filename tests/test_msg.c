@@ -47,9 +47,9 @@ static at_task sample_task(void) {
 }
 
 static void test_round_trips(void) {
-    at_hello hello = { AT_ROLE_SCHEDULER, "prod", "services", 0x1122334455667788ull, 1 }, hello2;
+    at_hello hello = { AT_ROLE_SUPERVISOR, "prod", "services", 0x1122334455667788ull, 1 }, hello2;
     ROUND_TRIP(hello, &hello, &hello2);
-    CHECK(hello2.role == AT_ROLE_SCHEDULER && hello2.epoch == hello.epoch && hello2.standby);
+    CHECK(hello2.role == AT_ROLE_SUPERVISOR && hello2.epoch == hello.epoch && hello2.standby);
     CHECK(!strcmp(hello2.cluster, "prod") && !strcmp(hello2.id, "services"));
 
     at_welcome welcome = { 7 }, welcome2;
@@ -134,7 +134,7 @@ static void test_invalid(void) {
                           "a123456789012345678901234567890123456789012345678901234567890123" };
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
         CHECK(!at_id_valid(bad[i]));
-        at_hello m = { AT_ROLE_AGENT, "prod", bad[i], 0, 0 };
+        at_hello m = { AT_ROLE_WORKER, "prod", bad[i], 0, 0 };
         CHECK(at_encode_hello(&b, &m) == AT_ERR_INVALID);
     }
     CHECK(at_id_valid("a12345678901234567890123456789012345678901234567890123456789012"));
@@ -178,7 +178,7 @@ static void test_invalid(void) {
     CHECK(at_encode_claim(&b, &claim) == AT_ERR_INVALID);
 
     /* Another version is told apart from garbage. */
-    at_hello hello = { AT_ROLE_AGENT, "prod", "a", 0, 0 }, out;
+    at_hello hello = { AT_ROLE_WORKER, "prod", "a", 0, 0 }, out;
     CHECK(at_encode_hello(&b, &hello) == AT_OK);
     b.data[5]++;
     CHECK(at_decode_hello(&arena, b.data, b.len, &out) == AT_ERR_VERSION);
@@ -214,26 +214,26 @@ static void test_fence(void) {
     at_fence *f = at_fence_create();
     uint64_t  e = 0;
     CHECK(f);
-    CHECK(at_fence_admit(f, AT_ROLE_SCHEDULER, "web", 0, &e) == AT_OK && e == 1);
-    CHECK(at_fence_admit(f, AT_ROLE_SCHEDULER, "web", 1, &e) == AT_OK && e == 1); /* resume */
-    CHECK(at_fence_admit(f, AT_ROLE_SCHEDULER, "web", 0, &e) == AT_OK && e == 2); /* takeover */
-    CHECK(at_fence_admit(f, AT_ROLE_SCHEDULER, "web", 1, &e) == AT_ERR_FENCED);
-    CHECK(!at_fence_current(f, AT_ROLE_SCHEDULER, "web", 1));
-    CHECK(at_fence_current(f, AT_ROLE_SCHEDULER, "web", 2));
+    CHECK(at_fence_admit(f, AT_ROLE_SUPERVISOR, "web", 0, &e) == AT_OK && e == 1);
+    CHECK(at_fence_admit(f, AT_ROLE_SUPERVISOR, "web", 1, &e) == AT_OK && e == 1); /* resume */
+    CHECK(at_fence_admit(f, AT_ROLE_SUPERVISOR, "web", 0, &e) == AT_OK && e == 2); /* takeover */
+    CHECK(at_fence_admit(f, AT_ROLE_SUPERVISOR, "web", 1, &e) == AT_ERR_FENCED);
+    CHECK(!at_fence_current(f, AT_ROLE_SUPERVISOR, "web", 1));
+    CHECK(at_fence_current(f, AT_ROLE_SUPERVISOR, "web", 2));
     /* Identities are independent. */
-    CHECK(at_fence_admit(f, AT_ROLE_AGENT, "web", 0, &e) == AT_OK && e == 1);
-    CHECK(!at_fence_current(f, AT_ROLE_AGENT, "other", 1));
+    CHECK(at_fence_admit(f, AT_ROLE_WORKER, "web", 0, &e) == AT_OK && e == 1);
+    CHECK(!at_fence_current(f, AT_ROLE_WORKER, "other", 1));
     /* After a master loses its state, the newest instance still wins. */
-    CHECK(at_fence_admit(f, AT_ROLE_AGENT, "n", 4, &e) == AT_OK && e == 4);
-    CHECK(at_fence_admit(f, AT_ROLE_AGENT, "n", 5, &e) == AT_OK && e == 5);
-    CHECK(at_fence_admit(f, AT_ROLE_AGENT, "n", 4, &e) == AT_ERR_FENCED);
+    CHECK(at_fence_admit(f, AT_ROLE_WORKER, "n", 4, &e) == AT_OK && e == 4);
+    CHECK(at_fence_admit(f, AT_ROLE_WORKER, "n", 5, &e) == AT_OK && e == 5);
+    CHECK(at_fence_admit(f, AT_ROLE_WORKER, "n", 4, &e) == AT_ERR_FENCED);
     /* Survives growing. */
     for (int i = 0; i < 100; i++) {
         char id[16];
         snprintf(id, sizeof id, "node-%d", i);
-        CHECK(at_fence_admit(f, AT_ROLE_AGENT, id, 0, &e) == AT_OK && e == 1);
+        CHECK(at_fence_admit(f, AT_ROLE_WORKER, id, 0, &e) == AT_OK && e == 1);
     }
-    CHECK(at_fence_current(f, AT_ROLE_SCHEDULER, "web", 2));
+    CHECK(at_fence_current(f, AT_ROLE_SUPERVISOR, "web", 2));
     at_fence_free(f);
 }
 

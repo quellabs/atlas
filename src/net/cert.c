@@ -281,7 +281,7 @@ static int read_ca(const char *dir, unsigned char pem[PEM_MAX], mbedtls_pk_conte
  * @return      nonzero if it is
  */
 static int role_valid(const char *role) {
-    static const char *const roles[] = { "master", "agent", "scheduler", "admin" };
+    static const char *const roles[] = { "master", "worker", "supervisor", "admin" };
     for (size_t i = 0; i < sizeof roles / sizeof *roles; i++) {
         if (strcmp(role, roles[i]) == 0) {
             return 1;
@@ -309,7 +309,7 @@ int at_cert_issue(const char *ca_dir, const char *role, const char *id, const ch
         return fail(&r, "cannot initialize", "cryptography");
     }
     if (!role_valid(role)) {
-        return fail(&r, "the role must be master, agent, scheduler or admin, not", role);
+        return fail(&r, "the role must be master, worker, supervisor or admin, not", role);
     }
     if (!at_id_valid(id)) {
         return fail(&r, "this is not a valid ID:", id);

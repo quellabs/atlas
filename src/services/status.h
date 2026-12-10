@@ -17,7 +17,7 @@ typedef struct {
     char     text[AT_TEXT_MAX + 128];
 } at_status;
 
-void at_status_of(const at_view *v, const char *owner, const at_service *s, int scheduler, at_status *out);
+void at_status_of(const at_view *v, const char *owner, const at_service *s, int supervisor, at_status *out);
 int  at_status_leftovers(const at_view *v, const char *owner, const at_services *s);
 
 #endif

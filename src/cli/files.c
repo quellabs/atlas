@@ -121,7 +121,7 @@ int at_replace_file(const char *path, const char *text, size_t len, int mode) {
  * @param max   the most it may contain
  * @param mode  who can read it
  */
-void at_copy_file(const char *from, const char *to, size_t max, int mode) {
+void copy_file(const char *from, const char *to, size_t max, int mode) {
     size_t len  = 0;
     char  *text = at_read_file(from, max, &len);
     if (!text) {
@@ -144,7 +144,7 @@ void at_copy_certificates(const char *from, const char *to) {
     at_make_folder(to, 0700);
     for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
         char *source = at_path_join(from, names[i]), *target = at_path_join(to, names[i]);
-        at_copy_file(source, target, CERTIFICATE_MAX, AT_PRIVATE);
+        copy_file(source, target, CERTIFICATE_MAX, AT_PRIVATE);
         free(source);
         free(target);
     }

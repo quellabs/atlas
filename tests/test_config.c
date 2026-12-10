@@ -23,16 +23,14 @@ static int are(const char *options) {
 }
 
 static void test_valid(void) {
-    CHECK(parse("agent", "{ // comment\n\"name\": \"n\", \"masters\": [\"a:1\", \"b:2\"], \"cpu\": 0.5, \"keep\": 600, \"volumes\": {\"x\": \"/y\"},}"));
+    CHECK(parse("worker", "{ // comment\n\"name\": \"n\", \"masters\": [\"a:1\", \"b:2\"], \"cpu\": 0.5, \"keep\": 600, \"volumes\": {\"x\": \"/y\"},}"));
     CHECK(are("--name n --master a:1 --master b:2 --cpu 0.5 --keep 600 --volume x=/y"));
-    const char *cpu = at_config_option(&c, "--cpu");
-    CHECK(cpu && !strcmp(cpu, "0.5") && !at_config_option(&c, "--tls"));
-
-    CHECK(parse("scheduler", "{\"standby\": true, \"id\": \"s\"}") && are("--standby --id s"));
-    CHECK(parse("scheduler", "{\"standby\": false}") && are(""));
+    CHECK(parse("supervisor", "{\"standby\": true, \"id\": \"s\"}") && are("--standby --id s"));
+    CHECK(parse("supervisor", "{\"standby\": false}") && are(""));
     CHECK(parse("master", "{}") && are(""));
 
-    /* Certificates are next to the file. */
+    /* Certificates and the journal are next to the file. */
+    CHECK(parse("master", "{\"tls\": \".\", \"journal\": \"j\"}") && are("--tls /etc/. --journal /etc/j"));
     CHECK(parse("master", "{\"tls\": \"m1\"}") && are("--tls /etc/m1"));
     CHECK(parse("master", "{\"tls\": \"/m1\"}") && are("--tls /m1"));
 }
@@ -53,9 +51,9 @@ static void test_invalid(void) {
         "{\"tls\": 1}",
     };
     for (size_t i = 0; i < sizeof files / sizeof *files; i++) {
-        CHECK(!parse("agent", files[i]));
+        CHECK(!parse("worker", files[i]));
     }
-    CHECK(!parse("scheduler", "{\"standby\": 1}"));
+    CHECK(!parse("supervisor", "{\"standby\": 1}"));
 }
 
 int main(void) {

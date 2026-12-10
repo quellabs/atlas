@@ -6,7 +6,7 @@ machine with room, starts it there, and replaces it when the container or the ma
 It is one program, written in C, with no database or coordination service to install next to it. Linux is the main
 platform; Windows works too.
 
-- [Atlas in plain words](#atlas-in-plain-words): the master, the agent and the scheduler
+- [Atlas in plain words](#atlas-in-plain-words): the master, the worker and the supervisor
 - [Where the ideas come from](#where-the-ideas-come-from): Mesos, Omega and others
 - [How it fits together](#how-it-fits-together)
 - [Building](#building)
@@ -23,9 +23,9 @@ Think of a small company:
 
 - **The master is the office.** It keeps the books: which machines there are, what runs where, and
   what you asked for. It runs nothing itself.
-- **The agent is the worker.** There is one on every machine, and it starts and stops the containers
+- **The worker does the work.** There is one on every machine, and it starts and stops the containers
   there.
-- **The scheduler is the planner.** It keeps comparing what you asked for with what is running, and
+- **The supervisor sees to it.** It keeps comparing what you asked for with what is running, and
   asks the master to fix any difference.
 
 You do not give these three any work directly. You start them once, leave them running, and use
@@ -37,15 +37,15 @@ On a single server, this is everything:
 
 ```
 atlas master --init
-atlas agent --volume app-data=/srv/app/storage
-atlas scheduler
+atlas worker --volume app-data=/srv/app/storage
+atlas supervisor
 ```
 
 Each keeps running, so use three terminals, or let Linux
-[start them at boot](#starting-them-with-the-machine). `--init` is only for the first time: it
+[start them at boot](#5-after-a-restart-of-the-server). `--init` is only for the first time: it
 creates a new, empty cluster. `--volume` offers a directory of this server to containers.
 
-For a second server you only start another agent there, pointing to the master. Once there is more
+For a second server you only start another worker there, pointing to the master. Once there is more
 than one machine, each part also needs a certificate: see [setting up a
 cluster](#setting-up-a-cluster).
 
@@ -59,18 +59,18 @@ You write down what you want in `services.json`:
 
 Then you run `atlas deploy services.json`, and this happens:
 
-1. The **master** stores your file and passes it to the scheduler.
-2. The **scheduler** sees that you want two copies and none are running. It picks a machine for each
+1. The **master** stores your file and passes it to the supervisor.
+2. The **supervisor** sees that you want two copies and none are running. It picks a machine for each
    and tells the master: "one copy on server 1, please".
-3. The **master** checks that there is room, and tells the **agent** on that machine.
-4. The **agent** starts the container with Docker, and reports that it is running.
+3. The **master** checks that there is room, and tells the **worker** on that machine.
+4. The **worker** starts the container with Docker, and reports that it is running.
 
-If a container crashes that night, its agent reports it, the scheduler sees one copy instead of two,
+If a container crashes that night, its worker reports it, the supervisor sees one copy instead of two,
 and it starts another. You do not have to do anything.
 
-If the master, an agent or the scheduler stops, your containers keep running. But while the master
-or the scheduler is gone, nothing that crashes is replaced. That is why a serious cluster has three
-masters and a spare scheduler.
+If the master, a worker or the supervisor stops, your containers keep running. But while the master
+or the supervisor is gone, nothing that crashes is replaced. That is why a serious cluster has three
+masters and a spare supervisor.
 
 ## Where the ideas come from
 
@@ -84,8 +84,8 @@ pool. *What* should run is up to separate programs, which Mesos calls frameworks
 | Mesos | Atlas |
 |---|---|
 | Master | `atlas master` |
-| Agent on every machine | `atlas agent` |
-| Framework, such as Marathon | A scheduler: `atlas scheduler`, or one of your own |
+| Agent on every machine | `atlas worker` |
+| Framework, such as Marathon | `atlas supervisor`, or a scheduler of your own |
 | A machine says what it has, a framework what it needs | The same |
 | Tasks survive a restart of the agent | The same |
 
@@ -115,8 +115,8 @@ overfull, no port used twice, no task without its volumes.
 | Idea | Known from | In Atlas |
 |---|---|---|
 | Several masters that agree | Raft, by Ongaro and Ousterhout | Built in. Mesos needs ZooKeeper to choose its leader |
-| Say what you want, and let a program keep comparing that with what there is | Borg and Kubernetes | How `atlas scheduler` works |
-| A number that goes up with each new holder of a name, so that an old one is recognized | Google's Chubby | Every scheduler and agent has such an *epoch* |
+| Say what you want, and let a program keep comparing that with what there is | Borg and Kubernetes | How `atlas supervisor` works |
+| A number that goes up with each new holder of a name, so that an old one is recognized | Google's Chubby | Every scheduler and worker has such an *epoch* |
 | Containers | Docker | Docker does the actual running |
 
 ### What is left out on purpose
@@ -131,7 +131,7 @@ Papers: [Mesos](https://www.usenix.org/conference/nsdi11/mesos-platform-fine-gra
 ## How it fits together
 
 ```
-   atlas (you)     atlas scheduler    other schedulers
+   atlas (you)     atlas supervisor    other schedulers
         \                |                /
          \  claims       |               /
           v              v              v
@@ -141,7 +141,7 @@ Papers: [Mesos](https://www.usenix.org/conference/nsdi11/mesos-platform-fine-gra
        +-----------------------------------+
             |  start, stop       ^  what became of it
             v                    |
-       atlas agent          atlas agent        one on every machine
+       atlas worker          atlas worker        one on every machine
             |                    |
           Docker               Docker
 ```
@@ -152,12 +152,12 @@ usually on different machines:
 | Part | What it does | How many |
 |---|---|---|
 | `atlas master` | Knows the state of the cluster and decides on claims | 1, or 3 so that one may fail |
-| `atlas agent` | Starts and stops containers on its machine | One per machine |
-| `atlas scheduler` | Keeps your services running | 1, or 2 so that one may fail |
+| `atlas worker` | Starts and stops containers on its machine | One per machine |
+| `atlas supervisor` | Keeps your services running | 1, or 2 so that one may fail |
 
 All other commands, such as `atlas run`, do something and are done. You can use them from anywhere.
 
-A **node** is a machine with an agent. A **task** is one container. A **service** is a number of
+A **node** is a machine with a worker. A **task** is one container. A **service** is a number of
 tasks that should always be running.
 
 **Containers outlive Atlas.** Stopping or crashing any of these parts stops no container.
@@ -187,7 +187,7 @@ this machine only, so nothing is exposed.
 atlas dev
 ```
 
-This runs a master, an agent and a scheduler until you press Ctrl+C. In another terminal:
+This runs a master, a worker and a supervisor until you press Ctrl+C. In another terminal:
 
 ```
 atlas run --name hello --port 8080:80/local nginx:1.29
@@ -213,148 +213,134 @@ The command returns once the container is running, and the container stays up un
 it crashes, **Atlas does not start it again**: `atlas run` is for one-off things. What has to stay
 up is a [service](#running-services).
 
-Options of `atlas dev` go to the agent, for instance `atlas dev --volume data=/srv/data`. The state is kept in
+Options of `atlas dev` go to the worker, for instance `atlas dev --volume data=/srv/data`. The state is kept in
 `atlas.journal`, in the directory where you started it.
 
 ## Setting up a cluster
 
-In this example the masters are 10.0.0.1, 10.0.0.2 and 10.0.0.3. Agents and people connect to the
-masters, on port 7400; agents need no open port for Atlas.
+In this example the masters are 10.0.0.1, 10.0.0.2 and 10.0.0.3. Workers and people connect to the
+masters, on port 7400; workers need no open port for Atlas.
 
 ### 1. Certificates
 
-Do this once, on your own machine:
+Do this once, on your own computer:
 
 ```
 atlas cert create ca
-atlas cert issue ca master    m1       m1
-atlas cert issue ca master    m2       m2
-atlas cert issue ca master    m3       m3
-atlas cert issue ca agent     node-1   node-1
-atlas cert issue ca scheduler services services
-atlas cert issue ca admin     alice    alice
+atlas cert issue ca admin alice alice
 ```
 
-The last two words are the ID and the directory to write to. Copy each directory to the machine that
-needs it. **Keep `ca/` to yourself**: whoever has it can do anything in the cluster.
+The first makes the folder `ca`, with the key that makes all other certificates. **Keep it to
+yourself**: whoever has it can do anything in the cluster. The second makes a certificate for you,
+in the folder `alice`.
 
 ### 2. The masters
 
-Every server needs three things: the `atlas` program, the certificate made for it, and a JSON file
-with its settings. For the first master that is `m1.json`:
-
-```json
-{
-  "name": "m1",
-  "tls": "m1",
-  "listen": "0.0.0.0:7400",
-  "address": "10.0.0.1:7400"
-}
-```
-
-`tls` is the directory with the certificate, next to the file. `address` is where the others can
-reach this master. Then, in the directory with those files:
+Still on your own computer, next to `ca`:
 
 ```
-sudo ./atlas install master m1.json --init
+atlas master --create-config m1 10.0.0.1
 ```
 
-This checks the settings, copies everything to its place, and starts the master, now and whenever
-the machine starts. `--init` starts a new cluster, so only the first master has it.
+This starts nothing. It makes the folder `m1`, with everything the server needs:
 
-On the other two servers, with their own files and without `--init`:
+| File | |
+|---|---|
+| `config.json` | Its settings |
+| `ca.pem`, `cert.pem`, `key.pem` | Its certificate |
+| `atlas-master.service` | Only for [starting after a reboot](#5-after-a-restart-of-the-server) |
+
+Copy that folder and the `atlas` program to the server 10.0.0.1, and start it there:
 
 ```
-sudo ./atlas install master m2.json
+atlas master m1 --init
 ```
 
-They wait until you let them in.
+`--init` starts a new cluster, so only the very first master gets it, and only the first time.
 
-On your own machine, connect to the cluster:
+On your own computer, connect to the cluster:
 
 ```
 atlas connect 10.0.0.1:7400 --tls alice
 ```
 
 You do this once: every `atlas` command on this page uses that cluster from now on. Atlas copies the
-certificate and remembers the rest in `.atlas/config.json`, in your home directory:
-
-```json
-{
-  "masters": ["10.0.0.1:7400"],
-  "tls": "alice"
-}
-```
-
-It keeps the list of masters up to date when you add one or run `atlas masters`. To switch to
-another cluster, connect to that one; for one on your own machine, such as that of `atlas dev`, with
+certificate and remembers the rest in `.atlas/config.json`, in your home directory. It keeps the
+list of masters there up to date when you add one or run `atlas masters`. To switch to another
+cluster, connect to that one; for one on your own machine, such as that of `atlas dev`, with
 `atlas connect 127.0.0.1:7400`. Scripts can use `--master` and `--tls`, or `ATLAS_MASTER` and
-`ATLAS_TLS`, instead. Naming a master there means that nothing in the file counts. Masters, agents
-and schedulers have files of their own.
+`ATLAS_TLS`, instead. Naming a master there means that nothing in the file counts.
 
-Then add the other masters, one at a time. Each gets a vote once it has caught up:
+Make the other masters the same way: `atlas master --create-config m2 10.0.0.2`, copy the folder,
+and start it with `atlas master m2`. It waits until you let it in, from your own computer:
 
 ```
 atlas masters add m2 10.0.0.2:7400
-atlas masters add m3 10.0.0.3:7400
-atlas masters
 ```
 
-### 3. The agents
+Do this for one master at a time. Each gets a vote once it has caught up; `atlas masters` shows it.
 
-On every machine that is to run containers, with `node-1.json`:
+### 3. The workers
+
+For every machine that is to run containers:
+
+```
+atlas worker --create-config node-1
+```
+
+It knows where the masters are from `atlas connect`. Copy the folder `node-1` to the server, with
+the program, and start it there:
+
+```
+atlas worker node-1
+```
+
+To offer a file or directory of that server to services, put it in `config.json`, under a name:
 
 ```json
-{
-  "name": "node-1",
-  "tls": "node-1",
-  "masters": ["10.0.0.1:7400", "10.0.0.2:7400", "10.0.0.3:7400"],
-  "volumes": { "app-data": "/srv/app/storage" }
-}
+"volumes": { "app-data": "/srv/app/storage" }
 ```
 
-```
-sudo ./atlas install agent node-1.json
-```
+`"cpu": 2` or `"memory": "4g"` offer less than the whole machine. `atlas worker --help` lists the
+other options; in the file they are written without the dashes.
 
-`volumes` is optional. It offers a file or directory of that machine to services, by name.
-`"cpu": 2` or `"memory": "4g"` offer less than the whole machine.
-
-### 4. The scheduler
-
-On two machines, with the same certificate and the same `scheduler.json`. One works, the other takes
-over if it disappears:
-
-```json
-{
-  "tls": "services",
-  "masters": ["10.0.0.1:7400", "10.0.0.2:7400", "10.0.0.3:7400"],
-  "standby": true
-}
-```
+### 4. The supervisor
 
 ```
-sudo ./atlas install scheduler scheduler.json
+atlas supervisor --create-config services
 ```
 
-### Changing a server later
+Copy the folder to two servers, and start it on both. One works, the other takes over if it
+disappears:
 
-`atlas install` copied the settings to `/etc/atlas`, the certificates too, and the program to
-`/usr/local/bin`. What you copied to the server yourself can go.
+```
+atlas supervisor services
+```
+
+### 5. After a restart of the server
+
+What you start this way stops with the terminal. To let Linux start a worker whenever the server
+starts, put everything in its place, and switch it on:
+
+```
+sudo cp atlas /usr/local/bin/
+sudo mkdir -p /etc/atlas
+sudo cp -r node-1 /etc/atlas/worker
+sudo systemctl enable --now /etc/atlas/worker/atlas-worker.service
+```
+
+For a master or supervisor, replace `worker`. For the very first master, run
+`sudo atlas master /etc/atlas/master --init` once before the last line, and press Ctrl+C when it is
+running. On a system without systemd, let something else keep `atlas worker /etc/atlas/worker` running.
 
 | To | Do |
 |---|---|
-| Change a setting | Edit `/etc/atlas/agent/config.json`, then `sudo atlas install agent` |
-| Upgrade Atlas | Copy the new program there, then `sudo ./atlas install agent` |
-| Renew a certificate | `sudo ./atlas install agent node-1.json`, as the first time |
-| Read the log | `journalctl -u atlas-agent` |
-| Stop it for good | `sudo atlas uninstall agent` |
+| Change a setting | Edit `/etc/atlas/worker/config.json`, then `sudo systemctl restart atlas-worker` |
+| Upgrade Atlas | Replace `/usr/local/bin/atlas`, then the same |
+| Read the log | `journalctl -u atlas-worker` |
+| Stop it for good | `sudo systemctl disable --now atlas-worker` |
 
-For a master or scheduler, replace `agent`. Containers keep running throughout.
-
-`atlas install` takes Linux with systemd. Elsewhere, let something else keep
-`atlas agent --config node-1.json` running. The settings are the options that
-`atlas agent --help` lists; options that you type go before those in the file.
+Containers keep running throughout.
 
 ## Running services
 
@@ -393,7 +379,7 @@ image: many have no `curl`. A copy that starts slowly, or should be checked more
 
 `atlas deploy` tells what happens, and ends with an exit code of 0 once everything runs well. If
 something is stuck for ten seconds, for instance because an image does not exist, it says why and
-ends with 1; the scheduler keeps trying. With `--no-wait` it does not wait.
+ends with 1; the supervisor keeps trying. With `--no-wait` it does not wait.
 
 The cluster stores the description; the file itself is no longer needed.
 
@@ -429,15 +415,15 @@ With `--wait` the command lasts as long as the task and returns its exit code. W
 | Read the output of a service or task | `atlas logs NAME` |
 | Stop a task | `atlas stop OWNER/ID`. One of a service is started again |
 | Stop a service | Remove it from the file and deploy |
-| Add a machine | Issue a certificate, start an agent |
-| Change what a machine offers | Restart its agent with other options; its tasks keep running |
+| Add a machine | `atlas worker --create-config NAME`, copy the folder, start it |
+| Change what a machine offers | Restart its worker with other options; its tasks keep running |
 | Replace a master | `atlas masters remove m2`, then start it without a journal and add it again |
 
 In `atlas tasks` a task is shown as `OWNER/ID`; for a task `services/web.1a2b3c4d.5e6f7a8b` the
 container is `atlas-services-T-web.1a2b3c4d.5e6f7a8b`. A container that has ended is kept for ten
 minutes, so that its output can still be read.
 
-**Logs.** Every part writes to its standard error. Under systemd: `journalctl -u atlas-agent`.
+**Logs.** Every part writes to its standard error. Under systemd: `journalctl -u atlas-worker`.
 
 **Backups.** Keep a copy of the masters' journals, the services file and the `ca` directory. Atlas
 does not copy what is in volumes.
@@ -445,7 +431,7 @@ does not copy what is in volumes.
 **Certificates** last five years; Atlas warns during the last thirty days.
 
 **Upgrading.** Replace the program and restart all parts; containers keep running. On a server that
-was set up with `atlas install`, [that does it](#changing-a-server-later). But if
+starts them [with systemd](#5-after-a-restart-of-the-server), by restarting those. But if
 `AT_PROTOCOL_VERSION` in `include/atlas/msg.h` has changed, everything has to be upgraded together,
 with new journals: stop your services first, start the masters as if for the first time, and deploy
 again.
@@ -456,11 +442,11 @@ again.
 |---|---|
 | A container ends | Its service starts another. If it keeps failing, less and less often, up to once a minute |
 | A machine | After a minute its tasks count as lost, and services start them elsewhere |
-| An agent | Its containers keep running; a restarted agent takes them over |
-| Docker does not answer | The agent changes nothing and keeps trying |
+| A worker | Its containers keep running; a restarted worker takes them over |
+| Docker does not answer | The worker changes nothing and keeps trying |
 | The leading master | Another takes over within seconds, if most masters are left |
 | Most masters | Nothing can be started or replaced, but all that runs keeps running |
-| `atlas scheduler` | What runs keeps running; a spare one takes over |
+| `atlas supervisor` | What runs keeps running; a spare one takes over |
 
 Two things to know:
 
@@ -485,4 +471,4 @@ Anyone who may run tasks has to be trusted with the machines. See
 
 [docs/](docs/README.md) explains how Atlas works inside, and why it was built that way.
 `tools/e2e.sh build` tests everything with real containers, in about ten minutes.
-`tools/test-install.sh` tests `atlas install`.
+`tools/test-setup.sh` tests setting up a server.

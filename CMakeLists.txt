@@ -69,13 +69,13 @@ target_compile_options(netload PRIVATE -Wall -Wextra)
 
 # One program; src/cli/main.c runs the part that is asked for.
 add_executable(atlas
-  src/agent/docker.c
-  src/agent/main.c
+  src/worker/docker.c
+  src/worker/main.c
   src/cli/cert.c
   src/cli/config.c
+  src/cli/create.c
   src/cli/dev.c
   src/cli/files.c
-  src/cli/install.c
   src/cli/main.c
   src/cli/progress.c
   src/cli/settings.c

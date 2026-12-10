@@ -1,6 +1,6 @@
-# The agent
+# The worker
 
-`atlas agent` runs on every node. It talks to Docker through its socket (a named pipe on
+`atlas worker` runs on every node. It talks to Docker through its socket (a named pipe on
 Windows), and to the master.
 
 ## Containers
@@ -15,9 +15,9 @@ limits, its environment and its ports, and these labels:
 | `atlas.owner`, `atlas.task` | The task |
 | `atlas.check` | It has a health check |
 
-An agent that starts looks for containers with its cluster and node in their labels, and
-takes them over. So the agent can be stopped, upgraded or crash without a task noticing.
-The agent touches no other containers.
+A worker that starts looks for containers with its cluster and node in their labels, and
+takes them over. So the worker can be stopped, upgraded or crash without a task noticing.
+The worker touches no other containers.
 
 ## Starting
 
@@ -33,12 +33,12 @@ that is stopped while it starts is given up at the next step.
 A volume is a file or directory of the node that tasks may use, under a name:
 
 ```
-atlas agent --volume quelize-data=/srv/quelize/storage --volume quelize-config=/srv/quelize/config
+atlas worker --volume quelize-data=/srv/quelize/storage --volume quelize-config=/srv/quelize/config
 ```
 
-The agent reports the names, so every scheduler can see which node has what (`atlas nodes`
+The worker reports the names, so every supervisor can see which node has what (`atlas nodes`
 shows it too). The master refuses a claim for a node that lacks a volume. The paths stay with
-the agent: nobody else has to know them, and a task can get at nothing that was not offered.
+the worker: nobody else has to know them, and a task can get at nothing that was not offered.
 
 - Several tasks can use the same volume at once.
 - What is in a volume survives the container.
@@ -46,44 +46,44 @@ the agent: nobody else has to know them, and a task can get at nothing that was 
 - **Atlas copies nothing.** Two nodes should only offer the same name if they really have the
   same files, because a service may be moved from one to the other.
 
-The options are read when the agent starts. Restarting it stops no tasks.
+The options are read when the worker starts. Restarting it stops no tasks.
 
 ## Noticing what happens
 
-Every two seconds the agent asks Docker for its containers and compares them with what it
+Every two seconds the worker asks Docker for its containers and compares them with what it
 thinks is running. Docker can also report changes as they happen, but such a report can be
 missed; a comparison cannot be. A container that has stopped is looked at for its exit
 code. One that is gone means the task is lost.
 
 Docker's list also tells how the health check of a container went. Only a change is reported.
 
-If Docker itself does not answer, the agent changes nothing and keeps trying.
+If Docker itself does not answer, the worker changes nothing and keeps trying.
 
 ## Ending
 
 A task that is asked to stop gets the time that its description says, 10 seconds by default.
-Docker kills it when that is over. The time is part of the container, so a restarted agent
+Docker kills it when that is over. The time is part of the container, so a restarted worker
 keeps to it as well.
 
 A task that ends is reported to the master. The container stays for 10 minutes (`--keep`),
 so that people can look at its logs.
 
 Until the master has answered `TASK_FORGET`, which means that the end is on record, the
-agent keeps reporting it after every connect. So no exit is ever missed, whatever crashes in
+worker keeps reporting it after every connect. So no exit is ever missed, whatever crashes in
 between.
 
 ## Output
 
-`atlas logs` asks the leading master, which asks the agent of the task's node, which asks Docker.
+`atlas logs` asks the leading master, which asks the worker of the task's node, which asks Docker.
 The answer goes back the same way, at most 512 KiB. Nothing of it is stored. Once the container has
 been removed its output is gone.
 
-## When the agent is on its own
+## When the worker is on its own
 
-Without a master, tasks keep running and the agent keeps trying to connect. When it succeeds
+Without a master, tasks keep running and the worker keeps trying to connect. When it succeeds
 it reports everything, and the master answers what it wants done:
 
-| The agent has | The master says |
+| The worker has | The master says |
 |---|---|
 | A task that is in order | Nothing |
 | A task that was declared lost, or is somewhere else | Stop it |

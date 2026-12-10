@@ -4,7 +4,7 @@
 #include "atlas/state.h"
 #include "cli/cert.h"
 #include "cli/config.h"
-#include "cli/install.h"
+#include "cli/create.h"
 #include "cli/programs.h"
 #include "cli/progress.h"
 #include "cli/settings.h"
@@ -70,7 +70,7 @@ static at_document document;
 static at_services services;
 static int         no_wait;
 static int         deployed;
-static int         scheduler_known, scheduler_there; /* whether we know that, and whether it is connected */
+static int         supervisor_known, supervisor_there; /* whether we know that, and whether it is connected */
 static at_progress progress;
 static uv_timer_t  progress_timer;
 /* logs */
@@ -228,7 +228,7 @@ static void print_tasks(void) {
 
 /**
  * Chooses where to run a task: the connected node with the most free memory
- * that has room for it. This is the scheduler.
+ * that has room for it. This is the supervisor.
  *
  * @return  the node's ID, or NULL if it fits nowhere
  */
@@ -463,33 +463,33 @@ static void send_document(uint16_t type) {
     at_document m = { document.name, NULL, 0 };
     at_buf      b = { 0 };
     if (at_encode_document(&b, type == AT_MSG_DOCUMENT_SET ? &document : &m) != AT_OK) {
-        at_die("the scheduler's ID is not valid");
+        at_die("the supervisor's ID is not valid");
     }
     at_client_send(client, type, 1, &b);
     at_buf_free(&b);
 }
 
 /**
- * Asks for the state of the cluster, and whether the scheduler is connected.
+ * Asks for the state of the cluster, and whether the supervisor is connected.
  */
 static void watch_services(void) {
-    at_buf empty    = { 0 };
-    scheduler_known = 0;
-    send_document(AT_MSG_SCHEDULER);
+    at_buf empty     = { 0 };
+    supervisor_known = 0;
+    send_document(AT_MSG_SUPERVISOR);
     at_client_send(client, AT_MSG_WATCH, 0, &empty);
 }
 
 /**
- * Handles the answer to whether the scheduler is connected.
+ * Handles the answer to whether the supervisor is connected.
  *
  * @param f  the message
  */
-static void got_scheduler(const at_frame *f) {
+static void got_supervisor(const at_frame *f) {
     at_arena         arena = { 0 };
     at_master_result r;
     if (at_decode_master_result(&arena, f->data, f->len, &r) == AT_OK) {
-        scheduler_known = 1;
-        scheduler_there = r.ok;
+        supervisor_known = 1;
+        supervisor_there = r.ok;
     }
     at_arena_free(&arena);
 }
@@ -502,18 +502,18 @@ static void got_scheduler(const at_frame *f) {
 static void on_progress(uv_timer_t *timer) {
     static unsigned ticks;
     if (++ticks % 4 == 0) {
-        send_document(AT_MSG_SCHEDULER);
+        send_document(AT_MSG_SUPERVISOR);
     }
-    if (!synced || !scheduler_known) {
+    if (!synced || !supervisor_known) {
         return;
     }
 
-    int r = at_progress_step(&progress, &view, document.name, &services, scheduler_there, uv_now(timer->loop));
+    int r = at_progress_step(&progress, &view, document.name, &services, supervisor_there, uv_now(timer->loop));
     if (r == AT_PROGRESS_DONE) {
         printf("all is well\n");
         finish(0);
     } else if (r == AT_PROGRESS_STUCK) {
-        fprintf(stderr, "Deployed, but not all is well. The scheduler keeps trying; see atlas status and atlas logs.\n");
+        fprintf(stderr, "Deployed, but not all is well. The supervisor keeps trying; see atlas status and atlas logs.\n");
         finish(1);
     }
 }
@@ -739,7 +739,7 @@ static void on_synced(void) {
     if (command == DEPLOY && !progress.started) {
         note_ended();
     } else if (command == STATUS) {
-        finish(!at_progress_print(&view, document.name, &services, scheduler_there));
+        finish(!at_progress_print(&view, document.name, &services, supervisor_there));
     } else if (command == LOGS) {
         start_logs();
     }
@@ -791,8 +791,8 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
             print_document(f);
         }
         break;
-    case AT_MSG_SCHEDULER:
-        got_scheduler(f);
+    case AT_MSG_SUPERVISOR:
+        got_supervisor(f);
         break;
     case AT_MSG_LOG:
         got_log(f);
@@ -881,7 +881,7 @@ static void print_usage(FILE *out) {
             "Services, which keep running:\n"
             "  deploy [--no-wait] FILE [ID]\n"
             "                             run these services and no others, and wait until they\n"
-            "                             do; ID is their scheduler's, default services\n"
+            "                             do; ID is their supervisor's, default services\n"
             "  status [ID]                how the services are doing\n"
             "  logs [--lines N] NAME      what a service or task has written; default 100 lines\n"
             "  services [ID]              print what was deployed\n"
@@ -911,18 +911,16 @@ static void print_usage(FILE *out) {
             "  masters remove ID\n"
             "  cert create|issue ...      make certificates\n"
             "\n"
-            "These keep running. Start them with --help to see their options:\n"
-            "  master                     keeps the state of the cluster\n"
-            "  agent                      runs containers on this machine\n"
-            "  scheduler                  keeps the services running\n"
-            "  dev [AGENT OPTION]...      all three, to try Atlas on one machine\n"
-            "\n"
-            "To let a server run one of these from now on, also after a restart:\n"
-            "  install master|agent|scheduler FILE\n"
-            "                             FILE has its options, as JSON. Later, without FILE,\n"
-            "                             this upgrades it, or applies changed settings.\n"
-            "                             For the first master, add --init\n"
-            "  uninstall master|agent|scheduler\n"
+            "These keep running, on servers:\n"
+            "  master FOLDER              keeps the state of the cluster\n"
+            "  worker FOLDER              runs containers\n"
+            "  supervisor FOLDER          keeps the services running\n"
+            "The FOLDER has its settings. These make one, to copy to the server:\n"
+            "  master --create-config NAME ADDRESS\n"
+            "  worker --create-config NAME\n"
+            "  supervisor --create-config services\n"
+            "For their options: atlas worker --help, and so on. All three, to try Atlas on this\n"
+            "machine, without a FOLDER: atlas dev [WORKER OPTION]...\n"
             "\n"
             "For scripts: --master and --tls, or ATLAS_MASTER (separated by commas) and ATLAS_TLS,\n"
             "go before what atlas connect has remembered.\n");
@@ -1267,7 +1265,7 @@ static int parse_act(int argc, char **argv) {
  * @param argv  the name, and the arguments
  */
 static void parse_command(int argc, char **argv) {
-    static const char *const commands[] = { "nodes", "tasks", "masters", "services", "status", "logs", "run", "stop", "deploy", "connect", "master", "agent", "scheduler", "dev" };
+    static const char *const commands[] = { "nodes", "tasks", "masters", "services", "status", "logs", "run", "stop", "deploy", "connect", "master", "worker", "supervisor", "dev" };
     if (argc && strcmp(argv[1], "--help") == 0) {
         print_usage(stdout);
         exit(0);
@@ -1322,10 +1320,10 @@ static int run_part(int argc, char **argv) {
         const char *name;
         int         (*run)(int argc, char **argv);
     } parts[] = {
-        { "master",    at_master_main    },
-        { "agent",     at_agent_main     },
-        { "scheduler", at_scheduler_main },
-        { "dev",       at_dev_main       },
+        { "master",     at_master_main     },
+        { "worker",     at_worker_main     },
+        { "supervisor", at_supervisor_main },
+        { "dev",        at_dev_main        },
     };
 
     for (size_t i = 0; argc > 1 && i < sizeof parts / sizeof *parts; i++) {
@@ -1333,6 +1331,9 @@ static int run_part(int argc, char **argv) {
             at_log_as(parts[i].name);
             argc--;
             argv++;
+            if (argc > 1 && strcmp(argv[1], "--create-config") == 0 && parts[i].run != at_dev_main) {
+                return at_create_command(parts[i].name, argc - 1, argv + 1);
+            }
             if (parts[i].run != at_dev_main) {
                 argv = at_config_args(parts[i].name, &argc, argv);
             }
@@ -1358,12 +1359,6 @@ int main(int argc, char **argv) {
     int i = parse_options(argc, argv);
     if (strcmp(argv[i], "cert") == 0) {
         return at_cert_command(argc - i - 1, argv + i + 1);
-    }
-    if (strcmp(argv[i], "install") == 0) {
-        return at_install_command(argc - i - 1, argv + i + 1);
-    }
-    if (strcmp(argv[i], "uninstall") == 0) {
-        return at_uninstall_command(argc - i - 1, argv + i + 1);
     }
     parse_command(argc - i - 1, argv + i);
     choose_cluster();

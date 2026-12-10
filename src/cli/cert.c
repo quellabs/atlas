@@ -6,7 +6,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define DAYS     1825 /* five years */
 #define MAX_DAYS 7000 /* the CA itself lasts 7300 */
 
 /**
@@ -21,9 +20,9 @@ static int usage(void) {
             "The first makes a certificate authority for a cluster. Keep CA_DIR to yourself:\n"
             "whoever has it can do anything in the cluster.\n"
             "The second makes a certificate, valid for DAYS (default %d). ROLE is master,\n"
-            "agent, scheduler or admin. ID is the agent's --name or the scheduler's --id, and\n"
+            "worker, supervisor or admin. ID is the worker's --name or the supervisor's --id, and\n"
             "for the others any name. DIR is what that program takes as --tls.\n",
-            DAYS);
+            AT_CERT_DAYS);
     return 2;
 }
 
@@ -40,7 +39,7 @@ int at_cert_command(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[0], "create") == 0) {
         ok = at_cert_create_ca(argv[1], error, sizeof error);
     } else if ((argc == 5 || argc == 6) && strcmp(argv[0], "issue") == 0) {
-        int days = argc == 6 ? atoi(argv[5]) : DAYS;
+        int days = argc == 6 ? atoi(argv[5]) : AT_CERT_DAYS;
         if (days < 1 || days > MAX_DAYS) {
             return usage();
         }

@@ -36,7 +36,7 @@ static void setup(void) {
     up("n1", NULL, 0);
     up("n2", NULL, 0);
     uint64_t epoch;
-    CHECK(at_fence_admit(c->fence, AT_ROLE_SCHEDULER, "web", 0, &epoch) == AT_OK && epoch == 1);
+    CHECK(at_fence_admit(c->fence, AT_ROLE_SUPERVISOR, "web", 0, &epoch) == AT_OK && epoch == 1);
     node_events = task_events = 0;
 }
 
@@ -122,7 +122,7 @@ static void test_retry(void) {
 static void test_fencing(void) {
     setup();
     uint64_t epoch;
-    at_fence_admit(c->fence, AT_ROLE_SCHEDULER, "web", 0, &epoch);
+    at_fence_admit(c->fence, AT_ROLE_SUPERVISOR, "web", 0, &epoch);
     CHECK(epoch == 2 && claim1(1, "n1", "a", 1, 1) == AT_CLAIM_FENCED);
     at_placement p = place("n1", "a", 1, 1);
     CHECK(claim_as("web", 2, 1, &p, 1).code == AT_CLAIM_ACCEPTED);

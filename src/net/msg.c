@@ -507,7 +507,7 @@ static void x_hello(codec *x, at_hello *m) {
     if (!x->err && version != AT_PROTOCOL_VERSION) {
         fail(x, AT_ERR_VERSION);
     }
-    x_enum(x, &m->role, AT_ROLE_AGENT, AT_ROLE_MASTER);
+    x_enum(x, &m->role, AT_ROLE_WORKER, AT_ROLE_MASTER);
     x_id(x, &m->cluster);
     x_id(x, &m->id);
     x_u64(x, &m->epoch);

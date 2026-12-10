@@ -16,8 +16,8 @@ Two is worse than one: both are needed. Three is right for nearly everyone.
 The masters agree on one list of records, the **log**, and each applies it to its own copy of
 the state. Since [applying is deterministic](state.md), the copies are the same.
 
-They choose a **leader**. Only the leader adds to the log, and only it talks to agents,
-schedulers and people; the others refer them to it. A record is **committed** when most
+They choose a **leader**. Only the leader adds to the log, and only it talks to workers,
+supervisors and people; the others refer them to it. A record is **committed** when most
 masters have it on disk. From then on it cannot get lost, since any new leader must be chosen
 by most masters, and so by at least one that has the record. Masters do not vote for one whose
 log is behind their own.
@@ -97,32 +97,32 @@ it refuses and says so. It has to be removed and added again.
 
 ## What others notice
 
-Agents, schedulers and the `atlas` command may be given any master, or several. One that is not the
+Workers, supervisors and the `atlas` command may be given any master, or several. One that is not the
 leader tells them who is. When a leader is lost, they are all disconnected; they look for the new
 one, and report or ask for everything again, as after any disconnect.
 
-Meanwhile containers keep running. The new leader considers every node disconnected until its agent
+Meanwhile containers keep running. The new leader considers every node disconnected until its worker
 returns, and waits the usual minute before declaring it lost.
 
-A claim that was under way may or may not have been committed. The scheduler finds out from the new
+A claim that was under way may or may not have been committed. The supervisor finds out from the new
 state, or sends it again.
 
 ## Operating
 
-The first master starts a cluster:
+The first master starts a cluster. On your own computer:
 
 ```
-atlas cert issue ca master m1 m1
-atlas master --init --name m1 --tls m1 --listen 0.0.0.0:7400 --address 10.0.0.1:7400
+atlas master --create-config m1 10.0.0.1
 ```
 
-`--address` is where the others and the agents can reach it. Every other master starts
-without `--init`, and waits until it is added:
+and on 10.0.0.1, in the directory to which the folder `m1` was copied:
 
 ```
-atlas cert issue ca master m2 m2
-atlas master --name m2 --tls m2 --listen 0.0.0.0:7400 --address 10.0.0.2:7400
+atlas master m1 --init
 ```
+
+The address is where the others and the workers can reach it. Every other master starts without
+`--init`, and waits until it is added:
 
 ```
 atlas masters add m2 10.0.0.2:7400

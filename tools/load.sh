@@ -1,5 +1,5 @@
 #!/bin/sh
-# Transport acceptance test: 1,000 idle agents, then misbehaving ones on top.
+# Transport acceptance test: 1,000 idle workers, then misbehaving ones on top.
 # Usage: tools/load.sh path/to/netload   (takes about 4 minutes)
 set -eu
 bin=$1
@@ -33,8 +33,8 @@ window "chaos, 1st third" 65 105
 window "chaos, 2nd third" 105 145
 window "chaos, last third" 145 185
 window "after chaos" 198 208
-echo "--- last server line with agents"
+echo "--- last server line with workers"
 awk '/^t=20[0-9] /' "$out/server" | tail -1
-echo "--- agents"
+echo "--- workers"
 cat "$out/healthy" "$out/slow" "$out/dead" "$out/churn"
 rm -r "$out"

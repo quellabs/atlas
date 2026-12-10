@@ -88,12 +88,12 @@ static void set(at_status *out, int kind, const char *text) {
  * Tells how a service is doing.
  *
  * @param v          the view, including tasks that have ended
- * @param owner      the scheduler that runs the service
+ * @param owner      the supervisor that runs the service
  * @param s          the service
- * @param scheduler  nonzero if that scheduler is connected
+ * @param supervisor  nonzero if that supervisor is connected
  * @param out        set to the status
  */
-void at_status_of(const at_view *v, const char *owner, const at_service *s, int scheduler, at_status *out) {
+void at_status_of(const at_view *v, const char *owner, const at_service *s, int supervisor, at_status *out) {
     counts c = { 0 };
     for (size_t i = 0; i < v->ntasks; i++) {
         const at_view_task *t = v->tasks[i];
@@ -108,8 +108,8 @@ void at_status_of(const at_view *v, const char *owner, const at_service *s, int 
         snprintf(out->text, sizeof out->text, "node %s is not connected", c.away);
     } else if (c.running == s->count && !c.starting && !c.old) {
         set(out, AT_STATUS_WELL, s->count ? "running" : "switched off");
-    } else if (!scheduler) {
-        set(out, AT_STATUS_STUCK, "waiting: no scheduler is connected");
+    } else if (!supervisor) {
+        set(out, AT_STATUS_STUCK, "waiting: no supervisor is connected");
     } else if (c.ended && c.running < s->count) {
         describe_end(&c.ended->info.status, out);
     } else if (c.starting) {
@@ -132,7 +132,7 @@ void at_status_of(const at_view *v, const char *owner, const at_service *s, int 
  * Checks whether something still runs of services that are no longer wanted.
  *
  * @param v      the view
- * @param owner  the scheduler that runs the services
+ * @param owner  the supervisor that runs the services
  * @param s      the services that are wanted
  * @return       nonzero if so
  */

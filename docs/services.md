@@ -1,6 +1,6 @@
 # Services
 
-`atlas scheduler` runs the scheduler for services. It is told what should run, as JSON, and keeps
+`atlas supervisor` runs the supervisor for services. It is told what should run, as JSON, and keeps
 it that way.
 
 ```jsonc
@@ -33,30 +33,31 @@ atlas status                  # how they are doing
 atlas services                # print what was deployed
 ```
 
-The masters store the description, so it survives any machine, and the scheduler can run
-anywhere. They do not know what it means: to them it is a text for the scheduler with the ID
+The masters store the description, so it survives any machine, and the supervisor can run
+anywhere. They do not know what it means: to them it is a text for the supervisor with the ID
 `services`. `atlas deploy` is what checks it for mistakes.
 
 After storing it, `atlas deploy` watches until everything has run well for five seconds, or
 something has been stuck for ten. It works that out by itself, from the description and the state
-of the cluster, as `atlas status` does: the scheduler reports nothing. That one scheduler is
+of the cluster, as `atlas status` does: the supervisor reports nothing. That one supervisor is
 connected is all it asks the masters.
 
 A file holds *all* services. One that is left out is stopped.
 
-For trying things out, `atlas scheduler FILE` reads a file of its own instead, and looks every
+For trying things out, `atlas supervisor --services FILE` reads a file of its own instead, and looks every
 second whether it has changed. What was deployed then does not count.
 
-## A spare scheduler
+## A spare supervisor
 
-While the scheduler is away, everything keeps running, but nothing is replaced. So start it
+While the supervisor is away, everything keeps running, but nothing is replaced. So start it
 on two machines:
 
 ```
-atlas scheduler --standby --master ... --tls DIR
+atlas supervisor services
 ```
 
-They have the same ID, and the same certificate. One does the work; the other waits until that
+This is the folder from `atlas supervisor --create-config services`, whose settings say
+`"standby": true`. They have the same ID, and the same certificate. One does the work; the other waits until that
 one is no longer connected, and takes over. The first, when it returns, becomes the spare one.
 They may also trade places when another master starts to lead. Nothing that runs notices.
 
@@ -65,7 +66,7 @@ Without `--standby`, a new instance takes over at once and the older one stops.
 - A port with `/local` can only be reached from the machine the copy runs on, for instance by
   a reverse proxy there. Without it, Docker publishes the port to the whole network.
 - A mount is `VOLUME:PATH`: a volume that some node offers, and where the container sees it.
-  With `:ro` the container cannot change it. See [the agent](agent.md#volumes).
+  With `:ro` the container cannot change it. See [the worker](worker.md#volumes).
 - `stop_timeout` is how long a copy gets to stop by itself before it is killed; an hour at most.
 - `health` is explained [below](#health-checks).
 
@@ -122,8 +123,8 @@ fault.
 `"health": "command"` is short for an object with only that. Three failures in a row make a copy
 unhealthy. A copy that becomes healthy sooner does not wait for its grace to end.
 
-Docker carries out the check, the agent reports the outcome, the masters store it, and the
-scheduler acts on it:
+Docker carries out the check, the worker reports the outcome, the masters store it, and the
+supervisor acts on it:
 
 - An unhealthy copy is replaced. This counts as a failure, as above, unless it had run for ten
   minutes.

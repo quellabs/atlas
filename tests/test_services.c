@@ -427,7 +427,7 @@ static void test_backoff(void) {
 
 static void test_status(void) {
     reset(WEB(", \"count\": 2"));
-    CHECK(status_is(AT_STATUS_STUCK, 0, "waiting: the scheduler"));
+    CHECK(status_is(AT_STATUS_STUCK, 0, "waiting: the supervisor"));
     copy(NULL, "a", "n1", AT_TASK_STARTING);
     CHECK(status_is(AT_STATUS_BUSY, 0, "starting"));
     copy(NULL, "a", "n1", AT_TASK_RUNNING);

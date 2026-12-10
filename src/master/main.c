@@ -33,7 +33,7 @@ typedef struct link {
     at_peer     *peer;
     int          role;
     uint64_t     nonce;    /* matches a pending peer to its R_ADMIT */
-    int          reported; /* agent: sent its node report */
+    int          reported; /* worker: sent its node report */
     int          watching;
     char         logs_of[AT_ID_MAX + 1]; /* admin: the node it waits for, for the output of a task; or "" */
     uint64_t     change, request;        /* admin: the change of masters it waits for, and what it called that */
@@ -79,22 +79,22 @@ static link *find_peer(int role, const char *id) {
 }
 
 /**
- * Finds the connected agent of a node.
+ * Finds the connected worker of a node.
  *
  * @param node  the node's ID
  * @return      its link, or NULL
  */
-static link *find_agent(const char *node) {
-    return find_peer(AT_ROLE_AGENT, node);
+static link *find_worker(const char *node) {
+    return find_peer(AT_ROLE_WORKER, node);
 }
 
 /**
- * Tells a task's agent to start it, if the agent is connected.
+ * Tells a task's worker to start it, if the worker is connected.
  *
  * @param t  the task
  */
 static void send_start(const at_cluster_task *t) {
-    link  *l = find_agent(t->node->id);
+    link  *l = find_worker(t->node->id);
     at_buf b = { 0 };
     if (l && at_encode_task_start(&b, &t->spec) == AT_OK) {
         at_peer_send(l->peer, AT_MSG_TASK_START, 0, &b);
@@ -103,14 +103,14 @@ static void send_start(const at_cluster_task *t) {
 }
 
 /**
- * Sends an agent a message about a task, if the agent is connected.
+ * Sends a worker a message about a task, if the worker is connected.
  *
  * @param node  the node's ID
  * @param type  the message type
  * @param ref   the task
  */
 static void send_ref(const char *node, uint16_t type, const at_task_ref *ref) {
-    link  *l = find_agent(node);
+    link  *l = find_worker(node);
     at_buf b = { 0 };
     if (l && at_encode_task_ref(&b, ref) == AT_OK) {
         at_peer_send(l->peer, type, 0, &b);
@@ -119,7 +119,7 @@ static void send_ref(const char *node, uint16_t type, const at_task_ref *ref) {
 }
 
 /**
- * Tells a task's agent to stop it, if the agent is connected.
+ * Tells a task's worker to stop it, if the worker is connected.
  *
  * @param t  the task
  */
@@ -252,10 +252,10 @@ static void send_document(at_peer *p, uint16_t type, uint64_t request_id, const 
 /* ---- applying committed records ---- */
 
 /**
- * Answers an agent that told us about a task, with what we want done with it.
+ * Answers a worker that told us about a task, with what we want done with it.
  *
  * @param node  the node's ID
- * @param s     what the agent said
+ * @param s     what the worker said
  */
 static void answer_status(const char *node, const at_task_status *s) {
     const at_cluster_task *t = at_cluster_find_task(cluster, s->task.owner, s->task.id);
@@ -292,7 +292,7 @@ static void apply_admit(const at_record *r) {
         } else if (result != AT_OK) {
             at_peer_reject(l->peer, AT_REJECT_DENIED, NULL, "cannot be admitted");
         } else if (at_peer_accept(l->peer, granted) == AT_OK) {
-            at_log("%s %s connected, epoch %llu", l->role == AT_ROLE_AGENT ? "agent" : "scheduler", r->id,
+            at_log("%s %s connected, epoch %llu", l->role == AT_ROLE_WORKER ? "worker" : "supervisor", r->id,
                    (unsigned long long)granted);
         }
         return;
@@ -300,7 +300,7 @@ static void apply_admit(const at_record *r) {
 }
 
 /**
- * Applies R_NODE_UP: an agent has connected and reported.
+ * Applies R_NODE_UP: a worker has connected and reported.
  *
  * @param r  the record
  */
@@ -317,7 +317,7 @@ static void apply_node_up(const at_record *r) {
             if (strcmp(t->node->id, r->id) != 0 || at_task_final(t->state)) {
                 continue;
             }
-            /* Harmless if the agent already has it. */
+            /* Harmless if the worker already has it. */
             if (t->state != AT_TASK_RUNNING) {
                 send_start(t);
             }
@@ -330,7 +330,7 @@ static void apply_node_up(const at_record *r) {
 }
 
 /**
- * Applies R_TASK_STATUS: an agent reported on a task.
+ * Applies R_TASK_STATUS: a worker reported on a task.
  *
  * @param r  the record
  */
@@ -345,7 +345,7 @@ static void apply_status(const at_record *r) {
 }
 
 /**
- * Applies R_CLAIM: decides on it, tells the scheduler, and starts the tasks.
+ * Applies R_CLAIM: decides on it, tells the supervisor, and starts the tasks.
  *
  * @param r  the record
  */
@@ -360,7 +360,7 @@ static void apply_claim(const at_record *r) {
             /* Every admin shares an owner; they tell results apart by seq. */
             for (link *l = links; l; l = l->next) {
                 int theirs = r->num == 0 ? l->role == AT_ROLE_ADMIN
-                                         : l->role == AT_ROLE_SCHEDULER && at_peer_epoch(l->peer) == r->num && strcmp(at_peer_id(l->peer), r->id) == 0;
+                                         : l->role == AT_ROLE_SUPERVISOR && at_peer_epoch(l->peer) == r->num && strcmp(at_peer_id(l->peer), r->id) == 0;
                 if (theirs) {
                     at_peer_send(l->peer, AT_MSG_CLAIM_RESULT, claim.seq, &b);
                 }
@@ -378,7 +378,7 @@ static void apply_claim(const at_record *r) {
 }
 
 /**
- * Applies R_TASK_STOP: a scheduler wants a task stopped.
+ * Applies R_TASK_STOP: a supervisor wants a task stopped.
  *
  * @param r  the record
  */
@@ -396,7 +396,7 @@ static void apply_stop(const at_record *r) {
 
 /**
  * Applies R_DOCUMENT: stores it, and tells the admin who sent it and the
- * scheduler it is for.
+ * supervisor it is for.
  *
  * @param r  the record
  */
@@ -409,7 +409,7 @@ static void apply_document(const at_record *r) {
         }
     }
 
-    const link *l = find_peer(AT_ROLE_SCHEDULER, r->id);
+    const link *l = find_peer(AT_ROLE_SUPERVISOR, r->id);
     if (l && l->watching) {
         send_document(l->peer, AT_MSG_DOCUMENT, 0, r->id);
     }
@@ -556,7 +556,7 @@ static void send_to_leader(at_peer *p) {
 }
 
 /**
- * Starts leading. All agents will connect to us, so until then no node is up.
+ * Starts leading. All workers will connect to us, so until then no node is up.
  */
 static void start_leading(void) {
     at_log("leading cluster %s: %zu nodes, %zu tasks", options.cluster, cluster->nnodes, cluster->ntasks);
@@ -653,29 +653,29 @@ static int about_document(const link *l, const at_frame *f, at_arena *arena) {
     if (f->type == AT_MSG_DOCUMENT_GET) {
         send_document(l->peer, AT_MSG_DOCUMENT_GET, f->request_id, m.name);
     } else if (m.len) {
-        at_log("storing a new document for scheduler %s", m.name);
+        at_log("storing a new document for supervisor %s", m.name);
         commit(R_DOCUMENT, m.name, l->nonce, m.data, m.len);
     }
     return f->type == AT_MSG_DOCUMENT_GET || m.len;
 }
 
 /**
- * Answers an admin's question whether a scheduler is connected.
+ * Answers an admin's question whether a supervisor is connected.
  *
  * @param l      the admin's link
  * @param f      the message
  * @param arena  owns what is decoded
  * @return       0 if the message is not acceptable
  */
-static int about_scheduler(const link *l, const at_frame *f, at_arena *arena) {
+static int about_supervisor(const link *l, const at_frame *f, at_arena *arena) {
     at_document m;
     if (at_decode_document(arena, f->data, f->len, &m) != AT_OK) {
         return 0;
     }
-    at_master_result answer = { find_peer(AT_ROLE_SCHEDULER, m.name) != NULL, "" };
+    at_master_result answer = { find_peer(AT_ROLE_SUPERVISOR, m.name) != NULL, "" };
     at_buf           b      = { 0 };
     if (at_encode_master_result(&b, &answer) == AT_OK) {
-        at_peer_send(l->peer, AT_MSG_SCHEDULER, f->request_id, &b);
+        at_peer_send(l->peer, AT_MSG_SUPERVISOR, f->request_id, &b);
     }
     at_buf_free(&b);
     return 1;
@@ -698,7 +698,7 @@ static void refuse_logs(const link *l, const char *why) {
 
 /**
  * Handles an admin's request for the output of a task: passes it on to the
- * task's agent.
+ * task's worker.
  *
  * @param l      the admin's link
  * @param f      the message
@@ -710,22 +710,22 @@ static int ask_logs(link *l, const at_frame *f, at_arena *arena) {
     if (at_decode_log_request(arena, f->data, f->len, &m) != AT_OK) {
         return 0;
     }
-    const at_cluster_task *t     = at_cluster_find_task(cluster, m.task.owner, m.task.id);
-    const link            *agent = t ? find_agent(t->node->id) : NULL;
+    const at_cluster_task *t      = at_cluster_find_task(cluster, m.task.owner, m.task.id);
+    const link            *worker = t ? find_worker(t->node->id) : NULL;
     if (!t) {
         refuse_logs(l, "there is no such task");
         return 1;
     }
-    if (!agent) {
+    if (!worker) {
         refuse_logs(l, "its node is not connected");
         return 1;
     }
 
-    /* The agent's answer has our nonce as its request ID. */
+    /* The worker's answer has our nonce as its request ID. */
     at_buf b = { 0 };
     if (at_encode_log_request(&b, &m) == AT_OK) {
         snprintf(l->logs_of, sizeof l->logs_of, "%s", t->node->id);
-        at_peer_send(agent->peer, AT_MSG_LOGS, l->nonce, &b);
+        at_peer_send(worker->peer, AT_MSG_LOGS, l->nonce, &b);
     }
     at_buf_free(&b);
     return 1;
@@ -778,8 +778,8 @@ static int from_admin(link *l, const at_frame *f, at_arena *arena) {
     if (f->type == AT_MSG_DOCUMENT_SET || f->type == AT_MSG_DOCUMENT_GET) {
         return about_document(l, f, arena);
     }
-    if (f->type == AT_MSG_SCHEDULER) {
-        return about_scheduler(l, f, arena);
+    if (f->type == AT_MSG_SUPERVISOR) {
+        return about_supervisor(l, f, arena);
     }
     if (f->type == AT_MSG_LOGS) {
         return ask_logs(l, f, arena);
@@ -825,8 +825,8 @@ static void on_hello(at_peer *p, uint64_t epoch, void *ctx) {
         send_to_leader(p);
     } else if (l->role == AT_ROLE_ADMIN) {
         at_peer_accept(p, 1);
-    } else if (l->role == AT_ROLE_SCHEDULER && strcmp(id, AT_ADMIN_OWNER) == 0) {
-        at_peer_reject(p, AT_REJECT_DENIED, NULL, "this scheduler ID is reserved");
+    } else if (l->role == AT_ROLE_SUPERVISOR && strcmp(id, AT_ADMIN_OWNER) == 0) {
+        at_peer_reject(p, AT_REJECT_DENIED, NULL, "this supervisor ID is reserved");
     } else if (epoch && at_fence_current(cluster->fence, l->role, id, epoch)) {
         at_peer_accept(p, epoch); /* a reconnect changes nothing */
     } else if (!epoch && at_peer_standby(p) && find_peer(l->role, id)) {
@@ -855,15 +855,15 @@ static void on_close(at_peer *p, int reason, void *ctx) {
     }
     *at = l->next;
     /* Unless it already reconnected, or we are the ones shutting down. */
-    if (l->reported && !stopping && !find_agent(at_peer_id(p))) {
-        at_log("agent %s disconnected (%s)", at_peer_id(p), at_close_reason_name(reason));
+    if (l->reported && !stopping && !find_worker(at_peer_id(p))) {
+        at_log("worker %s disconnected (%s)", at_peer_id(p), at_close_reason_name(reason));
         commit(R_NODE_DOWN, at_peer_id(p), 0, NULL, 0);
     }
     free(l);
 }
 
 /**
- * Handles a message from an agent. It is decoded here as well as when it is
+ * Handles a message from a worker. It is decoded here as well as when it is
  * applied, so that only valid messages are recorded.
  *
  * @param l      the peer's link
@@ -871,7 +871,7 @@ static void on_close(at_peer *p, int reason, void *ctx) {
  * @param arena  owns what is decoded
  * @return       0 if the message is not acceptable
  */
-static int from_agent(link *l, const at_frame *f, at_arena *arena) {
+static int from_worker(link *l, const at_frame *f, at_arena *arena) {
     const char *id = at_peer_id(l->peer);
     if (f->type == AT_MSG_NODE_REPORT) {
         at_node_report m;
@@ -897,14 +897,14 @@ static int from_agent(link *l, const at_frame *f, at_arena *arena) {
 }
 
 /**
- * Handles a message from a scheduler or an admin.
+ * Handles a message from a supervisor or an admin.
  *
  * @param l      the peer's link
  * @param f      the message
  * @param arena  owns what is decoded
  * @return       0 if the message is not acceptable
  */
-static int from_scheduler(link *l, const at_frame *f, at_arena *arena) {
+static int from_supervisor(link *l, const at_frame *f, at_arena *arena) {
     int         admin = l->role == AT_ROLE_ADMIN;
     const char *owner = admin ? AT_ADMIN_OWNER : at_peer_id(l->peer);
     if (f->type == AT_MSG_WATCH) {
@@ -957,7 +957,7 @@ static void on_message(at_peer *p, const at_frame *f, void *ctx) {
         }
         return;
     }
-    int ok = l->role == AT_ROLE_AGENT ? from_agent(l, f, &arena) : from_scheduler(l, f, &arena);
+    int ok = l->role == AT_ROLE_WORKER ? from_worker(l, f, &arena) : from_supervisor(l, f, &arena);
     if (!ok) {
         at_log("unacceptable message 0x%04x from %s", f->type, at_peer_id(p));
         at_peer_reject(p, AT_REJECT_DENIED, NULL, "unacceptable message");
@@ -1009,8 +1009,11 @@ static const char *const option_names[] = { "--name", "--listen", "--address", "
  * Explains the options and exits.
  */
 static void usage(void) {
-    printf("usage: atlas master [options]\n"
-           "  --config FILE       read the other options from a JSON file\n"
+    printf("usage: atlas master [FOLDER] [options]\n"
+           "       atlas master --create-config NAME ADDRESS [--ca FOLDER] [--cluster NAME]\n"
+           "The first starts a master, with the settings in FOLDER. The second makes such a folder,\n"
+           "to copy to a server, which others reach at ADDRESS.\n"
+           "\n"
            "  --init              start a new cluster, if there is no journal yet; without this\n"
            "                      it waits to be added to one, with atlas masters add\n"
            "  --name ID           this master's ID, as in its certificate; default m1\n"

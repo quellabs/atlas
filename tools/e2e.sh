@@ -1,5 +1,5 @@
 #!/bin/sh
-# End-to-end test: masters and two agents running real containers.
+# End-to-end test: masters and two workers running real containers.
 # Usage: tools/e2e.sh BUILD_DIR   (needs Docker; takes about nine minutes;
 # a Docker that is elsewhere must see the same files, in $TMPDIR)
 # Touches only containers labelled atlas.cluster=atlas-e2e.
@@ -26,19 +26,19 @@ start_master() {
 host=$(cygpath -m "$dir" 2>/dev/null || echo "$dir")
 mkdir "$dir/data"
 volumes() { [ $1 = 1 ] || echo "--volume e2e-data=$host/data --volume e2e-gone=$host/gone"; }
-start_agent() { # number
-    cat >"$dir/agent$1.json" <<END
+start_worker() { # number
+    cat >"$dir/e2e-$1/config.json" <<END
 {
-  "name": "e2e-$1", "cluster": "$cluster", "tls": "e2e-$1", "masters": ["$ATLAS_MASTER"],
+  "name": "e2e-$1", "cluster": "$cluster", "tls": ".", "masters": ["$ATLAS_MASTER"],
   "cpu": 1, "memory": "512m", "keep": 4,
   "volumes": { $([ $1 = 1 ] || echo "\"e2e-data\": \"$host/data\", \"e2e-gone\": \"$host/gone\"") }
 }
 END
-    "$bin/atlas" agent --config agent$1.json 2>>"$dir/agent$1.log" &
-    eval "agent$1=$!"
+    "$bin/atlas" worker e2e-$1 2>>"$dir/worker$1.log" &
+    eval "worker$1=$!"
 }
 start_services() {
-    (cd "$dir" && exec "$bin/atlas" scheduler --cluster $cluster --master $ATLAS_MASTER --tls services services.json 2>>services.log) &
+    (cd "$dir" && exec "$bin/atlas" supervisor --cluster $cluster --master $ATLAS_MASTER --tls services --services services.json 2>>services.log) &
     services=$!
 }
 # Describes a service that stops quickly when asked to.
@@ -53,7 +53,7 @@ versions() { docker inspect -f '{{.Config.Env}}' $(containers | grep T-web); }
 atlas() { "$bin/atlas" --cluster $cluster "$@" 2>&1 | tr -d '\r'; }
 containers() { docker ps "$@" --filter "$label" --format '{{.Names}}'; }
 cleanup() {
-    kill -9 $master ${m1:-} ${m2:-} ${m3:-} $agent1 $agent2 $services 2>/dev/null
+    kill -9 $master ${m1:-} ${m2:-} ${m3:-} $worker1 $worker2 $services 2>/dev/null
     docker rm -f $(containers -a) >/dev/null 2>&1
     [ $failures -gt 0 ] || { sleep 1; cd /; rm -rf "$dir"; }
 }
@@ -90,13 +90,19 @@ cert create ca
 cert issue ca master m1 master
 cert issue ca master m2 m2
 cert issue ca master m3 m3
-cert issue ca agent e2e-1 e2e-1
-cert issue ca agent e2e-2 e2e-2
-cert issue ca scheduler services services
+"$bin/atlas" worker --create-config e2e-1 --master $ATLAS_MASTER --cluster $cluster
+"$bin/atlas" worker --create-config e2e-2 --master $ATLAS_MASTER --cluster $cluster
+cert issue ca supervisor services services
 cert issue ca admin me admin
 cert create ca2
 cert issue ca2 admin me stranger
-start_master; start_agent 1; start_agent 2
+# A person whose own machine remembers the cluster. Not the home directory of
+# whoever runs this: they may use a real one.
+mkdir "$dir/home"
+home=$(cygpath -w "$dir/home" 2>/dev/null || echo "$dir/home")
+person() { (cd /; unset ATLAS_MASTER ATLAS_TLS; HOME=$home USERPROFILE=$home "$bin/atlas" "$@" 2>&1 | tr -d '\r'); }
+
+start_master; start_worker 1; start_worker 2
 
 check "both nodes connect" within 15 "e2e-1 +up" atlas nodes
 check "both nodes connect (2)" within 15 "e2e-2 +up" atlas nodes
@@ -110,8 +116,8 @@ refuses() { # certificates: they must not be able to run anything
     with "$1" run --name evil --node e2e-1 $image true >evil.log
     ! atlas tasks | grep -q evil
 }
-check "an agent's certificate is refused" within 1 "another role" with e2e-1 nodes
-check "an agent cannot run tasks" refuses e2e-1
+check "a worker's certificate is refused" within 1 "another role" with e2e-1 nodes
+check "a worker cannot run tasks" refuses e2e-1
 check "another cluster's certificate cannot run tasks" refuses stranger
 check "without a certificate one cannot run tasks" refuses ""
 check "without a certificate one cannot connect elsewhere" within 1 "takes --tls" with "" --master 192.0.2.1:7700 nodes
@@ -178,17 +184,23 @@ atlas stop cli/talk >/dev/null
 check "a mistake in an option is named" within 1 "there is no option --prot" atlas run --prot 1:1 x
 check "and in its value" within 1 '"8080" is not a port' atlas run --port 8080 x
 check "and in a command" within 1 "there is no command frob" atlas frob
-check "also for the other parts" within 1 '"x" is not valid for --cpu' "$bin/atlas" agent --cpu x
-echo '{ "nmae": "x" }' >"$dir/mistake.json"
-check "and in a file with options" within 1 'mistake.json: there is no setting "nmae"' "$bin/atlas" agent --config mistake.json
-check "help is there" within 1 "^usage: atlas agent" "$bin/atlas" agent --help
+check "also for the other parts" within 1 '"x" is not valid for --cpu' "$bin/atlas" worker --cpu x
+echo '{ "nmae": "x" }' >"$dir/data/config.json"
+check "and in a file with settings" within 1 'data/config.json: there is no setting "nmae"' "$bin/atlas" worker data
+check "a folder without settings is of no use" within 1 "there is no ca/config.json" "$bin/atlas" worker ca
+check "a new one needs the key of the cluster" within 1 "no nothing/ca-key.pem" "$bin/atlas" worker --create-config new --master a:1 --ca nothing
+check "and a name" within 1 "needs a name" "$bin/atlas" worker --create-config
+check "and an address, if it is for a master" within 1 "where will others" "$bin/atlas" master --create-config new
+check "or the address of one" within 1 "where are the masters" person worker --create-config new
+check "it is never replaced" within 1 "e2e-1 here already" "$bin/atlas" worker --create-config e2e-1 --master a:1
+check "help is there" within 1 "^usage: atlas worker" "$bin/atlas" worker --help
 check "nothing is deployed yet" within 1 "nothing has been deployed" atlas status
 
-kill -9 $agent1
+kill -9 $worker1
 sleep 1
-check "containers survive their agent" within 1 "T-a$" containers
-start_agent 1
-check "a restarted agent finds them" within 10 "1 existing containers" cat "$dir/agent1.log"
+check "containers survive their worker" within 1 "T-a$" containers
+start_worker 1
+check "a restarted worker finds them" within 10 "1 existing containers" cat "$dir/worker1.log"
 check "the node is back up" within 10 "e2e-1 +up" atlas nodes
 sleep 3
 check "and the task is still running" task 1 a running
@@ -207,12 +219,12 @@ docker rm -f atlas-cli-T-b >/dev/null
 check "a removed container is noticed" task 10 b "lost .*removed"
 
 atlas run --name c --node e2e-1 $image sleep 600 >/dev/null
-kill -9 $agent1
+kill -9 $worker1
 check "a dead node is declared lost" within 15 "e2e-1 +lost" atlas nodes
 check "and so are its tasks" task 1 c "lost .*the node was lost"
 check "its resources are free again" within 1 "e2e-1 .* 0.00 / 1.00" atlas nodes
 check "new tasks go elsewhere" within 1 "cli/d on e2e-2: running" atlas run --name d $image sleep 600
-start_agent 1
+start_worker 1
 check "a returning node stops lost tasks" absent 30 "T-c$" containers
 check "a lost task stays lost" task 1 c lost
 
@@ -239,9 +251,9 @@ check "scaling up" within 15 "copies: 3" copies
 
 kill -9 $services
 docker kill $(containers | grep T-web | head -n 1) >/dev/null
-check "copies survive their scheduler" within 5 "copies: 2" copies
+check "copies survive their supervisor" within 5 "copies: 2" copies
 start_services
-check "a restarted scheduler picks up where it was" within 15 "copies: 3" copies
+check "a restarted supervisor picks up where it was" within 15 "copies: 3" copies
 
 echo '{ "services": {' >"$dir/services.json"
 check "an invalid file is reported" within 5 "services.json: line" cat "$dir/services.log"
@@ -267,9 +279,9 @@ check "and is not retried all the time" [ $(atlas tasks --all | grep -c "web.* f
 service 3 $image two
 check "going back repairs it" within 20 "copies: 3" copies
 
-kill -9 $agent1
+kill -9 $worker1
 check "a service moves off a dead node" within 25 "copies: 3" copies e2e-2
-start_agent 1
+start_worker 1
 check "its old copies are stopped" absent 30 "T-web" sh -c "docker ps --filter '$label' --filter label=atlas.node=e2e-1 --format '{{.Names}}'"
 
 kill -9 $master; wait $master 2>/dev/null # its port must be free
@@ -303,13 +315,13 @@ for i in $(seq 40); do
     sleep 0.5
 done
 check "then starts the new one" within 1 V=two docker inspect -f '{{.Config.Env}}' $(containers | grep T-slow)
-check "never two at once, even if the scheduler restarts" [ $most = 1 ]
+check "never two at once, even if the supervisor restarts" [ $most = 1 ]
 echo '{ "services": {} }' >"$dir/services.json"
 check "and it can be removed" absent 15 T-slow containers
 
-"$bin/atlas" agent --cluster $cluster --master $ATLAS_MASTER --tls e2e-2 --name e2e-2 2>>"$dir/twin.log" &
+"$bin/atlas" worker --cluster $cluster --master $ATLAS_MASTER --tls e2e-2 --name e2e-2 2>>"$dir/twin.log" &
 twin=$!
-check "an agent whose name is taken over exits" within 10 "newer instance has taken over" cat "$dir/agent2.log"
+check "a worker whose name is taken over exits" within 10 "newer instance has taken over" cat "$dir/worker2.log"
 kill -9 $twin 2>/dev/null
 check "its containers keep running" within 1 "T-d$" containers
 
@@ -330,21 +342,21 @@ restart_master() { if [ $1 = 1 ]; then start_m1; else start_m $1; fi; }
 (cd "$dir" && timeout 3 "$bin/atlas" master --listen $third --tls m3 --cluster $cluster --journal none.journal 2>blank.log)
 check "a master does not start a new cluster by accident" grep -q "waiting to be added" "$dir/blank.log"
 
-# From here on, the agents and the scheduler know all three. Finding the next
+# From here on, the workers and the supervisor know all three. Finding the next
 # leader can take them more than five seconds.
 patience=15
 kill_master 1; start_m1
-kill $agent1 $services; wait $agent1 $services 2>/dev/null
-start_agent() {
-    "$bin/atlas" agent --cluster $cluster --master $first --master $second --master $third --tls e2e-$1 --name e2e-$1 --cpu 1 --memory 512m --keep 4 $(volumes $1) 2>>"$dir/agent$1.log" &
-    eval "agent$1=$!"
+kill $worker1 $services; wait $worker1 $services 2>/dev/null
+start_worker() {
+    "$bin/atlas" worker --cluster $cluster --master $first --master $second --master $third --tls e2e-$1 --name e2e-$1 --cpu 1 --memory 512m --keep 4 $(volumes $1) 2>>"$dir/worker$1.log" &
+    eval "worker$1=$!"
 }
 start_services() {
-    (cd "$dir" && exec "$bin/atlas" scheduler --cluster $cluster --master $first --master $second --master $third --tls services services.json 2>>services.log) &
+    (cd "$dir" && exec "$bin/atlas" supervisor --cluster $cluster --master $first --master $second --master $third --tls services --services services.json 2>>services.log) &
     services=$!
 }
 service 2 $image one
-start_agent 1; start_agent 2; start_services
+start_worker 1; start_worker 2; start_services
 check "a service runs" within 20 "copies: 2" copies
 
 check "one master, to begin with" within 5 "^m1 .* leader +yes" atlas masters
@@ -357,13 +369,8 @@ start_m 3
 check "a third" within 5 "m3 added" atlas masters add m3 $third
 check "gets one too" within 10 "^m3 .* up +yes" atlas masters
 check "a master that does not lead knows who does" within 1 "e2e-1 +up" atlas --master $third nodes
-check "a certificate of an agent does not make a master" [ -z "$(atlas masters | grep e2e)" ]
+check "a certificate of a worker does not make a master" [ -z "$(atlas masters | grep e2e)" ]
 
-# A person whose own machine remembers the cluster. Not the home directory of
-# whoever runs this: they may use a real one.
-mkdir "$dir/home"
-home=$(cygpath -w "$dir/home" 2>/dev/null || echo "$dir/home")
-person() { (cd /; unset ATLAS_MASTER ATLAS_TLS; HOME=$home USERPROFILE=$home "$bin/atlas" "$@" 2>&1 | tr -d '\r'); }
 check "connecting with a wrong certificate fails" within 1 "refused" person connect --cluster $cluster $first --tls "$host/e2e-1"
 check "and is not remembered" [ ! -f "$dir/home/.atlas/config.json" ]
 check "connecting works" within 1 "^connected" person connect --cluster $cluster $first --tls "$host/admin"
@@ -375,7 +382,7 @@ check "naming a master means another cluster" within 1 "takes --tls" person --ma
 old=$(leader)
 kill_master $old
 check "another one takes over" within 10 "^m[^$old] .* leader" atlas --master $all masters
-check "the agents find it" within 12 "e2e-1 +up" atlas --master $all nodes
+check "the workers find it" within 12 "e2e-1 +up" atlas --master $all nodes
 check "both of them" within 12 "e2e-2 +up" atlas --master $all nodes
 check "so does a person" within 1 "e2e-1 +up" person nodes
 export ATLAS_MASTER=$all
@@ -408,11 +415,11 @@ check "three again" within 15 "^m$old .* up +yes" atlas masters
 # The services move into the cluster.
 kill -9 $services
 standby() { # number
-    "$bin/atlas" scheduler --cluster $cluster --master $first --master $second --master $third --tls services --standby 2>>"$dir/standby$1.log" &
+    "$bin/atlas" supervisor --cluster $cluster --master $first --master $second --master $third --tls services --standby 2>>"$dir/standby$1.log" &
     eval "s$1=$!"
 }
 standby 1
-check "a scheduler without services says so" within 25 "no services have been deployed" cat "$dir/standby1.log"
+check "a supervisor without services says so" within 25 "no services have been deployed" cat "$dir/standby1.log"
 standby 2
 check "a second one stands by" within 10 "standing by" cat "$dir/standby2.log"
 check "nothing has been stopped" within 1 "copies: 2" copies
@@ -455,7 +462,7 @@ check "without waiting is possible too" [ "$(atlas deploy --no-wait services.jso
 check "what was deployed can be seen" within 1 "V.*deployed" atlas services
 kill -9 $s1
 docker kill $(containers | grep T-web | head -n 1) >/dev/null
-check "the status shows that no scheduler is there" within 1 "No scheduler is connected|^web +. of 2" atlas status
+check "the status shows that no supervisor is there" within 1 "No supervisor is connected|^web +. of 2" atlas status
 check "the second takes over" within 40 "connected to the master" cat "$dir/standby2.log"
 check "and replaces a copy" within 25 "copies: 2" copies
 standby 1
@@ -505,8 +512,8 @@ atlas deploy services.json >/dev/null
 check "services that are no longer there are stopped" absent 20 T-web containers
 atlas stop cli/f >/dev/null
 
-kill $m1 $m2 $m3 $agent1 $agent2 $services 2>/dev/null # a clean exit, so that sanitizers report leaks
-wait $m1 $m2 $m3 $agent1 $agent2 $services 2>/dev/null
+kill $m1 $m2 $m3 $worker1 $worker2 $services 2>/dev/null # a clean exit, so that sanitizers report leaks
+wait $m1 $m2 $m3 $worker1 $worker2 $services 2>/dev/null
 grep -hE 'ERROR|runtime error|Sanitizer' "$dir"/*.log && failures=$((failures + 1))
 if [ $failures -gt 0 ]; then
     echo "$failures failed"

@@ -4,7 +4,7 @@
 
 #include "services/status.h"
 
-int at_progress_print(const at_view *v, const char *owner, const at_services *s, int scheduler);
+int at_progress_print(const at_view *v, const char *owner, const at_services *s, int supervisor);
 
 enum at_progress_result {
     AT_PROGRESS_GOING,
@@ -19,7 +19,7 @@ typedef struct {
     uint64_t well_since, stuck_since;
 } at_progress;
 
-int  at_progress_step(at_progress *p, const at_view *v, const char *owner, const at_services *s, int scheduler, uint64_t now);
+int  at_progress_step(at_progress *p, const at_view *v, const char *owner, const at_services *s, int supervisor, uint64_t now);
 void at_progress_free(at_progress *p, const at_services *s);
 
 #endif

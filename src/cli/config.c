@@ -12,7 +12,7 @@
 
 enum kind {
     TEXT,   /* text or a number */
-    FOLDER, /* text: a path, as seen from the file */
+    PATH,   /* text: a path, as seen from the file */
     SWITCH, /* true or false */
     LIST,   /* of text */
     PAIRS   /* an object of text */
@@ -23,20 +23,20 @@ static const struct {
     const char *parts; /* their first letters */
     enum kind   kind;
 } keys[] = {
-    { "name",       "--name",       "ma",  TEXT   },
+    { "name",       "--name",       "mw",  TEXT   },
     { "id",         "--id",         "s",   TEXT   },
-    { "cluster",    "--cluster",    "mas", TEXT   },
-    { "tls",        "--tls",        "mas", FOLDER },
-    { "masters",    "--master",     "as",  LIST   },
+    { "cluster",    "--cluster",    "mws", TEXT   },
+    { "tls",        "--tls",        "mws", PATH   },
+    { "masters",    "--master",     "ws",  LIST   },
     { "listen",     "--listen",     "m",   TEXT   },
     { "address",    "--address",    "m",   TEXT   },
-    { "journal",    "--journal",    "m",   TEXT   },
+    { "journal",    "--journal",    "m",   PATH   },
     { "lost_after", "--lost-after", "m",   TEXT   },
-    { "docker",     "--docker",     "a",   TEXT   },
-    { "cpu",        "--cpu",        "a",   TEXT   },
-    { "memory",     "--memory",     "a",   TEXT   },
-    { "volumes",    "--volume",     "a",   PAIRS  },
-    { "keep",       "--keep",       "a",   TEXT   },
+    { "docker",     "--docker",     "w",   TEXT   },
+    { "cpu",        "--cpu",        "w",   TEXT   },
+    { "memory",     "--memory",     "w",   TEXT   },
+    { "volumes",    "--volume",     "w",   PAIRS  },
+    { "keep",       "--keep",       "w",   TEXT   },
     { "standby",    "--standby",    "s",   SWITCH },
 };
 
@@ -140,7 +140,7 @@ static int add_key(at_config *c, const char *option, enum kind kind, const char 
     switch (kind) {
     case TEXT:
         return add_text(c, option, v);
-    case FOLDER:
+    case PATH:
         if (yyjson_is_str(v)) {
             add_path(c, option, dir, yyjson_get_str(v));
         }
@@ -203,7 +203,7 @@ static int read_all(at_config *c, const char *part, const char *dir, yyjson_val 
  * Reads the text of a file with options.
  *
  * @param c      where to add the options; to be freed, also after an error
- * @param part   the part that it is for: "master", "agent" or "scheduler"
+ * @param part   the part that it is for: "master", "worker" or "supervisor"
  * @param dir    the directory of the file, or ""
  * @param text   the text
  * @param len    its length
@@ -274,24 +274,8 @@ void at_config_free(at_config *c) {
 /* ---- using it ---- */
 
 /**
- * Finds the value of an option.
- *
- * @param c       the options
- * @param option  its name
- * @return        its value, or NULL
- */
-const char *at_config_option(const at_config *c, const char *option) {
-    for (int i = 0; i + 1 < c->n; i++) {
-        if (strcmp(c->args[i], option) == 0) {
-            return c->args[i + 1];
-        }
-    }
-    return NULL;
-}
-
-/**
- * Replaces "--config FILE" in the arguments of a part by what is in the file.
- * Exits if that is not valid.
+ * Takes the folder with settings, which is the first argument of a part, and
+ * replaces it by the options in there. Exits if those are not valid.
  *
  * @param part  the part
  * @param argc  the number of arguments; updated
@@ -300,24 +284,23 @@ const char *at_config_option(const at_config *c, const char *option) {
  */
 char **at_config_args(const char *part, int *argc, char **argv) {
     static at_config c;
-    int              at = 1;
-    while (at < *argc && strcmp(argv[at], "--config") != 0) {
-        at++;
-    }
-    if (at >= *argc) {
+    if (*argc < 2 || argv[1][0] == '-') {
         return argv;
     }
-    if (at + 1 == *argc) {
-        at_die("--config needs a file");
+
+    char *path = at_path_join(argv[1], "config.json");
+    if (!at_path_exists(path)) {
+        char help[64];
+        snprintf(help, sizeof help, "atlas %s --help", part);
+        at_misuse(help, "there is no %s. To make such a folder, on your own computer: atlas %s --create-config NAME", path, part);
     }
 
     add(&c, argv[0]);
-    at_config_load(&c, part, argv[at + 1]);
-    for (int i = 1; i < *argc; i++) {
-        if (i != at && i != at + 1) {
-            add(&c, argv[i]);
-        }
+    at_config_load(&c, part, path);
+    for (int i = 2; i < *argc; i++) {
+        add(&c, argv[i]);
     }
+    free(path);
     *argc = c.n;
     return c.args;
 }

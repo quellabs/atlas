@@ -148,7 +148,7 @@ static int run_server(const char *addr, uint64_t ms) {
     return 0;
 }
 
-/* ---- agents ---- */
+/* ---- workers ---- */
 
 enum mode {
     HEALTHY,
@@ -164,21 +164,21 @@ typedef struct {
     at_conn   *c;
     uv_timer_t timer;
     at_backoff backoff;
-} agent;
+} worker;
 
 static int         mode;
-static const char *agent_addr;
+static const char *worker_addr;
 static long        opens;
 
-static void on_agent_timer(uv_timer_t *timer);
+static void on_worker_timer(uv_timer_t *timer);
 
-static void schedule(agent *a, uint32_t ms) {
-    uv_timer_start(&a->timer, on_agent_timer, ms, 0);
+static void schedule(worker *a, uint32_t ms) {
+    uv_timer_start(&a->timer, on_worker_timer, ms, 0);
 }
 
 static void ag_open(at_conn *c, void *ctx) {
-    agent *a = ctx;
-    a->c     = c;
+    worker *a = ctx;
+    a->c      = c;
     opens++;
     a->backoff = (at_backoff)AT_BACKOFF_INIT;
     if (mode == SLOW) {
@@ -191,57 +191,57 @@ static void ag_open(at_conn *c, void *ctx) {
 
 static void ag_close(at_conn *c, int reason, void *ctx) {
     (void)c;
-    agent *a = ctx;
-    a->c     = NULL;
+    worker *a = ctx;
+    a->c      = NULL;
     reasons[reason]++;
     if (!uv_is_closing((uv_handle_t *)&a->timer)) {
         schedule(a, at_backoff_next(&a->backoff, rnd()));
     }
 }
 
-static void on_agent_timer(uv_timer_t *timer) {
+static void on_worker_timer(uv_timer_t *timer) {
     static const at_handlers h = { ag_open, NULL, ag_close };
-    agent                   *a = timer->data;
+    worker                  *a = timer->data;
     if (a->c) {
         at_close(a->c); /* churn */
-    } else if (at_dial(net, agent_addr, &h, a) != AT_OK) {
+    } else if (at_dial(net, worker_addr, &h, a) != AT_OK) {
         schedule(a, at_backoff_next(&a->backoff, rnd()));
     }
 }
 
-static int run_agents(const char *addr, uint64_t ms, int count) {
+static int run_workers(const char *addr, uint64_t ms, int count) {
     at_net_options o = at_net_defaults();
     if (mode == DEAD) {
         o.ping_ms = o.timeout_ms = 0;
     }
-    agent_addr    = addr;
-    agent *agents = calloc((size_t)count, sizeof *agents);
-    if (!agents) {
+    worker_addr     = addr;
+    worker *workers = calloc((size_t)count, sizeof *workers);
+    if (!workers) {
         return 1;
     }
     net = at_net_create(&o);
     if (!net) {
-        free(agents);
+        free(workers);
         return 1;
     }
     uv_loop_t *loop = at_net_loop(net);
     for (int i = 0; i < count; i++) {
-        agents[i].backoff = (at_backoff)AT_BACKOFF_INIT;
-        uv_timer_init(loop, &agents[i].timer);
-        agents[i].timer.data = &agents[i];
-        schedule(&agents[i], rnd() % 2000);
+        workers[i].backoff = (at_backoff)AT_BACKOFF_INIT;
+        uv_timer_init(loop, &workers[i].timer);
+        workers[i].timer.data = &workers[i];
+        schedule(&workers[i], rnd() % 2000);
     }
     uv_timer_init(loop, &end_timer);
     uv_timer_start(&end_timer, on_end, ms, 0);
     at_net_run(net);
     for (int i = 0; i < count; i++) {
-        uv_close((uv_handle_t *)&agents[i].timer, NULL);
+        uv_close((uv_handle_t *)&workers[i].timer, NULL);
     }
     uv_close((uv_handle_t *)&end_timer, NULL);
     at_net_destroy(net);
-    printf("%s agents=%d opens=%ld", mode_names[mode], count, opens);
+    printf("%s workers=%d opens=%ld", mode_names[mode], count, opens);
     print_reasons(reasons);
-    free(agents);
+    free(workers);
     return 0;
 }
 
@@ -254,7 +254,7 @@ int main(int argc, char **argv) {
         int count = argc > 4 ? atoi(argv[4]) : 1;
         for (mode = 0; mode < MODES; mode++) {
             if (count > 0 && strcmp(argv[1], mode_names[mode]) == 0) {
-                return run_agents(argv[2], ms, count);
+                return run_workers(argv[2], ms, count);
             }
         }
     }

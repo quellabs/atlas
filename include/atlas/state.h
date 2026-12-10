@@ -9,9 +9,9 @@
  *
  *   claimed -> starting -> running -> exited | failed | lost
  *
- * Tasks only move forward, and may skip steps: an agent that was disconnected
+ * Tasks only move forward, and may skip steps: a worker that was disconnected
  * reports only where a task ended up. The last three are final. A lost task
- * stays lost even if its node returns, because its scheduler may already have
+ * stays lost even if its node returns, because its supervisor may already have
  * replaced it. */
 enum at_transition {
     AT_TRANSITION_INVALID,

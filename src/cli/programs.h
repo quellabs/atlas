@@ -4,8 +4,8 @@
 #define ATLAS_PROGRAMS_H
 
 int at_master_main(int argc, char **argv);
-int at_agent_main(int argc, char **argv);
-int at_scheduler_main(int argc, char **argv);
+int at_worker_main(int argc, char **argv);
+int at_supervisor_main(int argc, char **argv);
 int at_dev_main(int argc, char **argv);
 
 #endif

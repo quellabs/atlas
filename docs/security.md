@@ -5,17 +5,17 @@
 Both ends prove who they are. A cluster has its own **certificate authority** (CA),
 which gives everyone a certificate with two things in it:
 
-- a **role**: `master`, `agent`, `scheduler` or `admin` (the subject's `OU`)
-- an **ID**: the name of the node, scheduler or master (the subject's `CN`)
+- a **role**: `master`, `worker`, `supervisor` or `admin` (the subject's `OU`)
+- an **ID**: the name of the node, supervisor or master (the subject's `CN`)
 
 | Who | May |
 |---|---|
-| `agent` | Connect as the node in its certificate, and report on that node's tasks |
-| `scheduler` | Connect with the ID in its certificate, claim resources, and stop its own tasks |
+| `worker` | Connect as the node in its certificate, and report on that node's tasks |
+| `supervisor` | Connect with the ID in its certificate, claim resources, and stop its own tasks |
 | `admin` | Run tasks, stop any task, deploy services, read the output of any task, and add and remove masters |
 | `master` | Be connected to, and take part in Raft |
 
-So a stolen agent certificate cannot be used to run anything, and only masters can
+So a stolen worker certificate cannot be used to run anything, and only masters can
 pose as one. This is checked twice: a certificate that is not a master's does not
 allow being a TLS server at all, and the session looks at the role.
 
@@ -36,12 +36,12 @@ trying things out.
 ## Making certificates
 
 ```
-atlas cert create ca                          # once; keep ca/ to yourself
-atlas cert issue ca master    m1       m1     # role, ID, directory to put it in
-atlas cert issue ca agent     node-1   node-1
-atlas cert issue ca scheduler services services
-atlas cert issue ca admin     alice    alice
+atlas cert create ca                      # once; keep ca/ to yourself
+atlas cert issue ca admin alice alice     # role, ID, directory to put it in
 ```
+
+Masters, workers and supervisors get theirs from `--create-config`, which makes it with the rest of
+their folder. `atlas cert issue` can make those too.
 
 Each directory has `ca.pem`, `cert.pem` and `key.pem`. Copy it to the machine where
 it is needed and pass it as `--tls DIR`, or set `ATLAS_TLS`.
@@ -54,14 +54,14 @@ are never replaced.
 
 ## What it does not do yet
 
-- **Certificates cannot be revoked.** Someone with a stolen agent certificate can
+- **Certificates cannot be revoked.** Someone with a stolen worker certificate can
   pose as that node until the CA is replaced. They cannot run tasks, but they can
   receive tasks meant for that node, *including the environment variables in them*.
 - **On Windows, key files are not protected** beyond what their directory is. On
   Linux only their owner can read them.
 - **Secrets are stored as they are.** Environment variables, in tasks and in what was
   deployed, are in the masters' journals and can be read by any admin. Secrets are better
-  kept in a file that a [volume](agent.md#volumes) offers.
+  kept in a file that a [volume](worker.md#volumes) offers.
 - **There are no separate permissions for admins.** An admin may do everything.
 - **Tasks are not kept from the Docker host** beyond what Docker itself does. Whoever
   may run tasks has to be trusted with the nodes. They can only mount the volumes a node

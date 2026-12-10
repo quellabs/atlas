@@ -1,9 +1,9 @@
-/* atlas agent: runs this node's tasks as Docker containers.
+/* atlas worker: runs this node's tasks as Docker containers.
  *
- * Containers are labelled with their task, so they survive the agent: it finds
+ * Containers are labelled with their task, so they survive the worker: it finds
  * them again when it starts. Every two seconds it compares what Docker has with
  * what it thinks is running, so no exit can be missed for long. */
-#include "agent/docker.h"
+#include "worker/docker.h"
 #include "atlas/session.h"
 #include "atlas/state.h"
 #include "cli/programs.h"
@@ -66,7 +66,7 @@ static char         os[AT_ID_MAX + 1], arch[AT_ID_MAX + 1];
 /**
  * Finds a task.
  *
- * @param owner  the scheduler that owns the task
+ * @param owner  the supervisor that owns the task
  * @param id     the task's ID
  * @return       the task, or NULL
  */
@@ -82,7 +82,7 @@ static task *find_task(const char *owner, const char *id) {
 /**
  * Adds a task, without starting anything.
  *
- * @param owner  the scheduler that owns the task
+ * @param owner  the supervisor that owns the task
  * @param id     the task's ID
  * @return       the new task
  */
@@ -432,7 +432,7 @@ static int path_exists(const char *path) {
     uv_fs_req_cleanup(&req);
     return r == 0;
 #else
-    (void)path; /* if the agent is in a container itself, only Docker can tell */
+    (void)path; /* if the worker is in a container itself, only Docker can tell */
     return 1;
 #endif
 }
@@ -481,7 +481,7 @@ static void add_mounts(yyjson_mut_doc *doc, yyjson_mut_val *root, yyjson_mut_val
         yyjson_mut_obj_add_bool(doc, m, "ReadOnly", s->mounts[i].read_only);
     }
 
-    /* Docker remembers this, so it also counts after the agent restarts. */
+    /* Docker remembers this, so it also counts after the worker restarts. */
     uint32_t ms = s->stop_ms ? s->stop_ms : AT_DEFAULT_STOP_MS;
     yyjson_mut_obj_add_uint(doc, root, "StopTimeout", (ms + 999) / 1000);
 }
@@ -905,7 +905,7 @@ static void handle_start(const at_frame *f) {
         at_arena_free(&arena); /* already handled; our report says where it is */
         return;
     }
-    /* New, or created by a previous run of this agent but never started. */
+    /* New, or created by a previous run of this worker but never started. */
     at_arena_free(&t->arena);
     t->arena = arena;
     t->spec  = m.task;
@@ -928,7 +928,7 @@ static void handle_ref(const at_frame *f) {
     if (at_decode_task_ref(&arena, f->data, f->len, &m) == AT_OK) {
         task *t = find_task(m.owner, m.id);
         if (!t && f->type == AT_MSG_TASK_STOP) {
-            at_task_status s = { m, AT_TASK_FAILED, -1, "the agent does not have this task", AT_HEALTH_UNCHECKED };
+            at_task_status s = { m, AT_TASK_FAILED, -1, "the worker does not have this task", AT_HEALTH_UNCHECKED };
             send_status(&s);
         } else if (t && f->type == AT_MSG_TASK_STOP) {
             t->stop = 1;
@@ -1053,7 +1053,7 @@ static void on_down(at_client *c, int reason, void *ctx) {
 }
 
 /**
- * Called when the master refuses this agent for good.
+ * Called when the master refuses this worker for good.
  *
  * @param c        the session with the master
  * @param code     why, an at_reject_code
@@ -1064,7 +1064,7 @@ static void on_fatal(at_client *c, int code, const char *message, void *ctx) {
     (void)c;
     (void)code;
     (void)ctx;
-    at_log("the master refused this agent: %s", message);
+    at_log("the master refused this worker: %s", message);
     exit_status = 1;
     at_net_stop(net);
 }
@@ -1109,7 +1109,7 @@ static void on_adopt(int status, const char *body, size_t len, void *ctx) {
            (unsigned)(total.cpu_milli % 1000), (unsigned long long)(total.memory >> 20), adopted);
 
     static const at_client_handlers handlers = { on_ready, on_message, on_down, on_fatal };
-    at_client_options               o        = { masters, nmasters, cluster, node, AT_ROLE_AGENT, 0, MAX_BACKOFF_MS, 0 };
+    at_client_options               o        = { masters, nmasters, cluster, node, AT_ROLE_WORKER, 0, MAX_BACKOFF_MS, 0 };
     client                                   = at_client_start(net, &o, &handlers, NULL);
     if (!client) {
         at_die("a master address, the cluster name or the node name is not valid; or a master is on another machine, which takes --tls");
@@ -1190,7 +1190,7 @@ static void retry_start(void) {
 }
 
 /**
- * Stops the agent.
+ * Stops the worker.
  *
  * @param s    the signal handle
  * @param sig  the signal
@@ -1201,7 +1201,7 @@ static void on_signal(uv_signal_t *s, int sig) {
     at_net_stop(net);
 }
 
-#define HELP "atlas agent --help"
+#define HELP "atlas worker --help"
 
 static const char *const options[] = { "--master", "--cluster", "--name", "--tls", "--docker", "--cpu", "--memory", "--volume", "--keep", NULL };
 
@@ -1209,8 +1209,11 @@ static const char *const options[] = { "--master", "--cluster", "--name", "--tls
  * Explains the options and exits.
  */
 static void usage(void) {
-    printf("usage: atlas agent [options]\n"
-           "  --config FILE     read these options from a JSON file\n"
+    printf("usage: atlas worker [FOLDER] [options]\n"
+           "       atlas worker --create-config NAME [--ca FOLDER] [--master ADDR]... [--cluster NAME]\n"
+           "The first starts a worker, with the settings in FOLDER. The second makes such a folder,\n"
+           "to copy to a server.\n"
+           "\n"
            "  --master ADDR     may be repeated; default 127.0.0.1:7400\n"
            "  --cluster NAME    default atlas\n"
            "  --name NODE       default: the host name\n"
@@ -1248,13 +1251,13 @@ static int add_volume(const char *arg) {
 }
 
 /**
- * Runs the agent.
+ * Runs the worker.
  *
  * @param argc  number of arguments
  * @param argv  the arguments
  * @return      the exit status
  */
-int at_agent_main(int argc, char **argv) {
+int at_worker_main(int argc, char **argv) {
     const char *docker_path = NULL, *tls_dir = NULL;
     char        host[256] = "";
     size_t      host_len  = sizeof host;

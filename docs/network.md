@@ -9,7 +9,7 @@ Three layers, each with its own header:
 | Messages | `atlas/msg.h` | What is said |
 
 Everyone connects to the master; the master connects to nobody but other masters.
-Agents can be behind a firewall that lets nothing in.
+Workers can be behind a firewall that lets nothing in.
 
 ## Transport
 
@@ -35,7 +35,7 @@ The payload is at most 1 MiB. Types below `0x0100` are the transport's own.
   every connection's close is reported exactly once.
 
 Reconnecting waits a random time, up to a limit that doubles from half a second to
-5 seconds, or 2 between masters. The randomness keeps a thousand agents from returning
+5 seconds, or 2 between masters. The randomness keeps a thousand workers from returning
 all at once; the limit is low so that a new leader hears from them before it declares
 their nodes lost.
 
@@ -63,17 +63,17 @@ Reasons for REJECT:
 | Busy: another instance is connected, and this one stands by | Tries again later |
 | Wrong version, wrong cluster, denied | Stops |
 
-The roles are agent, scheduler, admin (the `atlas` command) and master.
+The roles are worker, supervisor, admin (the `atlas` command) and master.
 
 ## Messages
 
 | From | To | Messages |
 |---|---|---|
-| Agent | Master | `NODE_REPORT` after every connect: the node, and all its containers. `TASK_STATUS` when one changes |
-| Master | Agent | `TASK_START`, `TASK_STOP`, and `TASK_FORGET`: the end of this task is on record |
-| Scheduler | Master | `WATCH`, `CLAIM`, `TASK_STOP` |
-| Master | Scheduler | After `WATCH`: a `NODE` and a `TASK` for everything there is, then `SYNCED`, then every change as it happens. `CLAIM_RESULT`. `DOCUMENT`: what this scheduler should do |
-| Admin | Master | What a scheduler sends, and `MASTERS`, `MASTER_CHANGE`, `DOCUMENT_SET`, `DOCUMENT_GET`, `SCHEDULER` (is it connected?) and `LOGS`, which the master passes on to an agent, and whose answer, `LOG`, comes back |
+| Worker | Master | `NODE_REPORT` after every connect: the node, and all its containers. `TASK_STATUS` when one changes |
+| Master | Worker | `TASK_START`, `TASK_STOP`, and `TASK_FORGET`: the end of this task is on record |
+| Supervisor | Master | `WATCH`, `CLAIM`, `TASK_STOP` |
+| Master | Supervisor | After `WATCH`: a `NODE` and a `TASK` for everything there is, then `SYNCED`, then every change as it happens. `CLAIM_RESULT`. `DOCUMENT`: what this supervisor should do |
+| Admin | Master | What a supervisor sends, and `MASTERS`, `MASTER_CHANGE`, `DOCUMENT_SET`, `DOCUMENT_GET`, `SUPERVISOR` (is it connected?) and `LOGS`, which the master passes on to a worker, and whose answer, `LOG`, comes back |
 | Master | Master | `RAFT`. See [raft.md](raft.md) |
 
 Each message has one function that both encodes and decodes it, so the two cannot

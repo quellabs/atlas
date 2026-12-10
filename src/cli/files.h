@@ -6,7 +6,6 @@
 
 #define AT_PRIVATE 0600 /* only we can read it */
 #define AT_PUBLIC  0644
-#define AT_PROGRAM 0755
 
 int   at_path_absolute(const char *path);
 char *at_path_join(const char *dir, const char *name);

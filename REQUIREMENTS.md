@@ -5,15 +5,15 @@ Quelize is a PHP application. It will run on Atlas as two services:
 reverse proxy stay outside Atlas.
 
 Everything it needs has been built. The documentation is in
-[docs/services.md](docs/services.md) and [docs/agent.md](docs/agent.md).
+[docs/services.md](docs/services.md) and [docs/worker.md](docs/worker.md).
 
 ## Example
 
 The server offers its files by name:
 
 ```
-atlas agent --volume quelize-data=/srv/quelize/storage \
-            --volume quelize-database=/srv/quelize/database.local.php
+atlas worker --volume quelize-data=/srv/quelize/storage \
+             --volume quelize-database=/srv/quelize/database.local.php
 ```
 
 The services ask for them by that name, in a file that `atlas deploy` hands to the
@@ -82,7 +82,7 @@ waits and the log says why.
 
 A billing run may take 10 minutes, and should not be killed halfway. The time is
 stored with the task, so it applies to every stop: also when the service was
-changed or removed from the file, when the scheduler has restarted, and when
+changed or removed from the file, when the supervisor has restarted, and when
 someone uses `atlas stop`.
 
 ### 4. Ports for this server only

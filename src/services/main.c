@@ -1,4 +1,4 @@
-/* atlas scheduler: keeps services running. It is told what should run, by a
+/* atlas supervisor: keeps services running. It is told what should run, by a
  * file or through the cluster, compares that with what does run, and starts and stops tasks to match. */
 #include "atlas/session.h"
 #include "atlas/state.h"
@@ -390,7 +390,7 @@ static void on_down(at_client *c, int reason, void *ctx) {
 }
 
 /**
- * Called when the master refuses this scheduler for good.
+ * Called when the master refuses this supervisor for good.
  *
  * @param c        the session with the master
  * @param code     why, an at_reject_code
@@ -418,7 +418,7 @@ static void on_tick(uv_timer_t *timer) {
 }
 
 /**
- * Stops the scheduler. What it started keeps running.
+ * Stops the supervisor. What it started keeps running.
  *
  * @param s    the signal handle
  * @param sig  the signal
@@ -431,21 +431,27 @@ static void on_signal(uv_signal_t *s, int sig) {
 
 /* ---- starting up ---- */
 
-#define HELP "atlas scheduler --help"
+#define HELP "atlas supervisor --help"
 
-static const char *const options[] = { "--master", "--cluster", "--tls", "--id", NULL };
+static const char *const options[] = { "--master", "--cluster", "--tls", "--id", "--services", NULL };
 
 /**
  * Explains the options and exits.
  */
 static void usage(void) {
-    printf("usage: atlas scheduler [--master ADDR]... [--cluster NAME] [--tls DIR] [--id ID] [--standby] [--config FILE] [FILE]\n"
-           "Keeps the services running that were deployed with `atlas deploy`, or those\n"
-           "in FILE, and follows changes to them.\n"
-           "The ID (default \"services\") tells schedulers apart: one that starts\n"
-           "with an ID that is in use takes over from the other, or with --standby waits\n"
-           "until the other is gone.\n"
-           "--config reads these options from a JSON file.\n");
+    printf("usage: atlas supervisor [FOLDER] [options]\n"
+           "       atlas supervisor --create-config services [--ca FOLDER] [--master ADDR]... [--cluster NAME]\n"
+           "The first starts a supervisor, with the settings in FOLDER: it keeps the services running\n"
+           "that were deployed with atlas deploy. The second makes such a folder, to copy to a server.\n"
+           "\n"
+           "  --master ADDR     may be repeated; default 127.0.0.1:7400\n"
+           "  --cluster NAME    default atlas\n"
+           "  --tls DIR         certificates; default $ATLAS_TLS\n"
+           "  --id ID           tells supervisors apart; default services. One that starts with an\n"
+           "                    ID that is in use takes over from the other\n"
+           "  --standby         instead, wait until the other is gone\n"
+           "  --services FILE   run the services in FILE, and follow changes to it, instead of\n"
+           "                    those that were deployed\n");
     exit(0);
 }
 
@@ -458,8 +464,7 @@ static void usage(void) {
  * @param o        set to the client's options
  */
 static void parse_args(int argc, char **argv, const char **masters, at_client_options *o) {
-    int i = 1;
-    for (; i < argc && argv[i][0] == '-'; i += 2) {
+    for (int i = 1; i < argc; i += 2) {
         if (strcmp(argv[i], "--help") == 0) {
             usage();
         }
@@ -476,6 +481,8 @@ static void parse_args(int argc, char **argv, const char **masters, at_client_op
             tls_dir = argv[i + 1];
         } else if (strcmp(argv[i], "--id") == 0) {
             id = argv[i + 1];
+        } else if (strcmp(argv[i], "--services") == 0) {
+            path = argv[i + 1];
         } else {
             at_bad_option(HELP, options, argv[i], argv[i + 1]);
         }
@@ -485,14 +492,10 @@ static void parse_args(int argc, char **argv, const char **masters, at_client_op
     if (strcmp(id, AT_ADMIN_OWNER) == 0) {
         at_misuse(HELP, "the ID %s is for tasks that people run", id);
     }
-    if (i + 1 < argc) {
-        at_bad_option(HELP, options, argv[i + 1], NULL);
-    }
 
     if (!o->nmasters) {
         masters[o->nmasters++] = "127.0.0.1:7400";
     }
-    path       = argv[i]; /* NULL if there is none */
     o->masters = masters;
     o->standby = standby;
     o->id      = id;
@@ -532,15 +535,15 @@ static void run(const at_client_options *o) {
 }
 
 /**
- * Runs the scheduler.
+ * Runs the supervisor.
  *
  * @param argc  number of arguments
  * @param argv  the arguments
  * @return      the exit status
  */
-int at_scheduler_main(int argc, char **argv) {
+int at_supervisor_main(int argc, char **argv) {
     const char      **masters = at_xcalloc((size_t)argc + 1, sizeof *masters);
-    at_client_options o       = { .cluster = "atlas", .role = AT_ROLE_SCHEDULER, .max_backoff_ms = 5000 };
+    at_client_options o       = { .cluster = "atlas", .role = AT_ROLE_SUPERVISOR, .max_backoff_ms = 5000 };
     parse_args(argc, argv, masters, &o);
     if (!load()) {
         at_die("cannot read the services from %s", path);

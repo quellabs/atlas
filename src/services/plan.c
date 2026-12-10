@@ -9,7 +9,7 @@
  * Checks whether a task is a copy of a service, and has not ended.
  *
  * @param t      the task
- * @param owner  the scheduler that runs the service
+ * @param owner  the supervisor that runs the service
  * @param s      the service
  * @return       nonzero if it is
  */
@@ -36,7 +36,7 @@ int at_plan_is_current(const at_view_task *t, const at_service *s) {
  * Counts the copies of a service on a node, also those that are stopping.
  *
  * @param v      the view
- * @param owner  the scheduler that runs the service
+ * @param owner  the supervisor that runs the service
  * @param s      the service
  * @param node   the node's ID
  * @return       the number of copies
@@ -112,7 +112,7 @@ static int is_well(const at_view *v, const at_view_task *t, uint64_t now) {
  * those out of date, then those on a node with many copies.
  *
  * @param v      the view
- * @param owner  the scheduler that runs the service
+ * @param owner  the supervisor that runs the service
  * @param s      the service
  * @param t      the copy
  * @return       the rating; higher goes first
@@ -138,7 +138,7 @@ static size_t expendable(const at_view *v, const char *owner, const at_service *
  * them fail, the cause may be elsewhere.
  *
  * @param v      the view
- * @param owner  the scheduler that runs the service
+ * @param owner  the supervisor that runs the service
  * @param s      the service
  * @param now    the time
  * @return       what to do
@@ -212,7 +212,7 @@ static int has_place(const at_view_node *n, const at_service *s, const at_servic
  * and of those the one with the most free memory.
  *
  * @param v      the view
- * @param owner  the scheduler that runs the service
+ * @param owner  the supervisor that runs the service
  * @param s      the service
  * @param state  what we remember about it
  * @return       the node's ID, or NULL if there is no place now
@@ -287,7 +287,7 @@ void at_plan_why_waiting(const at_view *v, const at_service *s, char *out, size_
     } else if (s->task.nports) {
         snprintf(out, size, "waiting: its ports are taken on every node that has room");
     } else {
-        snprintf(out, size, "waiting: the scheduler has not found it a place yet");
+        snprintf(out, size, "waiting: the supervisor has not found it a place yet");
     }
 }
 

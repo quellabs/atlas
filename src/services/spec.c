@@ -347,7 +347,7 @@ static uint32_t hash_more(uint32_t hash, const at_task *t) {
 }
 
 /**
- * Computes the hash of a service's task. A different hash makes the scheduler
+ * Computes the hash of a service's task. A different hash makes the supervisor
  * replace every copy, so do not change how it is computed without need.
  *
  * @param s  the service

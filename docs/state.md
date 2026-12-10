@@ -1,7 +1,7 @@
 # The cluster state
 
 The masters know four things: **nodes**, **tasks**, the **epoch** of everyone who
-has connected, and **documents**: texts for schedulers. `src/core/cluster.c` holds them and the rules for changing them.
+has connected, and **documents**: texts for supervisors. `src/core/cluster.c` holds them and the rules for changing them.
 
 That code has no input or output, no clock and no randomness. Applying the same
 changes in the same order always gives the same state. Everything else rests on
@@ -19,13 +19,13 @@ Nothing changes it directly:
 | Record | Meaning |
 |---|---|
 | `ADMIT` | Someone new connected, and needs an epoch |
-| `NODE_UP` | An agent reported |
-| `NODE_DOWN` | An agent disconnected |
+| `NODE_UP` | A worker reported |
+| `NODE_DOWN` | A worker disconnected |
 | `NODE_LOST` | It stayed away too long |
-| `TASK_STATUS` | An agent says what became of a task |
-| `CLAIM` | A scheduler wants to start tasks |
-| `TASK_STOP` | A scheduler wants to stop one |
-| `DOCUMENT` | An admin stores a text for a scheduler |
+| `TASK_STATUS` | A worker says what became of a task |
+| `CLAIM` | A supervisor wants to start tasks |
+| `TASK_STOP` | A supervisor wants to stop one |
+| `DOCUMENT` | An admin stores a text for a supervisor |
 
 A claim is decided when its record is *applied*, not when it arrives. So all masters
 decide on it, against the same state, and come to the same answer.
@@ -38,12 +38,12 @@ the leader notices; what it records is the conclusion.
 ```
  up  --- disconnected --->  down  --- a minute --->  lost
   ^                          |                        |
-  +----------- the agent connects and reports --------+
+  +----------- the worker connects and reports --------+
 ```
 
 While a node is **down** its tasks count as running: most of the time it is the
-network that failed, or the agent being restarted. Once it is **lost** they are lost,
-and schedulers replace them elsewhere.
+network that failed, or the worker being restarted. Once it is **lost** they are lost,
+and supervisors replace them elsewhere.
 
 ## Tasks
 
@@ -54,7 +54,7 @@ and schedulers replace them elsewhere.
 | State | |
 |---|---|
 | claimed | Its resources are reserved |
-| starting | The agent is pulling the image or creating the container |
+| starting | The worker is pulling the image or creating the container |
 | running | |
 | exited | It ran and ended, with an exit code |
 | failed | It never ran, for instance because there is no such image |
@@ -63,12 +63,12 @@ and schedulers replace them elsewhere.
 Tasks only move forward, and may skip steps. The last three states are final.
 
 **A lost task stays lost**, even when its node returns with the container still
-running: its scheduler may have replaced it. The returning node is told to stop it.
+running: its supervisor may have replaced it. The returning node is told to stop it.
 
 **A task is never restarted.** What replaces it is a new task, with a new ID.
 
 That a task has been asked to stop is on record as well, and everyone who watches sees it. So
-a scheduler that restarts knows which of its tasks are on their way out.
+a supervisor that restarts knows which of its tasks are on their way out.
 
 Ended tasks are kept for people to look at: the last 20 of each group, and 1000 in
 all. But one whose node has not confirmed the end is always kept. That node may
@@ -81,24 +81,24 @@ of my tasks in group `web` are on that node"). It is all or nothing.
 
 It is rejected if a node is unknown or not connected, if it does not have a volume that a
 task mounts, if resources or a port are taken,
-if a task ID is in use, if a condition does not hold, or if the scheduler has been
+if a task ID is in use, if a condition does not hold, or if the supervisor has been
 fenced.
 
-A scheduler that does not hear whether its claim was accepted can send it again: a
+A supervisor that does not hear whether its claim was accepted can send it again: a
 claim that was accepted before is accepted again, and nothing happens.
 
 ## Documents
 
-A document is a text of at most 512 KiB, with the ID of the scheduler it is for as its name.
-That scheduler gets it after it connects, and whenever it changes; no other does. Storing it
+A document is a text of at most 512 KiB, with the ID of the supervisor it is for as its name.
+That supervisor gets it after it connects, and whenever it changes; no other does. Storing it
 again replaces it, and the last one counts.
 
-The masters do not look inside. Only `atlas scheduler` knows what a service is, so a new kind
-of scheduler needs no change to the masters. See [deploying](services.md#deploying).
+The masters do not look inside. Only `atlas supervisor` knows what a service is, so a new kind
+of supervisor needs no change to the masters. See [deploying](services.md#deploying).
 
 ## Fencing
 
-Two copies of one scheduler, each thinking it is the only one, would start everything
+Two copies of one supervisor, each thinking it is the only one, would start everything
 twice. So everyone who connects has an ID and an **epoch**, a number that goes up.
 
 - A new instance asks for epoch 0, and gets the next one.
@@ -109,7 +109,7 @@ twice. So everyone who connects has an ID and an **epoch**, a number that goes u
 - The epoch is checked again when a claim is applied, so a claim that was still under
   way when its sender was replaced does not count.
 
-This goes for agents as well: two agents with the same node name cannot both run.
+This goes for workers as well: two workers with the same node name cannot both run.
 
 Admins are the exception. They are people's tools, several can be connected at once, and
 what they start belongs to the owner `cli`.

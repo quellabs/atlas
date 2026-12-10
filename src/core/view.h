@@ -13,7 +13,7 @@ typedef struct {
 typedef struct {
     at_arena     arena;
     at_task_info info;
-    /* For the scheduler's own use; kept when the task changes. */
+    /* For the supervisor's own use; kept when the task changes. */
     uint64_t running_since; /* when we first saw it running, or 0 */
     int      stopping;      /* it has to stop: we asked for that, or the master says so */
     int      ended_before;  /* it had ended when we began to pay attention */

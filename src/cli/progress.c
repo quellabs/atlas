@@ -6,25 +6,25 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define WELL_MS  5000  /* how long all must be well; the scheduler trusts a copy after as long */
+#define WELL_MS  5000  /* how long all must be well; the supervisor trusts a copy after as long */
 #define STUCK_MS 10000 /* how long something must be stuck */
 
 /**
  * Prints a table of the services.
  *
  * @param v          the view
- * @param owner      their scheduler
+ * @param owner      their supervisor
  * @param s          the services
- * @param scheduler  nonzero if that is connected
+ * @param supervisor  nonzero if that is connected
  * @return           nonzero if all is well
  */
-int at_progress_print(const at_view *v, const char *owner, const at_services *s, int scheduler) {
-    int well = scheduler;
+int at_progress_print(const at_view *v, const char *owner, const at_services *s, int supervisor) {
+    int well = supervisor;
     printf("%-20s %-10s %s\n", "SERVICE", "RUNNING", "STATUS");
     for (size_t i = 0; i < s->n; i++) {
         at_status status;
         char      running[32];
-        at_status_of(v, owner, &s->items[i], scheduler, &status);
+        at_status_of(v, owner, &s->items[i], supervisor, &status);
         snprintf(running, sizeof running, "%u of %u", (unsigned)status.running, (unsigned)s->items[i].count);
         printf("%-20s %-10s %s\n", s->items[i].task.group, running, status.text);
         well = well && status.kind == AT_STATUS_WELL;
@@ -34,8 +34,8 @@ int at_progress_print(const at_view *v, const char *owner, const at_services *s,
         printf("Services that were removed are still being stopped.\n");
         well = 0;
     }
-    if (!scheduler) {
-        printf("No scheduler is connected, so nothing is started or replaced. Start one: atlas scheduler\n");
+    if (!supervisor) {
+        printf("No supervisor is connected, so nothing is started or replaced. Start one: atlas supervisor\n");
     }
     return well;
 }
@@ -83,13 +83,13 @@ static int lasts(uint64_t *since, int is_so, uint64_t ms, uint64_t now) {
  *
  * @param p          what we remember
  * @param v          the view
- * @param owner      their scheduler
+ * @param owner      their supervisor
  * @param s          the services
- * @param scheduler  nonzero if that is connected
+ * @param supervisor  nonzero if that is connected
  * @param now        the time, in milliseconds
  * @return           an at_progress_result
  */
-int at_progress_step(at_progress *p, const at_view *v, const char *owner, const at_services *s, int scheduler, uint64_t now) {
+int at_progress_step(at_progress *p, const at_view *v, const char *owner, const at_services *s, int supervisor, uint64_t now) {
     if (!p->last) {
         p->last = at_xcalloc(s->n + 1, sizeof *p->last);
     }
@@ -101,7 +101,7 @@ int at_progress_step(at_progress *p, const at_view *v, const char *owner, const 
     }
     for (size_t i = 0; i < s->n; i++) {
         at_status st;
-        at_status_of(v, owner, &s->items[i], scheduler, &st);
+        at_status_of(v, owner, &s->items[i], supervisor, &st);
         print_change(&p->last[i], &s->items[i], &st);
         well  = well && st.kind == AT_STATUS_WELL;
         stuck = stuck || st.kind == AT_STATUS_STUCK;
@@ -113,7 +113,7 @@ int at_progress_step(at_progress *p, const at_view *v, const char *owner, const 
     if (lasts(&p->well_since, well, first ? 0 : WELL_MS, now)) {
         return AT_PROGRESS_DONE;
     }
-    return lasts(&p->stuck_since, stuck || (!scheduler && !well), STUCK_MS, now) ? AT_PROGRESS_STUCK : AT_PROGRESS_GOING;
+    return lasts(&p->stuck_since, stuck || (!supervisor && !well), STUCK_MS, now) ? AT_PROGRESS_STUCK : AT_PROGRESS_GOING;
 }
 
 /**

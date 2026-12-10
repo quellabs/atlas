@@ -135,7 +135,7 @@ static int standby; /* of clients that start now */
 
 static void start(cli *x, const char *cluster, uint64_t epoch) {
     static const char *const masters[] = { ADDR };
-    at_client_options        o         = { masters, 1, cluster, "web", AT_ROLE_SCHEDULER, epoch, 0, standby };
+    at_client_options        o         = { masters, 1, cluster, "web", AT_ROLE_SUPERVISOR, epoch, 0, standby };
     x->client                          = at_client_start(net, &o, &client_handlers, x);
     CHECK(x->client);
 }
@@ -259,7 +259,7 @@ static void step_stale(uv_timer_t *t) {
 static void test_stale_epoch(void) {
     setup();
     uint64_t e;
-    at_fence_admit(fence, AT_ROLE_SCHEDULER, "web", 0, &e);
+    at_fence_admit(fence, AT_ROLE_SUPERVISOR, "web", 0, &e);
     start(&a, "test", 0);
     uv_timer_start(&step_timer, step_stale, 300, 0);
     finish(1000);
@@ -354,7 +354,7 @@ static void raw_open(at_conn *c, void *ctx) {
         at_send(c, AT_MSG_HELLO, 0, "junk", 4);
     }
     if (raw_mode == 4) { /* another version */
-        at_hello h = { AT_ROLE_AGENT, "test", "n", 0, 0 };
+        at_hello h = { AT_ROLE_WORKER, "test", "n", 0, 0 };
         CHECK(at_encode_hello(&buf, &h) == AT_OK);
         buf.data[5]++;
         at_send(c, AT_MSG_HELLO, 0, buf.data, buf.len);
@@ -396,7 +396,7 @@ static void test_bad_handshakes(void) {
 static void test_options(void) {
     setup();
     const char *const good[] = { ADDR }, *const bad[] = { "localhost:1" };
-    at_client_options o = { bad, 1, "test", "web", AT_ROLE_AGENT, 0, 0, 0 };
+    at_client_options o = { bad, 1, "test", "web", AT_ROLE_WORKER, 0, 0, 0 };
     CHECK(!at_client_start(net, &o, &client_handlers, &a));
     o.masters = good;
     o.id      = "Web";

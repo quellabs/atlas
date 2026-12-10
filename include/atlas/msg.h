@@ -41,22 +41,22 @@ enum at_msg_type {
     AT_MSG_WELCOME   = 0x0101, /* master -> peer */
     AT_MSG_REJECT    = 0x0102, /* master -> peer */
     AT_MSG_APP_FIRST = 0x0200,
-    /* Agents */
-    AT_MSG_NODE_REPORT = 0x0200, /* agent -> master, after every connect */
-    AT_MSG_TASK_START  = 0x0201, /* master -> agent */
-    AT_MSG_TASK_STOP   = 0x0202, /* scheduler -> master -> agent */
-    AT_MSG_TASK_STATUS = 0x0203, /* agent -> master */
-    AT_MSG_TASK_FORGET = 0x0204, /* master -> agent: its end is recorded; an at_task_ref */
-    /* Schedulers */
-    AT_MSG_CLAIM        = 0x0300, /* scheduler -> master */
-    AT_MSG_CLAIM_RESULT = 0x0301, /* master -> scheduler */
+    /* Workers */
+    AT_MSG_NODE_REPORT = 0x0200, /* worker -> master, after every connect */
+    AT_MSG_TASK_START  = 0x0201, /* master -> worker */
+    AT_MSG_TASK_STOP   = 0x0202, /* supervisor -> master -> worker */
+    AT_MSG_TASK_STATUS = 0x0203, /* worker -> master */
+    AT_MSG_TASK_FORGET = 0x0204, /* master -> worker: its end is recorded; an at_task_ref */
+    /* Supervisors */
+    AT_MSG_CLAIM        = 0x0300, /* supervisor -> master */
+    AT_MSG_CLAIM_RESULT = 0x0301, /* master -> supervisor */
     /* After WATCH (empty) the master sends every node and task, then SYNCED,
      * then each change as it happens. */
     AT_MSG_WATCH  = 0x0302,
     AT_MSG_NODE   = 0x0303, /* an at_node_info */
     AT_MSG_TASK   = 0x0304, /* an at_task_info */
     AT_MSG_SYNCED = 0x0305,
-    /* An at_document, for the scheduler that it is named after: what it should
+    /* An at_document, for the supervisor that it is named after: what it should
      * do. Sent after WATCH, if there is one, and whenever it changes. */
     AT_MSG_DOCUMENT = 0x0306,
     /* Admins */
@@ -65,10 +65,10 @@ enum at_msg_type {
     AT_MSG_MASTER_RESULT = 0x0402, /* master -> admin, once it is done or has failed */
     AT_MSG_DOCUMENT_SET  = 0x0403, /* admin -> master: an at_document; and back (empty), once it is stored */
     AT_MSG_DOCUMENT_GET  = 0x0404, /* admin -> master: an at_document without data; and the whole one back */
-    AT_MSG_SCHEDULER     = 0x0405, /* admin -> master: an at_document without data; and an at_master_result
-                                * back: whether the scheduler with that name is connected */
-    AT_MSG_LOGS          = 0x0406, /* admin -> master -> agent: an at_log_request */
-    AT_MSG_LOG           = 0x0407, /* agent -> master -> admin: an at_log_lines, with the request ID of AT_MSG_LOGS */
+    AT_MSG_SUPERVISOR    = 0x0405, /* admin -> master: an at_document without data; and an at_master_result
+                                * back: whether the supervisor with that name is connected */
+    AT_MSG_LOGS          = 0x0406, /* admin -> master -> worker: an at_log_request */
+    AT_MSG_LOG           = 0x0407, /* worker -> master -> admin: an at_log_lines, with the request ID of AT_MSG_LOGS */
     /* Masters */
     AT_MSG_RAFT = 0x0500 /* an at_raft_message */
 };
@@ -78,10 +78,10 @@ enum at_msg_type {
 /* An admin is a person's tool: it is never fenced, its claims belong to the
  * owner AT_ADMIN_OWNER, and it may stop any task. */
 enum at_role {
-    AT_ROLE_AGENT     = 1,
-    AT_ROLE_SCHEDULER = 2,
-    AT_ROLE_ADMIN     = 3,
-    AT_ROLE_MASTER    = 4
+    AT_ROLE_WORKER     = 1,
+    AT_ROLE_SUPERVISOR = 2,
+    AT_ROLE_ADMIN      = 3,
+    AT_ROLE_MASTER     = 4
 };
 
 #define AT_ADMIN_OWNER "cli"
@@ -139,7 +139,7 @@ typedef struct {
     uint8_t     read_only;
 } at_mount;
 
-/* A task ID is unique within the scheduler that owns the task, and is never
+/* A task ID is unique within the supervisor that owns the task, and is never
  * reused: a restarted task is a new task. */
 typedef struct {
     const char *owner;
@@ -168,7 +168,7 @@ typedef struct {
 /* See at_task_transition in state.h. */
 enum at_task_state {
     AT_TASK_CLAIMED = 1, /* resources reserved */
-    AT_TASK_STARTING,    /* the agent is pulling or creating the container */
+    AT_TASK_STARTING,    /* the worker is pulling or creating the container */
     AT_TASK_RUNNING,
     AT_TASK_EXITED, /* ran and ended; see exit_code */
     AT_TASK_FAILED, /* never ran, e.g. the image pull failed */
@@ -272,7 +272,7 @@ typedef struct {
     at_task_status status;
     const char    *group, *node, *image;
     at_resources   resources;
-    uint8_t        stopping; /* its scheduler wants it stopped */
+    uint8_t        stopping; /* its supervisor wants it stopped */
 } at_task_info;
 
 typedef struct {
@@ -370,9 +370,9 @@ typedef struct {
     uint8_t       stop, health;
 } at_saved_task;
 
-/* Text for a scheduler, which the masters keep without knowing what it means. */
+/* Text for a supervisor, which the masters keep without knowing what it means. */
 typedef struct {
-    const char    *name; /* the scheduler's ID */
+    const char    *name; /* the supervisor's ID */
     const uint8_t *data;
     uint32_t       len; /* 0 = there is none */
 } at_document;

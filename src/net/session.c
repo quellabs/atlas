@@ -74,7 +74,7 @@ static void srv_open(at_conn *c, void *ctx) {
  * @return   nonzero if it may connect
  */
 static int authorized(const at_conn *c, const at_hello *m) {
-    static const char *const roles[] = { [AT_ROLE_AGENT] = "agent", [AT_ROLE_SCHEDULER] = "scheduler", [AT_ROLE_ADMIN] = "admin", [AT_ROLE_MASTER] = "master" };
+    static const char *const roles[] = { [AT_ROLE_WORKER] = "worker", [AT_ROLE_SUPERVISOR] = "supervisor", [AT_ROLE_ADMIN] = "admin", [AT_ROLE_MASTER] = "master" };
     const char              *role    = at_conn_peer_role(c);
     if (!role) {
         return 1; /* on this machine, without TLS */
@@ -359,7 +359,7 @@ void *at_peer_data(const at_peer *p) {
     return p->data;
 }
 
-/* ---- agent and scheduler side ---- */
+/* ---- worker and supervisor side ---- */
 
 struct at_client {
     at_net            *net;
@@ -551,7 +551,7 @@ at_client *at_client_start(at_net *net, const at_client_options *o,
     if (!o->nmasters || !at_id_valid(o->cluster) || !at_id_valid(o->id)) {
         return NULL;
     }
-    if (o->role < AT_ROLE_AGENT || o->role > AT_ROLE_MASTER) {
+    if (o->role < AT_ROLE_WORKER || o->role > AT_ROLE_MASTER) {
         return NULL;
     }
     for (size_t i = 0; i < o->nmasters; i++) {

@@ -1,7 +1,7 @@
 # Architecture
 
 ```
-   atlas (CLI)     atlas scheduler    other schedulers
+   atlas (CLI)     atlas supervisor    other schedulers
         \                |                /
          \  claims       |               /
           v              v              v
@@ -12,7 +12,7 @@
        +-----------------------------------+
             |  start, stop       ^  status
             v                    |
-       atlas agent          atlas agent         one on every node
+       atlas worker          atlas worker         one on every node
             |                    |
           Docker               Docker
 ```
@@ -21,7 +21,7 @@
 
 There is one program, `atlas`. Three of its commands keep running, and are the parts of a
 cluster. They are packed together so that there is one thing to install, of one version;
-but each is a process of its own, and they only talk over the network. So the scheduler for
+but each is a process of its own, and they only talk over the network. So the supervisor for
 services has no advantage over one that you write yourself.
 
 `atlas dev` starts all three on one machine.
@@ -31,10 +31,10 @@ change it. It decides whether a claim is accepted. It does *not* decide what
 should run or where: it knows nothing about services. Several masters keep the
 same state; one of them, the leader, does the talking.
 
-**atlas agent** runs on every node. It starts and stops containers as it is told
+**atlas worker** runs on every node. It starts and stops containers as it is told
 to, and reports what became of them.
 
-**Schedulers** decide what runs where. `atlas scheduler` is one: it gets a
+**Schedulers** decide what runs where. `atlas supervisor` is one: it gets a
 description of services and keeps them running. The `atlas` command is one too,
 in a small way: `atlas run` picks a node. Others can be added without changing
 the master.
@@ -59,8 +59,8 @@ by then, tries again.
   nodes have room.
 
 What a node has is part of that shared state: its resources, its platform, and the names of
-the [volumes](agent.md#volumes) it offers. A claim always names a node, but how a scheduler
-picks one is its own business. `atlas scheduler` goes by what a service needs, and has no way
+the [volumes](worker.md#volumes) it offers. A claim always names a node, but how a supervisor
+picks one is its own business. `atlas supervisor` goes by what a service needs, and has no way
 to name a node; a person may, with `atlas run --node`.
 
 ## Rules that the rest follows from
@@ -72,19 +72,19 @@ to name a node; a person may, with `atlas run --node`.
    See [state.md](state.md).
 
 2. **Nothing is forgotten by disconnecting.** Every program reconnects by itself
-   and then reports its whole situation: an agent all of its containers, a master
+   and then reports its whole situation: a worker all of its containers, a master
    the whole state. There are no messages that must not be lost, so there is no
    bookkeeping of which ones were.
 
-3. **Containers outlive everything.** Stopping or crashing an agent, a master or
-   a scheduler stops no containers. They carry labels, by which a restarted agent
+3. **Containers outlive everything.** Stopping or crashing a worker, a master or
+   a supervisor stops no containers. They carry labels, by which a restarted worker
    recognizes them.
 
 4. **One holder per name.** Everyone who connects has an ID. If two try to use the
    same one, the newest wins and the other is told to stop. See
    [fencing](state.md#fencing).
 
-5. **When in doubt, leave it running.** An agent that loses the master keeps its
+5. **When in doubt, leave it running.** A worker that loses the master keeps its
    tasks going. A container nobody knows is left alone, not killed.
 
 6. **One thread.** Each part runs on one event loop (libuv), so there are no
@@ -107,9 +107,9 @@ Linux is the main platform; Windows works too.
 
 | Directory | Contents |
 |---|---|
-| `include/atlas` | What schedulers written by others would need: messages, sessions |
+| `include/atlas` | What supervisors written by others would need: messages, sessions |
 | `src/net` | Frames, connections, TLS, sessions, message encoding |
 | `src/core` | The cluster state and its rules; shared helpers |
 | `src/raft` | Raft itself, without any input or output |
-| `src/master`, `src/agent`, `src/services`, `src/cli` | The parts, and the commands |
+| `src/master`, `src/worker`, `src/services`, `src/cli` | The parts, and the commands |
 | `tests` | Unit tests; `tools/e2e.sh` tests everything with real containers |

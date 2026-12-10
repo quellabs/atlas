@@ -14,7 +14,7 @@ function does is in the code, above the function.
 | [security.md](security.md) | Certificates, and who may do what |
 | [state.md](state.md) | What the cluster knows, how it changes, and how claims are decided |
 | [raft.md](raft.md) | Several masters: how they agree, and how one takes over from another |
-| [agent.md](agent.md) | How containers are run, and what happens when an agent or Docker fails |
+| [worker.md](worker.md) | How containers are run, and what happens when a worker or Docker fails |
 | [services.md](services.md) | How services are kept running and updated |
 
 ## A cluster in five minutes

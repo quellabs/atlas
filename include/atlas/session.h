@@ -14,7 +14,7 @@
 /* ---- master side ---- */
 
 typedef struct at_server at_server;
-typedef struct at_peer   at_peer; /* one connected agent or scheduler */
+typedef struct at_peer   at_peer; /* one connected worker or supervisor */
 
 /* All are required. */
 typedef struct {
@@ -44,7 +44,7 @@ int         at_peer_standby(const at_peer *p);
 void        at_peer_set_data(at_peer *p, void *data);
 void       *at_peer_data(const at_peer *p);
 
-/* ---- agent and scheduler side ---- */
+/* ---- worker and supervisor side ---- */
 
 typedef struct at_client at_client;
 
