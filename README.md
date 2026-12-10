@@ -253,14 +253,29 @@ to be added (here m2; m3 goes the same way):
 atlas master --join --name m2 --tls m2 --listen 0.0.0.0:7400 --address 10.0.0.2:7400
 ```
 
-Tell your own machine where the masters are. This goes for the rest of this page:
+On your own machine, connect to the cluster:
 
 ```
-export ATLAS_MASTER=10.0.0.1:7400,10.0.0.2:7400,10.0.0.3:7400
-export ATLAS_TLS=alice
+atlas connect 10.0.0.1:7400 --tls alice
 ```
 
-Then add them, one at a time. Each gets a vote once it has caught up:
+You do this once: every `atlas` command on this page uses that cluster from now on. Atlas copies the
+certificate and remembers the rest in `.atlas/config.json`, in your home directory:
+
+```json
+{
+  "masters": ["10.0.0.1:7400"],
+  "tls": "alice"
+}
+```
+
+It keeps the list of masters up to date when you add one or run `atlas masters`. To switch to
+another cluster, connect to that one; for one on your own machine, such as that of `atlas dev`, with
+`atlas connect 127.0.0.1:7400`. Scripts can use `--master` and `--tls`, or `ATLAS_MASTER` and
+`ATLAS_TLS`, instead. Naming a master there means that nothing in the file counts. Masters, agents
+and schedulers do not use the file at all.
+
+Then add the other masters, one at a time. Each gets a vote once it has caught up:
 
 ```
 atlas masters add m2 10.0.0.2:7400

@@ -45,6 +45,8 @@ atlas cert issue ca admin     alice    alice
 
 Each directory has `ca.pem`, `cert.pem` and `key.pem`. Copy it to the machine where
 it is needed and pass it as `--tls DIR`, or set `ATLAS_TLS`.
+People pass theirs to `atlas connect`, which keeps a copy, with the key, in `.atlas` in their home
+directory. On Linux only they can read it.
 
 A CA is valid for 20 years and a certificate for 5, unless you say otherwise.
 Programs warn when they start with one that expires within 30 days. Existing files

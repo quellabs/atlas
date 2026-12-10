@@ -350,11 +350,25 @@ check "gets one too" within 10 "^m3 .* up +yes" atlas masters
 check "a master that does not lead knows who does" within 1 "e2e-1 +up" atlas --master $third nodes
 check "a certificate of an agent does not make a master" [ -z "$(atlas masters | grep e2e)" ]
 
+# A person whose own machine remembers the cluster. Not the home directory of
+# whoever runs this: they may use a real one.
+mkdir "$dir/home"
+home=$(cygpath -w "$dir/home" 2>/dev/null || echo "$dir/home")
+person() { (cd /; unset ATLAS_MASTER ATLAS_TLS; HOME=$home USERPROFILE=$home "$bin/atlas" "$@" 2>&1 | tr -d '\r'); }
+check "connecting with a wrong certificate fails" within 1 "refused" person connect --cluster $cluster $first --tls "$host/e2e-1"
+check "and is not remembered" [ ! -f "$dir/home/.atlas/config.json" ]
+check "connecting works" within 1 "^connected" person connect --cluster $cluster $first --tls "$host/admin"
+check "it remembers all masters" [ "$(grep -c 127.0.0.1: "$dir/home/.atlas/config.json")" = 3 ]
+check "and the certificate" [ -f "$dir/home/.atlas/admin/key.pem" ]
+check "nothing else is needed then" within 1 "e2e-1 +up" person nodes
+check "naming a master means another cluster" within 1 "takes --tls" person --master 192.0.2.1:7700 nodes
+
 old=$(leader)
 kill_master $old
 check "another one takes over" within 10 "^m[^$old] .* leader" atlas --master $all masters
 check "the agents find it" within 12 "e2e-1 +up" atlas --master $all nodes
 check "both of them" within 12 "e2e-2 +up" atlas --master $all nodes
+check "so does a person" within 1 "e2e-1 +up" person nodes
 export ATLAS_MASTER=$all
 check "and nothing has happened to the service" within 2 "copies: 2" copies
 check "it accepts claims" within 1 "cli/f on e2e-1: running" atlas run --name f --node e2e-1 $image sleep 600
