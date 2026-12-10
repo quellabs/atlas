@@ -28,7 +28,9 @@ static struct {
     int      reject_first; /* reject this many hellos as "no leader yet" */
     int      redirect;     /* the first server sends everyone to the second */
     int      defer;        /* leave hellos unanswered */
+    int      busy;         /* turn away those that stand by */
     at_peer *last;         /* most recent hello */
+    at_peer *accepted;     /* most recently accepted */
     char     from[64];     /* sender of the last message */
     uint64_t from_epoch;
     int      accepted_by;
@@ -41,7 +43,9 @@ static void on_hello(at_peer *p, uint64_t epoch, void *ctx) {
     if (m.defer) {
         return;
     }
-    if (m.redirect && which == 1) {
+    if (m.busy && at_peer_standby(p)) {
+        at_peer_reject(p, AT_REJECT_BUSY, NULL, "busy");
+    } else if (m.redirect && which == 1) {
         at_peer_reject(p, AT_REJECT_NOT_LEADER, ADDR2, NULL);
     } else if (m.reject_first > 0) {
         m.reject_first--;
@@ -55,6 +59,7 @@ static void on_hello(at_peer *p, uint64_t epoch, void *ctx) {
         }
         CHECK(r == AT_OK && at_peer_accept(p, granted) == AT_OK);
         m.accepted_by = which;
+        m.accepted    = p;
     }
 }
 
@@ -210,7 +215,8 @@ static void test_wrong_cluster(void) {
 
 static void step_reject_busy(uv_timer_t *t) {
     (void)t;
-    at_peer_reject(m.last, AT_REJECT_BUSY, NULL, "busy");
+    m.busy = 0;
+    at_peer_reject(m.accepted, AT_REJECT_BUSY, NULL, "busy");
 }
 
 /* A second instance takes over. The first must be told, and nothing it sends
@@ -236,6 +242,7 @@ static void test_fencing(void) {
 static void step_busy(uv_timer_t *t) {
     (void)t;
     standby = 0;
+    m.busy  = 1;
     start(&b, "test", 0);
     uv_timer_start(&step_timer, step_reject_busy, 100, 0);
 }
@@ -354,7 +361,7 @@ static void raw_open(at_conn *c, void *ctx) {
         at_send(c, AT_MSG_HELLO, 0, "junk", 4);
     }
     if (raw_mode == 4) { /* another version */
-        at_hello h = { AT_ROLE_WORKER, "test", "n", 0, 0 };
+        at_hello h = { AT_ROLE_WORKER, "test", "n", 0, 0, 0, { 0 } };
         CHECK(at_encode_hello(&buf, &h) == AT_OK);
         buf.data[5]++;
         at_send(c, AT_MSG_HELLO, 0, buf.data, buf.len);
@@ -393,6 +400,40 @@ static void test_bad_handshakes(void) {
     }
 }
 
+/* A master from before refuses a language that it does not know. */
+static int old_hellos;
+
+static void old_frame(at_conn *c, const at_frame *f, void *ctx) {
+    (void)ctx;
+    at_arena   arena = { 0 };
+    at_buf     buf   = { 0 };
+    at_hello   hello;
+    at_reject  no  = { AT_REJECT_VERSION, NULL, "too new" };
+    at_welcome yes = { 7 };
+    CHECK(f->type == AT_MSG_HELLO && at_decode_hello(&arena, f->data, f->len, &hello) == AT_OK);
+    old_hellos++;
+    if (hello.version > AT_PROTOCOL_OLDEST) {
+        CHECK(at_encode_reject(&buf, &no) == AT_OK && at_send(c, AT_MSG_REJECT, 0, buf.data, buf.len) == AT_OK);
+        at_close_flush(c);
+    } else {
+        CHECK(at_encode_welcome(&buf, &yes) == AT_OK && at_send(c, AT_MSG_WELCOME, 0, buf.data, buf.len) == AT_OK);
+    }
+    at_buf_free(&buf);
+    at_arena_free(&arena);
+}
+
+static void test_old_master(void) {
+    static const char *const masters[] = { "127.0.0.1:17412" };
+    at_handlers              h         = { NULL, old_frame, NULL };
+    at_client_options        o         = { masters, 1, "test", "web", AT_ROLE_WORKER, 0, 0, 0 };
+    setup();
+    CHECK(at_listen(net, masters[0], &h, NULL) == AT_OK);
+    a.client = at_client_start(net, &o, &client_handlers, &a);
+    finish(300); /* at once, without backing off */
+    CHECK(before_a.ready == 1 && before_a.epoch == 7 && before_a.fatal == 0);
+    CHECK(old_hellos == 1 + AT_PROTOCOL_VERSION - AT_PROTOCOL_OLDEST);
+}
+
 static void test_options(void) {
     setup();
     const char *const good[] = { ADDR }, *const bad[] = { "localhost:1" };
@@ -422,6 +463,7 @@ int main(void) {
     test_deferred_accept();
     test_gone_before_accept();
     test_bad_handshakes();
+    test_old_master();
     puts("test_session ok");
     return 0;
 }

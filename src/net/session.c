@@ -2,6 +2,7 @@
 
 #include "core/util.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <uv.h>
@@ -10,6 +11,17 @@
 #define HANDSHAKE_PAYLOAD 4096 /* until a peer is accepted */
 #define MAX_REDIRECTS     3    /* in a row, before backing off */
 #define ADDR_MAX          63
+
+static at_program self; /* this program */
+
+/**
+ * Sets what to tell masters about this program.
+ *
+ * @param p  the program, which must stay
+ */
+void at_session_identify(const at_program *p) {
+    self = *p;
+}
 
 /* ---- master side ---- */
 
@@ -30,6 +42,9 @@ struct at_peer {
     char            id[AT_ID_MAX + 1];
     uint64_t        epoch;
     int             standby;
+    int             version; /* of the language it speaks */
+    at_program      program; /* which it runs */
+    char            release[AT_ID_MAX + 1], platform[AT_ID_MAX + 1];
     void           *data;
 };
 
@@ -83,6 +98,24 @@ static int authorized(const at_conn *c, const at_hello *m) {
 }
 
 /**
+ * Remembers what a peer has said about itself.
+ *
+ * @param p  the peer
+ * @param m  its hello
+ */
+static void note_hello(at_peer *p, const at_hello *m) {
+    p->role    = m->role;
+    p->standby = m->standby;
+    p->version = m->version;
+    p->program = m->program;
+    snprintf(p->id, sizeof p->id, "%s", m->id);
+    snprintf(p->release, sizeof p->release, "%s", m->program.release ? m->program.release : "");
+    snprintf(p->platform, sizeof p->platform, "%s", m->program.platform ? m->program.platform : "");
+    p->program.release  = p->release;
+    p->program.platform = p->platform;
+}
+
+/**
  * Handles the first frame from a peer, which must be HELLO.
  *
  * @param p  the peer
@@ -94,7 +127,7 @@ static void handle_hello(at_peer *p, const at_frame *f) {
     at_hello   m;
     int        r = f->type == AT_MSG_HELLO ? at_decode_hello(&arena, f->data, f->len, &m) : AT_ERR_INVALID;
     if (r == AT_ERR_VERSION) {
-        at_peer_reject(p, AT_REJECT_VERSION, NULL, "protocol version mismatch");
+        at_peer_reject(p, AT_REJECT_VERSION, NULL, m.version < AT_PROTOCOL_OLDEST ? "this Atlas is too old for that master; it has to be upgraded" : "that master is too old for this Atlas; it has to be upgraded");
     } else if (r != AT_OK) {
         p->state = P_DONE;
         at_close(p->conn);
@@ -105,9 +138,7 @@ static void handle_hello(at_peer *p, const at_frame *f) {
     } else {
         p->state     = P_PENDING;
         p->announced = 1;
-        p->role      = m.role;
-        p->standby   = m.standby;
-        strcpy(p->id, m.id); /* decoding checked the length */
+        note_hello(p, &m);
         s->h.on_hello(p, m.epoch, s->ctx);
     }
     at_arena_free(&arena);
@@ -340,6 +371,26 @@ int at_peer_standby(const at_peer *p) {
 }
 
 /**
+ * Tells which language a peer speaks.
+ *
+ * @param p  the peer
+ * @return   its version
+ */
+int at_peer_version(const at_peer *p) {
+    return p->version;
+}
+
+/**
+ * Tells which program a peer runs.
+ *
+ * @param p  the peer
+ * @return   the program, as far as HELLO tells
+ */
+const at_program *at_peer_program(const at_peer *p) {
+    return &p->program;
+}
+
+/**
  * Attaches the application's own data to a peer.
  *
  * @param p     the peer
@@ -376,6 +427,9 @@ struct at_client {
     at_backoff         backoff;
     at_backoff         first_backoff;          /* after a connection that worked */
     char               redirect[ADDR_MAX + 1]; /* "" = none */
+    char               addr[ADDR_MAX + 1];     /* of the master last tried */
+    int                version;                /* of the language to speak */
+    int                older;                  /* try that same master again, in an older one */
     int                redirects;
     int                ready, stopped;
     int                standby, waiting;
@@ -405,7 +459,7 @@ static void cli_open(at_conn *conn, void *ctx) {
         return;
     }
     at_set_deadline(conn, HANDSHAKE_MS);
-    at_hello m = { c->role, c->cluster, c->id, c->epoch, c->standby != 0 };
+    at_hello m = { c->role, c->cluster, c->id, c->epoch, c->standby != 0, (uint16_t)c->version, self };
     at_buf   b = { 0 };
     if (at_encode_hello(&b, &m) != AT_OK || at_send(conn, AT_MSG_HELLO, 0, b.data, b.len) != AT_OK) {
         at_close(conn);
@@ -444,6 +498,8 @@ static int handle_session_frame(at_client *c, const at_frame *f) {
                     at_log("standing by: another instance is connected");
                 }
                 c->waiting = 1;
+            } else if (m.code == AT_REJECT_VERSION && c->version > AT_PROTOCOL_OLDEST) {
+                c->older = 1;
             } else if (m.code != AT_REJECT_NOT_LEADER) {
                 c->fatal = m.code;
                 strncpy(c->message, m.message, sizeof c->message - 1);
@@ -475,13 +531,22 @@ static void cli_frame(at_conn *conn, const at_frame *f, void *ctx) {
 static void on_dial_timer(uv_timer_t *timer);
 
 /**
- * Plans the next attempt to connect: at once if redirected, otherwise after a
- * random delay.
+ * Plans the next attempt to connect: at once if redirected, or if the master
+ * did not know the language; otherwise after a random delay.
  *
  * @param c  the client
  */
 static void dial_later(at_client *c) {
     uint32_t delay = 0;
+    if (c->older) {
+        c->older = 0;
+        c->version--;
+        strcpy(c->redirect, c->addr);
+        uv_timer_start(&c->timer, on_dial_timer, 0, 0);
+        return;
+    }
+
+    c->version = AT_PROTOCOL_VERSION;
     if (!c->redirect[0] || c->redirects++ >= MAX_REDIRECTS) {
         uint32_t r = 0;
         uv_random(NULL, NULL, &r, sizeof r, 0, NULL);
@@ -529,10 +594,9 @@ static void cli_close(at_conn *conn, int reason, void *ctx) {
 static void on_dial_timer(uv_timer_t *timer) {
     static const at_handlers handlers = { cli_open, cli_frame, cli_close };
     at_client               *c        = timer->data;
-    char                     addr[ADDR_MAX + 1];
-    strcpy(addr, c->redirect[0] ? c->redirect : c->masters[c->next++ % c->nmasters]);
+    strcpy(c->addr, c->redirect[0] ? c->redirect : c->masters[c->next++ % c->nmasters]);
     c->redirect[0] = 0;
-    if (at_dial(c->net, addr, &handlers, c) != AT_OK) {
+    if (at_dial(c->net, c->addr, &handlers, c) != AT_OK) {
         dial_later(c);
     }
 }
@@ -578,6 +642,7 @@ at_client *at_client_start(at_net *net, const at_client_options *o,
     c->role    = o->role;
     c->epoch   = o->epoch;
     c->standby = o->standby;
+    c->version = AT_PROTOCOL_VERSION;
     c->net     = net;
     c->h       = *h;
     c->ctx     = ctx;
@@ -648,4 +713,24 @@ int at_client_send(at_client *c, uint16_t type, uint64_t request_id, const at_bu
  */
 uint64_t at_client_epoch(const at_client *c) {
     return c->epoch;
+}
+
+/**
+ * Tells which language is spoken with the master.
+ *
+ * @param c  the client, which must be connected
+ * @return   its version
+ */
+int at_client_version(const at_client *c) {
+    return c->version;
+}
+
+/**
+ * Tells whether we are standing by for another instance.
+ *
+ * @param c  the client
+ * @return   nonzero if so
+ */
+int at_client_waiting(const at_client *c) {
+    return c->waiting;
 }

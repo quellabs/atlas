@@ -52,7 +52,8 @@ With certificates, TLS comes between TCP and the frames. See
 ```
 
 HELLO starts with a fixed number and the protocol version, so that a mismatch is
-recognized whatever else changes. Both sides must have the same version.
+recognized whatever else changes. A peer may be one version behind the master or ahead
+of it: see [upgrade.md](upgrade.md#versions-that-understand-each-other).
 
 Reasons for REJECT:
 
@@ -61,7 +62,8 @@ Reasons for REJECT:
 | Not the leader | Connects to the leader, whose address it may have been told |
 | Fenced: a newer instance has the ID | Stops, or stands by |
 | Busy: another instance is connected, and this one stands by | Tries again later |
-| Wrong version, wrong cluster, denied | Stops |
+| Wrong version | Tries again in the older version, if it knows one, or else stops |
+| Wrong cluster, denied | Stops |
 
 The roles are worker, supervisor, admin (the `atlas` command) and master.
 
@@ -74,6 +76,7 @@ The roles are worker, supervisor, admin (the `atlas` command) and master.
 | Supervisor | Master | `WATCH`, `CLAIM`, `TASK_STOP` |
 | Master | Supervisor | After `WATCH`: a `NODE` and a `TASK` for everything there is, then `SYNCED`, then every change as it happens. `CLAIM_RESULT`. `DOCUMENT`: what this supervisor should do |
 | Admin | Master | What a supervisor sends, and `MASTERS`, `MASTER_CHANGE`, `DOCUMENT_SET`, `DOCUMENT_GET`, `SUPERVISOR` (is it connected?) and `LOGS`, which the master passes on to a worker, and whose answer, `LOG`, comes back |
+| Any | Master, or back | `UPGRADE`, `UPGRADE_RESULT`, `PIECE_GET` and `PIECE`: a new program, and fetching it. `SERVERS`: which server has which. See [upgrade.md](upgrade.md) |
 | Master | Master | `RAFT`. See [raft.md](raft.md) |
 
 Each message has one function that both encodes and decodes it, so the two cannot

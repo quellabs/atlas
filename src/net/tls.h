@@ -12,6 +12,8 @@
 
 typedef struct at_tls_session at_tls_session;
 
+int at_tls_signed(at_tls *t, const uint8_t hash[32], const uint8_t *signature, size_t len);
+
 at_tls_session *at_tls_open(at_tls *t, int server);
 void            at_tls_close(at_tls_session *s);
 

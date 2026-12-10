@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.20)
-project(atlas C)
+project(atlas VERSION 0.6.0 LANGUAGES C)
+if(NOT ATLAS_RELEASE) # what this version calls itself
+  set(ATLAS_RELEASE ${PROJECT_VERSION})
+endif()
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -53,12 +56,14 @@ add_library(atlas_net STATIC
   src/net/cert.c
   src/net/frame.c
   src/net/msg.c
+  src/net/program.c
   src/net/session.c
   src/net/tls.c
   src/net/transport.c
   src/raft/log.c
   src/raft/raft.c
 )
+target_compile_definitions(atlas_net PRIVATE ATLAS_RELEASE="${ATLAS_RELEASE}")
 target_include_directories(atlas_net PUBLIC include PRIVATE src)
 target_link_libraries(atlas_net PUBLIC uv_a PRIVATE mbedtls mbedx509)
 target_compile_options(atlas_net PRIVATE -Wall -Wextra -Wshadow -Wconversion)
@@ -79,6 +84,7 @@ add_executable(atlas
   src/cli/main.c
   src/cli/progress.c
   src/cli/settings.c
+  src/cli/upgrade.c
   src/master/journal.c
   src/master/main.c
   src/master/record.c
@@ -87,6 +93,11 @@ add_executable(atlas
   src/services/plan.c
   src/services/spec.c
   src/services/status.c
+  src/upgrade/fetch.c
+  src/upgrade/install.c
+  src/upgrade/keeper.c
+  src/upgrade/rollout.c
+  src/upgrade/updater.c
 )
 target_include_directories(atlas PRIVATE src)
 target_link_libraries(atlas PRIVATE atlas_net llhttp_static yyjson)

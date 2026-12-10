@@ -121,7 +121,7 @@ int at_replace_file(const char *path, const char *text, size_t len, int mode) {
  * @param max   the most it may contain
  * @param mode  who can read it
  */
-void copy_file(const char *from, const char *to, size_t max, int mode) {
+static void copy_file(const char *from, const char *to, size_t max, int mode) {
     size_t len  = 0;
     char  *text = at_read_file(from, max, &len);
     if (!text) {

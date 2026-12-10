@@ -3,7 +3,9 @@
 #ifndef ATLAS_REPLICA_H
 #define ATLAS_REPLICA_H
 
+#include "atlas/session.h"
 #include "master/record.h"
+#include "raft/raft.h"
 
 typedef struct at_replica at_replica;
 
@@ -24,6 +26,10 @@ typedef struct {
     void (*masters)(uint64_t index, void *ctx);
     /* Sends an AT_MSG_RAFT to a master that has connected to us, if it has. */
     void (*send)(const char *id, const at_buf *b, void *ctx);
+    /* Handles another message from a master that we have connected to. */
+    void (*message)(at_client *c, const at_frame *f, void *ctx);
+    /* Tells the oldest language that a master must speak. */
+    int (*level)(void *ctx);
 } at_replica_handlers;
 
 typedef struct {
@@ -44,7 +50,10 @@ void at_replica_receive(at_replica *r, const char *from, const at_frame *f);
 
 int         at_replica_leading(const at_replica *r);
 const char *at_replica_leader_address(const at_replica *r);
+int         at_replica_heard(const at_replica *r, const char *id);
 int         at_replica_list(const at_replica *r, at_buf *out);
 const char *at_replica_change(at_replica *r, const at_master_change *change, uint64_t *index);
+
+const at_raft_members *at_replica_members(const at_replica *r);
 
 #endif

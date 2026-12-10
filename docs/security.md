@@ -15,6 +15,9 @@ which gives everyone a certificate with two things in it:
 | `admin` | Run tasks, stop any task, deploy services, read the output of any task, and add and remove masters |
 | `master` | Be connected to, and take part in Raft |
 
+Replacing the Atlas program on the servers takes the CA's key, which none of these have: see
+[upgrade.md](upgrade.md#who-may-upgrade).
+
 So a stolen worker certificate cannot be used to run anything, and only masters can
 pose as one. This is checked twice: a certificate that is not a master's does not
 allow being a TLS server at all, and the session looks at the role.

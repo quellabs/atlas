@@ -487,6 +487,18 @@ static void x_condition(codec *x, at_condition *c) {
     x_id(x, &c->group);
 }
 
+/**
+ * Encodes or decodes a hash.
+ *
+ * @param x     the codec
+ * @param hash  the hash
+ */
+static void x_hash(codec *x, uint8_t hash[AT_HASH]) {
+    for (size_t i = 0; i < AT_HASH; i++) {
+        hash[i] = (uint8_t)x_num(x, hash[i], 1);
+    }
+}
+
 /* ---- messages ---- */
 
 /**
@@ -498,13 +510,14 @@ static void x_condition(codec *x, at_condition *c) {
 static void x_hello(codec *x, at_hello *m) {
     /* These two come first in every version, so a mismatch is recognizable. */
     uint32_t magic   = MAGIC;
-    uint16_t version = AT_PROTOCOL_VERSION;
+    uint16_t version = m->version ? m->version : AT_PROTOCOL_VERSION;
     x_u32(x, &magic);
     x_u16(x, &version);
     if (!x->err && magic != MAGIC) {
         fail(x, AT_ERR_INVALID);
     }
-    if (!x->err && version != AT_PROTOCOL_VERSION) {
+    m->version = version;
+    if (!x->err && (version < AT_PROTOCOL_OLDEST || version > AT_PROTOCOL_VERSION)) {
         fail(x, AT_ERR_VERSION);
     }
     x_enum(x, &m->role, AT_ROLE_WORKER, AT_ROLE_MASTER);
@@ -512,6 +525,12 @@ static void x_hello(codec *x, at_hello *m) {
     x_id(x, &m->id);
     x_u64(x, &m->epoch);
     x_enum(x, &m->standby, 0, 1);
+    if (version >= 6) {
+        x_optional_id(x, &m->program.release);
+        x_optional_id(x, &m->program.platform);
+        x_hash(x, m->program.hash);
+        x_u64(x, &m->program.made);
+    }
 }
 
 /**
@@ -814,6 +833,66 @@ static void x_log_lines(codec *x, at_log_lines *m) {
     }
 }
 
+/**
+ * Encodes or decodes a program.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
+static void x_program(codec *x, at_program *m) {
+    x_id(x, &m->release);
+    x_id(x, &m->platform);
+    x_hash(x, m->hash);
+    x_u64(x, &m->made);
+    x_u16(x, &m->protocol);
+    x_u16(x, &m->oldest);
+    x_u32(x, &m->size);
+    x_bytes(x, &m->signature, &m->signature_len);
+    if (!x->err && m->signature_len > AT_MAX_SIGNATURE) {
+        fail(x, AT_ERR_INVALID);
+    }
+}
+
+/**
+ * Encodes or decodes a piece of a program.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
+static void x_piece(codec *x, at_piece *m) {
+    x_hash(x, m->hash);
+    x_u32(x, &m->offset);
+    x_bytes(x, &m->data, &m->len);
+    if (!x->err && m->len > AT_MAX_PIECE) {
+        fail(x, AT_ERR_INVALID);
+    }
+}
+
+/**
+ * Encodes or decodes how a server is doing.
+ *
+ * @param x  the codec
+ * @param m  the server
+ */
+static void x_server(codec *x, at_server_info *m) {
+    x_enum(x, &m->role, AT_ROLE_WORKER, AT_ROLE_MASTER);
+    x_id(x, &m->id);
+    x_optional_id(x, &m->release);
+    x_optional_id(x, &m->platform);
+    x_enum(x, &m->state, AT_SERVER_DONE, AT_SERVER_OTHER);
+}
+
+/**
+ * Encodes or decodes a list of servers.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
+static void x_server_list(codec *x, at_server_list *m) {
+    x_text(x, &m->stopped);
+    X_LIST(x, m, servers, nservers, AT_MAX_SERVERS, x_server);
+}
+
 /* Defines at_encode_name and at_decode_name, both in terms of x_name. Both
  * return AT_OK or an error. */
 #define DEFINE_MESSAGE(name)                                                        \
@@ -859,3 +938,6 @@ DEFINE_MESSAGE(raft_message)
 DEFINE_MESSAGE(document)
 DEFINE_MESSAGE(log_request)
 DEFINE_MESSAGE(log_lines)
+DEFINE_MESSAGE(program)
+DEFINE_MESSAGE(piece)
+DEFINE_MESSAGE(server_list)

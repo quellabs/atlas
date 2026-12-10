@@ -8,6 +8,9 @@
 #include "atlas/state.h"
 #include "cli/programs.h"
 #include "core/util.h"
+#include "upgrade/install.h"
+#include "upgrade/keeper.h"
+#include "upgrade/updater.h"
 
 #include <signal.h>
 #include <stdio.h>
@@ -858,6 +861,7 @@ static void on_poll(uv_timer_t *timer) {
  * @param ctx  not used
  */
 static void on_ready(at_client *c, void *ctx) {
+    at_keeper_ready();
     (void)ctx;
     at_log("connected to the master");
     size_t n = 0;
@@ -1026,8 +1030,14 @@ static void handle_logs(const at_frame *f) {
  * @param ctx  not used
  */
 static void on_message(at_client *c, const at_frame *f, void *ctx) {
-    (void)c;
     (void)ctx;
+    int upgrade = at_updater_message(net, c, f);
+    if (upgrade != AT_UPDATER_OTHER) {
+        if (upgrade == AT_UPDATER_RESTART) {
+            at_net_stop(net);
+        }
+        return;
+    }
     if (f->type == AT_MSG_TASK_START) {
         handle_start(f);
     } else if (f->type == AT_MSG_TASK_STOP || f->type == AT_MSG_TASK_FORGET) {
@@ -1327,5 +1337,5 @@ int at_worker_main(int argc, char **argv) {
     while (tasks) {
         remove_task(tasks);
     }
-    return exit_status;
+    return at_install_status(exit_status);
 }

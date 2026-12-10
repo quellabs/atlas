@@ -8,8 +8,11 @@
 #include "cli/programs.h"
 #include "cli/progress.h"
 #include "cli/settings.h"
+#include "cli/upgrade.h"
 #include "core/util.h"
 #include "core/view.h"
+#include "upgrade/install.h"
+#include "upgrade/keeper.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,6 +25,7 @@
 #endif
 
 #define CONNECT_MS     10000
+#define UPGRADE_MS     120000 /* for a master to return, if there is only one */
 #define MAX_BACKOFF_MS 1000
 
 static at_net    *net;
@@ -39,7 +43,8 @@ static enum {
     SERVICES,
     STATUS,
     LOGS,
-    CONNECT
+    CONNECT,
+    UPGRADE
 } command;
 
 static int status = 1;
@@ -586,6 +591,7 @@ static void print_document(const at_frame *f) {
 /* ---- the output of tasks ---- */
 
 static uv_timer_t connect_timer;
+static void       on_connect_timeout(uv_timer_t *t);
 
 /**
  * Gives up on getting a task's output.
@@ -686,6 +692,31 @@ static void start_logs(void) {
     }
 }
 
+/* ---- upgrading ---- */
+
+/**
+ * Asks how the upgrade is going.
+ *
+ * @param timer  the timer
+ */
+static void on_upgrade_timer(uv_timer_t *timer) {
+    (void)timer;
+    at_upgrade_tick(client);
+}
+
+/**
+ * Goes on with the upgrade, or finishes.
+ *
+ * @param result  the exit status, or AT_UPGRADE_GOES_ON
+ */
+static void upgrade(int result) {
+    if (result != AT_UPGRADE_GOES_ON) {
+        finish(result);
+    } else if (!uv_is_active((uv_handle_t *)&progress_timer)) {
+        uv_timer_start(&progress_timer, on_upgrade_timer, 1000, 1000);
+    }
+}
+
 /* ---- session ---- */
 
 /**
@@ -698,7 +729,9 @@ static void on_ready(at_client *c, void *ctx) {
     (void)ctx;
     at_buf empty = { 0 };
     uv_timer_stop(&connect_timer);
-    if (command == CHANGE_MASTERS) {
+    if (command == UPGRADE) {
+        upgrade(at_upgrade_connected(c));
+    } else if (command == CHANGE_MASTERS) {
         send_change();
     } else if (command == DEPLOY && !deployed) {
         send_document(AT_MSG_DOCUMENT_SET);
@@ -764,9 +797,13 @@ static void on_synced(void) {
  * @param ctx  not used
  */
 static void on_message(at_client *c, const at_frame *f, void *ctx) {
-    (void)c;
     (void)ctx;
     switch (f->type) {
+    case AT_MSG_UPGRADE_RESULT:
+    case AT_MSG_PIECE_GET:
+    case AT_MSG_SERVERS:
+        upgrade(at_upgrade_message(c, f));
+        break;
     case AT_MSG_NODE:
         if (!at_view_got_node(&view, f)) {
             at_die("bad message from the master");
@@ -819,6 +856,10 @@ static void on_down(at_client *c, int reason, void *ctx) {
     (void)c;
     (void)ctx;
     if (reason == AT_CLOSE_SHUTDOWN) {
+        return;
+    }
+    if (command == UPGRADE) { /* the leader has its turn too; or else another leads now */
+        uv_timer_start(&connect_timer, on_connect_timeout, UPGRADE_MS, 0);
         return;
     }
     if ((until_end && seq) || deployed) { /* it may take long; whichever master comes next knows how it is going */
@@ -910,6 +951,10 @@ static void print_usage(FILE *out) {
             "  masters add ID ADDR        let a new master take part\n"
             "  masters remove ID\n"
             "  cert create|issue ...      make certificates\n"
+            "  upgrade FILE [--ca FOLDER] replace Atlas on all servers by the program FILE, one\n"
+            "                             server at a time; FOLDER has the cluster's key, default ca\n"
+            "  upgrade                    which Atlas every server has\n"
+            "  version                    which Atlas this is\n"
             "\n"
             "These keep running, on servers:\n"
             "  master FOLDER              keeps the state of the cluster\n"
@@ -1241,7 +1286,10 @@ static int parse_look(int argc, char **argv) {
  */
 static int parse_act(int argc, char **argv) {
     const char *name = argv[0];
-    if (strcmp(name, "run") == 0) {
+    if (strcmp(name, "upgrade") == 0) {
+        command = UPGRADE;
+        at_upgrade_args(argc, argv);
+    } else if (strcmp(name, "run") == 0) {
         command = RUN;
         parse_run(argc + 1, argv, 1);
     } else if (strcmp(name, "stop") == 0 && argc == 1) {
@@ -1265,7 +1313,7 @@ static int parse_act(int argc, char **argv) {
  * @param argv  the name, and the arguments
  */
 static void parse_command(int argc, char **argv) {
-    static const char *const commands[] = { "nodes", "tasks", "masters", "services", "status", "logs", "run", "stop", "deploy", "connect", "master", "worker", "supervisor", "dev" };
+    static const char *const commands[] = { "nodes", "tasks", "masters", "services", "status", "logs", "run", "stop", "deploy", "connect", "upgrade", "master", "worker", "supervisor", "dev" };
     if (argc && strcmp(argv[1], "--help") == 0) {
         print_usage(stdout);
         exit(0);
@@ -1336,6 +1384,8 @@ static int run_part(int argc, char **argv) {
             }
             if (parts[i].run != at_dev_main) {
                 argv = at_config_args(parts[i].name, &argc, argv);
+                at_install_start();
+                at_keeper_child();
             }
             return parts[i].run(argc, argv);
         }
@@ -1353,12 +1403,18 @@ static int run_part(int argc, char **argv) {
 int main(int argc, char **argv) {
     int part = run_part(argc, argv);
     if (part >= 0) {
-        return part;
+        return at_keeper_run(part, argv);
     }
 
     int i = parse_options(argc, argv);
     if (strcmp(argv[i], "cert") == 0) {
         return at_cert_command(argc - i - 1, argv + i + 1);
+    }
+    if (strcmp(argv[i], "version") == 0) {
+        at_program_file p;
+        at_program_describe(&p);
+        printf("Atlas %s, %s\n", p.release, p.platform);
+        return 0;
     }
     parse_command(argc - i - 1, argv + i);
     choose_cluster();

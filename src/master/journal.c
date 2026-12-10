@@ -11,8 +11,9 @@
 
 /* A record is a frame (see frame.h) whose payload is
  *   u32 crc of the rest | u8 id length | id | data
- * The first record holds the protocol version, since the data is messages. */
+ * The first record holds the version. */
 #define RECORD_VERSION 1
+#define FILE_VERSION   5 /* of the file; what is in the records has a level of its own: see cluster.h */
 #define MAX_PAYLOAD    (AT_FRAME_MAX_PAYLOAD + 1024u)
 
 typedef struct {
@@ -395,7 +396,7 @@ static void on_compacted(uv_work_t *w, int status) {
  * @param b  the bytes to write
  */
 static void encode_version(bytes *b) {
-    at_record v = { RECORD_VERSION, AT_PROTOCOL_VERSION, "", NULL, 0 };
+    at_record v = { RECORD_VERSION, FILE_VERSION, "", NULL, 0 };
     encode(b, &v);
 }
 
@@ -469,7 +470,7 @@ static int on_replayed(const at_frame *f, void *ctx) {
         return 1;
     }
     if (!rp->started) {
-        if (r.type != RECORD_VERSION || r.num != AT_PROTOCOL_VERSION) {
+        if (r.type != RECORD_VERSION || r.num != FILE_VERSION) {
             at_die("the journal was written by another version of Atlas");
         }
         rp->started = 1;

@@ -417,6 +417,7 @@ static void test_snapshot(void) {
     at_cluster_set_document(c, "db", (const uint8_t *)"x", 1);
     at_cluster_set_document(c, "web", (const uint8_t *)"{}", 2);
     c->revision = 99;
+    at_cluster_set_level(c, AT_PROTOCOL_VERSION);
 
     /* Loading and saving it again gives the same. */
     at_cluster_save(c, on_part, &before);
@@ -435,7 +436,7 @@ static void test_snapshot(void) {
     CHECK(c->ndocuments == 2 && d && d->len == 2 && !memcmp(d->data, "{}", 2) && !at_cluster_document(c, "none"));
     CHECK(at_cluster_node(c, "n1")->nvolumes == 2 && !strcmp(at_cluster_node(c, "n1")->volumes[1], "data"));
     const at_cluster_task *t = at_cluster_find_task(c, "web", "stopping");
-    CHECK(t && t->stop && c->revision == 99);
+    CHECK(t && t->stop && c->revision == 99 && c->level == AT_PROTOCOL_VERSION && before.parts[0].kind == AT_SAVED_LEVEL);
     CHECK(at_cluster_node(c, "n1")->used_cpu == 600 && at_cluster_node(c, "n1")->used_memory == 2 * GB);
     CHECK(at_cluster_node(c, "n2")->used_cpu == 0 && at_cluster_node(c, "n2")->status == AT_NODE_LOST);
     CHECK(at_cluster_find_task(c, "web", "ended")->ended && !at_cluster_find_task(c, "web", "lost")->ended);

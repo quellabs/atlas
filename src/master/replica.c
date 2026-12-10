@@ -429,8 +429,14 @@ static void on_tell(const char *text, void *ctx) {
  * @param ctx  the link
  */
 static void on_ready(at_client *c, void *ctx) {
-    (void)c;
-    ((link *)ctx)->ready = 1;
+    link *l = ctx;
+    if (at_client_version(c) < l->replica->h.level(l->replica->ctx)) {
+        at_log("master %s is too old for this cluster; it has to be upgraded", l->id);
+        l->refused = 1;
+        at_client_stop(c);
+        return;
+    }
+    l->ready = 1;
 }
 
 /**
@@ -441,10 +447,14 @@ static void on_ready(at_client *c, void *ctx) {
  * @param ctx  the link
  */
 static void on_message(at_client *c, const at_frame *f, void *ctx) {
-    (void)c;
     const link *l = ctx;
-    if (f->type == AT_MSG_RAFT && !l->replica->stopping) {
+    if (l->replica->stopping) {
+        return;
+    }
+    if (f->type == AT_MSG_RAFT) {
         at_replica_receive(l->replica, l->id, f);
+    } else {
+        l->replica->h.message(c, f, l->replica->ctx);
     }
 }
 
@@ -704,6 +714,27 @@ const char *at_replica_leader_address(const at_replica *r) {
     const char           *id = at_raft_leader(r->raft);
     const at_raft_member *m  = id && strcmp(id, r->options.id) != 0 ? find_member(r, id) : NULL;
     return m ? m->addr : NULL;
+}
+
+/**
+ * Lists the masters.
+ *
+ * @param r  the replica
+ * @return   the list
+ */
+const at_raft_members *at_replica_members(const at_replica *r) {
+    return at_raft_list(r->raft);
+}
+
+/**
+ * Checks whether a master takes part, as the leader sees it.
+ *
+ * @param r   the replica
+ * @param id  its ID
+ * @return    nonzero if it does
+ */
+int at_replica_heard(const at_replica *r, const char *id) {
+    return at_raft_heard(r->raft, id);
 }
 
 /**

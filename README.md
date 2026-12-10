@@ -336,7 +336,7 @@ running. On a system without systemd, let something else keep `atlas worker /etc
 | To | Do |
 |---|---|
 | Change a setting | Edit `/etc/atlas/worker/config.json`, then `sudo systemctl restart atlas-worker` |
-| Upgrade Atlas | Replace `/usr/local/bin/atlas`, then the same |
+| Upgrade Atlas | [One command](#upgrading-atlas) on your own computer, for all servers |
 | Read the log | `journalctl -u atlas-worker` |
 | Stop it for good | `sudo systemctl disable --now atlas-worker` |
 
@@ -417,6 +417,7 @@ With `--wait` the command lasts as long as the task and returns its exit code. W
 | Stop a service | Remove it from the file and deploy |
 | Add a machine | `atlas worker --create-config NAME`, copy the folder, start it |
 | Change what a machine offers | Restart its worker with other options; its tasks keep running |
+| Upgrade Atlas on all servers | `atlas upgrade FILE` |
 | Replace a master | `atlas masters remove m2`, then start it without a journal and add it again |
 
 In `atlas tasks` a task is shown as `OWNER/ID`; for a task `services/web.1a2b3c4d.5e6f7a8b` the
@@ -430,11 +431,26 @@ does not copy what is in volumes.
 
 **Certificates** last five years; Atlas warns during the last thirty days.
 
-**Upgrading.** Replace the program and restart all parts; containers keep running. On a server that
-starts them [with systemd](#5-after-a-restart-of-the-server), by restarting those. But if
-`AT_PROTOCOL_VERSION` in `include/atlas/msg.h` has changed, everything has to be upgraded together,
-with new journals: stop your services first, start the masters as if for the first time, and deploy
-again.
+### Upgrading Atlas
+
+On your own computer, next to the `ca` folder:
+
+```
+atlas upgrade ./atlas-new
+```
+
+`atlas-new` is the new program. Atlas sends it to all servers and replaces itself there, one server
+at a time. Containers keep running. If the new program does not work on a server, that server goes
+back to the old one within a minute, and the upgrade stops there.
+
+A server that is switched off is upgraded when it is back. `atlas upgrade` without a file shows
+which version every server has. If the `ca` folder is somewhere else, add `--ca FOLDER`.
+
+Versions from before 0.6 cannot be upgraded this way yet. Replace those by hand, one server after
+the other: put the new program in place of the old one, and restart what runs there. Containers keep
+running.
+
+[docs/upgrade.md](docs/upgrade.md) has the details.
 
 ## When something fails
 
@@ -471,4 +487,4 @@ Anyone who may run tasks has to be trusted with the machines. See
 
 [docs/](docs/README.md) explains how Atlas works inside, and why it was built that way.
 `tools/e2e.sh build` tests everything with real containers, in about ten minutes.
-`tools/test-setup.sh` tests setting up a server.
+`tools/test-setup.sh` tests setting up a server, and `tools/test-upgrade.sh` upgrading a cluster.

@@ -8,6 +8,10 @@
 #include "cli/programs.h"
 #include "core/util.h"
 #include "master/replica.h"
+#include "upgrade/install.h"
+#include "upgrade/keeper.h"
+#include "upgrade/rollout.h"
+#include "upgrade/updater.h"
 
 #include <signal.h>
 #include <stdio.h>
@@ -24,7 +28,8 @@ enum record {
     R_CLAIM,       /* id = owner; num = epoch; data = claim */
     R_TASK_STOP,   /* data = task_ref */
     R_DOCUMENT,    /* id = name; num = nonce; data = the document */
-    R_SAVED        /* this and higher: a part of a snapshot, plus its at_saved_kind */
+    R_SAVED,       /* this and higher: a part of a snapshot, plus its at_saved_kind */
+    R_LEVEL = 100  /* num = the language of the records after it */
 };
 
 /* A connected peer. */
@@ -524,6 +529,9 @@ static void on_commit(const at_record *r, void *ctx) {
     case R_DOCUMENT:
         apply_document(r);
         break;
+    case R_LEVEL:
+        at_cluster_set_level(cluster, r->num);
+        break;
     default:
         at_die("unknown journal record %d", r->type);
     }
@@ -585,6 +593,103 @@ static void on_lead(int leading, void *ctx) {
         if (l->role != AT_ROLE_MASTER) {
             send_to_leader(l->peer);
         }
+    }
+}
+
+/* ---- upgrading ---- */
+
+/**
+ * Tells the oldest language that a master must speak.
+ *
+ * @return  that of the records
+ */
+static int get_level(void) {
+    return cluster->level;
+}
+
+/**
+ * The same, for the replica.
+ *
+ * @param ctx  not used
+ * @return     the language
+ */
+static int on_level(void *ctx) {
+    (void)ctx;
+    return get_level();
+}
+
+/**
+ * Lets all masters save things in a newer language, once each of them knows
+ * it.
+ */
+static void raise_level(void) {
+    const at_raft_members *list  = at_replica_members(replica);
+    int                    level = AT_PROTOCOL_VERSION;
+    for (size_t i = 0; i < list->n; i++) {
+        const link *l = find_peer(AT_ROLE_MASTER, list->members[i].id);
+        if (l && at_peer_version(l->peer) < level) {
+            level = at_peer_version(l->peer);
+        } else if (!l && strcmp(list->members[i].id, options.id) != 0) {
+            return; /* who knows */
+        }
+    }
+    if (level > cluster->level) {
+        at_log("all masters have been upgraded; from now on they save what only they understand");
+        commit(R_LEVEL, "", (uint64_t)level, NULL, 0);
+    }
+}
+
+/**
+ * Lists all servers of the cluster, for upgrades.
+ *
+ * @param n  set to how many
+ * @return   the servers, to be freed
+ */
+static at_rollout_server *list_servers(size_t *n) {
+    const at_raft_members *list  = at_replica_members(replica);
+    size_t                 total = list->n + cluster->nnodes;
+    for (const link *l = links; l; l = l->next) {
+        total++;
+    }
+
+    at_rollout_server *all = at_xcalloc(total + 1, sizeof *all);
+    *n                     = 0;
+    for (size_t i = 0; i < list->n; i++) {
+        const char *id = list->members[i].id;
+        const link *l  = find_peer(AT_ROLE_MASTER, id);
+        all[(*n)++]    = (at_rollout_server){ AT_ROLE_MASTER, id, l ? l->peer : NULL, strcmp(id, options.id) == 0, at_replica_heard(replica, id) };
+    }
+    for (size_t i = 0; i < cluster->nnodes; i++) {
+        const link *l = find_worker(cluster->nodes[i]->id);
+        all[(*n)++]   = (at_rollout_server){ AT_ROLE_WORKER, cluster->nodes[i]->id, l ? l->peer : NULL, 0, l && l->reported };
+    }
+    for (const link *l = links; l; l = l->next) {
+        if (l->role == AT_ROLE_SUPERVISOR && is_accepted(l)) {
+            all[(*n)++] = (at_rollout_server){ AT_ROLE_SUPERVISOR, at_peer_id(l->peer), l->peer, 0, 1 };
+        }
+    }
+    return all;
+}
+
+/**
+ * Stops, to be started again as the new program.
+ */
+static void restart(void) {
+    stopping = 1;
+    at_net_stop(net);
+}
+
+/**
+ * Handles a message from another master that is not about Raft.
+ *
+ * @param c    the session with it
+ * @param f    the message
+ * @param ctx  not used
+ */
+static void on_master_message(at_client *c, const at_frame *f, void *ctx) {
+    (void)ctx;
+    if (at_updater_message(net, c, f) == AT_UPDATER_RESTART) {
+        restart();
     }
 }
 
@@ -819,7 +924,9 @@ static void on_hello(at_peer *p, uint64_t epoch, void *ctx) {
     at_peer_set_data(p, l);
 
     const char *id = at_peer_id(p);
-    if (l->role == AT_ROLE_MASTER) {
+    if (l->role == AT_ROLE_MASTER && at_peer_version(p) < cluster->level) {
+        at_peer_reject(p, AT_REJECT_VERSION, NULL, "that master is too old for this cluster; it has to be upgraded");
+    } else if (l->role == AT_ROLE_MASTER) {
         at_peer_accept(p, 1);
     } else if (!at_replica_leading(replica)) {
         send_to_leader(p);
@@ -854,6 +961,7 @@ static void on_close(at_peer *p, int reason, void *ctx) {
         at = &(*at)->next;
     }
     *at = l->next;
+    at_rollout_closed(p);
     /* Unless it already reconnected, or we are the ones shutting down. */
     if (l->reported && !stopping && !find_worker(at_peer_id(p))) {
         at_log("worker %s disconnected (%s)", at_peer_id(p), at_close_reason_name(reason));
@@ -954,10 +1062,15 @@ static void on_message(at_peer *p, const at_frame *f, void *ctx) {
     if (l->role == AT_ROLE_MASTER) {
         if (f->type == AT_MSG_RAFT) {
             at_replica_receive(replica, at_peer_id(p), f);
+        } else {
+            at_rollout_message(p, f);
         }
         return;
     }
-    int ok = l->role == AT_ROLE_WORKER ? from_worker(l, f, &arena) : from_supervisor(l, f, &arena);
+    int ok = at_rollout_message(p, f);
+    if (ok < 0) {
+        ok = l->role == AT_ROLE_WORKER ? from_worker(l, f, &arena) : from_supervisor(l, f, &arena);
+    }
     if (!ok) {
         at_log("unacceptable message 0x%04x from %s", f->type, at_peer_id(p));
         at_peer_reject(p, AT_REJECT_DENIED, NULL, "unacceptable message");
@@ -970,13 +1083,9 @@ static void on_message(at_peer *p, const at_frame *f, void *ctx) {
 /**
  * Declares nodes lost that have been disconnected for too long.
  *
- * @param timer  the timer
+ * @param now  the time
  */
-static void on_lost_timer(uv_timer_t *timer) {
-    uint64_t now = uv_now(timer->loop);
-    if (!at_replica_leading(replica)) {
-        return;
-    }
+static void find_lost(uint64_t now) {
     for (size_t i = 0; i < cluster->nnodes; i++) {
         at_node *n = cluster->nodes[i];
         if (n->status != AT_NODE_DOWN || now - n->down_since < lost_ms) {
@@ -986,6 +1095,23 @@ static void on_lost_timer(uv_timer_t *timer) {
         at_log("node %s is lost", n->id);
         commit(R_NODE_LOST, n->id, 0, NULL, 0);
     }
+}
+
+/**
+ * Called every second.
+ *
+ * @param timer  the timer
+ */
+static void on_second(uv_timer_t *timer) {
+    int leading = at_replica_leading(replica);
+    if (leading || at_replica_leader_address(replica)) {
+        at_keeper_ready();
+    }
+    if (leading) {
+        find_lost(uv_now(timer->loop));
+        raise_level();
+    }
+    at_rollout_tick(leading);
 }
 
 /**
@@ -1103,10 +1229,10 @@ static void check_addresses(void) {
 static void run(void) {
     uv_loop_t *loop = at_net_loop(net);
     /* Closing them ends after this has returned. */
-    static uv_timer_t  lost_timer;
+    static uv_timer_t  seconds;
     static uv_signal_t sigint, sigterm;
-    uv_timer_init(loop, &lost_timer);
-    uv_timer_start(&lost_timer, on_lost_timer, 1000, 1000);
+    uv_timer_init(loop, &seconds);
+    uv_timer_start(&seconds, on_second, 1000, 1000);
     uv_signal_init(loop, &sigint);
     uv_signal_init(loop, &sigterm);
     uv_signal_start(&sigint, on_signal, SIGINT);
@@ -1116,7 +1242,7 @@ static void run(void) {
     at_net_run(net);
     at_log("stopping");
 
-    uv_close((uv_handle_t *)&lost_timer, NULL);
+    uv_close((uv_handle_t *)&seconds, NULL);
     uv_close((uv_handle_t *)&sigint, NULL);
     uv_close((uv_handle_t *)&sigterm, NULL);
 }
@@ -1130,7 +1256,7 @@ static void run(void) {
  */
 int at_master_main(int argc, char **argv) {
     static const at_server_handlers  handlers = { on_hello, on_message, on_close };
-    static const at_replica_handlers changes  = { on_commit, on_save, on_restore, on_lead, on_masters, send_to_master };
+    static const at_replica_handlers changes  = { on_commit, on_save, on_restore, on_lead, on_masters, send_to_master, on_master_message, on_level };
     parse_args(argc, argv);
     net        = at_open_net(tls_dir);
     last_nonce = at_random64(); /* other masters see our nonces too */
@@ -1144,12 +1270,14 @@ int at_master_main(int argc, char **argv) {
         at_die("cannot listen on %s as cluster %s", listen_addr, options.cluster);
     }
     replica = at_replica_start(net, &options, &changes, NULL);
+    at_rollout_start(&(at_rollout_host){ net, list_servers, get_level, restart });
     run();
 
+    at_rollout_stop();
     at_replica_stop(replica);
     at_net_destroy(net);
     at_server_free(server);
     at_replica_free(replica);
     at_cluster_free(cluster);
-    return 0;
+    return at_install_status(0);
 }

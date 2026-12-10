@@ -1,6 +1,7 @@
 /* Who may connect to whom. The bytes themselves are covered by test_transport. */
 #include "atlas/session.h"
 #include "check.h"
+#include "net/program.h"
 
 #include <string.h>
 #include <uv.h>
@@ -201,10 +202,41 @@ static void test_roles(void) {
     CHECK(connects(NULL, NULL, AT_ROLE_WORKER, "node-1"));
 }
 
+/* ---- signed programs ---- */
+
+static void test_signatures(void) {
+    uint8_t         signature[AT_MAX_SIGNATURE];
+    at_program_file p;
+    at_net         *ours = make_net("tls-worker"), *none = make_net(NULL), *other = make_net("tls-stranger");
+    at_program_describe(&p);
+    p.info.made = 1234;
+    CHECK(!at_program_signed(&p.info, ours));
+    CHECK(!at_program_sign(&p.info, "tls-worker", signature)); /* not a CA */
+
+    CHECK(at_program_sign(&p.info, "tls-ca", signature));
+    CHECK(at_program_signed(&p.info, ours) && !at_program_signed(&p.info, none) && !at_program_signed(&p.info, other));
+    p.info.made++;
+    CHECK(!at_program_signed(&p.info, ours));
+    p.info.made--;
+    p.info.hash[31] ^= 1;
+    CHECK(!at_program_signed(&p.info, ours));
+
+    /* This test is an Atlas program itself, in a way. */
+    char   path[1024];
+    size_t size = sizeof path;
+    CHECK(uv_exepath(path, &size) == 0 && at_program_read(&p, path));
+    CHECK(p.info.protocol == AT_PROTOCOL_VERSION && p.info.oldest == AT_PROTOCOL_OLDEST && p.info.size > 10000);
+    CHECK(!at_program_read(&p, "tls-ca/ca.pem") && !at_program_read(&p, "tls-nowhere"));
+    at_net_destroy(ours);
+    at_net_destroy(none);
+    at_net_destroy(other);
+}
+
 int main(void) {
     clean_up();
     test_certificates();
     test_roles();
+    test_signatures();
     clean_up();
     puts("test_tls ok");
     return 0;

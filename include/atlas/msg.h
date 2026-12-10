@@ -8,8 +8,12 @@
 
 #include "atlas/net.h"
 
-/* Both sides must match. Raise it whenever an encoding changes. */
-#define AT_PROTOCOL_VERSION 5
+/* The language that programs speak, and the oldest one that they still
+ * understand: see docs/upgrade.md. Raise the first whenever an encoding
+ * changes, and keep the second one lower, so that a running cluster can be
+ * upgraded. Both sides of a connection speak the older one's language. */
+#define AT_PROTOCOL_VERSION 6
+#define AT_PROTOCOL_OLDEST  5
 
 #define AT_ID_MAX             63 /* [a-z0-9][a-z0-9._-]* */
 #define AT_TEXT_MAX           1024
@@ -34,6 +38,10 @@
 #define AT_MAX_DOCUMENT       (512u * 1024u)
 #define AT_MAX_LOG            (512u * 1024u)
 #define AT_MAX_LOG_LINES      10000
+#define AT_MAX_SERVERS        10000
+#define AT_MAX_PIECE          (256u * 1024u) /* of a program */
+#define AT_MAX_SIGNATURE      128
+#define AT_HASH               32 /* bytes */
 
 enum at_msg_type {
     /* Session: handled by session.h, never seen by the application. */
@@ -70,7 +78,14 @@ enum at_msg_type {
     AT_MSG_LOGS          = 0x0406, /* admin -> master -> worker: an at_log_request */
     AT_MSG_LOG           = 0x0407, /* worker -> master -> admin: an at_log_lines, with the request ID of AT_MSG_LOGS */
     /* Masters */
-    AT_MSG_RAFT = 0x0500 /* an at_raft_message */
+    AT_MSG_RAFT = 0x0500, /* an at_raft_message */
+    /* Upgrading, since version 6: see docs/upgrade.md. A program is fetched
+     * piece by piece, by whoever is told of it. */
+    AT_MSG_UPGRADE        = 0x0600, /* admin -> master, and master -> server: an at_program */
+    AT_MSG_UPGRADE_RESULT = 0x0601, /* back, an at_master_result: the master has it; or why not */
+    AT_MSG_PIECE_GET      = 0x0602, /* an at_piece without data */
+    AT_MSG_PIECE          = 0x0603, /* and the whole one back */
+    AT_MSG_SERVERS        = 0x0604  /* admin -> master (empty), and an at_server_list back */
 };
 
 /* ---- session ---- */
@@ -86,12 +101,26 @@ enum at_role {
 
 #define AT_ADMIN_OWNER "cli"
 
+/* A program, such as this one. */
+typedef struct {
+    const char    *release;  /* "0.6.0"; or "" if not known */
+    const char    *platform; /* "linux-amd64" */
+    uint8_t        hash[AT_HASH];
+    uint64_t       made;             /* when it was signed, in seconds; 0 if it was not */
+    uint16_t       protocol, oldest; /* the languages it speaks; these and the rest not in HELLO */
+    uint32_t       size;
+    const uint8_t *signature; /* of all of the above, by the CA */
+    uint32_t       signature_len;
+} at_program;
+
 typedef struct {
     uint8_t     role;
     const char *cluster;
     const char *id;
     uint64_t    epoch;   /* 0 = new instance, take over; else resume this epoch */
     uint8_t     standby; /* do not take over while another instance is connected */
+    uint16_t    version; /* the language to speak; 0 = AT_PROTOCOL_VERSION */
+    at_program  program; /* what is running; since version 6 */
 } at_hello;
 
 typedef struct {
@@ -389,6 +418,37 @@ typedef struct {
     uint32_t       len;
 } at_log_lines;
 
+/* ---- upgrading ---- */
+
+typedef struct {
+    uint8_t        hash[AT_HASH]; /* of the program */
+    uint32_t       offset;
+    const uint8_t *data;
+    uint32_t       len;
+} at_piece;
+
+enum at_server_state {
+    AT_SERVER_DONE,  /* it has the right program */
+    AT_SERVER_WAITS, /* for its turn */
+    AT_SERVER_BUSY,
+    AT_SERVER_AWAY,    /* not connected */
+    AT_SERVER_TOO_OLD, /* to be upgraded like this */
+    AT_SERVER_OTHER    /* it has a program that we have no replacement for */
+};
+
+typedef struct {
+    uint8_t     role;
+    const char *id;
+    const char *release, *platform; /* or "" */
+    uint8_t     state;              /* enum at_server_state */
+} at_server_info;
+
+typedef struct {
+    const char     *stopped; /* why the upgrade does not go on, or "" */
+    at_server_info *servers;
+    uint32_t        nservers;
+} at_server_list;
+
 /* ---- encoding ---- */
 
 /* Zero-initialize. Reusable: encoding overwrites it. */
@@ -434,5 +494,8 @@ AT_DECLARE_MESSAGE(raft_message)
 AT_DECLARE_MESSAGE(document)
 AT_DECLARE_MESSAGE(log_request)
 AT_DECLARE_MESSAGE(log_lines)
+AT_DECLARE_MESSAGE(program)
+AT_DECLARE_MESSAGE(piece)
+AT_DECLARE_MESSAGE(server_list)
 
 #endif

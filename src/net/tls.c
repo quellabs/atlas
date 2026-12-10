@@ -212,6 +212,19 @@ void at_tls_free(at_tls *t) {
     free(t);
 }
 
+/**
+ * Checks whether our CA has signed something.
+ *
+ * @param t          the certificates
+ * @param hash       the SHA-256 hash of what was signed
+ * @param signature  the signature
+ * @param len        its length
+ * @return           nonzero if it has
+ */
+int at_tls_signed(at_tls *t, const uint8_t hash[32], const uint8_t *signature, size_t len) {
+    return mbedtls_pk_verify(&t->ca.pk, MBEDTLS_MD_SHA256, hash, 32, signature, len) == 0;
+}
+
 /* ---- sessions ---- */
 
 /**

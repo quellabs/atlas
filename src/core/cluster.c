@@ -18,7 +18,24 @@ at_cluster *at_cluster_create(const at_cluster_events *events) {
         at_die("out of memory");
     }
     c->events = *events;
+    c->level  = AT_FIRST_LEVEL;
     return c;
+}
+
+/**
+ * Sets the language of what the masters save. Exits if we do not know it.
+ *
+ * @param c      the cluster
+ * @param level  the language
+ */
+void at_cluster_set_level(at_cluster *c, uint64_t level) {
+    if (level > AT_PROTOCOL_VERSION) {
+        at_die("the cluster has been upgraded, and this Atlas is too old for it now");
+    }
+    if (level < AT_PROTOCOL_OLDEST) {
+        at_die("this Atlas is too new for what is in the journal; use one in between first");
+    }
+    c->level = (int)level;
 }
 
 /**

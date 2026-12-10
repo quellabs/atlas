@@ -954,6 +954,16 @@ at_net *at_net_create(const at_net_options *options) {
 }
 
 /**
+ * Returns our certificates.
+ *
+ * @param net  the network
+ * @return     the certificates, or NULL
+ */
+at_tls *at_net_tls(const at_net *net) {
+    return net->opt.tls;
+}
+
+/**
  * Returns the libuv loop, for adding your own timers and handles.
  *
  * @param net  the network

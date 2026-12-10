@@ -47,6 +47,9 @@ void at_cluster_save(const at_cluster *c, at_save_cb save, void *ctx) {
     int         role;
     const char *id;
     uint64_t    epoch;
+    if (c->level != AT_FIRST_LEVEL) { /* which old masters do not know of */
+        save(AT_SAVED_LEVEL, "", (uint64_t)c->level, NULL, 0, ctx);
+    }
     for (size_t i = 0; at_fence_get(c->fence, i, &role, &id, &epoch); i++) {
         uint8_t byte = (uint8_t)role;
         save(AT_SAVED_EPOCH, id, epoch, &byte, 1, ctx);
@@ -138,6 +141,9 @@ int at_cluster_load(at_cluster *c, int kind, const char *id, uint64_t num, const
         return load_node(c, data, len);
     case AT_SAVED_TASK:
         return load_task(c, data, len);
+    case AT_SAVED_LEVEL:
+        at_cluster_set_level(c, num);
+        return 1;
     case AT_SAVED_ENDED:
         c->ended = num;
         return 1;

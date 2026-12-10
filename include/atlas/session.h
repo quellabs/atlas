@@ -5,11 +5,17 @@
  *    | <--- WELCOME (epoch) ------ |   at_peer_accept
  *    |  or  REJECT (reason)        |   at_peer_reject
  *
+ * HELLO says which version of the language the peer speaks. A master that does
+ * not know it refuses, and the peer tries an older one.
+ *
  * The transport's rules in net.h apply here too. */
 #ifndef ATLAS_SESSION_H
 #define ATLAS_SESSION_H
 
 #include "atlas/msg.h"
+
+/* What to tell masters about this program. It must stay. */
+void at_session_identify(const at_program *p);
 
 /* ---- master side ---- */
 
@@ -41,8 +47,11 @@ int         at_peer_role(const at_peer *p);
 const char *at_peer_id(const at_peer *p);
 uint64_t    at_peer_epoch(const at_peer *p);
 int         at_peer_standby(const at_peer *p);
+int         at_peer_version(const at_peer *p);
 void        at_peer_set_data(at_peer *p, void *data);
 void       *at_peer_data(const at_peer *p);
+
+const at_program *at_peer_program(const at_peer *p);
 
 /* ---- worker and supervisor side ---- */
 
@@ -78,5 +87,7 @@ void       at_client_free(at_client *c);
 
 int      at_client_send(at_client *c, uint16_t type, uint64_t request_id, const at_buf *payload);
 uint64_t at_client_epoch(const at_client *c);
+int      at_client_version(const at_client *c);
+int      at_client_waiting(const at_client *c);
 
 #endif

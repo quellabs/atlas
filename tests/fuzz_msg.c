@@ -21,7 +21,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (size < 1) {
         return 0;
     }
-    int pick = data[0] % 20;
+    int pick = data[0] % 23;
     data++;
     size--;
     at_arena arena = { 0 };
@@ -47,6 +47,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         TRY(17, document)
         TRY(18, log_request)
         TRY(19, log_lines)
+        TRY(20, program)
+        TRY(21, piece)
+        TRY(22, server_list)
     }
     at_arena_free(&arena);
     at_buf_free(&buf);
