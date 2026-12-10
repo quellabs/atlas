@@ -1,0 +1,25 @@
+/* Small helpers shared by the programs: logging, memory and parsing. */
+#ifndef ATLAS_UTIL_H
+#define ATLAS_UTIL_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#if defined(__MINGW32__)
+#define AT_PRINTF(f, a) __attribute__((format(gnu_printf, f, a)))
+#elif defined(__GNUC__)
+#define AT_PRINTF(f, a) __attribute__((format(printf, f, a)))
+#else
+#define AT_PRINTF(f, a)
+#endif
+
+void at_log(const char *fmt, ...) AT_PRINTF(1, 2);
+void at_die(const char *fmt, ...) AT_PRINTF(1, 2);
+
+void *at_xcalloc(size_t n, size_t size);
+void *at_xrealloc(void *p, size_t size);
+
+uint32_t at_parse_cpu(const char *s);
+uint64_t at_parse_memory(const char *s);
+
+#endif

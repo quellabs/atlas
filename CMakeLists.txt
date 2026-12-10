@@ -23,10 +23,22 @@ FetchContent_Declare(libuv
   GIT_REPOSITORY https://github.com/libuv/libuv.git
   GIT_TAG b2f1760973bfaed11a0b8e76b321b9620f8e76f8 # v1.53.0
 )
-FetchContent_MakeAvailable(libuv)
+set(LLHTTP_BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(LLHTTP_BUILD_STATIC_LIBS ON CACHE BOOL "" FORCE)
+FetchContent_Declare(llhttp
+  GIT_REPOSITORY https://github.com/nodejs/llhttp.git
+  GIT_TAG ef74aca5c673d6f682214a63ec9f5d23aff977f4 # v9.5.0
+)
+FetchContent_Declare(yyjson
+  GIT_REPOSITORY https://github.com/ibireme/yyjson.git
+  GIT_TAG 6447536015f3d600f3d65323b10976103b337ca7 # 0.13.0
+)
+FetchContent_MakeAvailable(libuv llhttp yyjson)
 
 add_library(atlas_net STATIC
+  src/core/cluster.c
   src/core/state.c
+  src/core/util.c
   src/net/frame.c
   src/net/msg.c
   src/net/session.c
@@ -40,8 +52,19 @@ add_executable(netload tools/netload.c)
 target_link_libraries(netload PRIVATE atlas_net)
 target_compile_options(netload PRIVATE -Wall -Wextra)
 
+add_executable(atlas-master src/master/main.c src/master/journal.c)
+target_link_libraries(atlas-master PRIVATE atlas_net)
+add_executable(atlas-agent src/agent/main.c src/agent/docker.c)
+target_link_libraries(atlas-agent PRIVATE atlas_net llhttp_static yyjson)
+add_executable(atlas src/cli/main.c)
+target_link_libraries(atlas PRIVATE atlas_net)
+foreach(name atlas-master atlas-agent atlas)
+  target_include_directories(${name} PRIVATE src)
+  target_compile_options(${name} PRIVATE -Wall -Wextra -Wshadow)
+endforeach()
+
 enable_testing()
-foreach(name test_frame test_msg test_session test_transport)
+foreach(name test_cluster test_frame test_journal test_msg test_session test_transport)
   add_executable(${name} tests/${name}.c)
   target_include_directories(${name} PRIVATE src)
   target_link_libraries(${name} PRIVATE atlas_net)
@@ -50,6 +73,8 @@ foreach(name test_frame test_msg test_session test_transport)
   set_tests_properties(${name} PROPERTIES TIMEOUT 60)
 endforeach()
 
+target_sources(test_journal PRIVATE src/master/journal.c)
+
 if(ATLAS_FUZZ)
   foreach(name frame msg)
     add_executable(fuzz_${name} tests/fuzz_${name}.c src/net/${name}.c)
@@ -57,4 +82,9 @@ if(ATLAS_FUZZ)
     target_compile_options(fuzz_${name} PRIVATE -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)
     target_link_options(fuzz_${name} PRIVATE -fsanitize=fuzzer,address,undefined)
   endforeach()
+endif()
+
+option(ATLAS_CHECKS "Check style, run static analysis and look for copies before compiling" ON)
+if(ATLAS_CHECKS)
+  include(cmake/Checks.cmake)
 endif()

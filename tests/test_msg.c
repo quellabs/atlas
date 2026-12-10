@@ -6,117 +6,144 @@
 /* Encodes, decodes and encodes again: both encodings must match. Then every
  * truncation, and one extra byte, must be refused. Leaves the decoded message
  * in `out`, owned by `arena`. */
-#define ROUND_TRIP(name, in, out)                                                   \
-    do {                                                                            \
-        at_buf b_ = {0}, again_ = {0};                                              \
-        CHECK(at_encode_##name(&b_, (in)) == AT_OK);                                \
-        CHECK(at_decode_##name(&arena, b_.data, b_.len, (out)) == AT_OK);           \
-        CHECK(at_encode_##name(&again_, (out)) == AT_OK);                           \
-        CHECK(b_.len == again_.len && memcmp(b_.data, again_.data, b_.len) == 0);   \
-        for (size_t n_ = 0; n_ <= b_.len + 1; n_++) {                               \
-            uint8_t *exact_ = calloc(1, n_ + 1);                                    \
-            at_arena a_ = {0};                                                      \
-            at_##name m_;                                                           \
-            CHECK(exact_);                                                          \
-            memcpy(exact_, b_.data, n_ < b_.len ? n_ : b_.len);                     \
+#define ROUND_TRIP(name, in, out)                                                       \
+    do {                                                                                \
+        at_buf b_ = { 0 }, again_ = { 0 };                                              \
+        CHECK(at_encode_##name(&b_, (in)) == AT_OK);                                    \
+        CHECK(at_decode_##name(&arena, b_.data, b_.len, (out)) == AT_OK);               \
+        CHECK(at_encode_##name(&again_, (out)) == AT_OK);                               \
+        CHECK(b_.len == again_.len && memcmp(b_.data, again_.data, b_.len) == 0);       \
+        for (size_t n_ = 0; n_ <= b_.len + 1; n_++) {                                   \
+            uint8_t  *exact_ = calloc(1, n_ + 1);                                       \
+            at_arena  a_     = { 0 };                                                   \
+            at_##name m_;                                                               \
+            CHECK(exact_);                                                              \
+            memcpy(exact_, b_.data, n_ < b_.len ? n_ : b_.len);                         \
             CHECK((at_decode_##name(&a_, exact_, n_, &m_) == AT_OK) == (n_ == b_.len)); \
-            at_arena_free(&a_);                                                     \
-            free(exact_);                                                           \
-        }                                                                           \
-        at_buf_free(&b_);                                                           \
-        at_buf_free(&again_);                                                       \
+            at_arena_free(&a_);                                                         \
+            free(exact_);                                                               \
+        }                                                                               \
+        at_buf_free(&b_);                                                               \
+        at_buf_free(&again_);                                                           \
     } while (0)
 
 static at_arena arena;
 
 static at_task sample_task(void) {
-    static const char *args[] = {"nginx", "-g", "daemon off;", ""};
-    static const char *env[] = {"A=1", "EMPTY="};
-    static at_port ports[] = {{8080, 80, AT_TCP}, {5353, 53, AT_UDP}};
-    at_task t = {"web-1", "web", "nginx:1.29", {1500, 1ull << 33}, args, env, ports, 4, 2, 2};
+    static const char *args[]  = { "nginx", "-g", "daemon off;", "" };
+    static const char *env[]   = { "A=1", "EMPTY=" };
+    static at_port     ports[] = {
+        { 8080, 80, AT_TCP },
+        { 5353, 53, AT_UDP }
+    };
+    at_resources resources = { 1500, 1ull << 33 };
+    at_task      t         = { "web-1", "web", "nginx:1.29", resources, args, env, ports, 4, 2, 2 };
     return t;
 }
 
 static void test_round_trips(void) {
-    at_hello hello = {AT_ROLE_SCHEDULER, "prod", "services", 0x1122334455667788ull}, hello2;
+    at_hello hello = { AT_ROLE_SCHEDULER, "prod", "services", 0x1122334455667788ull }, hello2;
     ROUND_TRIP(hello, &hello, &hello2);
     CHECK(hello2.role == AT_ROLE_SCHEDULER && hello2.epoch == hello.epoch);
     CHECK(!strcmp(hello2.cluster, "prod") && !strcmp(hello2.id, "services"));
 
-    at_welcome welcome = {7}, welcome2;
+    at_welcome welcome = { 7 }, welcome2;
     ROUND_TRIP(welcome, &welcome, &welcome2);
 
-    at_reject reject = {AT_REJECT_NOT_LEADER, "10.0.0.2:7400", NULL}, reject2;
+    at_reject reject = { AT_REJECT_NOT_LEADER, "10.0.0.2:7400", NULL }, reject2;
     ROUND_TRIP(reject, &reject, &reject2);
     CHECK(!strcmp(reject2.leader, "10.0.0.2:7400") && !strcmp(reject2.message, ""));
 
     at_task_status statuses[] = {
-        {{"services", "web-1"}, AT_TASK_RUNNING, 0, ""},
-        {{"batch", "job-9"}, AT_TASK_EXITED, -1, "out of memory"},
+        { { "services", "web-1" }, AT_TASK_RUNNING, 0,  ""              },
+        { { "batch", "job-9" },    AT_TASK_EXITED,  -1, "out of memory" },
     };
     at_task_status status2;
     ROUND_TRIP(task_status, &statuses[1], &status2);
     CHECK(status2.exit_code == -1 && status2.state == AT_TASK_EXITED);
 
-    at_node_report report = {"linux", "amd64", {8000, 1ull << 34}, statuses, 2}, report2;
+    at_resources   total  = { 8000, 1ull << 34 };
+    at_node_report report = { "linux", "amd64", total, statuses, 2 }, report2;
     ROUND_TRIP(node_report, &report, &report2);
     CHECK(report2.ntasks == 2 && !strcmp(report2.tasks[1].task.id, "job-9"));
     report.ntasks = 0;
     ROUND_TRIP(node_report, &report, &report2);
 
-    at_task_start start = {"services", sample_task()}, start2;
+    at_task_start start = { "services", sample_task() }, start2;
     ROUND_TRIP(task_start, &start, &start2);
     CHECK(start2.task.nargs == 4 && !strcmp(start2.task.args[2], "daemon off;"));
     CHECK(start2.task.ports[1].host == 5353 && start2.task.ports[1].protocol == AT_UDP);
     CHECK(start2.task.resources.cpu_milli == 1500 && start2.task.resources.memory == 1ull << 33);
 
-    at_task_stop stop = {{"services", "web-1"}, 10000}, stop2;
+    at_task_ref  ref  = { "services", "web-1" };
+    at_task_stop stop = { ref, 10000 }, stop2;
     ROUND_TRIP(task_stop, &stop, &stop2);
 
-    at_placement placements[] = {{"node-1", sample_task()}, {"node-2", sample_task()}};
-    at_condition conditions[] = {{AT_IF_GROUP_ABSENT, "node-1", "web"}};
-    at_claim claim = {42, placements, conditions, 2, 1}, claim2;
+    at_placement placements[] = {
+        { "node-1", sample_task() },
+        { "node-2", sample_task() }
+    };
+    at_condition conditions[] = {
+        { AT_IF_GROUP_ABSENT, "node-1", "web" }
+    };
+    at_claim claim = { 42, placements, conditions, 2, 1 }, claim2;
     ROUND_TRIP(claim, &claim, &claim2);
     CHECK(claim2.seq == 42 && claim2.nplacements == 2 && claim2.nconditions == 1);
     CHECK(!strcmp(claim2.placements[1].node, "node-2") && !strcmp(claim2.placements[1].task.env[0], "A=1"));
 
-    at_claim_result result = {42, 1001, AT_CLAIM_NO_FIT, 1, "node-2 is full"}, result2;
+    at_claim_result result = { 42, 1001, AT_CLAIM_NO_FIT, 1, "node-2 is full" }, result2;
     ROUND_TRIP(claim_result, &result, &result2);
     CHECK(result2.code == AT_CLAIM_NO_FIT && result2.index == 1 && result2.revision == 1001);
+
+    at_resources used = { 500, 1 << 20 };
+    at_node_info node = { 7, "node-1", AT_NODE_DOWN, "linux", "x86_64", total, used }, node2;
+    ROUND_TRIP(node_info, &node, &node2);
+    CHECK(node2.status == AT_NODE_DOWN && node2.used.cpu_milli == 500);
+    at_task_info info = { 8, statuses[1], "web", "node-1", "nginx", used }, info2;
+    ROUND_TRIP(task_info, &info, &info2);
+    CHECK(!strcmp(info2.status.message, "out of memory") && !strcmp(info2.node, "node-1"));
+    at_synced synced = { 99 }, synced2;
+    ROUND_TRIP(synced, &synced, &synced2);
 }
 
 static void test_invalid(void) {
-    at_buf b = {0};
-    const char *bad[] = {"", "-a", ".a", "Web", "a b", "a/b", NULL,
-                         "a123456789012345678901234567890123456789012345678901234567890123"};
+    at_buf      b     = { 0 };
+    const char *bad[] = { "", "-a", ".a", "Web", "a b", "a/b", NULL,
+                          "a123456789012345678901234567890123456789012345678901234567890123" };
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
         CHECK(!at_id_valid(bad[i]));
-        at_hello m = {AT_ROLE_AGENT, "prod", bad[i], 0};
+        at_hello m = { AT_ROLE_AGENT, "prod", bad[i], 0 };
         CHECK(at_encode_hello(&b, &m) == AT_ERR_INVALID);
     }
     CHECK(at_id_valid("a12345678901234567890123456789012345678901234567890123456789012"));
 
-    at_hello role = {3, "prod", "a", 0};
+    at_hello role = { 4, "prod", "a", 0 };
     CHECK(at_encode_hello(&b, &role) == AT_ERR_INVALID);
-    at_welcome zero = {0};
+    at_welcome zero = { 0 };
     CHECK(at_encode_welcome(&b, &zero) == AT_ERR_INVALID);
 
-    at_claim empty = {0};
+    at_claim empty = { 0 };
     CHECK(at_encode_claim(&b, &empty) == AT_ERR_INVALID);
-    at_placement p = {"node-1", sample_task()};
-    at_claim claim = {1, &p, NULL, 1, 0};
-    p.task.image = "";
+    at_placement p     = { "node-1", sample_task() };
+    at_claim     claim = { 1, &p, NULL, 1, 0 };
+    p.task.image       = "";
     CHECK(at_encode_claim(&b, &claim) == AT_ERR_INVALID);
-    p.task = sample_task();
-    at_port port = {0, 80, AT_TCP};
-    p.task.ports = &port;
+    p.task                     = sample_task();
+    p.task.resources.cpu_milli = 0;
+    CHECK(at_encode_claim(&b, &claim) == AT_ERR_INVALID);
+    p.task                  = sample_task();
+    p.task.resources.memory = AT_MIN_MEMORY - 1;
+    CHECK(at_encode_claim(&b, &claim) == AT_ERR_INVALID);
+    p.task        = sample_task();
+    at_port port  = { 0, 80, AT_TCP };
+    p.task.ports  = &port;
     p.task.nports = 1;
     CHECK(at_encode_claim(&b, &claim) == AT_ERR_INVALID);
     claim.nplacements = AT_MAX_PLACEMENTS + 1;
     CHECK(at_encode_claim(&b, &claim) == AT_ERR_INVALID);
 
     /* Another version is told apart from garbage. */
-    at_hello hello = {AT_ROLE_AGENT, "prod", "a", 0}, out;
+    at_hello hello = { AT_ROLE_AGENT, "prod", "a", 0 }, out;
     CHECK(at_encode_hello(&b, &hello) == AT_OK);
     b.data[5]++;
     CHECK(at_decode_hello(&arena, b.data, b.len, &out) == AT_ERR_VERSION);
@@ -125,8 +152,11 @@ static void test_invalid(void) {
 
     /* A NUL inside a string cannot smuggle in a shorter one. */
     CHECK(at_encode_hello(&b, &hello) == AT_OK);
-    for (size_t i = 0; i < b.len; i++)
-        if (b.data[i] == 'o') b.data[i] = 0;
+    for (size_t i = 0; i < b.len; i++) {
+        if (b.data[i] == 'o') {
+            b.data[i] = 0;
+        }
+    }
     CHECK(at_decode_hello(&arena, b.data, b.len, &out) == AT_ERR_INVALID);
     at_buf_free(&b);
 }
@@ -135,10 +165,10 @@ static void test_transitions(void) {
     for (int from = 0; from <= 7; from++) {
         for (int to = 0; to <= 7; to++) {
             int valid = from >= 1 && from <= 6 && to >= 1 && to <= 6;
-            int want = !valid ? AT_TRANSITION_INVALID
-                     : from == to ? AT_TRANSITION_SAME
-                     : from <= AT_TASK_RUNNING && to > from ? AT_TRANSITION_CHANGED
-                     : AT_TRANSITION_INVALID;
+            int want  = !valid                                 ? AT_TRANSITION_INVALID
+                        : from == to                           ? AT_TRANSITION_SAME
+                        : from <= AT_TASK_RUNNING && to > from ? AT_TRANSITION_CHANGED
+                                                               : AT_TRANSITION_INVALID;
             CHECK(at_task_transition(from, to) == want);
         }
     }
@@ -147,7 +177,7 @@ static void test_transitions(void) {
 
 static void test_fence(void) {
     at_fence *f = at_fence_create();
-    uint64_t e = 0;
+    uint64_t  e = 0;
     CHECK(f);
     CHECK(at_fence_admit(f, AT_ROLE_SCHEDULER, "web", 0, &e) == AT_OK && e == 1);
     CHECK(at_fence_admit(f, AT_ROLE_SCHEDULER, "web", 1, &e) == AT_OK && e == 1); /* resume */

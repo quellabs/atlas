@@ -9,42 +9,58 @@
 #include "atlas/net.h"
 
 /* Both sides must match. Raise it whenever an encoding changes. */
-#define AT_PROTOCOL_VERSION 1
+#define AT_PROTOCOL_VERSION 2
 
-#define AT_ID_MAX 63 /* [a-z0-9][a-z0-9._-]* */
-#define AT_TEXT_MAX 1024
-#define AT_MAX_ARGS 256
-#define AT_MAX_ENV 256
-#define AT_MAX_PORTS 64
-#define AT_MAX_PLACEMENTS 256
-#define AT_MAX_CONDITIONS 256
+#define AT_ID_MAX             63 /* [a-z0-9][a-z0-9._-]* */
+#define AT_TEXT_MAX           1024
+#define AT_MIN_MEMORY         (6u * 1024u * 1024u) /* Docker's minimum */
+#define AT_MAX_ARGS           256
+#define AT_MAX_ENV            256
+#define AT_MAX_PORTS          64
+#define AT_MAX_PLACEMENTS     256
+#define AT_MAX_CONDITIONS     256
 #define AT_MAX_REPORTED_TASKS 4096
 
 enum at_msg_type {
     /* Session: handled by session.h, never seen by the application. */
-    AT_MSG_HELLO = 0x0100,   /* peer -> master */
-    AT_MSG_WELCOME = 0x0101, /* master -> peer */
-    AT_MSG_REJECT = 0x0102,  /* master -> peer */
+    AT_MSG_HELLO     = 0x0100, /* peer -> master */
+    AT_MSG_WELCOME   = 0x0101, /* master -> peer */
+    AT_MSG_REJECT    = 0x0102, /* master -> peer */
     AT_MSG_APP_FIRST = 0x0200,
     /* Agents */
     AT_MSG_NODE_REPORT = 0x0200, /* agent -> master, after every connect */
-    AT_MSG_TASK_START = 0x0201,  /* master -> agent */
-    AT_MSG_TASK_STOP = 0x0202,   /* scheduler -> master -> agent */
+    AT_MSG_TASK_START  = 0x0201, /* master -> agent */
+    AT_MSG_TASK_STOP   = 0x0202, /* scheduler -> master -> agent */
     AT_MSG_TASK_STATUS = 0x0203, /* agent -> master */
+    AT_MSG_TASK_FORGET = 0x0204, /* master -> agent: its end is recorded; an at_task_stop */
     /* Schedulers */
-    AT_MSG_CLAIM = 0x0300,       /* scheduler -> master */
-    AT_MSG_CLAIM_RESULT = 0x0301 /* master -> scheduler */
+    AT_MSG_CLAIM        = 0x0300, /* scheduler -> master */
+    AT_MSG_CLAIM_RESULT = 0x0301, /* master -> scheduler */
+    /* After WATCH (empty) the master sends every node and task, then SYNCED,
+     * then each change as it happens. */
+    AT_MSG_WATCH  = 0x0302,
+    AT_MSG_NODE   = 0x0303, /* an at_node_info */
+    AT_MSG_TASK   = 0x0304, /* an at_task_info */
+    AT_MSG_SYNCED = 0x0305
 };
 
 /* ---- session ---- */
 
-enum at_role { AT_ROLE_AGENT = 1, AT_ROLE_SCHEDULER = 2 };
+/* An admin is a person's tool: it is never fenced, its claims belong to the
+ * owner AT_ADMIN_OWNER, and it may stop any task. */
+enum at_role {
+    AT_ROLE_AGENT     = 1,
+    AT_ROLE_SCHEDULER = 2,
+    AT_ROLE_ADMIN     = 3
+};
+
+#define AT_ADMIN_OWNER "cli"
 
 typedef struct {
-    uint8_t role;
+    uint8_t     role;
     const char *cluster;
     const char *id;
-    uint64_t epoch; /* 0 = new instance, take over; else resume this epoch */
+    uint64_t    epoch; /* 0 = new instance, take over; else resume this epoch */
 } at_hello;
 
 typedef struct {
@@ -60,7 +76,7 @@ enum at_reject_code {
 };
 
 typedef struct {
-    uint8_t code;
+    uint8_t     code;
     const char *leader; /* address, may be "" */
     const char *message;
 } at_reject;
@@ -68,31 +84,36 @@ typedef struct {
 /* ---- tasks ---- */
 
 typedef struct {
-    uint32_t cpu_milli; /* 1000 = one CPU */
-    uint64_t memory;    /* bytes */
+    uint32_t cpu_milli; /* 1000 = one CPU; a task needs at least 1 */
+    uint64_t memory;    /* bytes; a task needs at least AT_MIN_MEMORY */
 } at_resources;
 
-enum at_port_protocol { AT_TCP = 0, AT_UDP = 1 };
+enum at_port_protocol {
+    AT_TCP = 0,
+    AT_UDP = 1
+};
+
 typedef struct {
     uint16_t host, container;
-    uint8_t protocol;
+    uint8_t  protocol;
 } at_port;
 
-/* A task ID is unique within the scheduler that owns the task. */
+/* A task ID is unique within the scheduler that owns the task, and is never
+ * reused: a restarted task is a new task. */
 typedef struct {
     const char *owner;
     const char *id;
 } at_task_ref;
 
 typedef struct {
-    const char *id;
-    const char *group; /* e.g. the service it belongs to; may be "" */
-    const char *image;
+    const char  *id;
+    const char  *group; /* e.g. the service it belongs to; may be "" */
+    const char  *image;
     at_resources resources;
     const char **args;
     const char **env; /* "NAME=value" */
-    at_port *ports;
-    uint32_t nargs, nenv, nports;
+    at_port     *ports;
+    uint32_t     nargs, nenv, nports;
 } at_task;
 
 /* See at_task_transition in state.h. */
@@ -102,55 +123,56 @@ enum at_task_state {
     AT_TASK_RUNNING,
     AT_TASK_EXITED, /* ran and ended; see exit_code */
     AT_TASK_FAILED, /* never ran, e.g. the image pull failed */
-    AT_TASK_LOST    /* its node was declared lost */
+    AT_TASK_LOST    /* its node was declared lost, or its container vanished */
 };
 
 typedef struct {
     at_task_ref task;
-    uint8_t state;
-    int32_t exit_code;
+    uint8_t     state;
+    int32_t     exit_code;
     const char *message;
 } at_task_status;
 
 typedef struct {
-    const char *os, *arch; /* "linux", "amd64" */
-    at_resources total;
+    const char     *os, *arch; /* "linux", "amd64" */
+    at_resources    total;
     at_task_status *tasks; /* every Atlas container on the node */
-    uint32_t ntasks;
+    uint32_t        ntasks;
 } at_node_report;
 
 typedef struct {
     const char *owner;
-    at_task task;
+    at_task     task;
 } at_task_start;
 
 typedef struct {
     at_task_ref task;
-    uint32_t grace_ms; /* before the container is killed */
+    uint32_t    grace_ms; /* before the container is killed */
 } at_task_stop;
 
 /* ---- claims ---- */
 
 typedef struct {
     const char *node;
-    at_task task;
+    at_task     task;
 } at_placement;
 
 enum at_condition_kind {
     AT_IF_GROUP_ABSENT = 1 /* no task of mine in `group` is on `node` */
 };
+
 typedef struct {
-    uint8_t kind;
+    uint8_t     kind;
     const char *node;
     const char *group;
 } at_condition;
 
 /* All or nothing. */
 typedef struct {
-    uint64_t seq; /* unique within the epoch; resend the same one to retry */
+    uint64_t      seq; /* unique within the epoch; resend the same one to retry */
     at_placement *placements;
     at_condition *conditions;
-    uint32_t nplacements, nconditions;
+    uint32_t      nplacements, nconditions;
 } at_claim;
 
 enum at_claim_code {
@@ -165,33 +187,62 @@ enum at_claim_code {
 };
 
 typedef struct {
-    uint64_t seq;
-    uint64_t revision; /* cluster state this was decided against */
-    uint8_t code;
-    uint32_t index; /* the placement or condition that failed */
+    uint64_t    seq;
+    uint64_t    revision; /* cluster state this was decided against */
+    uint8_t     code;
+    uint32_t    index; /* the placement or condition that failed */
     const char *message;
 } at_claim_result;
+
+/* ---- watching ---- */
+
+enum at_node_status {
+    AT_NODE_UP = 1,
+    AT_NODE_DOWN, /* disconnected; its tasks may still be running */
+    AT_NODE_LOST  /* disconnected for too long; its tasks are lost */
+};
+
+typedef struct {
+    uint64_t     revision;
+    const char  *id;
+    uint8_t      status;
+    const char  *os, *arch;
+    at_resources total, used;
+} at_node_info;
+
+typedef struct {
+    uint64_t       revision;
+    at_task_status status;
+    const char    *group, *node, *image;
+    at_resources   resources;
+} at_task_info;
+
+typedef struct {
+    uint64_t revision;
+} at_synced;
 
 /* ---- encoding ---- */
 
 /* Zero-initialize. Reusable: encoding overwrites it. */
 typedef struct {
     uint8_t *data;
-    size_t len, cap;
+    size_t   len, cap;
 } at_buf;
+
 void at_buf_free(at_buf *b);
 
 /* Owns everything a decoded message points to. Zero-initialize. */
 typedef struct {
     struct at_arena_block *blocks;
 } at_arena;
+
 void at_arena_free(at_arena *a);
 
 int at_id_valid(const char *id);
 
 /* Both return AT_OK or an error. A failed decode may leave memory in the arena,
  * so free it either way. */
-#define AT_DECLARE_MESSAGE(name)                         \
+#define AT_DECLARE_MESSAGE(name)                           \
     int at_encode_##name(at_buf *out, const at_##name *m); \
     int at_decode_##name(at_arena *a, const void *data, size_t len, at_##name *m);
 
@@ -204,5 +255,8 @@ AT_DECLARE_MESSAGE(task_stop)
 AT_DECLARE_MESSAGE(task_status)
 AT_DECLARE_MESSAGE(claim)
 AT_DECLARE_MESSAGE(claim_result)
+AT_DECLARE_MESSAGE(node_info)
+AT_DECLARE_MESSAGE(task_info)
+AT_DECLARE_MESSAGE(synced)
 
 #endif

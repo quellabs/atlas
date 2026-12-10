@@ -3,59 +3,119 @@
 #include <stdlib.h>
 #include <string.h>
 
+/**
+ * Checks whether a task in this state has ended.
+ *
+ * @param state  an at_task_state
+ * @return       nonzero if it has
+ */
 int at_task_final(int state) {
     return state == AT_TASK_EXITED || state == AT_TASK_FAILED || state == AT_TASK_LOST;
 }
 
+/**
+ * Checks whether a task may move from one state to another.
+ *
+ * @param from  the state it is in
+ * @param to    the state it would move to
+ * @return      an at_transition
+ */
 int at_task_transition(int from, int to) {
-    if (from < AT_TASK_CLAIMED || from > AT_TASK_LOST || to < AT_TASK_CLAIMED || to > AT_TASK_LOST)
+    if (from < AT_TASK_CLAIMED || from > AT_TASK_LOST || to < AT_TASK_CLAIMED || to > AT_TASK_LOST) {
         return AT_TRANSITION_INVALID;
-    if (from == to) return AT_TRANSITION_SAME;
+    }
+    if (from == to) {
+        return AT_TRANSITION_SAME;
+    }
     return !at_task_final(from) && to > from ? AT_TRANSITION_CHANGED : AT_TRANSITION_INVALID;
 }
 
+/**
+ * Names a task's state.
+ *
+ * @param state  an at_task_state
+ * @return       the name
+ */
 const char *at_task_state_name(int state) {
-    static const char *const names[] = {"unknown", "claimed", "starting", "running", "exited", "failed", "lost"};
+    static const char *const names[] = { "unknown", "claimed", "starting", "running", "exited", "failed", "lost" };
     return state >= AT_TASK_CLAIMED && state <= AT_TASK_LOST ? names[state] : names[0];
 }
 
 typedef struct {
-    int role;
-    char id[AT_ID_MAX + 1];
+    int      role;
+    char     id[AT_ID_MAX + 1];
     uint64_t epoch;
 } fence_entry;
 
 struct at_fence {
     fence_entry *entries;
-    size_t len, cap;
+    size_t       len, cap;
 };
 
+/**
+ * Creates a fence that knows no identities yet.
+ *
+ * @return  the fence, or NULL if out of memory
+ */
 at_fence *at_fence_create(void) {
     return calloc(1, sizeof(at_fence));
 }
 
+/**
+ * Frees a fence.
+ *
+ * @param f  the fence, or NULL
+ */
 void at_fence_free(at_fence *f) {
-    if (!f) return;
+    if (!f) {
+        return;
+    }
     free(f->entries);
     free(f);
 }
 
+/**
+ * Finds an identity.
+ *
+ * @param f     the fence
+ * @param role  the at_role
+ * @param id    the ID within that role
+ * @return      its entry, or NULL
+ */
 static fence_entry *find(const at_fence *f, int role, const char *id) {
-    for (size_t i = 0; i < f->len; i++)
-        if (f->entries[i].role == role && strcmp(f->entries[i].id, id) == 0) return &f->entries[i];
+    for (size_t i = 0; i < f->len; i++) {
+        if (f->entries[i].role == role && strcmp(f->entries[i].id, id) == 0) {
+            return &f->entries[i];
+        }
+    }
     return NULL;
 }
 
+/**
+ * Decides whether an instance may act for an identity. An epoch higher than
+ * any we know is believed: we may have lost our state, the peer has not.
+ *
+ * @param f        the fence
+ * @param role     the at_role
+ * @param id       the ID within that role
+ * @param epoch    the epoch it holds, or 0 for a new instance
+ * @param granted  set to its epoch from now on
+ * @return         AT_OK, or AT_ERR_FENCED if a newer instance has taken over
+ */
 int at_fence_admit(at_fence *f, int role, const char *id, uint64_t epoch, uint64_t *granted) {
-    if (!at_id_valid(id)) return AT_ERR_INVALID;
+    if (!at_id_valid(id)) {
+        return AT_ERR_INVALID;
+    }
     fence_entry *e = find(f, role, id);
     if (!e) {
         if (f->len == f->cap) {
-            size_t cap = f->cap ? f->cap * 2 : 16;
+            size_t       cap     = f->cap ? f->cap * 2 : 16;
             fence_entry *entries = realloc(f->entries, cap * sizeof *entries);
-            if (!entries) return AT_ERR_NOMEM;
+            if (!entries) {
+                return AT_ERR_NOMEM;
+            }
             f->entries = entries;
-            f->cap = cap;
+            f->cap     = cap;
         }
         e = &f->entries[f->len++];
         memset(e, 0, sizeof *e);
@@ -63,15 +123,29 @@ int at_fence_admit(at_fence *f, int role, const char *id, uint64_t epoch, uint64
         strcpy(e->id, id); /* at_id_valid checked the length */
     }
     if (epoch == 0) {
-        if (e->epoch == UINT64_MAX) return AT_ERR_INVALID;
+        if (e->epoch == UINT64_MAX) {
+            return AT_ERR_INVALID;
+        }
         epoch = e->epoch + 1;
     }
-    if (epoch < e->epoch) return AT_ERR_FENCED;
+    if (epoch < e->epoch) {
+        return AT_ERR_FENCED;
+    }
     e->epoch = epoch;
     *granted = epoch;
     return AT_OK;
 }
 
+/**
+ * Checks whether this is still the newest instance, as must be done when
+ * applying a claim.
+ *
+ * @param f      the fence
+ * @param role   the at_role
+ * @param id     the ID within that role
+ * @param epoch  the epoch it holds
+ * @return       nonzero if it is
+ */
 int at_fence_current(const at_fence *f, int role, const char *id, uint64_t epoch) {
     const fence_entry *e = find(f, role, id);
     return e && e->epoch == epoch;

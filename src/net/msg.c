@@ -3,53 +3,87 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAGIC 0x41544c53u /* "ATLS" */
-#define IMAGE_MAX 512
+#define MAGIC      0x41544c53u /* "ATLS" */
+#define IMAGE_MAX  512
 #define STRING_MAX 8192
 
 /* Each message has one function that both encodes and decodes it, so the two
  * directions cannot drift apart. */
 typedef struct {
-    int decoding;
-    int err;
-    at_buf *out;       /* encoding */
-    const uint8_t *in; /* decoding */
-    size_t left;
-    at_arena *arena;
+    int            decoding;
+    int            err;
+    at_buf        *out; /* encoding */
+    const uint8_t *in;  /* decoding */
+    size_t         left;
+    at_arena      *arena;
 } codec;
 
 /* ---- memory ---- */
 
 struct at_arena_block {
     struct at_arena_block *next;
-    max_align_t data[];
+    max_align_t            data[];
 };
 
+/**
+ * Allocates zeroed memory that lives as long as the arena.
+ *
+ * @param a     the arena
+ * @param size  in bytes
+ * @return      the memory, or NULL
+ */
 static void *arena_alloc(at_arena *a, size_t size) {
     struct at_arena_block *b = calloc(1, sizeof *b + size);
-    if (!b) return NULL;
-    b->next = a->blocks;
+    if (!b) {
+        return NULL;
+    }
+    b->next   = a->blocks;
     a->blocks = b;
     return b->data;
 }
 
+/**
+ * Frees everything in an arena.
+ *
+ * @param a  the arena
+ */
 void at_arena_free(at_arena *a) {
     while (a->blocks) {
         struct at_arena_block *b = a->blocks;
-        a->blocks = b->next;
+        a->blocks                = b->next;
         free(b);
     }
 }
 
+/**
+ * Frees a buffer.
+ *
+ * @param b  the buffer
+ */
 void at_buf_free(at_buf *b) {
     free(b->data);
     memset(b, 0, sizeof *b);
 }
 
+/**
+ * Notes an error. The first one counts.
+ *
+ * @param x    the codec
+ * @param err  an at_error
+ */
 static void fail(codec *x, int err) {
-    if (!x->err) x->err = err;
+    if (!x->err) {
+        x->err = err;
+    }
 }
 
+/**
+ * Makes room at the end of what is being encoded.
+ *
+ * @param x  the codec
+ * @param n  how many bytes
+ * @return   where to write, or NULL on error
+ */
 static uint8_t *append(codec *x, size_t n) {
     at_buf *b = x->out;
     if (n > AT_FRAME_MAX_PAYLOAD - b->len) {
@@ -58,20 +92,29 @@ static uint8_t *append(codec *x, size_t n) {
     }
     if (b->len + n > b->cap) {
         size_t cap = b->cap ? b->cap : 256;
-        while (cap < b->len + n) cap *= 2;
+        while (cap < b->len + n) {
+            cap *= 2;
+        }
         uint8_t *data = realloc(b->data, cap);
         if (!data) {
             fail(x, AT_ERR_NOMEM);
             return NULL;
         }
         b->data = data;
-        b->cap = cap;
+        b->cap  = cap;
     }
     uint8_t *p = b->data + b->len;
     b->len += n;
     return p;
 }
 
+/**
+ * Takes bytes from what is being decoded.
+ *
+ * @param x  the codec
+ * @param n  how many bytes
+ * @return   where to read, or NULL on error
+ */
 static const uint8_t *take(codec *x, size_t n) {
     if (n > x->left) {
         fail(x, AT_ERR_INVALID);
@@ -85,24 +128,75 @@ static const uint8_t *take(codec *x, size_t n) {
 
 /* ---- primitives ---- */
 
+/**
+ * Encodes or decodes an integer.
+ *
+ * @param x      the codec
+ * @param v      the value
+ * @param bytes  its size
+ * @return       the value
+ */
 static uint64_t x_num(codec *x, uint64_t v, size_t bytes) {
-    if (x->err) return v;
+    if (x->err) {
+        return v;
+    }
     if (x->decoding) {
         const uint8_t *p = take(x, bytes);
-        if (!p) return 0;
+        if (!p) {
+            return 0;
+        }
         v = 0;
-        for (size_t i = 0; i < bytes; i++) v = (v << 8) | p[i];
+        for (size_t i = 0; i < bytes; i++) {
+            v = (v << 8) | p[i];
+        }
     } else {
         uint8_t *p = append(x, bytes);
-        if (!p) return v;
-        for (size_t i = 0; i < bytes; i++) p[i] = (uint8_t)(v >> (8 * (bytes - 1 - i)));
+        if (!p) {
+            return v;
+        }
+        for (size_t i = 0; i < bytes; i++) {
+            p[i] = (uint8_t)(v >> (8 * (bytes - 1 - i)));
+        }
     }
     return v;
 }
 
-static void x_u16(codec *x, uint16_t *v) { *v = (uint16_t)x_num(x, *v, 2); }
-static void x_u32(codec *x, uint32_t *v) { *v = (uint32_t)x_num(x, *v, 4); }
-static void x_u64(codec *x, uint64_t *v) { *v = x_num(x, *v, 8); }
+/**
+ * Encodes or decodes a 16-bit integer.
+ *
+ * @param x  the codec
+ * @param v  the value
+ */
+static void x_u16(codec *x, uint16_t *v) {
+    *v = (uint16_t)x_num(x, *v, 2);
+}
+
+/**
+ * Encodes or decodes a 32-bit integer.
+ *
+ * @param x  the codec
+ * @param v  the value
+ */
+static void x_u32(codec *x, uint32_t *v) {
+    *v = (uint32_t)x_num(x, *v, 4);
+}
+
+/**
+ * Encodes or decodes a 64-bit integer.
+ *
+ * @param x  the codec
+ * @param v  the value
+ */
+static void x_u64(codec *x, uint64_t *v) {
+    *v = x_num(x, *v, 8);
+}
+
+/**
+ * Encodes or decodes a signed 32-bit integer.
+ *
+ * @param x  the codec
+ * @param v  the value
+ */
 static void x_i32(codec *x, int32_t *v) {
     uint32_t u;
     memcpy(&u, v, sizeof u);
@@ -110,14 +204,32 @@ static void x_i32(codec *x, int32_t *v) {
     memcpy(v, &u, sizeof u);
 }
 
+/**
+ * Encodes or decodes an enum, as one byte.
+ *
+ * @param x    the codec
+ * @param v    the value
+ * @param min  the lowest value allowed
+ * @param max  the highest
+ */
 static void x_enum(codec *x, uint8_t *v, uint8_t min, uint8_t max) {
     *v = (uint8_t)x_num(x, *v, 1);
-    if (!x->err && (*v < min || *v > max)) fail(x, AT_ERR_INVALID);
+    if (!x->err && (*v < min || *v > max)) {
+        fail(x, AT_ERR_INVALID);
+    }
 }
 
-/* NULL encodes as "". */
+/**
+ * Encodes or decodes a string. NULL encodes as "".
+ *
+ * @param x    the codec
+ * @param s    the string
+ * @param max  the longest length allowed
+ */
 static void x_str(codec *x, const char **s, size_t max) {
-    if (x->err) return;
+    if (x->err) {
+        return;
+    }
     size_t len = 0;
     if (!x->decoding) {
         len = *s ? strlen(*s) : 0;
@@ -127,14 +239,20 @@ static void x_str(codec *x, const char **s, size_t max) {
         }
     }
     len = (size_t)x_num(x, len, 2);
-    if (x->err) return;
+    if (x->err) {
+        return;
+    }
     if (!x->decoding) {
         uint8_t *p = append(x, len);
-        if (p && len) memcpy(p, *s, len);
+        if (p && *s) {
+            memcpy(p, *s, len);
+        }
         return;
     }
     const uint8_t *p = take(x, len);
-    if (!p) return;
+    if (!p) {
+        return;
+    }
     if (len > max || (len && memchr(p, 0, len))) {
         fail(x, AT_ERR_INVALID);
         return;
@@ -148,88 +266,192 @@ static void x_str(codec *x, const char **s, size_t max) {
     *s = copy;
 }
 
-static void x_text(codec *x, const char **s) { x_str(x, s, AT_TEXT_MAX); }
+/**
+ * Encodes or decodes text for people.
+ *
+ * @param x  the codec
+ * @param s  the string
+ */
+static void x_text(codec *x, const char **s) {
+    x_str(x, s, AT_TEXT_MAX);
+}
 
+/**
+ * Checks whether text can be used as an ID.
+ *
+ * @param id  the text, or NULL
+ * @return    nonzero if it can
+ */
 int at_id_valid(const char *id) {
-    if (!id) return 0;
+    if (!id) {
+        return 0;
+    }
     size_t n = 0;
     for (; id[n]; n++) {
-        char c = id[n];
-        int alnum = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
-        if (n >= AT_ID_MAX || !(alnum || (n > 0 && (c == '.' || c == '_' || c == '-')))) return 0;
+        char c     = id[n];
+        int  alnum = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+        if (n >= AT_ID_MAX || !(alnum || (n > 0 && (c == '.' || c == '_' || c == '-')))) {
+            return 0;
+        }
     }
     return n > 0;
 }
 
+/**
+ * Encodes or decodes an ID.
+ *
+ * @param x  the codec
+ * @param s  the string
+ */
 static void x_id(codec *x, const char **s) {
     x_str(x, s, AT_ID_MAX);
-    if (!x->err && !at_id_valid(*s)) fail(x, AT_ERR_INVALID);
+    if (!x->err && !at_id_valid(*s)) {
+        fail(x, AT_ERR_INVALID);
+    }
 }
 
+/**
+ * Encodes or decodes an ID that may be empty.
+ *
+ * @param x  the codec
+ * @param s  the string
+ */
 static void x_optional_id(codec *x, const char **s) {
     x_str(x, s, AT_ID_MAX);
-    if (!x->err && *s && **s && !at_id_valid(*s)) fail(x, AT_ERR_INVALID);
+    if (!x->err && *s && **s && !at_id_valid(*s)) {
+        fail(x, AT_ERR_INVALID);
+    }
 }
 
-/* Returns the items to loop over; after an error, *n is 0. */
+/**
+ * Encodes or decodes the length of a list, and allocates the items when
+ * decoding.
+ *
+ * @param x      the codec
+ * @param items  the items, when encoding
+ * @param n      number of items, set to 0 after an error
+ * @param max    the most allowed
+ * @param size   bytes per item
+ * @return       the items to loop over
+ */
 static void *x_list(codec *x, void *items, uint32_t *n, uint32_t max, size_t size) {
     uint32_t count = *n;
-    if (!x->decoding && count > max) fail(x, AT_ERR_INVALID);
+    if (!x->decoding && count > max) {
+        fail(x, AT_ERR_INVALID);
+    }
     count = (uint32_t)x_num(x, count, 2);
     /* Every item takes at least a byte, so a short message cannot cause a large
      * allocation. */
     if (x->decoding && !x->err) {
         items = NULL;
-        if (count > max || count > x->left) fail(x, AT_ERR_INVALID);
-        else if (count && !(items = arena_alloc(x->arena, count * size))) fail(x, AT_ERR_NOMEM);
+        if (count > max || count > x->left) {
+            fail(x, AT_ERR_INVALID);
+        } else if (count && !(items = arena_alloc(x->arena, count * size))) {
+            fail(x, AT_ERR_NOMEM);
+        }
     }
     *n = x->err ? 0 : count;
     return items;
 }
 
-#define X_LIST(x, m, items, count, max, each)                                     \
-    do {                                                                          \
+/* Encodes or decodes a list in message m, calling each for every item. */
+#define X_LIST(x, m, items, count, max, each)                                         \
+    do {                                                                              \
         (m)->items = x_list((x), (m)->items, &(m)->count, (max), sizeof *(m)->items); \
-        for (uint32_t i_ = 0; !(x)->err && i_ < (m)->count; i_++) each((x), &(m)->items[i_]); \
+        for (uint32_t i_ = 0; !(x)->err && i_ < (m)->count; i_++) {                   \
+            each((x), &(m)->items[i_]);                                               \
+        }                                                                             \
     } while (0)
 
 /* ---- parts ---- */
 
+/**
+ * Encodes or decodes resources.
+ *
+ * @param x  the codec
+ * @param r  the resources
+ */
 static void x_resources(codec *x, at_resources *r) {
     x_u32(x, &r->cpu_milli);
     x_u64(x, &r->memory);
 }
 
+/**
+ * Encodes or decodes a port.
+ *
+ * @param x  the codec
+ * @param p  the port
+ */
 static void x_port(codec *x, at_port *p) {
     x_u16(x, &p->host);
     x_u16(x, &p->container);
     x_enum(x, &p->protocol, AT_TCP, AT_UDP);
-    if (!x->err && (!p->host || !p->container)) fail(x, AT_ERR_INVALID);
+    if (!x->err && (!p->host || !p->container)) {
+        fail(x, AT_ERR_INVALID);
+    }
 }
 
-static void x_string(codec *x, const char **s) { x_str(x, s, STRING_MAX); }
+/**
+ * Encodes or decodes a long string, such as an argument.
+ *
+ * @param x  the codec
+ * @param s  the string
+ */
+static void x_string(codec *x, const char **s) {
+    x_str(x, s, STRING_MAX);
+}
 
+/**
+ * Encodes or decodes a reference to a task.
+ *
+ * @param x  the codec
+ * @param t  the reference
+ */
 static void x_task_ref(codec *x, at_task_ref *t) {
     x_id(x, &t->owner);
     x_id(x, &t->id);
 }
 
+/**
+ * Encodes or decodes a task.
+ *
+ * @param x  the codec
+ * @param t  the task
+ */
 static void x_task(codec *x, at_task *t) {
     x_id(x, &t->id);
     x_optional_id(x, &t->group);
     x_str(x, &t->image, IMAGE_MAX);
-    if (!x->err && (!t->image || !*t->image)) fail(x, AT_ERR_INVALID);
+    if (!x->err && (!t->image || !*t->image)) {
+        fail(x, AT_ERR_INVALID);
+    }
     x_resources(x, &t->resources);
+    /* Docker reads zero as "unlimited". */
+    if (!x->err && (!t->resources.cpu_milli || t->resources.memory < AT_MIN_MEMORY)) {
+        fail(x, AT_ERR_INVALID);
+    }
     X_LIST(x, t, args, nargs, AT_MAX_ARGS, x_string);
     X_LIST(x, t, env, nenv, AT_MAX_ENV, x_string);
     X_LIST(x, t, ports, nports, AT_MAX_PORTS, x_port);
 }
 
+/**
+ * Encodes or decodes a placement.
+ *
+ * @param x  the codec
+ * @param p  the placement
+ */
 static void x_placement(codec *x, at_placement *p) {
     x_id(x, &p->node);
     x_task(x, &p->task);
 }
 
+/**
+ * Encodes or decodes a condition.
+ *
+ * @param x  the codec
+ * @param c  the condition
+ */
 static void x_condition(codec *x, at_condition *c) {
     x_enum(x, &c->kind, AT_IF_GROUP_ABSENT, AT_IF_GROUP_ABSENT);
     x_id(x, &c->node);
@@ -238,31 +460,61 @@ static void x_condition(codec *x, at_condition *c) {
 
 /* ---- messages ---- */
 
+/**
+ * Encodes or decodes HELLO.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
 static void x_hello(codec *x, at_hello *m) {
     /* These two come first in every version, so a mismatch is recognizable. */
-    uint32_t magic = MAGIC;
+    uint32_t magic   = MAGIC;
     uint16_t version = AT_PROTOCOL_VERSION;
     x_u32(x, &magic);
     x_u16(x, &version);
-    if (!x->err && magic != MAGIC) fail(x, AT_ERR_INVALID);
-    if (!x->err && version != AT_PROTOCOL_VERSION) fail(x, AT_ERR_VERSION);
-    x_enum(x, &m->role, AT_ROLE_AGENT, AT_ROLE_SCHEDULER);
+    if (!x->err && magic != MAGIC) {
+        fail(x, AT_ERR_INVALID);
+    }
+    if (!x->err && version != AT_PROTOCOL_VERSION) {
+        fail(x, AT_ERR_VERSION);
+    }
+    x_enum(x, &m->role, AT_ROLE_AGENT, AT_ROLE_ADMIN);
     x_id(x, &m->cluster);
     x_id(x, &m->id);
     x_u64(x, &m->epoch);
 }
 
+/**
+ * Encodes or decodes WELCOME.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
 static void x_welcome(codec *x, at_welcome *m) {
     x_u64(x, &m->epoch);
-    if (!x->err && !m->epoch) fail(x, AT_ERR_INVALID);
+    if (!x->err && !m->epoch) {
+        fail(x, AT_ERR_INVALID);
+    }
 }
 
+/**
+ * Encodes or decodes REJECT.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
 static void x_reject(codec *x, at_reject *m) {
     x_enum(x, &m->code, AT_REJECT_NOT_LEADER, AT_REJECT_DENIED);
     x_text(x, &m->leader);
     x_text(x, &m->message);
 }
 
+/**
+ * Encodes or decodes TASK_STATUS.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
 static void x_task_status(codec *x, at_task_status *m) {
     x_task_ref(x, &m->task);
     x_enum(x, &m->state, AT_TASK_CLAIMED, AT_TASK_LOST);
@@ -270,6 +522,12 @@ static void x_task_status(codec *x, at_task_status *m) {
     x_text(x, &m->message);
 }
 
+/**
+ * Encodes or decodes NODE_REPORT.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
 static void x_node_report(codec *x, at_node_report *m) {
     x_id(x, &m->os);
     x_id(x, &m->arch);
@@ -277,23 +535,49 @@ static void x_node_report(codec *x, at_node_report *m) {
     X_LIST(x, m, tasks, ntasks, AT_MAX_REPORTED_TASKS, x_task_status);
 }
 
+/**
+ * Encodes or decodes TASK_START.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
 static void x_task_start(codec *x, at_task_start *m) {
     x_id(x, &m->owner);
     x_task(x, &m->task);
 }
 
+/**
+ * Encodes or decodes TASK_STOP.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
 static void x_task_stop(codec *x, at_task_stop *m) {
     x_task_ref(x, &m->task);
     x_u32(x, &m->grace_ms);
 }
 
+/**
+ * Encodes or decodes CLAIM.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
 static void x_claim(codec *x, at_claim *m) {
     x_u64(x, &m->seq);
     X_LIST(x, m, placements, nplacements, AT_MAX_PLACEMENTS, x_placement);
     X_LIST(x, m, conditions, nconditions, AT_MAX_CONDITIONS, x_condition);
-    if (!x->err && !m->nplacements) fail(x, AT_ERR_INVALID);
+    if (!x->err && !m->nplacements) {
+        fail(x, AT_ERR_INVALID);
+    }
 }
 
+/**
+ * Encodes or decodes CLAIM_RESULT.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
 static void x_claim_result(codec *x, at_claim_result *m) {
     x_u64(x, &m->seq);
     x_u64(x, &m->revision);
@@ -302,25 +586,70 @@ static void x_claim_result(codec *x, at_claim_result *m) {
     x_text(x, &m->message);
 }
 
-#define DEFINE_MESSAGE(name)                                                         \
-    int at_encode_##name(at_buf *out, const at_##name *m) {                          \
-        at_##name copy = *m;                                                         \
-        codec x = {0};                                                               \
-        x.out = out;                                                                 \
-        out->len = 0;                                                                \
-        x_##name(&x, &copy);                                                         \
-        return x.err;                                                                \
-    }                                                                                \
-    int at_decode_##name(at_arena *a, const void *data, size_t len, at_##name *m) {  \
-        codec x = {0};                                                               \
-        x.decoding = 1;                                                              \
-        x.in = data;                                                                 \
-        x.left = len;                                                                \
-        x.arena = a;                                                                 \
-        memset(m, 0, sizeof *m);                                                     \
-        x_##name(&x, m);                                                             \
-        if (x.left) fail(&x, AT_ERR_INVALID);                                        \
-        return x.err;                                                                \
+/**
+ * Encodes or decodes NODE.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
+static void x_node_info(codec *x, at_node_info *m) {
+    x_u64(x, &m->revision);
+    x_id(x, &m->id);
+    x_enum(x, &m->status, AT_NODE_UP, AT_NODE_LOST);
+    x_id(x, &m->os);
+    x_id(x, &m->arch);
+    x_resources(x, &m->total);
+    x_resources(x, &m->used);
+}
+
+/**
+ * Encodes or decodes TASK.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
+static void x_task_info(codec *x, at_task_info *m) {
+    x_u64(x, &m->revision);
+    x_task_status(x, &m->status);
+    x_optional_id(x, &m->group);
+    x_id(x, &m->node);
+    x_str(x, &m->image, IMAGE_MAX);
+    x_resources(x, &m->resources);
+}
+
+/**
+ * Encodes or decodes SYNCED.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
+static void x_synced(codec *x, at_synced *m) {
+    x_u64(x, &m->revision);
+}
+
+/* Defines at_encode_name and at_decode_name, both in terms of x_name. Both
+ * return AT_OK or an error. */
+#define DEFINE_MESSAGE(name)                                                        \
+    int at_encode_##name(at_buf *out, const at_##name *m) {                         \
+        at_##name copy = *m;                                                        \
+        codec     x    = { 0 };                                                     \
+        x.out          = out;                                                       \
+        out->len       = 0;                                                         \
+        x_##name(&x, &copy);                                                        \
+        return x.err;                                                               \
+    }                                                                               \
+    int at_decode_##name(at_arena *a, const void *data, size_t len, at_##name *m) { \
+        codec x    = { 0 };                                                         \
+        x.decoding = 1;                                                             \
+        x.in       = data;                                                          \
+        x.left     = len;                                                           \
+        x.arena    = a;                                                             \
+        memset(m, 0, sizeof *m);                                                    \
+        x_##name(&x, m);                                                            \
+        if (x.left) {                                                               \
+            fail(&x, AT_ERR_INVALID);                                               \
+        }                                                                           \
+        return x.err;                                                               \
     }
 
 DEFINE_MESSAGE(hello)
@@ -332,3 +661,6 @@ DEFINE_MESSAGE(task_stop)
 DEFINE_MESSAGE(task_status)
 DEFINE_MESSAGE(claim)
 DEFINE_MESSAGE(claim_result)
+DEFINE_MESSAGE(node_info)
+DEFINE_MESSAGE(task_info)
+DEFINE_MESSAGE(synced)

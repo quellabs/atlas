@@ -5,22 +5,27 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define TRY(n, name)                                                         \
-    case n: {                                                                \
-        at_##name m;                                                         \
-        if (at_decode_##name(&arena, data, size, &m) != AT_OK) break;        \
-        if (at_encode_##name(&buf, &m) != AT_OK) abort();                    \
-        if (buf.len != size || memcmp(buf.data, data, size) != 0) abort();   \
-        break;                                                               \
+#define TRY(n, name)                                              \
+    case n: {                                                     \
+        at_##name m;                                              \
+        if (at_decode_##name(&arena, data, size, &m) != AT_OK)    \
+            break;                                                \
+        if (at_encode_##name(&buf, &m) != AT_OK)                  \
+            abort();                                              \
+        if (buf.len != size || memcmp(buf.data, data, size) != 0) \
+            abort();                                              \
+        break;                                                    \
     }
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
-    if (size < 1) return 0;
-    int pick = data[0] % 9;
+    if (size < 1) {
+        return 0;
+    }
+    int pick = data[0] % 12;
     data++;
     size--;
-    at_arena arena = {0};
-    at_buf buf = {0};
+    at_arena arena = { 0 };
+    at_buf   buf   = { 0 };
     switch (pick) {
         TRY(0, hello)
         TRY(1, welcome)
@@ -31,6 +36,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         TRY(6, task_status)
         TRY(7, claim)
         TRY(8, claim_result)
+        TRY(9, node_info)
+        TRY(10, task_info)
+        TRY(11, synced)
     }
     at_arena_free(&arena);
     at_buf_free(&buf);

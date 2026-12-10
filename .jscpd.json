@@ -1,0 +1,8 @@
+{
+  "path": ["include", "src", "tools", "tests"],
+  "format": ["c"],
+  "mode": "weak",
+  "reporters": ["console"],
+  "baseline": ".jscpd-baseline.json",
+  "failOnNewClones": 0
+}

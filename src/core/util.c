@@ -1,0 +1,134 @@
+#include "core/util.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+
+/**
+ * Writes a line with the time to stderr.
+ *
+ * @param fmt  as for printf
+ * @param ap   the values
+ */
+static void log_line(const char *fmt, va_list ap) {
+    char             when[32];
+    time_t           now = time(NULL);
+    const struct tm *tm  = localtime(&now);
+    if (!tm || !strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", tm)) {
+        when[0] = 0;
+    }
+    fprintf(stderr, "%s ", when);
+    vfprintf(stderr, fmt, ap);
+    fputc('\n', stderr);
+    fflush(stderr);
+}
+
+/**
+ * Logs a line, with the time, to stderr.
+ *
+ * @param fmt  as for printf
+ */
+void at_log(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    log_line(fmt, ap);
+    va_end(ap);
+}
+
+/**
+ * Logs a line and exits with status 1.
+ *
+ * @param fmt  as for printf
+ */
+void at_die(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    log_line(fmt, ap);
+    va_end(ap);
+    exit(1);
+}
+
+/**
+ * Allocates zeroed memory. Never returns NULL: the programs cannot continue
+ * without memory.
+ *
+ * @param n     number of items
+ * @param size  bytes per item
+ * @return      the memory
+ */
+void *at_xcalloc(size_t n, size_t size) {
+    void *p = calloc(n, size);
+    if (!p) {
+        at_die("out of memory");
+    }
+    return p;
+}
+
+/**
+ * Resizes memory. Never returns NULL.
+ *
+ * @param p     the memory, or NULL
+ * @param size  the new size in bytes
+ * @return      the memory
+ */
+void *at_xrealloc(void *p, size_t size) {
+    p = realloc(p, size);
+    if (!p) {
+        at_die("out of memory");
+    }
+    return p;
+}
+
+/**
+ * Reads a number of CPUs, such as "0.5".
+ *
+ * @param s  the text
+ * @return   thousandths of a CPU, or 0 if the text is not valid
+ */
+uint32_t at_parse_cpu(const char *s) {
+    char  *end;
+    double v = strtod(s, &end);
+    if (end == s || *end || !(v >= 0.001 && v <= 100000)) {
+        return 0;
+    }
+    return (uint32_t)(v * 1000 + 0.5);
+}
+
+/**
+ * Reads an amount of memory, such as "128m" (with k, m or g).
+ *
+ * @param s  the text
+ * @return   bytes, or 0 if the text is not valid
+ */
+uint64_t at_parse_memory(const char *s) {
+    char *end;
+    if (*s < '0' || *s > '9') {
+        return 0;
+    }
+    unsigned long long v     = strtoull(s, &end, 10);
+    int                shift = 0;
+    switch (*end) {
+    case 'k':
+    case 'K':
+        shift = 10;
+        end++;
+        break;
+    case 'm':
+    case 'M':
+        shift = 20;
+        end++;
+        break;
+    case 'g':
+    case 'G':
+        shift = 30;
+        end++;
+        break;
+    default:
+        break;
+    }
+    if (*end || v > (1ull << 50 >> shift)) {
+        return 0;
+    }
+    return (uint64_t)v << shift;
+}
