@@ -136,33 +136,115 @@ uint64_t at_parse_memory(const char *s) {
 }
 
 /**
- * Reads a port, such as "8080:80" or "53:53/udp".
+ * Reads a port, such as "8080:80", "53:53/udp" or "8080:80/local".
  *
- * @param s    the text, as HOST:CONTAINER[/PROTOCOL]
+ * @param s    the text, as HOST:CONTAINER, with /udp and /local if wanted
  * @param out  set to the port
  * @return     nonzero if the text is valid
  */
 int at_parse_port(const char *s, at_port *out) {
     unsigned host = 0, container = 0;
-    char     protocol[4] = "tcp", extra;
-    int      n           = sscanf(s, "%5u:%5u/%3s%c", &host, &container, protocol, &extra);
-    int      udp         = strcmp(protocol, "udp") == 0;
-    if (n < 2 || n > 3 || !host || !container || host > 65535 || container > 65535) {
+    size_t   digits = strspn(s, "0123456789:");
+    int      used   = 0;
+    if (sscanf(s, "%5u:%5u%n", &host, &container, &used) != 2 || (size_t)used != digits) {
         return 0;
     }
-    if (!udp && strcmp(protocol, "tcp") != 0) {
-        return 0;
-    }
-    /* "80:80x" and "80:80/" also scan as two numbers. */
-    size_t digits = strspn(s, "0123456789:");
-    if (n == 2 ? s[digits] != '\0' : s[digits] != '/') {
+    if (!host || !container || host > 65535 || container > 65535) {
         return 0;
     }
 
+    memset(out, 0, sizeof *out);
     out->host      = (uint16_t)host;
     out->container = (uint16_t)container;
-    out->protocol  = udp ? AT_UDP : AT_TCP;
+    s += digits;
+    if (strncmp(s, "/tcp", 4) == 0 || strncmp(s, "/udp", 4) == 0) {
+        out->protocol = s[1] == 'u' ? AT_UDP : AT_TCP;
+        s += 4;
+    }
+    if (strcmp(s, "/local") == 0) {
+        out->local = 1;
+        s += 6;
+    }
+    return *s == '\0';
+}
+
+/**
+ * Copies part of a text.
+ *
+ * @param s    where it starts
+ * @param len  its length
+ * @return     the copy, to be freed
+ */
+static char *copy_part(const char *s, size_t len) {
+    return memcpy(at_xcalloc(1, len + 1), s, len);
+}
+
+/**
+ * Reads a mount, such as "data:/app/storage" or "config:/etc/app:ro".
+ *
+ * @param s    the text, as VOLUME:PATH[:ro]
+ * @param out  set to the mount, to be freed, if the text is valid
+ * @return     nonzero if the text is valid
+ */
+int at_parse_mount(const char *s, at_mount *out) {
+    const char *path = strchr(s, ':');
+    if (!path) {
+        return 0;
+    }
+    size_t name = (size_t)(path++ - s), len = strcspn(path, ":");
+    if ((path[len] && strcmp(path + len, ":ro") != 0) || *path != '/' || len < 2 || len > AT_PATH_MAX) {
+        return 0;
+    }
+
+    char *volume = copy_part(s, name);
+    if (!at_id_valid(volume)) {
+        free(volume);
+        return 0;
+    }
+    out->volume    = volume;
+    out->path      = copy_part(path, len);
+    out->read_only = path[len] != '\0';
     return 1;
+}
+
+/**
+ * Frees mounts that were read from text.
+ *
+ * @param mounts  the mounts, or NULL
+ * @param n       how many
+ */
+void at_mounts_free(at_mount *mounts, uint32_t n) {
+    for (uint32_t i = 0; i < n; i++) {
+        free((char *)(uintptr_t)mounts[i].volume);
+        free((char *)(uintptr_t)mounts[i].path);
+    }
+    free(mounts);
+}
+
+/**
+ * Reads a file, if it can be read and is not too large.
+ *
+ * @param path  its path
+ * @param max   the largest size allowed
+ * @param len   set to its length
+ * @return      its contents, to be freed, or NULL
+ */
+char *at_read_file(const char *path, size_t max, size_t *len) {
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        return NULL;
+    }
+
+    char *text = at_xcalloc(1, max + 1);
+    *len       = fread(text, 1, max + 1, f);
+    int failed = ferror(f);
+    fclose(f);
+
+    if (failed || *len > max) {
+        free(text);
+        return NULL;
+    }
+    return at_xrealloc(text, *len + 1);
 }
 
 /**

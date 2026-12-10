@@ -29,6 +29,7 @@ struct at_peer {
     uint8_t         role;
     char            id[AT_ID_MAX + 1];
     uint64_t        epoch;
+    int             standby;
     void           *data;
 };
 
@@ -105,6 +106,7 @@ static void handle_hello(at_peer *p, const at_frame *f) {
         p->state     = P_PENDING;
         p->announced = 1;
         p->role      = m.role;
+        p->standby   = m.standby;
         strcpy(p->id, m.id); /* decoding checked the length */
         s->h.on_hello(p, m.epoch, s->ctx);
     }
@@ -328,6 +330,16 @@ uint64_t at_peer_epoch(const at_peer *p) {
 }
 
 /**
+ * Tells whether a peer would rather wait than take over from another.
+ *
+ * @param p  the peer
+ * @return   nonzero if so
+ */
+int at_peer_standby(const at_peer *p) {
+    return p->standby;
+}
+
+/**
  * Attaches the application's own data to a peer.
  *
  * @param p     the peer
@@ -366,6 +378,7 @@ struct at_client {
     char               redirect[ADDR_MAX + 1]; /* "" = none */
     int                redirects;
     int                ready, stopped;
+    int                standby, waiting;
     int                fatal; /* reject code, reported once the connection has closed */
     char               message[256];
 };
@@ -392,7 +405,7 @@ static void cli_open(at_conn *conn, void *ctx) {
         return;
     }
     at_set_deadline(conn, HANDSHAKE_MS);
-    at_hello m = { c->role, c->cluster, c->id, c->epoch };
+    at_hello m = { c->role, c->cluster, c->id, c->epoch, c->standby != 0 };
     at_buf   b = { 0 };
     if (at_encode_hello(&b, &m) != AT_OK || at_send(conn, AT_MSG_HELLO, 0, b.data, b.len) != AT_OK) {
         at_close(conn);
@@ -417,6 +430,7 @@ static int handle_session_frame(at_client *c, const at_frame *f) {
             c->epoch     = m.epoch;
             c->ready     = 1;
             c->redirects = 0;
+            c->waiting   = 0;
             c->backoff   = c->first_backoff;
             at_set_deadline(c->conn, 0);
             c->h.on_ready(c, c->ctx);
@@ -424,7 +438,13 @@ static int handle_session_frame(at_client *c, const at_frame *f) {
     } else if (f->type == AT_MSG_REJECT) {
         at_reject m;
         if (at_decode_reject(&arena, f->data, f->len, &m) == AT_OK) {
-            if (m.code != AT_REJECT_NOT_LEADER) {
+            if (c->standby && (m.code == AT_REJECT_BUSY || m.code == AT_REJECT_FENCED)) {
+                c->epoch = 0;
+                if (!c->waiting) {
+                    at_log("standing by: another instance is connected");
+                }
+                c->waiting = 1;
+            } else if (m.code != AT_REJECT_NOT_LEADER) {
                 c->fatal = m.code;
                 strncpy(c->message, m.message, sizeof c->message - 1);
             } else if (strlen(m.leader) <= ADDR_MAX && at_addr_valid(m.leader)) {
@@ -557,6 +577,7 @@ at_client *at_client_start(at_net *net, const at_client_options *o,
     strcpy(c->id, o->id);
     c->role    = o->role;
     c->epoch   = o->epoch;
+    c->standby = o->standby;
     c->net     = net;
     c->h       = *h;
     c->ctx     = ctx;

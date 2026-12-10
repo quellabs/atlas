@@ -386,7 +386,23 @@ static void x_port(codec *x, at_port *p) {
     x_u16(x, &p->host);
     x_u16(x, &p->container);
     x_enum(x, &p->protocol, AT_TCP, AT_UDP);
+    x_enum(x, &p->local, 0, 1);
     if (!x->err && (!p->host || !p->container)) {
+        fail(x, AT_ERR_INVALID);
+    }
+}
+
+/**
+ * Encodes or decodes a mount.
+ *
+ * @param x  the codec
+ * @param m  the mount
+ */
+static void x_mount(codec *x, at_mount *m) {
+    x_id(x, &m->volume);
+    x_str(x, &m->path, AT_PATH_MAX);
+    x_enum(x, &m->read_only, 0, 1);
+    if (!x->err && (!m->path || m->path[0] != '/' || !m->path[1])) {
         fail(x, AT_ERR_INVALID);
     }
 }
@@ -433,6 +449,11 @@ static void x_task(codec *x, at_task *t) {
     X_LIST(x, t, args, nargs, AT_MAX_ARGS, x_string);
     X_LIST(x, t, env, nenv, AT_MAX_ENV, x_string);
     X_LIST(x, t, ports, nports, AT_MAX_PORTS, x_port);
+    X_LIST(x, t, mounts, nmounts, AT_MAX_MOUNTS, x_mount);
+    x_u32(x, &t->stop_ms);
+    if (!x->err && t->stop_ms > AT_MAX_STOP_MS) {
+        fail(x, AT_ERR_INVALID);
+    }
 }
 
 /**
@@ -482,6 +503,7 @@ static void x_hello(codec *x, at_hello *m) {
     x_id(x, &m->cluster);
     x_id(x, &m->id);
     x_u64(x, &m->epoch);
+    x_enum(x, &m->standby, 0, 1);
 }
 
 /**
@@ -504,7 +526,7 @@ static void x_welcome(codec *x, at_welcome *m) {
  * @param m  the message
  */
 static void x_reject(codec *x, at_reject *m) {
-    x_enum(x, &m->code, AT_REJECT_NOT_LEADER, AT_REJECT_DENIED);
+    x_enum(x, &m->code, AT_REJECT_NOT_LEADER, AT_REJECT_BUSY);
     x_text(x, &m->leader);
     x_text(x, &m->message);
 }
@@ -533,6 +555,7 @@ static void x_node_report(codec *x, at_node_report *m) {
     x_id(x, &m->arch);
     x_resources(x, &m->total);
     X_LIST(x, m, tasks, ntasks, AT_MAX_REPORTED_TASKS, x_task_status);
+    X_LIST(x, m, volumes, nvolumes, AT_MAX_VOLUMES, x_id);
 }
 
 /**
@@ -544,17 +567,6 @@ static void x_node_report(codec *x, at_node_report *m) {
 static void x_task_start(codec *x, at_task_start *m) {
     x_id(x, &m->owner);
     x_task(x, &m->task);
-}
-
-/**
- * Encodes or decodes TASK_STOP.
- *
- * @param x  the codec
- * @param m  the message
- */
-static void x_task_stop(codec *x, at_task_stop *m) {
-    x_task_ref(x, &m->task);
-    x_u32(x, &m->grace_ms);
 }
 
 /**
@@ -600,6 +612,7 @@ static void x_node_info(codec *x, at_node_info *m) {
     x_id(x, &m->arch);
     x_resources(x, &m->total);
     x_resources(x, &m->used);
+    X_LIST(x, m, volumes, nvolumes, AT_MAX_VOLUMES, x_id);
 }
 
 /**
@@ -615,6 +628,7 @@ static void x_task_info(codec *x, at_task_info *m) {
     x_id(x, &m->node);
     x_str(x, &m->image, IMAGE_MAX);
     x_resources(x, &m->resources);
+    x_enum(x, &m->stopping, 0, 1);
 }
 
 /**
@@ -643,7 +657,6 @@ static void x_saved_task(codec *x, at_saved_task *m) {
     x_u64(x, &m->seq);
     x_u64(x, &m->ended);
     x_enum(x, &m->stop, 0, 1);
-    x_u32(x, &m->grace_ms);
 }
 
 /**
@@ -749,6 +762,20 @@ static void x_raft_message(codec *x, at_raft_message *m) {
     x_bytes(x, &m->data, &m->len);
 }
 
+/**
+ * Encodes or decodes a document.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
+static void x_document(codec *x, at_document *m) {
+    x_id(x, &m->name);
+    x_bytes(x, &m->data, &m->len);
+    if (!x->err && m->len > AT_MAX_DOCUMENT) {
+        fail(x, AT_ERR_INVALID);
+    }
+}
+
 /* Defines at_encode_name and at_decode_name, both in terms of x_name. Both
  * return AT_OK or an error. */
 #define DEFINE_MESSAGE(name)                                                        \
@@ -779,7 +806,7 @@ DEFINE_MESSAGE(welcome)
 DEFINE_MESSAGE(reject)
 DEFINE_MESSAGE(node_report)
 DEFINE_MESSAGE(task_start)
-DEFINE_MESSAGE(task_stop)
+DEFINE_MESSAGE(task_ref)
 DEFINE_MESSAGE(task_status)
 DEFINE_MESSAGE(claim)
 DEFINE_MESSAGE(claim_result)
@@ -791,3 +818,4 @@ DEFINE_MESSAGE(master_list)
 DEFINE_MESSAGE(master_change)
 DEFINE_MESSAGE(master_result)
 DEFINE_MESSAGE(raft_message)
+DEFINE_MESSAGE(document)

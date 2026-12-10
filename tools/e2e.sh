@@ -1,6 +1,7 @@
 #!/bin/sh
 # End-to-end test: masters and two agents running real containers.
-# Usage: tools/e2e.sh BUILD_DIR   (needs Docker; takes about six minutes)
+# Usage: tools/e2e.sh BUILD_DIR   (needs Docker; takes about eight minutes;
+# a Docker that is elsewhere must see the same files, in $TMPDIR)
 # Touches only containers labelled atlas.cluster=atlas-e2e.
 set -u
 bin=$(cd "$1" && pwd)
@@ -10,6 +11,7 @@ port=17700
 label="label=atlas.cluster=$cluster"
 image=busybox:1.36.0-musl
 failures=0
+patience=5 # seconds until a node is lost
 services=
 MSYS_NO_PATHCONV=1
 export ATLAS_MASTER=127.0.0.1:$port MSYS_NO_PATHCONV
@@ -17,11 +19,15 @@ cd "$dir" # certificates are in directories here, by their role or name
 export ATLAS_TLS=admin
 
 start_master() {
-    (cd "$dir" && exec "$bin/atlas-master" --init --listen 127.0.0.1:$port --tls master --cluster $cluster --lost-after 5 --compact 4k 2>>master.log) &
+    (cd "$dir" && exec "$bin/atlas-master" --init --listen 127.0.0.1:$port --tls master --cluster $cluster --lost-after $patience --compact 4k 2>>master.log) &
     master=$!
 }
+# The second node has volumes. Docker for Windows wants Windows paths.
+host=$(cygpath -m "$dir" 2>/dev/null || echo "$dir")
+mkdir "$dir/data"
+volumes() { [ $1 = 1 ] || echo "--volume e2e-data=$host/data --volume e2e-gone=$host/gone"; }
 start_agent() { # number
-    "$bin/atlas-agent" --cluster $cluster --master $ATLAS_MASTER --tls e2e-$1 --name e2e-$1 --cpu 1 --memory 512m --keep 4 2>>"$dir/agent$1.log" &
+    "$bin/atlas-agent" --cluster $cluster --master $ATLAS_MASTER --tls e2e-$1 --name e2e-$1 --cpu 1 --memory 512m --keep 4 $(volumes $1) 2>>"$dir/agent$1.log" &
     eval "agent$1=$!"
 }
 start_services() {
@@ -123,6 +129,36 @@ check "a taken port is rejected" within 1 "claim rejected: not enough resources,
 check "stopping a task works" within 1 "cli/web on e2e-2: exited" atlas stop cli/web
 check "ended containers are cleaned up" absent 20 "T-(web|code)" containers -a
 
+check "a node shows its volumes" within 1 "e2e-2 .* e2e-data e2e-gone" atlas nodes
+wait_for() { # exit code, command...
+    want=$1; shift
+    "$bin/atlas" --cluster $cluster run --memory 16m --wait "$@" >"$dir/wait.log" 2>&1
+    got=$?
+    [ $got = $want ] || { echo "got $got, not $want:"; cat "$dir/wait.log"; return 1; }
+}
+check "one can wait for a task to end" wait_for 7 --node e2e-1 $image sh -c 'sleep 1; exit 7'
+check "also if it never starts" wait_for 1 --node e2e-1 atlas-e2e-no-such-image:1
+check "a task writes to a volume" wait_for 0 --mount e2e-data:/data $image sh -c 'echo kept >/data/file'
+check "and another one finds that" wait_for 0 --mount e2e-data:/data $image grep -q kept /data/file
+check "it is on the node" grep -q kept "$dir/data/file"
+check "a read-only mount cannot be changed" wait_for 1 --mount e2e-data:/data:ro $image sh -c 'echo changed >/data/file'
+check "and is not" grep -q kept "$dir/data/file"
+check "without the volume there is no place" within 1 "volumes it needs" atlas run --mount e2e-none:/data $image true
+check "the master checks that too" within 1 "claim rejected: .* volume" atlas run --node e2e-1 --mount e2e-data:/data $image true
+check "a volume that is not there fails with a reason" within 1 "failed \(.*(exist|no such)" atlas run --memory 16m --mount e2e-gone:/data $image true
+check "and is not created" [ ! -e "$dir/gone" ]
+
+atlas run --name local --node e2e-2 --memory 16m --port 18081:80/local $image sh -c 'mkdir /www; echo hello-local >/www/index.html; exec httpd -f -p 80 -h /www' >/dev/null
+check "a local port works" within 5 hello-local curl -s http://127.0.0.1:18081/
+check "and is local" within 1 "^127.0.0.1$" docker inspect -f '{{range .HostConfig.PortBindings}}{{range .}}{{.HostIp}}{{end}}{{end}}' atlas-cli-T-local
+atlas stop cli/local >/dev/null
+
+atlas run --name stubborn --node e2e-2 --memory 16m --stop-timeout 4 $image sh -c 'trap "" TERM; while :; do sleep 1; done' >/dev/null
+began=$(date +%s)
+check "a task that does not want to stop is killed" within 1 "stubborn on e2e-2: exited with code 137" atlas stop cli/stubborn
+took=$(($(date +%s) - began))
+check "when its time is up" [ $took -ge 3 -a $took -le 9 ]
+
 kill -9 $agent1
 sleep 1
 check "containers survive their agent" within 1 "T-a$" containers
@@ -218,6 +254,34 @@ check "nothing changes when the master restarts" within 5 "copies: 3" copies
 echo '{ "services": {} }' >"$dir/services.json"
 check "removing a service stops it" absent 15 T-web containers
 
+# One copy, where the volume is, that takes three seconds to stop.
+slow() { # version, volume
+    cat >"$dir/services.json" <<END
+{ "services": { "slow": { "image": "$image", "memory": "16m", "env": { "V": "$1" }, "mounts": ["$2:/data"], "stop_timeout": 20,
+    "args": ["sh", "-c", "trap 'sleep 3; exit' TERM; while :; do sleep 0.2; done"] } } }
+END
+}
+slow one e2e-none
+check "a service waits for a node that has its volume" within 10 "slow is waiting: no connected node has the volumes" cat "$dir/services.log"
+slow one e2e-data
+check "it runs on the one that does" within 15 "slow.* e2e-2 +running" atlas tasks
+sleep 6
+slow two e2e-data
+check "an update stops it" within 5 "slow.* stopping" atlas tasks
+kill -9 $services
+start_services
+most=0
+for i in $(seq 40); do
+    n=$(containers | grep -c T-slow)
+    [ "$n" -gt "$most" ] && most=$n
+    docker inspect -f '{{.Config.Env}}' $(containers | grep T-slow) 2>/dev/null | grep -q V=two && break
+    sleep 0.5
+done
+check "then starts the new one" within 1 V=two docker inspect -f '{{.Config.Env}}' $(containers | grep T-slow)
+check "never two at once, even if the scheduler restarts" [ $most = 1 ]
+echo '{ "services": {} }' >"$dir/services.json"
+check "and it can be removed" absent 15 T-slow containers
+
 "$bin/atlas-agent" --cluster $cluster --master $ATLAS_MASTER --tls e2e-2 --name e2e-2 2>>"$dir/twin.log" &
 twin=$!
 check "an agent whose name is taken over exits" within 10 "newer instance has taken over" cat "$dir/agent2.log"
@@ -231,7 +295,7 @@ m1=$master m2= m3=
 start_m1() { start_master; m1=$master; }
 start_m() { # number: 2 or 3
     "$bin/atlas-master" --join --name m$1 --listen 127.0.0.1:$((port + $1 - 1)) --tls m$1 --cluster $cluster \
-        --journal m$1.journal --lost-after 5 --compact 4k 2>>"$dir/m$1.log" &
+        --journal m$1.journal --lost-after $patience --compact 4k 2>>"$dir/m$1.log" &
     eval "m$1=$!"
 }
 leader() { atlas --master $all masters | sed -n 's/^m\([123]\) .* leader .*/\1/p'; }
@@ -241,10 +305,13 @@ restart_master() { if [ $1 = 1 ]; then start_m1; else start_m $1; fi; }
 (cd "$dir" && timeout 5 "$bin/atlas-master" --listen $third --tls m3 --cluster $cluster --journal none.journal 2>blank.log)
 check "a master does not start a new cluster by accident" grep -q -- "Use --init" "$dir/blank.log"
 
-# From here on, the agents and the scheduler know all three.
+# From here on, the agents and the scheduler know all three. Finding the next
+# leader can take them more than five seconds.
+patience=15
+kill_master 1; start_m1
 kill $agent1 $services; wait $agent1 $services 2>/dev/null
 start_agent() {
-    "$bin/atlas-agent" --cluster $cluster --master $first --master $second --master $third --tls e2e-$1 --name e2e-$1 --cpu 1 --memory 512m --keep 4 2>>"$dir/agent$1.log" &
+    "$bin/atlas-agent" --cluster $cluster --master $first --master $second --master $third --tls e2e-$1 --name e2e-$1 --cpu 1 --memory 512m --keep 4 $(volumes $1) 2>>"$dir/agent$1.log" &
     eval "agent$1=$!"
 }
 start_services() {
@@ -278,7 +345,7 @@ check "it accepts claims" within 1 "cli/f on e2e-1: running" atlas run --name f 
 docker kill $(containers | grep T-web | head -n 1) >/dev/null
 check "a copy that dies is replaced" within 25 "copies: 2" copies
 sleep 12
-check "no node was lost in between" [ -z "$(atlas nodes | grep lost)" ]
+check "no node was lost in between" [ -z "$(atlas nodes | grep -E "lost|down")" ]
 
 restart_master $old
 check "the old one returns" within 10 "^m$old .* up +yes" atlas masters
@@ -289,13 +356,65 @@ check "the service is still there" within 15 "copies: 2" copies
 
 left=$(for i in 1 2 3; do [ $i = $old ] || echo $i; done | head -n 1)
 kill_master $left
-check "one of three masters does nothing" within 1 "cannot reach a master|lost the master" atlas run --name g $image true
+# At first it still leads, and what it is asked then may happen later. Wait.
+check "a leader that is alone steps down" within 5 "cannot reach a master" atlas masters
+check "one of three masters does nothing" within 1 "cannot reach a master" atlas run --name g $image true
 check "but the containers run on" within 1 "T-f$" containers
 restart_master $left
 check "until there are two again" within 15 "cli/f .* running" atlas tasks
 check "what was refused did not happen" [ -z "$(atlas tasks | grep cli/g)" ]
 restart_master $old
 check "three again" within 15 "^m$old .* up +yes" atlas masters
+
+# The services move into the cluster.
+kill -9 $services
+standby() { # number
+    "$bin/atlas-services" --cluster $cluster --master $first --master $second --master $third --tls services --standby 2>>"$dir/standby$1.log" &
+    eval "s$1=$!"
+}
+standby 1
+check "a scheduler without services says so" within 25 "no services have been deployed" cat "$dir/standby1.log"
+standby 2
+check "a second one stands by" within 10 "standing by" cat "$dir/standby2.log"
+check "nothing has been stopped" within 1 "copies: 2" copies
+before=$(containers | grep T-web | sort)
+check "deploying what runs already" within 1 "deployed 1 services" atlas deploy services.json
+check "is noticed" within 5 "deployed: 1 services" cat "$dir/standby1.log"
+sleep 2
+check "and changes nothing" [ "$(containers | grep T-web | sort)" = "$before" ]
+echo '{ "services": { "web": { "count": 1 } } }' >"$dir/bad.json"
+check "a file with a mistake is not deployed" within 1 "bad.json: .*image" atlas deploy bad.json
+service 2 $image deployed
+atlas deploy services.json >/dev/null
+deployed() { echo "deployed: $(versions | grep -c V=deployed)"; }
+check "a change is carried out" within 40 "deployed: 2" deployed
+check "what was deployed can be seen" within 1 "V.*deployed" atlas services
+kill -9 $s1
+docker kill $(containers | grep T-web | head -n 1) >/dev/null
+check "the second takes over" within 40 "connected to the master" cat "$dir/standby2.log"
+check "and replaces a copy" within 25 "copies: 2" copies
+standby 1
+services="$s1 $s2"
+check "the first now stands by" within 10 "standing by" sh -c "tail -n 1 '$dir/standby1.log'"
+old=$(leader)
+kill_master $old
+check "another leader has it too" within 15 "V.*deployed" atlas services
+restart_master $old
+check "and three masters" within 15 "^m$old .* up +yes" atlas masters
+check "the services run" within 25 "copies: 2" copies
+
+# Waiting for a task survives the loss of a leader.
+check "a node is back" within 12 "e2e-1 +up" atlas nodes
+check "so is the other" within 12 "e2e-2 +up" atlas nodes
+"$bin/atlas" --cluster $cluster run --name w --memory 16m --wait $image sh -c 'sleep 12; exit 5' >"$dir/wait2.log" 2>&1 &
+waiting=$!
+check "a task that takes a while" within 5 "cli/w on .*: running" cat "$dir/wait2.log"
+old=$(leader)
+kill_master $old
+wait $waiting; code=$?
+check "one can wait for it without that leader" [ $code = 5 ]
+restart_master $old
+check "which returns" within 15 "^m$old .* up +yes" atlas masters
 
 # One loses its disk. Not the first: that has --init.
 lost=2; [ "$(leader)" = 2 ] && lost=3
@@ -317,6 +436,8 @@ check "the masters' state is the same" within 1 "cli/f .* running" atlas tasks
 
 check "no master failed" [ -z "$(grep -lE 'assert|not valid$' "$dir"/m?.log "$dir/master.log")" ]
 echo '{ "services": {} }' >"$dir/services.json"
+atlas deploy services.json >/dev/null
+check "services that are no longer there are stopped" absent 20 T-web containers
 atlas stop cli/f >/dev/null
 
 kill $m1 $m2 $m3 $agent1 $agent2 $services 2>/dev/null # a clean exit, so that sanitizers report leaks

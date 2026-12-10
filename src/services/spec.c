@@ -134,6 +134,52 @@ static int read_ports(const reader *r, yyjson_val *v) {
 }
 
 /**
+ * Reads the mounts of a service.
+ *
+ * @param r  the reader
+ * @param v  the JSON value, an array of text
+ * @return   nonzero if it is valid
+ */
+static int read_mounts(const reader *r, yyjson_val *v) {
+    at_task *t = &r->service->task;
+    if (!yyjson_is_arr(v) || yyjson_arr_size(v) > AT_MAX_MOUNTS) {
+        return bad(r, "mounts");
+    }
+
+    size_t      i, n;
+    yyjson_val *item;
+    t->mounts = at_xcalloc(yyjson_arr_size(v) + 1, sizeof *t->mounts);
+    yyjson_arr_foreach(v, i, n, item) {
+        if (!yyjson_is_str(item) || !at_parse_mount(yyjson_get_str(item), &t->mounts[t->nmounts])) {
+            return bad(r, "mounts");
+        }
+        t->nmounts++;
+        for (uint32_t k = 0; k + 1 < t->nmounts; k++) {
+            if (strcmp(t->mounts[k].path, t->mounts[t->nmounts - 1].path) == 0) {
+                return bad(r, "mounts");
+            }
+        }
+    }
+    return 1;
+}
+
+/**
+ * Reads how long a service gets to stop.
+ *
+ * @param r  the reader
+ * @param v  the JSON value, a whole number of seconds
+ * @return   nonzero if it is valid
+ */
+static int read_stop_timeout(const reader *r, yyjson_val *v) {
+    uint64_t seconds = yyjson_get_uint(v);
+    if (!yyjson_is_uint(v) || !seconds || seconds > AT_MAX_STOP_MS / 1000) {
+        return bad(r, "stop_timeout");
+    }
+    r->service->task.stop_ms = (uint32_t)seconds * 1000;
+    return 1;
+}
+
+/**
  * Reads one key of a service.
  *
  * @param r    the reader
@@ -168,6 +214,12 @@ static int read_key(const reader *r, const char *key, yyjson_val *v) {
     if (strcmp(key, "ports") == 0) {
         return read_ports(r, v);
     }
+    if (strcmp(key, "mounts") == 0) {
+        return read_mounts(r, v);
+    }
+    if (strcmp(key, "stop_timeout") == 0) {
+        return read_stop_timeout(r, v);
+    }
     return bad(r, key);
 }
 
@@ -182,6 +234,34 @@ static uint32_t hash_text(uint32_t hash, const char *s) {
     do {
         hash = (hash ^ (uint8_t)*s) * 16777619u;
     } while (*s++);
+    return hash;
+}
+
+/**
+ * Adds the parts of a task that came later to its hash. They only count if
+ * they are used, so that services without them keep the hash they had.
+ *
+ * @param hash  the hash so far
+ * @param t     the task
+ * @return      the hash
+ */
+static uint32_t hash_more(uint32_t hash, const at_task *t) {
+    char number[64];
+    for (uint32_t i = 0; i < t->nports; i++) {
+        if (t->ports[i].local) {
+            snprintf(number, sizeof number, "local %u/%u", (unsigned)t->ports[i].host, (unsigned)t->ports[i].protocol);
+            hash = hash_text(hash, number);
+        }
+    }
+    for (uint32_t i = 0; i < t->nmounts; i++) {
+        const at_mount *m = &t->mounts[i];
+        hash              = hash_text(hash, m->read_only ? "mount read-only" : "mount");
+        hash              = hash_text(hash_text(hash, m->volume), m->path);
+    }
+    if (t->stop_ms) {
+        snprintf(number, sizeof number, "stop %u", (unsigned)t->stop_ms);
+        hash = hash_text(hash, number);
+    }
     return hash;
 }
 
@@ -209,6 +289,7 @@ static void hash_task(at_service *s) {
         snprintf(number, sizeof number, "port %u:%u/%u", (unsigned)p->host, (unsigned)p->container, (unsigned)p->protocol);
         hash = hash_text(hash, number);
     }
+    hash = hash_more(hash, t);
     snprintf(s->hash, sizeof s->hash, "%08x", (unsigned)hash);
 }
 
@@ -371,6 +452,7 @@ void at_services_free(at_services *s) {
         free(t->env);
         free(t->args);
         free(t->ports);
+        at_mounts_free(t->mounts, t->nmounts);
     }
     free(s->items);
     yyjson_doc_free(s->doc);

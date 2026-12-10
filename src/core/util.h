@@ -26,6 +26,10 @@ void at_buf_add(at_buf *b, const void *data, size_t len);
 uint32_t at_parse_cpu(const char *s);
 uint64_t at_parse_memory(const char *s);
 int      at_parse_port(const char *s, at_port *out);
+int      at_parse_mount(const char *s, at_mount *out);
+void     at_mounts_free(at_mount *mounts, uint32_t n);
+
+char *at_read_file(const char *path, size_t max, size_t *len);
 
 uint64_t at_random64(void);
 

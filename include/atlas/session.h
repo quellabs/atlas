@@ -40,6 +40,7 @@ int  at_peer_send(at_peer *p, uint16_t type, uint64_t request_id, const at_buf *
 int         at_peer_role(const at_peer *p);
 const char *at_peer_id(const at_peer *p);
 uint64_t    at_peer_epoch(const at_peer *p);
+int         at_peer_standby(const at_peer *p);
 void        at_peer_set_data(at_peer *p, void *data);
 void       *at_peer_data(const at_peer *p);
 
@@ -55,6 +56,9 @@ typedef struct {
     uint8_t            role;
     uint64_t           epoch;          /* normally 0: take over from any older instance */
     uint32_t           max_backoff_ms; /* between attempts to connect; 0 = the default */
+    /* Wait while another instance is connected, rather than take over; and wait
+     * again when one has taken over from us. */
+    int standby;
 } at_client_options;
 
 /* All are required. Any of them may call at_client_stop. */

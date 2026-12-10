@@ -10,7 +10,7 @@
  */
 static void save_node(const at_node *n, at_save_cb save, void *ctx) {
     at_resources none = { 0, 0 }; /* what is used follows from the tasks */
-    at_node_info m    = { 0, n->id, n->status, n->os, n->arch, n->total, none };
+    at_node_info m    = { 0, n->id, n->status, n->os, n->arch, n->total, none, n->volumes, n->nvolumes };
     at_buf       b    = { 0 };
     if (at_encode_node_info(&b, &m) != AT_OK) {
         at_die("cannot save node %s", n->id);
@@ -27,7 +27,7 @@ static void save_node(const at_node *n, at_save_cb save, void *ctx) {
  * @param ctx   passed to save
  */
 static void save_task(const at_cluster_task *t, at_save_cb save, void *ctx) {
-    at_saved_task m = { t->spec, t->node->id, t->state, t->exit_code, t->message, t->epoch, t->seq, t->ended, (uint8_t)t->stop, t->grace_ms };
+    at_saved_task m = { t->spec, t->node->id, t->state, t->exit_code, t->message, t->epoch, t->seq, t->ended, (uint8_t)t->stop };
     at_buf        b = { 0 };
     if (at_encode_saved_task(&b, &m) != AT_OK) {
         at_die("cannot save task %s/%s", t->spec.owner, t->spec.task.id);
@@ -57,6 +57,9 @@ void at_cluster_save(const at_cluster *c, at_save_cb save, void *ctx) {
     for (size_t i = 0; i < c->ntasks; i++) {
         save_task(c->tasks[i], save, ctx);
     }
+    for (size_t i = 0; i < c->ndocuments; i++) {
+        save(AT_SAVED_DOCUMENT, c->documents[i].name, 0, c->documents[i].data, c->documents[i].len, ctx);
+    }
     save(AT_SAVED_ENDED, "", c->ended, NULL, 0, ctx);
     save(AT_SAVED_REVISION, "", c->revision, NULL, 0, ctx);
 }
@@ -77,6 +80,7 @@ static int load_node(at_cluster *c, const uint8_t *data, size_t len) {
         at_node *n = at_cluster_add_node(c, m.id, m.os, m.arch);
         n->status  = m.status;
         n->total   = m.total;
+        at_cluster_set_volumes(n, m.volumes, m.nvolumes);
     }
     at_arena_free(&arena);
     return ok;
@@ -108,7 +112,6 @@ static int load_task(at_cluster *c, const uint8_t *data, size_t len) {
     t->seq             = m.seq;
     t->ended           = m.ended;
     t->stop            = m.stop;
-    t->grace_ms        = m.grace_ms;
     at_cluster_load_state(t, m.state, m.message);
     at_arena_free(&arena);
     return 1;
@@ -136,6 +139,9 @@ int at_cluster_load(at_cluster *c, int kind, const char *id, uint64_t num, const
         return load_task(c, data, len);
     case AT_SAVED_ENDED:
         c->ended = num;
+        return 1;
+    case AT_SAVED_DOCUMENT:
+        at_cluster_set_document(c, id, data, len);
         return 1;
     case AT_SAVED_REVISION:
         c->revision = num;

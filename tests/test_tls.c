@@ -148,7 +148,7 @@ static void try_connect(const char *server_dir, const char *client_dir, uint8_t 
     server_net               = make_net(server_dir);
     client_net               = make_net(client_dir);
     at_server        *server = at_server_start(server_net, ADDR, "test", &sh, NULL);
-    at_client_options o      = { masters, 1, "test", id, role, 0, 0 };
+    at_client_options o      = { masters, 1, "test", id, role, 0, 0, 0 };
     at_client        *client = at_client_start(client_net, &o, &ch, NULL);
     CHECK(server && client);
 

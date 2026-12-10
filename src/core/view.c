@@ -92,19 +92,43 @@ at_view_task *at_view_got_task(at_view *v, const at_frame *f) {
     at_arena_free(&t->arena);
     t->arena = arena;
     t->info  = info;
+    if (info.stopping) {
+        t->stopping = 1;
+    }
     return t;
 }
 
 /**
- * Checks whether a node is connected and has enough free resources.
+ * Checks whether a node is connected and has the volumes that a task needs.
  *
  * @param n  the node
- * @param r  the resources needed
+ * @param t  the task
  * @return   nonzero if it has
  */
-int at_view_fits(const at_view_node *n, const at_resources *r) {
-    const at_resources *total = &n->info.total, *used = &n->info.used;
-    if (n->info.status != AT_NODE_UP || used->cpu_milli > total->cpu_milli || used->memory > total->memory) {
+int at_view_has_volumes(const at_view_node *n, const at_task *t) {
+    uint32_t found = 0;
+    for (uint32_t i = 0; i < t->nmounts; i++) {
+        for (uint32_t k = 0; k < n->info.nvolumes; k++) {
+            if (strcmp(n->info.volumes[k], t->mounts[i].volume) == 0) {
+                found++;
+                break;
+            }
+        }
+    }
+    return n->info.status == AT_NODE_UP && found == t->nmounts;
+}
+
+/**
+ * Checks whether a node can run a task: it is connected, has enough free
+ * resources and has the volumes. Its ports may still be taken.
+ *
+ * @param n  the node
+ * @param t  the task
+ * @return   nonzero if it can
+ */
+int at_view_fits(const at_view_node *n, const at_task *t) {
+    const at_resources *total = &n->info.total, *used = &n->info.used, *r = &t->resources;
+    if (!at_view_has_volumes(n, t) || used->cpu_milli > total->cpu_milli || used->memory > total->memory) {
         return 0;
     }
     return r->cpu_milli <= total->cpu_milli - used->cpu_milli && r->memory <= total->memory - used->memory;

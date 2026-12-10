@@ -9,7 +9,7 @@
 #include "atlas/net.h"
 
 /* Both sides must match. Raise it whenever an encoding changes. */
-#define AT_PROTOCOL_VERSION 3
+#define AT_PROTOCOL_VERSION 4
 
 #define AT_ID_MAX             63 /* [a-z0-9][a-z0-9._-]* */
 #define AT_TEXT_MAX           1024
@@ -17,12 +17,18 @@
 #define AT_MAX_ARGS           256
 #define AT_MAX_ENV            256
 #define AT_MAX_PORTS          64
+#define AT_MAX_MOUNTS         64 /* of a task */
+#define AT_MAX_VOLUMES        64 /* of a node */
+#define AT_PATH_MAX           1024
+#define AT_DEFAULT_STOP_MS    10000
+#define AT_MAX_STOP_MS        (60u * 60u * 1000u)
 #define AT_MAX_PLACEMENTS     256
 #define AT_MAX_CONDITIONS     256
 #define AT_MAX_REPORTED_TASKS 4096
 #define AT_MAX_MASTERS        9
 #define AT_MAX_ENTRIES        1024 /* of Raft's log, in a message */
 #define AT_ADDR_MAX           63
+#define AT_MAX_DOCUMENT       (512u * 1024u)
 
 enum at_msg_type {
     /* Session: handled by session.h, never seen by the application. */
@@ -35,7 +41,7 @@ enum at_msg_type {
     AT_MSG_TASK_START  = 0x0201, /* master -> agent */
     AT_MSG_TASK_STOP   = 0x0202, /* scheduler -> master -> agent */
     AT_MSG_TASK_STATUS = 0x0203, /* agent -> master */
-    AT_MSG_TASK_FORGET = 0x0204, /* master -> agent: its end is recorded; an at_task_stop */
+    AT_MSG_TASK_FORGET = 0x0204, /* master -> agent: its end is recorded; an at_task_ref */
     /* Schedulers */
     AT_MSG_CLAIM        = 0x0300, /* scheduler -> master */
     AT_MSG_CLAIM_RESULT = 0x0301, /* master -> scheduler */
@@ -45,10 +51,15 @@ enum at_msg_type {
     AT_MSG_NODE   = 0x0303, /* an at_node_info */
     AT_MSG_TASK   = 0x0304, /* an at_task_info */
     AT_MSG_SYNCED = 0x0305,
+    /* An at_document, for the scheduler that it is named after: what it should
+     * do. Sent after WATCH, if there is one, and whenever it changes. */
+    AT_MSG_DOCUMENT = 0x0306,
     /* Admins */
     AT_MSG_MASTERS       = 0x0400, /* admin -> master (empty), and an at_master_list back */
     AT_MSG_MASTER_CHANGE = 0x0401, /* admin -> master */
     AT_MSG_MASTER_RESULT = 0x0402, /* master -> admin, once it is done or has failed */
+    AT_MSG_DOCUMENT_SET  = 0x0403, /* admin -> master: an at_document; and back (empty), once it is stored */
+    AT_MSG_DOCUMENT_GET  = 0x0404, /* admin -> master: an at_document without data; and the whole one back */
     /* Masters */
     AT_MSG_RAFT = 0x0500 /* an at_raft_message */
 };
@@ -70,7 +81,8 @@ typedef struct {
     uint8_t     role;
     const char *cluster;
     const char *id;
-    uint64_t    epoch; /* 0 = new instance, take over; else resume this epoch */
+    uint64_t    epoch;   /* 0 = new instance, take over; else resume this epoch */
+    uint8_t     standby; /* do not take over while another instance is connected */
 } at_hello;
 
 typedef struct {
@@ -79,10 +91,11 @@ typedef struct {
 
 enum at_reject_code {
     AT_REJECT_NOT_LEADER = 1, /* retry, at `leader` if it is known */
-    AT_REJECT_FENCED,         /* the rest are final */
+    AT_REJECT_FENCED,         /* this and the next three are final */
     AT_REJECT_VERSION,
     AT_REJECT_CLUSTER,
-    AT_REJECT_DENIED
+    AT_REJECT_DENIED,
+    AT_REJECT_BUSY /* another instance is connected; retry, if standing by */
 };
 
 typedef struct {
@@ -106,7 +119,16 @@ enum at_port_protocol {
 typedef struct {
     uint16_t host, container;
     uint8_t  protocol;
+    uint8_t  local; /* only this machine can reach it */
 } at_port;
+
+/* A volume is a file or directory of a node that the node offers, by name. A
+ * mount makes it visible in a container. */
+typedef struct {
+    const char *volume;
+    const char *path; /* in the container */
+    uint8_t     read_only;
+} at_mount;
 
 /* A task ID is unique within the scheduler that owns the task, and is never
  * reused: a restarted task is a new task. */
@@ -123,7 +145,9 @@ typedef struct {
     const char **args;
     const char **env; /* "NAME=value" */
     at_port     *ports;
-    uint32_t     nargs, nenv, nports;
+    at_mount    *mounts;
+    uint32_t     nargs, nenv, nports, nmounts;
+    uint32_t     stop_ms; /* how long it gets to stop before it is killed; 0 = the default */
 } at_task;
 
 /* See at_task_transition in state.h. */
@@ -148,17 +172,14 @@ typedef struct {
     at_resources    total;
     at_task_status *tasks; /* every Atlas container on the node */
     uint32_t        ntasks;
+    const char    **volumes;
+    uint32_t        nvolumes;
 } at_node_report;
 
 typedef struct {
     const char *owner;
     at_task     task;
 } at_task_start;
-
-typedef struct {
-    at_task_ref task;
-    uint32_t    grace_ms; /* before the container is killed */
-} at_task_stop;
 
 /* ---- claims ---- */
 
@@ -193,6 +214,7 @@ enum at_claim_code {
     AT_CLAIM_CONDITION,    /* a condition did not hold */
     AT_CLAIM_QUOTA,
     AT_CLAIM_FENCED,
+    AT_CLAIM_NO_VOLUME, /* the node does not have a volume that the task needs */
     AT_CLAIM_CODES
 };
 
@@ -218,6 +240,8 @@ typedef struct {
     uint8_t      status;
     const char  *os, *arch;
     at_resources total, used;
+    const char **volumes;
+    uint32_t     nvolumes;
 } at_node_info;
 
 typedef struct {
@@ -225,6 +249,7 @@ typedef struct {
     at_task_status status;
     const char    *group, *node, *image;
     at_resources   resources;
+    uint8_t        stopping; /* its scheduler wants it stopped */
 } at_task_info;
 
 typedef struct {
@@ -320,8 +345,14 @@ typedef struct {
     const char   *message;
     uint64_t      epoch, seq, ended;
     uint8_t       stop;
-    uint32_t      grace_ms;
 } at_saved_task;
+
+/* Text for a scheduler, which the masters keep without knowing what it means. */
+typedef struct {
+    const char    *name; /* the scheduler's ID */
+    const uint8_t *data;
+    uint32_t       len; /* 0 = there is none */
+} at_document;
 
 /* ---- encoding ---- */
 
@@ -353,7 +384,7 @@ AT_DECLARE_MESSAGE(welcome)
 AT_DECLARE_MESSAGE(reject)
 AT_DECLARE_MESSAGE(node_report)
 AT_DECLARE_MESSAGE(task_start)
-AT_DECLARE_MESSAGE(task_stop)
+AT_DECLARE_MESSAGE(task_ref)
 AT_DECLARE_MESSAGE(task_status)
 AT_DECLARE_MESSAGE(claim)
 AT_DECLARE_MESSAGE(claim_result)
@@ -365,5 +396,6 @@ AT_DECLARE_MESSAGE(master_list)
 AT_DECLARE_MESSAGE(master_change)
 AT_DECLARE_MESSAGE(master_result)
 AT_DECLARE_MESSAGE(raft_message)
+AT_DECLARE_MESSAGE(document)
 
 #endif

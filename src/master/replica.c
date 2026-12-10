@@ -496,7 +496,7 @@ static void connect_to(at_replica *r, const at_raft_member *m) {
     snprintf(l->addr, sizeof l->addr, "%s", m->addr);
 
     const char       *address = l->addr;
-    at_client_options o       = { &address, 1, r->options.cluster, r->options.id, AT_ROLE_MASTER, 0, MAX_BACKOFF_MS };
+    at_client_options o       = { &address, 1, r->options.cluster, r->options.id, AT_ROLE_MASTER, 0, MAX_BACKOFF_MS, 0 };
     l->client                 = at_client_start(r->net, &o, &handlers, l);
     if (!l->client) {
         at_log("cannot connect to master %s at %s", l->id, l->addr);

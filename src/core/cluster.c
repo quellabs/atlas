@@ -41,11 +41,17 @@ void at_cluster_free(at_cluster *c) {
         return;
     }
     for (size_t i = 0; i < c->nnodes; i++) {
+        at_cluster_set_volumes(c->nodes[i], NULL, 0);
+        free(c->nodes[i]->volumes);
         free(c->nodes[i]);
     }
     for (size_t i = 0; i < c->ntasks; i++) {
         task_free(c->tasks[i]);
     }
+    for (size_t i = 0; i < c->ndocuments; i++) {
+        free(c->documents[i].data);
+    }
+    free(c->documents);
     free(c->nodes);
     free(c->tasks);
     at_fence_free(c->fence);
@@ -234,21 +240,21 @@ void at_cluster_task_status(at_cluster *c, const char *node, const at_task_statu
 }
 
 /**
- * Notes that a task is to be stopped. It changes the cluster, if only through
- * a pointer in it.
+ * Notes that a task is to be stopped.
  *
- * @param c     the cluster
- * @param stop  which task, and how
+ * @param c    the cluster
+ * @param ref  which task
  * @return      the task, or NULL if there is nothing to stop
  */
-// cppcheck-suppress constParameterPointer
-at_cluster_task *at_cluster_task_stop(at_cluster *c, const at_task_stop *stop) {
-    at_cluster_task *t = at_cluster_find_task(c, stop->task.owner, stop->task.id);
+at_cluster_task *at_cluster_task_stop(at_cluster *c, const at_task_ref *ref) {
+    at_cluster_task *t = at_cluster_find_task(c, ref->owner, ref->id);
     if (!t || at_task_final(t->state)) {
         return NULL;
     }
-    t->stop     = 1;
-    t->grace_ms = stop->grace_ms;
+    if (!t->stop) {
+        t->stop = 1;
+        task_changed(c, t);
+    }
     return t;
 }
 
@@ -272,6 +278,25 @@ at_node *at_cluster_add_node(at_cluster *c, const char *id, const char *os, cons
     c->nodes              = at_xrealloc(c->nodes, (c->nnodes + 1) * sizeof *c->nodes);
     c->nodes[c->nnodes++] = n;
     return n;
+}
+
+/**
+ * Sets which volumes a node has.
+ *
+ * @param n         the node
+ * @param volumes   their names, which are copied
+ * @param nvolumes  how many
+ */
+void at_cluster_set_volumes(at_node *n, const char *const *volumes, uint32_t nvolumes) {
+    for (uint32_t i = 0; i < n->nvolumes; i++) {
+        free((char *)(uintptr_t)n->volumes[i]);
+    }
+    n->volumes  = at_xrealloc(n->volumes, (nvolumes + 1) * sizeof *n->volumes);
+    n->nvolumes = nvolumes;
+    for (uint32_t i = 0; i < nvolumes; i++) {
+        size_t size   = strlen(volumes[i]) + 1;
+        n->volumes[i] = memcpy(at_xcalloc(1, size), volumes[i], size);
+    }
 }
 
 /**
@@ -306,6 +331,7 @@ void at_cluster_node_up(at_cluster *c, const char *id, const at_node_report *r) 
     }
     snprintf(n->os, sizeof n->os, "%s", r->os);
     snprintf(n->arch, sizeof n->arch, "%s", r->arch);
+    at_cluster_set_volumes(n, r->volumes, r->nvolumes);
     n->total  = r->total;
     n->status = AT_NODE_UP;
     node_changed(c, n);
@@ -362,6 +388,50 @@ void at_cluster_node_lost(at_cluster *c, const char *id) {
     node_changed(c, n);
 }
 
+/* ---- documents ---- */
+
+/**
+ * Finds a document.
+ *
+ * @param c     the cluster
+ * @param name  its name
+ * @return      the document, or NULL
+ */
+const at_stored_document *at_cluster_document(const at_cluster *c, const char *name) {
+    for (size_t i = 0; i < c->ndocuments; i++) {
+        if (strcmp(c->documents[i].name, name) == 0) {
+            return &c->documents[i];
+        }
+    }
+    return NULL;
+}
+
+/**
+ * Stores a document, in place of any with the same name.
+ *
+ * @param c     the cluster
+ * @param name  its name
+ * @param data  what is in it, which is copied
+ * @param len   its length
+ */
+void at_cluster_set_document(at_cluster *c, const char *name, const uint8_t *data, size_t len) {
+    const at_stored_document *old = at_cluster_document(c, name);
+    size_t                    i   = old ? (size_t)(old - c->documents) : c->ndocuments++;
+    if (!old) {
+        c->documents    = at_xrealloc(c->documents, c->ndocuments * sizeof *c->documents);
+        c->documents[i] = (at_stored_document){ 0 };
+        snprintf(c->documents[i].name, sizeof c->documents[i].name, "%s", name);
+    }
+
+    at_stored_document *d = &c->documents[i];
+    free(d->data);
+    d->data = at_xcalloc(1, len + 1);
+    d->len  = len;
+    if (len) {
+        memcpy(d->data, data, len);
+    }
+}
+
 /* ---- claims ---- */
 
 /**
@@ -397,6 +467,26 @@ static int fits(const at_cluster *c, const at_node *n, const at_task *t) {
                     return 0;
                 }
             }
+        }
+    }
+    return 1;
+}
+
+/**
+ * Checks whether a node has the volumes that a task needs.
+ *
+ * @param n  the node
+ * @param t  the task
+ * @return   nonzero if it has
+ */
+static int has_volumes(const at_node *n, const at_task *t) {
+    for (uint32_t i = 0; i < t->nmounts; i++) {
+        uint32_t k = 0;
+        while (k < n->nvolumes && strcmp(n->volumes[k], t->mounts[i].volume) != 0) {
+            k++;
+        }
+        if (k == n->nvolumes) {
+            return 0;
         }
     }
     return 1;
@@ -464,6 +554,9 @@ static int place(at_cluster *c, const char *owner, uint64_t epoch, uint64_t seq,
     }
     if (at_cluster_find_task(c, owner, p->task.id)) {
         return AT_CLAIM_DUPLICATE;
+    }
+    if (!has_volumes(n, &p->task)) {
+        return AT_CLAIM_NO_VOLUME;
     }
     if (!fits(c, n, &p->task)) {
         return AT_CLAIM_NO_FIT;
@@ -533,6 +626,7 @@ void at_cluster_claim(at_cluster *c, const char *owner, uint64_t epoch, const at
         "a condition did not hold",
         "over quota",
         "a newer instance has taken over",
+        "the node does not have a volume that the task needs",
     };
     memset(result, 0, sizeof *result);
     result->seq      = claim->seq;

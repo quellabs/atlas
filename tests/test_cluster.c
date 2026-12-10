@@ -20,9 +20,12 @@ static void on_task(const at_cluster_task *t, void *ctx) {
     task_events++;
 }
 
+static const char *volumes[] = { "config", "data" }; /* of nodes that come up now */
+static uint32_t    nvolumes;
+
 static void up(const char *id, at_task_status *tasks, uint32_t n) {
     at_resources   total = { 4000, 8 * GB };
-    at_node_report r     = { "linux", "amd64", total, tasks, n };
+    at_node_report r     = { "linux", "amd64", total, tasks, n, volumes, nvolumes };
     at_cluster_node_up(c, id, &r);
 }
 
@@ -128,12 +131,14 @@ static void test_fencing(void) {
 
 static void test_ports(void) {
     setup();
-    at_port      http = { 80, 8080, AT_TCP }, dns = { 80, 53, AT_UDP };
+    at_port      http = { 80, 8080, AT_TCP, 0 }, dns = { 80, 53, AT_UDP, 0 }, local = { 80, 8080, AT_TCP, 1 };
     at_placement p = place("n1", "a", 1, 1);
     p.task.ports   = &http;
     p.task.nports  = 1;
     CHECK(claim_as("web", 1, 1, &p, 1).code == AT_CLAIM_ACCEPTED);
     p.task.id = "b";
+    CHECK(claim_as("web", 1, 2, &p, 1).code == AT_CLAIM_NO_FIT);
+    p.task.ports = &local; /* taken, also for this machine only */
     CHECK(claim_as("web", 1, 2, &p, 1).code == AT_CLAIM_NO_FIT);
     p.task.ports = &dns; /* same number, other protocol */
     CHECK(claim_as("web", 1, 3, &p, 1).code == AT_CLAIM_ACCEPTED);
@@ -146,13 +151,37 @@ static void test_ports(void) {
     p.task.id = "e";
     CHECK(claim_as("web", 1, 5, &p, 1).code == AT_CLAIM_ACCEPTED);
     at_port twice[] = {
-        { 90, 1, AT_TCP },
-        { 90, 2, AT_TCP }
+        { 90, 1, AT_TCP, 0 },
+        { 90, 2, AT_TCP, 0 }
     };
     p.task.id     = "f";
     p.task.ports  = twice;
     p.task.nports = 2;
     CHECK(claim_as("web", 1, 6, &p, 1).code == AT_CLAIM_NO_FIT);
+}
+
+static void test_volumes(void) {
+    setup();
+    at_mount m[] = {
+        { "data",   "/a", 0 },
+        { "config", "/b", 1 }
+    };
+    at_placement p = place("n1", "a", 1, 1);
+    p.task.mounts  = m;
+    p.task.nmounts = 2;
+    CHECK(claim_as("web", 1, 1, &p, 1).code == AT_CLAIM_NO_VOLUME);
+    nvolumes = 1; /* it comes back with one of them, and then with both */
+    up("n1", NULL, 0);
+    CHECK(claim_as("web", 1, 2, &p, 1).code == AT_CLAIM_NO_VOLUME);
+    nvolumes = 2;
+    up("n1", NULL, 0);
+    CHECK(claim_as("web", 1, 3, &p, 1).code == AT_CLAIM_ACCEPTED);
+    p.task.id = "b";
+    CHECK(claim_as("web", 1, 4, &p, 1).code == AT_CLAIM_ACCEPTED); /* shared */
+    nvolumes = 0;
+    up("n1", NULL, 0);
+    p.task.id = "c";
+    CHECK(claim_as("web", 1, 5, &p, 1).code == AT_CLAIM_NO_VOLUME);
 }
 
 static void test_conditions(void) {
@@ -177,11 +206,10 @@ static void test_status(void) {
     status("n1", "a", AT_TASK_RUNNING);
     status("n1", "a", AT_TASK_STARTING); /* backwards */
     CHECK(state("a") == AT_TASK_RUNNING);
-    at_task_stop stop = {
-        { "web", "a" },
-        5
-    };
-    CHECK(at_cluster_task_stop(c, &stop)->stop == 1);
+    at_task_ref stop   = { "web", "a" };
+    int         events = task_events;
+    CHECK(at_cluster_task_stop(c, &stop)->stop == 1 && task_events == events + 1);
+    CHECK(at_cluster_task_stop(c, &stop) && task_events == events + 1); /* told once */
     status("n1", "a", AT_TASK_EXITED);
     CHECK(at_cluster_find_task(c, "web", "a")->exit_code == 3);
     CHECK(at_cluster_task_stop(c, &stop) == NULL);
@@ -337,8 +365,11 @@ static void on_part(int kind, const char *id, uint64_t num, const uint8_t *data,
 static void test_snapshot(void) {
     static snapshot before, after;
     setup();
+    nvolumes = 2;
+    up("n1", NULL, 0);
+    nvolumes        = 0;
     at_placement p  = place("n1", "ports", 100, GB);
-    at_port      ps = { 80, 8080, AT_TCP };
+    at_port      ps = { 80, 8080, AT_TCP, 0 };
     const char  *a  = "-x";
     p.task.ports    = &ps;
     p.task.nports   = 1;
@@ -351,11 +382,11 @@ static void test_snapshot(void) {
     status("n1", "ended", AT_TASK_FAILED);
     at_cluster_node_down(c, "n2");
     at_cluster_node_lost(c, "n2");
-    at_task_stop stop = {
-        { "web", "stopping" },
-        1234
-    };
+    at_task_ref stop = { "web", "stopping" };
     CHECK(at_cluster_task_stop(c, &stop));
+    at_cluster_set_document(c, "web", (const uint8_t *)"a longer one", 12);
+    at_cluster_set_document(c, "db", (const uint8_t *)"x", 1);
+    at_cluster_set_document(c, "web", (const uint8_t *)"{}", 2);
     c->revision = 99;
 
     /* Loading and saving it again gives the same. */
@@ -371,8 +402,11 @@ static void test_snapshot(void) {
     CHECK(before.n == after.n && memcmp(&before, &after, sizeof before) == 0);
 
     /* And everything still works. */
+    const at_stored_document *d = at_cluster_document(c, "web");
+    CHECK(c->ndocuments == 2 && d && d->len == 2 && !memcmp(d->data, "{}", 2) && !at_cluster_document(c, "none"));
+    CHECK(at_cluster_node(c, "n1")->nvolumes == 2 && !strcmp(at_cluster_node(c, "n1")->volumes[1], "data"));
     const at_cluster_task *t = at_cluster_find_task(c, "web", "stopping");
-    CHECK(t && t->stop && t->grace_ms == 1234 && c->revision == 99);
+    CHECK(t && t->stop && c->revision == 99);
     CHECK(at_cluster_node(c, "n1")->used_cpu == 600 && at_cluster_node(c, "n1")->used_memory == 2 * GB);
     CHECK(at_cluster_node(c, "n2")->used_cpu == 0 && at_cluster_node(c, "n2")->status == AT_NODE_LOST);
     CHECK(at_cluster_find_task(c, "web", "ended")->ended && !at_cluster_find_task(c, "web", "lost")->ended);
@@ -398,6 +432,7 @@ int main(void) {
     test_retry();
     test_fencing();
     test_ports();
+    test_volumes();
     test_conditions();
     test_status();
     test_node_loss();

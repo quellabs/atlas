@@ -27,6 +27,26 @@ The agent touches no other containers.
 If any of these fails, so does the task, with Docker's explanation as its message. A task
 that is stopped while it starts is given up at the next step.
 
+## Volumes
+
+A volume is a file or directory of the node that tasks may use, under a name:
+
+```
+atlas-agent --volume quelize-data=/srv/quelize/storage --volume quelize-config=/srv/quelize/config
+```
+
+The agent reports the names, so every scheduler can see which node has what (`atlas nodes`
+shows it too). The master refuses a claim for a node that lacks a volume. The paths stay with
+the agent: nobody else has to know them, and a task can get at nothing that was not offered.
+
+- Several tasks can use the same volume at once.
+- What is in a volume survives the container.
+- A path that does not exist is not created: the task fails, and says so.
+- **Atlas copies nothing.** Two nodes should only offer the same name if they really have the
+  same files, because a service may be moved from one to the other.
+
+The options are read when the agent starts. Restarting it stops no tasks.
+
 ## Noticing what happens
 
 Every two seconds the agent asks Docker for its containers and compares them with what it
@@ -37,6 +57,10 @@ code. One that is gone means the task is lost.
 If Docker itself does not answer, the agent changes nothing and keeps trying.
 
 ## Ending
+
+A task that is asked to stop gets the time that its description says, 10 seconds by default.
+Docker kills it when that is over. The time is part of the container, so a restarted agent
+keeps to it as well.
 
 A task that ends is reported to the master. The container stays for 10 minutes (`--keep`),
 so that people can look at its logs.

@@ -9,7 +9,9 @@
  *         "memory": "256m",                 default "64m"
  *         "args":   ["nginx", "-g", "..."], default: the image's
  *         "env":    { "NAME": "value" },
- *         "ports":  ["8080:80", "53:53/udp"]
+ *         "ports":  ["8080:80", "53:53/udp", "8081:81/local"],
+ *         "mounts": ["data:/app/storage", "config:/etc/app:ro"],
+ *         "stop_timeout": 60                seconds; default 10
  *       }
  *     }
  *   }

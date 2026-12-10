@@ -1,7 +1,6 @@
 # Services
 
-`atlas-services` is a scheduler. It reads a JSON file that says what should run, and keeps it
-that way.
+`atlas-services` is a scheduler. It is told what should run, as JSON, and keeps it that way.
 
 ```jsonc
 {
@@ -13,14 +12,55 @@ that way.
       "memory": "256m",          // default "64m"
       "args":   ["nginx", "-g", "daemon off;"],
       "env":    { "NAME": "value" },
-      "ports":  ["8080:80", "53:53/udp"]
+      "ports":  ["8080:80", "53:53/udp", "8081:81/local"],
+      "mounts": ["data:/app/storage", "config:/etc/app:ro"],
+      "stop_timeout": 60         // seconds; default 10
     }
   }
 }
 ```
 
-It looks at the file every second. A file with a mistake in it, also a name it does not know,
-changes nothing: it is reported, and the services stay as they were.
+A description with a mistake in it, also a name it does not know, changes nothing: it is
+reported, and the services stay as they were.
+
+## Deploying
+
+```
+atlas deploy services.json    # run these services, and no others
+atlas services                # print what was deployed
+```
+
+The masters store the description, so it survives any machine, and `atlas-services` can run
+anywhere. They do not know what it means: to them it is a text for the scheduler with the ID
+`services`. `atlas deploy` is what checks it for mistakes.
+
+A file holds *all* services. One that is left out is stopped.
+
+For trying things out, `atlas-services FILE` reads a file of its own instead, and looks every
+second whether it has changed. What was deployed then does not count.
+
+## A spare scheduler
+
+While `atlas-services` is away, everything keeps running, but nothing is replaced. So start it
+on two machines:
+
+```
+atlas-services --standby --master ... --tls DIR
+```
+
+They have the same ID, and the same certificate. One does the work; the other waits until that
+one is no longer connected, and takes over. The first, when it returns, becomes the spare one.
+They may also trade places when another master starts to lead. Nothing that runs notices.
+
+Without `--standby`, a new instance takes over at once and the older one stops.
+
+- A port with `/local` can only be reached from the machine the copy runs on, for instance by
+  a reverse proxy there. Without it, Docker publishes the port to the whole network.
+- A mount is `VOLUME:PATH`: a volume that some node offers, and where the container sees it.
+  With `:ro` the container cannot change it. See [the agent](agent.md#volumes).
+- `stop_timeout` is how long a copy gets to stop by itself before it is killed; an hour at most.
+
+A service says what it *needs*, and never where it runs. So there is no way to name a node.
 
 ## How it works
 
@@ -35,15 +75,23 @@ It makes one claim at a time, so that each one can see what the one before it to
 
 ## Where copies go
 
-To the node with the fewest copies of that service, and of those the one with the most free
+Only to nodes that have all the volumes the service mounts, and room for it. Of those, to the
+one with the fewest copies of that service, and if that is a tie, the most free
 memory. Two copies that need the same port cannot share a node. A node that turned out to have
 no room is left alone for 10 seconds.
+
+If no node will do, the service waits, and the log says why.
 
 ## Updates
 
 Copies are replaced one at a time: stop one, start another, wait until it has run for 5 seconds,
 and go on to the next. If any copy is not well, nothing more is stopped. So a bad version costs
 one copy, and the others keep working.
+
+There are never more copies than wanted. A copy that is stopping counts as one until it has
+really ended, so its replacement starts only then, however long that takes. If its node is
+disconnected, nobody knows whether it has ended, and the replacement waits until it has been
+declared lost. From then on the two could overlap: a lost node may still be running the old one.
 
 It does mean that there is one copy fewer during an update. A service with a single copy is
 briefly away.

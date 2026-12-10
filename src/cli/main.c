@@ -4,11 +4,17 @@
 #include "cli/cert.h"
 #include "core/util.h"
 #include "core/view.h"
+#include "services/spec.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <uv.h>
+
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 #define CONNECT_MS     10000
 #define MAX_BACKOFF_MS 1000
@@ -23,7 +29,9 @@ static enum {
     RUN,
     STOP,
     MASTERS,
-    CHANGE_MASTERS
+    CHANGE_MASTERS,
+    DEPLOY,
+    SERVICES
 } command;
 
 static int status = 1;
@@ -33,11 +41,16 @@ static int synced;
 static at_task     spec;
 static const char *on_node;
 static uint64_t    seq;
+static int         until_end; /* wait until it has ended */
+static int         accepted;
 /* stop */
 static char        stop_owner[AT_ID_MAX + 1];
 static const char *stop_id;
 /* master add, master remove */
 static at_master_change change;
+/* deploy, services */
+static at_document document;
+static size_t      nservices;
 
 /**
  * Ends the program.
@@ -80,8 +93,32 @@ static void print_state(const at_task_info *t) {
 }
 
 /**
- * Remembers what the master says about a task. Ends the program if that is
- * what it was waiting for.
+ * Ends the program if that is what it was waiting for: the task to run, or to
+ * stop, has got there.
+ *
+ * @param t  the task
+ */
+static void check_task(const at_task_info *t) {
+    const at_task_status *s     = &t->status;
+    int                   ended = at_task_final(s->state);
+    if (command == STOP && !ended) {
+        return;
+    }
+    print_state(t);
+    if (command == STOP) {
+        finish(0);
+    } else if (s->state == AT_TASK_EXITED) {
+        finish(until_end ? s->exit_code : 0);
+    } else if (ended) {
+        finish(1);
+    } else if (s->state == AT_TASK_RUNNING && !until_end) {
+        finish(0);
+    }
+}
+
+/**
+ * Remembers what the master says about a task, and checks whether it is what
+ * we were waiting for.
  *
  * @param f  the message
  */
@@ -93,15 +130,9 @@ static void got_task(const at_frame *f) {
 
     const at_task_status *s    = &t->info.status;
     int                   mine = (command == RUN && !strcmp(s->task.owner, AT_ADMIN_OWNER) && !strcmp(s->task.id, spec.id)) || (command == STOP && !strcmp(s->task.owner, stop_owner) && !strcmp(s->task.id, stop_id));
-    if (!synced || !mine) {
-        return;
-    }
-    print_state(&t->info);
-    if (command == RUN && (s->state == AT_TASK_RUNNING || at_task_final(s->state))) {
-        finish(s->state == AT_TASK_FAILED || s->state == AT_TASK_LOST);
-    }
-    if (command == STOP && at_task_final(s->state)) {
-        finish(0);
+    if (synced && mine) {
+        accepted = 1;
+        check_task(&t->info);
     }
 }
 
@@ -111,7 +142,7 @@ static void got_task(const at_frame *f) {
  * Prints the nodes.
  */
 static void print_nodes(void) {
-    printf("%-20s %-6s %-14s %15s %21s\n", "NODE", "STATUS", "PLATFORM", "CPU USED", "MEMORY USED (MiB)");
+    printf("%-20s %-6s %-14s %15s %21s  %s\n", "NODE", "STATUS", "PLATFORM", "CPU USED", "MEMORY USED (MiB)", "VOLUMES");
     for (size_t i = 0; i < view.nnodes; i++) {
         const at_node_info *n = &view.nodes[i]->info;
         char                platform[2 * AT_ID_MAX + 2], cpu[32], memory[48];
@@ -119,7 +150,11 @@ static void print_nodes(void) {
         snprintf(cpu, sizeof cpu, "%.2f / %.2f", n->used.cpu_milli / 1000.0, n->total.cpu_milli / 1000.0);
         snprintf(memory, sizeof memory, "%llu / %llu", (unsigned long long)(n->used.memory >> 20),
                  (unsigned long long)(n->total.memory >> 20));
-        printf("%-20s %-6s %-14s %15s %21s\n", n->id, node_status_name(n->status), platform, cpu, memory);
+        printf("%-20s %-6s %-14s %15s %21s ", n->id, node_status_name(n->status), platform, cpu, memory);
+        for (uint32_t k = 0; k < n->nvolumes; k++) {
+            printf(" %s", n->volumes[k]);
+        }
+        printf("\n");
     }
 }
 
@@ -137,7 +172,8 @@ static void print_tasks(void) {
         } else {
             snprintf(detail, sizeof detail, "%s", t->status.message);
         }
-        printf("%-36s %-16s %-10s %-20s %s\n", name, t->node, at_task_state_name(t->status.state), t->image, detail);
+        const char *state = t->stopping && !at_task_final(t->status.state) ? "stopping" : at_task_state_name(t->status.state);
+        printf("%-36s %-16s %-10s %-20s %s\n", name, t->node, state, t->image, detail);
     }
 }
 
@@ -153,7 +189,7 @@ static const char *choose_node(void) {
     for (size_t i = 0; i < view.nnodes; i++) {
         const at_node_info *n           = &view.nodes[i]->info;
         uint64_t            free_memory = n->total.memory - n->used.memory;
-        if (at_view_fits(view.nodes[i], &spec.resources) && free_memory > most) {
+        if (at_view_fits(view.nodes[i], &spec) && free_memory > most) {
             most = free_memory;
             best = n->id;
         }
@@ -162,16 +198,23 @@ static const char *choose_node(void) {
 }
 
 /**
- * Sends the claim for the task to run.
+ * Sends the claim for the task to run. Sending it again after a lost
+ * connection does no harm: it is the same claim, for the same task.
  */
 static void send_claim(void) {
-    at_placement p = { on_node ? on_node : choose_node(), spec };
-    if (!p.node) {
-        fprintf(stderr, "no connected node has room for this task\n");
+    static char chosen[AT_ID_MAX + 1];
+    const char *node = on_node || seq ? on_node : choose_node();
+    if (!node) {
+        fprintf(stderr, "no connected node has room for this task, and the volumes it needs\n");
         finish(1);
         return;
     }
-    seq            = at_random64();
+    if (node != chosen) {
+        snprintf(chosen, sizeof chosen, "%s", node);
+        on_node = chosen; /* the view it came from may go */
+    }
+    at_placement p = { chosen, spec };
+    seq            = seq ? seq : at_random64() | 1;
     at_claim claim = { seq, &p, NULL, 1, 0 };
     at_buf   b     = { 0 };
     if (at_encode_claim(&b, &claim) != AT_OK) {
@@ -191,9 +234,12 @@ static void send_claim(void) {
 static void got_result(const at_frame *f) {
     at_arena        arena = { 0 };
     at_claim_result r;
-    if (command == RUN && at_decode_claim_result(&arena, f->data, f->len, &r) == AT_OK && r.seq == seq && r.code != AT_CLAIM_ACCEPTED) {
-        fprintf(stderr, "claim rejected: %s\n", r.message);
-        finish(1);
+    if (command == RUN && at_decode_claim_result(&arena, f->data, f->len, &r) == AT_OK && r.seq == seq) {
+        accepted = r.code == AT_CLAIM_ACCEPTED;
+        if (!accepted) {
+            fprintf(stderr, "claim rejected: %s\n", r.message);
+            finish(1);
+        }
     }
     at_arena_free(&arena);
 }
@@ -208,12 +254,9 @@ static void send_stop(void) {
         finish(1);
         return;
     }
-    at_task_stop m = {
-        { stop_owner, stop_id },
-        10000
-    };
-    at_buf b = { 0 };
-    if (at_encode_task_stop(&b, &m) == AT_OK) {
+    at_task_ref m = { stop_owner, stop_id };
+    at_buf      b = { 0 };
+    if (at_encode_task_ref(&b, &m) == AT_OK) {
         at_client_send(client, AT_MSG_TASK_STOP, 0, &b);
     }
     at_buf_free(&b);
@@ -277,6 +320,39 @@ static void got_master_result(const at_frame *f) {
     finish(!r.ok);
 }
 
+/**
+ * Sends the description of the services, or asks for it.
+ */
+static void send_document(void) {
+    at_buf b = { 0 };
+    if (at_encode_document(&b, &document) != AT_OK) {
+        at_die("the scheduler's ID is not valid");
+    }
+    at_client_send(client, command == DEPLOY ? AT_MSG_DOCUMENT_SET : AT_MSG_DOCUMENT_GET, 1, &b);
+    at_buf_free(&b);
+}
+
+/**
+ * Prints the description of the services, exactly as it was deployed.
+ *
+ * @param f  the message with it
+ */
+static void print_document(const at_frame *f) {
+    at_arena    arena = { 0 };
+    at_document m;
+    int         some = at_decode_document(&arena, f->data, f->len, &m) == AT_OK && m.len;
+    if (some) {
+#ifdef _WIN32
+        _setmode(_fileno(stdout), _O_BINARY);
+#endif
+        fwrite(m.data, 1, m.len, stdout);
+    } else {
+        fprintf(stderr, "nothing has been deployed\n");
+    }
+    finish(!some);
+    at_arena_free(&arena);
+}
+
 /* ---- session ---- */
 
 static uv_timer_t connect_timer;
@@ -293,8 +369,27 @@ static void on_ready(at_client *c, void *ctx) {
     uv_timer_stop(&connect_timer);
     if (command == CHANGE_MASTERS) {
         send_change();
+    } else if (command == DEPLOY || command == SERVICES) {
+        send_document();
     } else {
         at_client_send(c, command == MASTERS ? AT_MSG_MASTERS : AT_MSG_WATCH, 0, &empty);
+    }
+}
+
+/**
+ * Continues with a run command. If that has got a task already, we were
+ * disconnected; it must not run twice.
+ */
+static void run_task(void) {
+    const at_view_task *t = at_view_find_task(&view, AT_ADMIN_OWNER, spec.id);
+    if (t && seq) {
+        accepted = 1;
+        check_task(&t->info);
+    } else if (accepted) {
+        fprintf(stderr, "the master has forgotten the task, so what became of it is not known\n");
+        finish(1);
+    } else {
+        send_claim();
     }
 }
 
@@ -310,7 +405,7 @@ static void on_synced(void) {
         print_tasks();
         finish(0);
     } else if (command == RUN) {
-        send_claim();
+        run_task();
     } else {
         send_stop();
     }
@@ -341,6 +436,13 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
     case AT_MSG_SYNCED:
         on_synced();
         break;
+    case AT_MSG_DOCUMENT_SET:
+        printf("deployed %zu services\n", nservices);
+        finish(0);
+        break;
+    case AT_MSG_DOCUMENT_GET:
+        print_document(f);
+        break;
     case AT_MSG_MASTERS:
         print_masters(f);
         break;
@@ -363,6 +465,12 @@ static void on_down(at_client *c, int reason, void *ctx) {
     (void)c;
     (void)ctx;
     if (reason == AT_CLOSE_SHUTDOWN) {
+        return;
+    }
+    if (until_end && seq) { /* it may take long; whichever master comes next knows how it is going */
+        synced = 0;
+        at_view_clear(&view);
+        fprintf(stderr, "lost the master; reconnecting\n");
         return;
     }
     fprintf(stderr, "lost the master; the request may or may not have taken effect\n");
@@ -411,9 +519,16 @@ static void usage(void) {
             "      --node NODE            default: the one with the most free memory\n"
             "      --cpu N                default 0.1\n"
             "      --memory SIZE          default 64m\n"
-            "      --port HOST:CONTAINER[/udp]\n"
+            "      --port HOST:CONTAINER[/udp][/local]\n"
+            "                             local: only that machine can reach it\n"
+            "      --mount VOLUME:PATH[:ro]\n"
+            "      --stop-timeout SECS    default 10\n"
+            "      --wait                 until it has ended, and exit with its code\n"
             "      --env NAME=VALUE\n"
             "  stop TASK                  as shown by `atlas tasks`\n"
+            "  deploy FILE [ID]           run these services, and no others; ID is that of\n"
+            "                             their scheduler, default services\n"
+            "  services [ID]              print what was deployed\n"
             "  masters                    list the masters\n"
             "  master add ID ADDR         add a master, which was started with --join\n"
             "  master remove ID\n"
@@ -438,6 +553,48 @@ static void add_port(const char *s) {
 }
 
 /**
+ * Adds a mount to the task to run.
+ *
+ * @param s  the mount, as VOLUME:PATH[:ro]
+ */
+static void add_mount(const char *s) {
+    spec.mounts = at_xrealloc(spec.mounts, (spec.nmounts + 1) * sizeof *spec.mounts);
+    if (!at_parse_mount(s, &spec.mounts[spec.nmounts])) {
+        usage();
+    }
+    spec.nmounts++;
+}
+
+/**
+ * Handles an option of the run command that has a value.
+ *
+ * @param a  the option
+ * @param v  its value
+ */
+static void run_option(const char *a, const char *v) {
+    if (strcmp(a, "--name") == 0 && at_id_valid(v)) {
+        spec.id = v;
+    } else if (strcmp(a, "--node") == 0 && at_id_valid(v)) {
+        on_node = v;
+    } else if (strcmp(a, "--cpu") == 0 && at_parse_cpu(v)) {
+        spec.resources.cpu_milli = at_parse_cpu(v);
+    } else if (strcmp(a, "--memory") == 0 && at_parse_memory(v) >= AT_MIN_MEMORY) {
+        spec.resources.memory = at_parse_memory(v);
+    } else if (strcmp(a, "--port") == 0) {
+        add_port(v);
+    } else if (strcmp(a, "--mount") == 0) {
+        add_mount(v);
+    } else if (strcmp(a, "--stop-timeout") == 0 && atoi(v) > 0 && atoi(v) <= (int)(AT_MAX_STOP_MS / 1000)) {
+        spec.stop_ms = (uint32_t)atoi(v) * 1000;
+    } else if (strcmp(a, "--env") == 0 && strchr(v, '=')) {
+        spec.env              = at_xrealloc(spec.env, (spec.nenv + 1) * sizeof *spec.env);
+        spec.env[spec.nenv++] = v;
+    } else {
+        usage();
+    }
+}
+
+/**
  * Reads the options of the run command.
  *
  * @param argc  number of arguments
@@ -450,24 +607,13 @@ static void parse_run(int argc, char **argv, int i) {
     spec.id                  = name;
     spec.resources.cpu_milli = 100;
     spec.resources.memory    = 64u << 20;
-    for (; i < argc && argv[i][0] == '-'; i += 2) {
-        if (i + 1 >= argc) {
-            usage();
-        }
-        const char *a = argv[i], *v = argv[i + 1];
-        if (strcmp(a, "--name") == 0 && at_id_valid(v)) {
-            spec.id = v;
-        } else if (strcmp(a, "--node") == 0 && at_id_valid(v)) {
-            on_node = v;
-        } else if (strcmp(a, "--cpu") == 0 && at_parse_cpu(v)) {
-            spec.resources.cpu_milli = at_parse_cpu(v);
-        } else if (strcmp(a, "--memory") == 0 && at_parse_memory(v) >= AT_MIN_MEMORY) {
-            spec.resources.memory = at_parse_memory(v);
-        } else if (strcmp(a, "--port") == 0) {
-            add_port(v);
-        } else if (strcmp(a, "--env") == 0 && strchr(v, '=')) {
-            spec.env              = at_xrealloc(spec.env, (spec.nenv + 1) * sizeof *spec.env);
-            spec.env[spec.nenv++] = v;
+    while (i < argc && argv[i][0] == '-') {
+        if (strcmp(argv[i], "--wait") == 0) {
+            until_end = 1;
+            i++;
+        } else if (i + 1 < argc) {
+            run_option(argv[i], argv[i + 1]);
+            i += 2;
         } else {
             usage();
         }
@@ -552,6 +698,30 @@ static void parse_stop(const char *name) {
 }
 
 /**
+ * Reads the services to deploy. The masters do not look at them, so mistakes
+ * have to be found here.
+ *
+ * @param path  the file they are in
+ */
+static void read_services(const char *path) {
+    at_services services;
+    char        error[256];
+    size_t      len;
+    const char *text = at_read_file(path, AT_MAX_DOCUMENT, &len);
+    if (!text) {
+        at_die("cannot read %s, or it is too large", path);
+    }
+    if (!at_services_parse(&services, text, len, error, sizeof error)) {
+        fprintf(stderr, "%s: %s\n", path, error);
+        exit(1);
+    }
+    nservices     = services.n;
+    document.data = (const uint8_t *)text;
+    document.len  = (uint32_t)len;
+    at_services_free(&services);
+}
+
+/**
  * Reads the command.
  *
  * @param argc  number of arguments after its name
@@ -565,6 +735,13 @@ static void parse_command(int argc, char **argv) {
         command = TASKS;
     } else if (strcmp(name, "masters") == 0 && argc == 0) {
         command = MASTERS;
+    } else if (strcmp(name, "services") == 0 && argc <= 1) {
+        command       = SERVICES;
+        document.name = argc ? argv[1] : "services";
+    } else if (strcmp(name, "deploy") == 0 && (argc == 1 || argc == 2)) {
+        command       = DEPLOY;
+        document.name = argc == 2 ? argv[2] : "services";
+        read_services(argv[1]);
     } else if (strcmp(name, "run") == 0) {
         command = RUN;
         parse_run(argc + 1, argv, 1);
@@ -590,7 +767,7 @@ static void run(void) {
     char id[32];
     net = at_open_net(tls_dir);
     snprintf(id, sizeof id, "cli-%016llx", (unsigned long long)at_random64());
-    at_client_options o = { masters, nmasters, cluster, id, AT_ROLE_ADMIN, 0, MAX_BACKOFF_MS };
+    at_client_options o = { masters, nmasters, cluster, id, AT_ROLE_ADMIN, 0, MAX_BACKOFF_MS, 0 };
     client              = at_client_start(net, &o, &handlers, NULL);
     if (!client) {
         at_die("a master's address or the cluster name is not valid; or a master is on another machine, which takes --tls");
@@ -622,7 +799,9 @@ int main(int argc, char **argv) {
     run();
 
     at_view_clear(&view);
+    free((char *)(uintptr_t)document.data);
     free(spec.ports);
+    at_mounts_free(spec.mounts, spec.nmounts);
     free(spec.env);
     return status;
 }

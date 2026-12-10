@@ -21,6 +21,8 @@ typedef struct {
     uint8_t      status; /* enum at_node_status */
     at_resources total;
     uint64_t     used_cpu, used_memory;
+    const char **volumes; /* names, owned by the node */
+    uint32_t     nvolumes;
     uint64_t     down_since; /* the master's own clock; not part of the state */
 } at_node;
 
@@ -33,9 +35,14 @@ typedef struct {
     char          message[256];
     uint64_t      epoch, seq; /* the claim that created it */
     int           stop;       /* its scheduler wants it stopped */
-    uint32_t      grace_ms;
-    uint64_t      ended; /* its node confirmed the end; a later end has a higher number */
+    uint64_t      ended;      /* its node confirmed the end; a later end has a higher number */
 } at_cluster_task;
+
+typedef struct {
+    char     name[AT_ID_MAX + 1];
+    uint8_t *data;
+    size_t   len;
+} at_stored_document;
 
 typedef struct {
     void  (*node_changed)(const at_node *n, void *ctx);
@@ -44,13 +51,15 @@ typedef struct {
 } at_cluster_events;
 
 typedef struct {
-    at_fence         *fence;
-    at_node         **nodes;
-    at_cluster_task **tasks;
-    size_t            nnodes, ntasks, tasks_cap;
-    uint64_t          revision; /* raised by the caller for every change it applies */
-    uint64_t          ended;    /* the last number given to a confirmed end */
-    at_cluster_events events;
+    at_fence           *fence;
+    at_node           **nodes;
+    at_cluster_task   **tasks;
+    size_t              nnodes, ntasks, tasks_cap;
+    at_stored_document *documents;
+    size_t              ndocuments;
+    uint64_t            revision; /* raised by the caller for every change it applies */
+    uint64_t            ended;    /* the last number given to a confirmed end */
+    at_cluster_events   events;
 } at_cluster;
 
 at_cluster *at_cluster_create(const at_cluster_events *events);
@@ -65,10 +74,13 @@ void at_cluster_node_lost(at_cluster *c, const char *id);
 
 void at_cluster_task_status(at_cluster *c, const char *node, const at_task_status *s);
 
-at_cluster_task *at_cluster_task_stop(at_cluster *c, const at_task_stop *stop);
+at_cluster_task *at_cluster_task_stop(at_cluster *c, const at_task_ref *ref);
 
 void at_cluster_claim(at_cluster *c, const char *owner, uint64_t epoch, const at_claim *claim,
                       at_claim_result *result);
+
+const at_stored_document *at_cluster_document(const at_cluster *c, const char *name);
+void                      at_cluster_set_document(at_cluster *c, const char *name, const uint8_t *data, size_t len);
 
 /* ---- saving and loading the whole state (snapshot.c) ---- */
 
@@ -77,7 +89,8 @@ enum at_saved_kind {
     AT_SAVED_NODE,
     AT_SAVED_TASK,
     AT_SAVED_ENDED,
-    AT_SAVED_REVISION
+    AT_SAVED_REVISION,
+    AT_SAVED_DOCUMENT
 };
 
 typedef void (*at_save_cb)(int kind, const char *id, uint64_t num, const uint8_t *data, size_t len, void *ctx);
@@ -88,6 +101,7 @@ int  at_cluster_load(at_cluster *c, int kind, const char *id, uint64_t num, cons
 /* Only for snapshot.c. */
 at_node         *at_cluster_add_node(at_cluster *c, const char *id, const char *os, const char *arch);
 at_cluster_task *at_cluster_add_task(at_cluster *c, at_node *n, const at_task_start *start);
+void             at_cluster_set_volumes(at_node *n, const char *const *volumes, uint32_t nvolumes);
 void             at_cluster_load_state(at_cluster_task *t, uint8_t state, const char *message);
 
 #endif

@@ -12,7 +12,7 @@ which gives everyone a certificate with two things in it:
 |---|---|
 | `agent` | Connect as the node in its certificate, and report on that node's tasks |
 | `scheduler` | Connect with the ID in its certificate, claim resources, and stop its own tasks |
-| `admin` | Run tasks, stop any task, and add and remove masters |
+| `admin` | Run tasks, stop any task, deploy services, and add and remove masters |
 | `master` | Be connected to, and take part in Raft |
 
 So a stolen agent certificate cannot be used to run anything, and only masters can
@@ -57,6 +57,10 @@ are never replaced.
   receive tasks meant for that node, *including the environment variables in them*.
 - **On Windows, key files are not protected** beyond what their directory is. On
   Linux only their owner can read them.
+- **Secrets are stored as they are.** Environment variables, in tasks and in what was
+  deployed, are in the masters' journals and can be read by any admin. Secrets are better
+  kept in a file that a [volume](agent.md#volumes) offers.
 - **There are no separate permissions for admins.** An admin may do everything.
 - **Tasks are not kept from the Docker host** beyond what Docker itself does. Whoever
-  may run tasks has to be trusted with the nodes.
+  may run tasks has to be trusted with the nodes. They can only mount the volumes a node
+  offers, but *every* task can mount those: there are no permissions per volume.

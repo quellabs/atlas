@@ -21,7 +21,8 @@ enum record {
     R_NODE_LOST,   /* id */
     R_TASK_STATUS, /* id = node; data = task_status */
     R_CLAIM,       /* id = owner; num = epoch; data = claim */
-    R_TASK_STOP,   /* data = task_stop */
+    R_TASK_STOP,   /* data = task_ref */
+    R_DOCUMENT,    /* id = name; num = nonce; data = the document */
     R_SAVED        /* this and higher: a part of a snapshot, plus its at_saved_kind */
 };
 
@@ -60,18 +61,29 @@ static int is_accepted(const link *l) {
 }
 
 /**
+ * Finds a connected peer.
+ *
+ * @param role  its role
+ * @param id    its ID
+ * @return      its link, or NULL
+ */
+static link *find_peer(int role, const char *id) {
+    for (link *l = links; l; l = l->next) {
+        if (l->role == role && is_accepted(l) && strcmp(at_peer_id(l->peer), id) == 0) {
+            return l;
+        }
+    }
+    return NULL;
+}
+
+/**
  * Finds the connected agent of a node.
  *
  * @param node  the node's ID
  * @return      its link, or NULL
  */
 static link *find_agent(const char *node) {
-    for (link *l = links; l; l = l->next) {
-        if (l->role == AT_ROLE_AGENT && is_accepted(l) && strcmp(at_peer_id(l->peer), node) == 0) {
-            return l;
-        }
-    }
-    return NULL;
+    return find_peer(AT_ROLE_AGENT, node);
 }
 
 /**
@@ -91,16 +103,14 @@ static void send_start(const at_cluster_task *t) {
 /**
  * Sends an agent a message about a task, if the agent is connected.
  *
- * @param node      the node's ID
- * @param type      the message type
- * @param ref       the task
- * @param grace_ms  how long the task gets to stop
+ * @param node  the node's ID
+ * @param type  the message type
+ * @param ref   the task
  */
-static void send_ref(const char *node, uint16_t type, const at_task_ref *ref, uint32_t grace_ms) {
-    link        *l = find_agent(node);
-    at_task_stop m = { *ref, grace_ms };
-    at_buf       b = { 0 };
-    if (l && at_encode_task_stop(&b, &m) == AT_OK) {
+static void send_ref(const char *node, uint16_t type, const at_task_ref *ref) {
+    link  *l = find_agent(node);
+    at_buf b = { 0 };
+    if (l && at_encode_task_ref(&b, ref) == AT_OK) {
         at_peer_send(l->peer, type, 0, &b);
     }
     at_buf_free(&b);
@@ -113,7 +123,7 @@ static void send_ref(const char *node, uint16_t type, const at_task_ref *ref, ui
  */
 static void send_stop(const at_cluster_task *t) {
     at_task_ref ref = { t->spec.owner, t->spec.task.id };
-    send_ref(t->node->id, AT_MSG_TASK_STOP, &ref, t->grace_ms);
+    send_ref(t->node->id, AT_MSG_TASK_STOP, &ref);
 }
 
 /**
@@ -125,7 +135,8 @@ static void send_stop(const at_cluster_task *t) {
  */
 static int encode_node(at_buf *b, const at_node *n) {
     at_node_info m = {
-        cluster->revision, n->id, n->status, n->os, n->arch, n->total, { (uint32_t)n->used_cpu, n->used_memory }
+        cluster->revision, n->id, n->status, n->os, n->arch, n->total, { (uint32_t)n->used_cpu, n->used_memory },
+              n->volumes, n->nvolumes
     };
     return at_encode_node_info(b, &m) == AT_OK;
 }
@@ -144,7 +155,8 @@ static int encode_task(at_buf *b, const at_cluster_task *t) {
         t->spec.task.group,
         t->node->id,
         t->spec.task.image,
-        t->spec.task.resources
+        t->spec.task.resources,
+        t->stop != 0
     };
     return at_encode_task_info(b, &m) == AT_OK;
 }
@@ -217,6 +229,24 @@ static void send_snapshot(at_peer *p) {
     at_buf_free(&b);
 }
 
+/**
+ * Sends a peer a document.
+ *
+ * @param p           the peer
+ * @param type        the message type
+ * @param request_id  the request ID
+ * @param name        the document's name; one that does not exist is sent as empty
+ */
+static void send_document(at_peer *p, uint16_t type, uint64_t request_id, const char *name) {
+    const at_stored_document *d = at_cluster_document(cluster, name);
+    at_document               m = { name, d ? d->data : NULL, d ? (uint32_t)d->len : 0 };
+    at_buf                    b = { 0 };
+    if (at_encode_document(&b, &m) == AT_OK) {
+        at_peer_send(p, type, request_id, &b);
+    }
+    at_buf_free(&b);
+}
+
 /* ---- applying committed records ---- */
 
 /**
@@ -228,13 +258,13 @@ static void send_snapshot(at_peer *p) {
 static void answer_status(const char *node, const at_task_status *s) {
     const at_cluster_task *t = at_cluster_find_task(cluster, s->task.owner, s->task.id);
     if (!t && at_task_final(s->state)) {
-        send_ref(node, AT_MSG_TASK_FORGET, &s->task, 0); /* as we did */
+        send_ref(node, AT_MSG_TASK_FORGET, &s->task); /* as we did */
     } else if (!t && at_replica_leading(replica)) {
         /* Perhaps this master started with an empty journal. Killing what we
          * don't know would then kill everything. */
         at_log("warning: node %s has unknown task %s/%s; leaving it alone", node, s->task.owner, s->task.id);
     } else if (t && (strcmp(t->node->id, node) != 0 || at_task_final(t->state))) {
-        send_ref(node, at_task_final(s->state) ? AT_MSG_TASK_FORGET : AT_MSG_TASK_STOP, &s->task, 10000);
+        send_ref(node, at_task_final(s->state) ? AT_MSG_TASK_FORGET : AT_MSG_TASK_STOP, &s->task);
     }
 }
 
@@ -351,15 +381,36 @@ static void apply_claim(const at_record *r) {
  * @param r  the record
  */
 static void apply_stop(const at_record *r) {
-    at_arena     arena = { 0 };
-    at_task_stop m;
-    if (at_decode_task_stop(&arena, r->data, r->len, &m) == AT_OK) {
+    at_arena    arena = { 0 };
+    at_task_ref m;
+    if (at_decode_task_ref(&arena, r->data, r->len, &m) == AT_OK) {
         const at_cluster_task *t = at_cluster_task_stop(cluster, &m);
         if (t) {
             send_stop(t);
         }
     }
     at_arena_free(&arena);
+}
+
+/**
+ * Applies R_DOCUMENT: stores it, and tells the admin who sent it and the
+ * scheduler it is for.
+ *
+ * @param r  the record
+ */
+static void apply_document(const at_record *r) {
+    at_buf empty = { 0 };
+    at_cluster_set_document(cluster, r->id, r->data, r->len);
+    for (const link *l = links; l; l = l->next) {
+        if (l->nonce == r->num) {
+            at_peer_send(l->peer, AT_MSG_DOCUMENT_SET, 0, &empty);
+        }
+    }
+
+    const link *l = find_peer(AT_ROLE_SCHEDULER, r->id);
+    if (l && l->watching) {
+        send_document(l->peer, AT_MSG_DOCUMENT, 0, r->id);
+    }
 }
 
 /**
@@ -467,6 +518,9 @@ static void on_commit(const at_record *r, void *ctx) {
         break;
     case R_TASK_STOP:
         apply_stop(r);
+        break;
+    case R_DOCUMENT:
+        apply_document(r);
         break;
     default:
         at_die("unknown journal record %d", r->type);
@@ -582,7 +636,29 @@ static void send_to_master(const char *id, const at_buf *b, void *ctx) {
 }
 
 /**
- * Handles an admin's message about the masters.
+ * Handles an admin's message about a document.
+ *
+ * @param l      the admin's link
+ * @param f      the message
+ * @param arena  owns what is decoded
+ * @return       0 if the message is not acceptable
+ */
+static int about_document(const link *l, const at_frame *f, at_arena *arena) {
+    at_document m;
+    if (at_decode_document(arena, f->data, f->len, &m) != AT_OK) {
+        return 0;
+    }
+    if (f->type == AT_MSG_DOCUMENT_GET) {
+        send_document(l->peer, AT_MSG_DOCUMENT_GET, f->request_id, m.name);
+    } else if (m.len) {
+        at_log("storing a new document for scheduler %s", m.name);
+        commit(R_DOCUMENT, m.name, l->nonce, m.data, m.len);
+    }
+    return f->type == AT_MSG_DOCUMENT_GET || m.len;
+}
+
+/**
+ * Handles an admin's message about the masters or a document.
  *
  * @param l      the admin's link
  * @param f      the message
@@ -597,6 +673,10 @@ static int from_admin(link *l, const at_frame *f, at_arena *arena) {
         }
         at_buf_free(&b);
         return 1;
+    }
+
+    if (f->type == AT_MSG_DOCUMENT_SET || f->type == AT_MSG_DOCUMENT_GET) {
+        return about_document(l, f, arena);
     }
 
     at_master_change m;
@@ -643,6 +723,8 @@ static void on_hello(at_peer *p, uint64_t epoch, void *ctx) {
         at_peer_reject(p, AT_REJECT_DENIED, NULL, "this scheduler ID is reserved");
     } else if (epoch && at_fence_current(cluster->fence, l->role, id, epoch)) {
         at_peer_accept(p, epoch); /* a reconnect changes nothing */
+    } else if (!epoch && at_peer_standby(p) && find_peer(l->role, id)) {
+        at_peer_reject(p, AT_REJECT_BUSY, NULL, "another instance is connected");
     } else {
         uint8_t data[9];
         data[0] = (uint8_t)l->role;
@@ -718,6 +800,9 @@ static int from_scheduler(link *l, const at_frame *f, at_arena *arena) {
     const char *owner = admin ? AT_ADMIN_OWNER : at_peer_id(l->peer);
     if (f->type == AT_MSG_WATCH) {
         l->watching = 1;
+        if (!admin && at_cluster_document(cluster, owner)) {
+            send_document(l->peer, AT_MSG_DOCUMENT, 0, owner);
+        }
         send_snapshot(l->peer);
         return 1;
     }
@@ -730,11 +815,11 @@ static int from_scheduler(link *l, const at_frame *f, at_arena *arena) {
         return 1;
     }
     if (f->type == AT_MSG_TASK_STOP) {
-        at_task_stop m;
-        if (at_decode_task_stop(arena, f->data, f->len, &m) != AT_OK) {
+        at_task_ref m;
+        if (at_decode_task_ref(arena, f->data, f->len, &m) != AT_OK) {
             return 0;
         }
-        if (!admin && strcmp(m.task.owner, owner) != 0) {
+        if (!admin && strcmp(m.owner, owner) != 0) {
             return 0;
         }
         commit(R_TASK_STOP, "", 0, f->data, f->len);

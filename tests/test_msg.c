@@ -33,18 +33,22 @@ static at_task sample_task(void) {
     static const char *args[]  = { "nginx", "-g", "daemon off;", "" };
     static const char *env[]   = { "A=1", "EMPTY=" };
     static at_port     ports[] = {
-        { 8080, 80, AT_TCP },
-        { 5353, 53, AT_UDP }
+        { 8080, 80, AT_TCP, 1 },
+        { 5353, 53, AT_UDP, 0 }
+    };
+    static at_mount mounts[] = {
+        { "data",   "/data",    0 },
+        { "config", "/etc/app", 1 }
     };
     at_resources resources = { 1500, 1ull << 33 };
-    at_task      t         = { "web-1", "web", "nginx:1.29", resources, args, env, ports, 4, 2, 2 };
+    at_task      t         = { "web-1", "web", "nginx:1.29", resources, args, env, ports, mounts, 4, 2, 2, 2, 600000 };
     return t;
 }
 
 static void test_round_trips(void) {
-    at_hello hello = { AT_ROLE_SCHEDULER, "prod", "services", 0x1122334455667788ull }, hello2;
+    at_hello hello = { AT_ROLE_SCHEDULER, "prod", "services", 0x1122334455667788ull, 1 }, hello2;
     ROUND_TRIP(hello, &hello, &hello2);
-    CHECK(hello2.role == AT_ROLE_SCHEDULER && hello2.epoch == hello.epoch);
+    CHECK(hello2.role == AT_ROLE_SCHEDULER && hello2.epoch == hello.epoch && hello2.standby);
     CHECK(!strcmp(hello2.cluster, "prod") && !strcmp(hello2.id, "services"));
 
     at_welcome welcome = { 7 }, welcome2;
@@ -62,10 +66,12 @@ static void test_round_trips(void) {
     ROUND_TRIP(task_status, &statuses[1], &status2);
     CHECK(status2.exit_code == -1 && status2.state == AT_TASK_EXITED);
 
-    at_resources   total  = { 8000, 1ull << 34 };
-    at_node_report report = { "linux", "amd64", total, statuses, 2 }, report2;
+    const char    *volumes[] = { "config", "data" };
+    at_resources   total     = { 8000, 1ull << 34 };
+    at_node_report report    = { "linux", "amd64", total, statuses, 2, volumes, 2 }, report2;
     ROUND_TRIP(node_report, &report, &report2);
     CHECK(report2.ntasks == 2 && !strcmp(report2.tasks[1].task.id, "job-9"));
+    CHECK(report2.nvolumes == 2 && !strcmp(report2.volumes[1], "data"));
     report.ntasks = 0;
     ROUND_TRIP(node_report, &report, &report2);
 
@@ -75,9 +81,11 @@ static void test_round_trips(void) {
     CHECK(start2.task.ports[1].host == 5353 && start2.task.ports[1].protocol == AT_UDP);
     CHECK(start2.task.resources.cpu_milli == 1500 && start2.task.resources.memory == 1ull << 33);
 
-    at_task_ref  ref  = { "services", "web-1" };
-    at_task_stop stop = { ref, 10000 }, stop2;
-    ROUND_TRIP(task_stop, &stop, &stop2);
+    CHECK(start2.task.ports[0].local && !start2.task.ports[1].local && start2.task.stop_ms == 600000);
+    CHECK(start2.task.nmounts == 2 && !strcmp(start2.task.mounts[1].path, "/etc/app") && start2.task.mounts[1].read_only);
+
+    at_task_ref ref = { "services", "web-1" }, ref2;
+    ROUND_TRIP(task_ref, &ref, &ref2);
 
     at_placement placements[] = {
         { "node-1", sample_task() },
@@ -96,12 +104,15 @@ static void test_round_trips(void) {
     CHECK(result2.code == AT_CLAIM_NO_FIT && result2.index == 1 && result2.revision == 1001);
 
     at_resources used = { 500, 1 << 20 };
-    at_node_info node = { 7, "node-1", AT_NODE_DOWN, "linux", "x86_64", total, used }, node2;
+    at_node_info node = { 7, "node-1", AT_NODE_DOWN, "linux", "x86_64", total, used, volumes, 1 }, node2;
     ROUND_TRIP(node_info, &node, &node2);
     CHECK(node2.status == AT_NODE_DOWN && node2.used.cpu_milli == 500);
-    at_task_info info = { 8, statuses[1], "web", "node-1", "nginx", used }, info2;
+    at_task_info info = { 8, statuses[1], "web", "node-1", "nginx", used, 1 }, info2;
     ROUND_TRIP(task_info, &info, &info2);
-    CHECK(!strcmp(info2.status.message, "out of memory") && !strcmp(info2.node, "node-1"));
+    CHECK(!strcmp(info2.status.message, "out of memory") && !strcmp(info2.node, "node-1") && info2.stopping);
+    at_document doc = { "services", (const uint8_t *)"{\0}", 3 }, doc2;
+    ROUND_TRIP(document, &doc, &doc2);
+    CHECK(doc2.len == 3);
     at_synced synced = { 99 }, synced2;
     ROUND_TRIP(synced, &synced, &synced2);
 }
@@ -112,12 +123,12 @@ static void test_invalid(void) {
                           "a123456789012345678901234567890123456789012345678901234567890123" };
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
         CHECK(!at_id_valid(bad[i]));
-        at_hello m = { AT_ROLE_AGENT, "prod", bad[i], 0 };
+        at_hello m = { AT_ROLE_AGENT, "prod", bad[i], 0, 0 };
         CHECK(at_encode_hello(&b, &m) == AT_ERR_INVALID);
     }
     CHECK(at_id_valid("a12345678901234567890123456789012345678901234567890123456789012"));
 
-    at_hello role = { 5, "prod", "a", 0 };
+    at_hello role = { 5, "prod", "a", 0, 0 };
     CHECK(at_encode_hello(&b, &role) == AT_ERR_INVALID);
     at_welcome zero = { 0 };
     CHECK(at_encode_welcome(&b, &zero) == AT_ERR_INVALID);
@@ -135,15 +146,25 @@ static void test_invalid(void) {
     p.task.resources.memory = AT_MIN_MEMORY - 1;
     CHECK(at_encode_claim(&b, &claim) == AT_ERR_INVALID);
     p.task        = sample_task();
-    at_port port  = { 0, 80, AT_TCP };
+    at_port port  = { 0, 80, AT_TCP, 0 };
     p.task.ports  = &port;
     p.task.nports = 1;
+    CHECK(at_encode_claim(&b, &claim) == AT_ERR_INVALID);
+    p.task         = sample_task();
+    at_mount mount = { "data", "relative", 0 };
+    p.task.mounts  = &mount;
+    p.task.nmounts = 1;
+    CHECK(at_encode_claim(&b, &claim) == AT_ERR_INVALID);
+    mount.path = "/";
+    CHECK(at_encode_claim(&b, &claim) == AT_ERR_INVALID);
+    p.task         = sample_task();
+    p.task.stop_ms = AT_MAX_STOP_MS + 1;
     CHECK(at_encode_claim(&b, &claim) == AT_ERR_INVALID);
     claim.nplacements = AT_MAX_PLACEMENTS + 1;
     CHECK(at_encode_claim(&b, &claim) == AT_ERR_INVALID);
 
     /* Another version is told apart from garbage. */
-    at_hello hello = { AT_ROLE_AGENT, "prod", "a", 0 }, out;
+    at_hello hello = { AT_ROLE_AGENT, "prod", "a", 0, 0 }, out;
     CHECK(at_encode_hello(&b, &hello) == AT_OK);
     b.data[5]++;
     CHECK(at_decode_hello(&arena, b.data, b.len, &out) == AT_ERR_VERSION);

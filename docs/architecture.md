@@ -7,8 +7,8 @@
           v              v              v
        +-----------------------------------+
        |  atlas-master   (leader)          |      cluster state:
-       |    ^  Raft  v                     |      nodes, tasks, epochs
-       |  atlas-master   atlas-master      |
+       |    ^  Raft  v                     |      nodes, tasks, epochs,
+       |  atlas-master   atlas-master      |      documents
        +-----------------------------------+
             |  start, stop       ^  status
             v                    |
@@ -27,8 +27,8 @@ same state; one of them, the leader, does the talking.
 **atlas-agent** runs on every node. It starts and stops containers as it is told
 to, and reports what became of them.
 
-**Schedulers** decide what runs where. `atlas-services` is one: it reads a file
-that describes services and keeps them running. The `atlas` command is one too,
+**Schedulers** decide what runs where. `atlas-services` is one: it gets a
+description of services and keeps them running. The `atlas` command is one too,
 in a small way: `atlas run` picks a node. Others can be added without changing
 the master.
 
@@ -45,10 +45,16 @@ there first the claim is rejected, and the scheduler, which has seen the change
 by then, tries again.
 
 - Schedulers do not wait for each other.
-- The rules that protect the cluster (no overcommitted nodes, no port used twice)
+- The rules that protect the cluster (no overcommitted nodes, no port used twice, no task
+  on a node without its volumes)
   are in one place, whatever mistakes a scheduler makes.
 - The cost is that some claims are rejected. That is cheap, and rare as long as
   nodes have room.
+
+What a node has is part of that shared state: its resources, its platform, and the names of
+the [volumes](agent.md#volumes) it offers. A claim always names a node, but how a scheduler
+picks one is its own business. `atlas-services` goes by what a service needs, and has no way
+to name a node; a person may, with `atlas run --node`.
 
 ## Rules that the rest follows from
 

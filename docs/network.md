@@ -59,7 +59,8 @@ Reasons for REJECT:
 | Reason | What the peer does |
 |---|---|
 | Not the leader | Connects to the leader, whose address it may have been told |
-| Fenced: a newer instance has the ID | Stops |
+| Fenced: a newer instance has the ID | Stops, or stands by |
+| Busy: another instance is connected, and this one stands by | Tries again later |
 | Wrong version, wrong cluster, denied | Stops |
 
 The roles are agent, scheduler, admin (the `atlas` command) and master.
@@ -71,8 +72,8 @@ The roles are agent, scheduler, admin (the `atlas` command) and master.
 | Agent | Master | `NODE_REPORT` after every connect: the node, and all its containers. `TASK_STATUS` when one changes |
 | Master | Agent | `TASK_START`, `TASK_STOP`, and `TASK_FORGET`: the end of this task is on record |
 | Scheduler | Master | `WATCH`, `CLAIM`, `TASK_STOP` |
-| Master | Scheduler | After `WATCH`: a `NODE` and a `TASK` for everything there is, then `SYNCED`, then every change as it happens. `CLAIM_RESULT` |
-| Admin | Master | What a scheduler sends, and `MASTERS` and `MASTER_CHANGE` |
+| Master | Scheduler | After `WATCH`: a `NODE` and a `TASK` for everything there is, then `SYNCED`, then every change as it happens. `CLAIM_RESULT`. `DOCUMENT`: what this scheduler should do |
+| Admin | Master | What a scheduler sends, and `MASTERS`, `MASTER_CHANGE`, `DOCUMENT_SET` and `DOCUMENT_GET` |
 | Master | Master | `RAFT`. See [raft.md](raft.md) |
 
 Each message has one function that both encodes and decodes it, so the two cannot

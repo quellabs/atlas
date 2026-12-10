@@ -1,7 +1,7 @@
 # The cluster state
 
-The masters know three things: **nodes**, **tasks**, and the **epoch** of everyone who
-has connected. `src/core/cluster.c` holds them and the rules for changing them.
+The masters know four things: **nodes**, **tasks**, the **epoch** of everyone who
+has connected, and **documents**: texts for schedulers. `src/core/cluster.c` holds them and the rules for changing them.
 
 That code has no input or output, no clock and no randomness. Applying the same
 changes in the same order always gives the same state. Everything else rests on
@@ -25,6 +25,7 @@ Nothing changes it directly:
 | `TASK_STATUS` | An agent says what became of a task |
 | `CLAIM` | A scheduler wants to start tasks |
 | `TASK_STOP` | A scheduler wants to stop one |
+| `DOCUMENT` | An admin stores a text for a scheduler |
 
 A claim is decided when its record is *applied*, not when it arrives. So all masters
 decide on it, against the same state, and come to the same answer.
@@ -66,6 +67,9 @@ running: its scheduler may have replaced it. The returning node is told to stop 
 
 **A task is never restarted.** What replaces it is a new task, with a new ID.
 
+That a task has been asked to stop is on record as well, and everyone who watches sees it. So
+a scheduler that restarts knows which of its tasks are on their way out.
+
 Ended tasks are kept for people to look at: the last 20 of each group, and 1000 in
 all. But one whose node has not confirmed the end is always kept. That node may
 still be running it, and must be told to stop when it returns.
@@ -75,12 +79,22 @@ still be running it, and must be told to stop when it returns.
 A claim lists placements ("this task on that node") and, if wanted, conditions ("none
 of my tasks in group `web` are on that node"). It is all or nothing.
 
-It is rejected if a node is unknown or not connected, if resources or a port are taken,
+It is rejected if a node is unknown or not connected, if it does not have a volume that a
+task mounts, if resources or a port are taken,
 if a task ID is in use, if a condition does not hold, or if the scheduler has been
 fenced.
 
 A scheduler that does not hear whether its claim was accepted can send it again: a
 claim that was accepted before is accepted again, and nothing happens.
+
+## Documents
+
+A document is a text of at most 512 KiB, with the ID of the scheduler it is for as its name.
+That scheduler gets it after it connects, and whenever it changes; no other does. Storing it
+again replaces it, and the last one counts.
+
+The masters do not look inside. Only `atlas-services` knows what a service is, so a new kind
+of scheduler needs no change to the masters. See [deploying](services.md#deploying).
 
 ## Fencing
 
@@ -90,6 +104,8 @@ twice. So everyone who connects has an ID and an **epoch**, a number that goes u
 - A new instance asks for epoch 0, and gets the next one.
 - One that merely reconnects shows the epoch it has.
 - If that is no longer the last one, someone has taken over: it is refused, and stops.
+- One that **stands by** does not ask for a new epoch while another with its ID is connected:
+  it is told to come back later. If it is replaced itself, it stands by again.
 - The epoch is checked again when a claim is applied, so a claim that was still under
   way when its sender was replaced does not count.
 

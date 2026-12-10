@@ -28,7 +28,8 @@ static void use(const char *text) {
 static void node(const char *id, uint8_t status, uint64_t used_mb) {
     at_resources total = { 4000, 1024 * MB };
     at_resources used  = { 0, used_mb * MB };
-    at_node_info info  = { 1, id, status, "linux", "amd64", total, used };
+    const char  *data  = "data";
+    at_node_info info  = { 1, id, status, "linux", "amd64", total, used, &data, !strcmp(id, "n2") };
     at_buf       b     = { 0 };
     CHECK(at_encode_node_info(&b, &info) == AT_OK);
     at_frame f = { AT_MSG_NODE, 0, 0, b.data, b.len };
@@ -43,7 +44,7 @@ static at_view_task *copy(const char *hash, const char *name, const char *on, ui
     at_resources   r      = { 100, 64 * MB };
     at_task_ref    ref    = { "services", id };
     at_task_status status = { ref, task_state, 0, "" };
-    at_task_info   info   = { 1, status, "web", on, "nginx", r };
+    at_task_info   info   = { 1, status, "web", on, "nginx", r, 0 };
     at_buf         b      = { 0 };
     CHECK(at_encode_task_info(&b, &info) == AT_OK);
     at_frame      f = { AT_MSG_TASK, 0, 0, b.data, b.len };
@@ -86,6 +87,12 @@ static void test_parse(void) {
     CHECK(!strcmp(t->group, "web") && !strcmp(t->image, "nginx") && t->resources.cpu_milli == 500 && t->resources.memory == 1024 * MB);
     CHECK(t->nargs == 2 && !strcmp(t->args[1], "b") && t->nenv == 2 && !strcmp(t->env[0], "A=x=y") && !strcmp(t->env[1], "B="));
     CHECK(t->nports == 2 && t->ports[0].host == 80 && t->ports[0].container == 81 && t->ports[1].protocol == AT_UDP);
+
+    use(WEB(", \"ports\": [\"80:81/local\", \"53:53/udp/local\"], \"mounts\": [\"data:/a\", \"x.1:/b:ro\"], \"stop_timeout\": 3600"));
+    t = &services.items[0].task;
+    CHECK(t->ports[0].local && t->ports[0].protocol == AT_TCP && t->ports[1].local && t->ports[1].protocol == AT_UDP);
+    CHECK(t->nmounts == 2 && !strcmp(t->mounts[0].volume, "data") && !strcmp(t->mounts[0].path, "/a") && !t->mounts[0].read_only);
+    CHECK(!strcmp(t->mounts[1].volume, "x.1") && !strcmp(t->mounts[1].path, "/b") && t->mounts[1].read_only && t->stop_ms == 3600000);
 
     use(WEB(""));
     CHECK(services.items[0].count == 1 && services.items[0].task.resources.cpu_milli == 100);
@@ -134,6 +141,23 @@ static void test_invalid(void) {
         WEB(", \"ports\": [\"80:80/sctp\"]"),
         WEB(", \"ports\": [\"-1:80\"]"),
         WEB(", \"ports\": [\"80:80x\"]"),
+        WEB(", \"ports\": [\"80:80/\"]"),
+        WEB(", \"ports\": [\"80:80:80\"]"),
+        WEB(", \"ports\": [\"80:80/local/udp\"]"),
+        WEB(", \"ports\": [\"80:80\", \"80:81/local\"]"),
+        WEB(", \"mounts\": \"data:/a\""),
+        WEB(", \"mounts\": [\"data\"]"),
+        WEB(", \"mounts\": [\":/a\"]"),
+        WEB(", \"mounts\": [\"/srv:/a\"]"),
+        WEB(", \"mounts\": [\"data:a\"]"),
+        WEB(", \"mounts\": [\"data:/\"]"),
+        WEB(", \"mounts\": [\"data:/a:rw\"]"),
+        WEB(", \"mounts\": [\"data:/a:\"]"),
+        WEB(", \"mounts\": [\"data:/a\", \"other:/a\"]"),
+        WEB(", \"stop_timeout\": 0"),
+        WEB(", \"stop_timeout\": 3601"),
+        WEB(", \"stop_timeout\": \"10\""),
+        WEB(", \"node\": \"n1\""),
     };
     at_services out;
     for (size_t i = 0; i < COUNT(files); i++) {
@@ -159,6 +183,12 @@ static void test_hash(void) {
         WEB(", \"env\": {\"x\": \"\"}"),
         WEB(", \"ports\": [\"1:1\"]"),
         WEB(", \"ports\": [\"1:1/udp\"]"),
+        WEB(", \"ports\": [\"1:1/local\"]"),
+        WEB(", \"mounts\": [\"data:/a\"]"),
+        WEB(", \"mounts\": [\"data:/a:ro\"]"),
+        WEB(", \"mounts\": [\"data:/b\"]"),
+        WEB(", \"mounts\": [\"dat:/a\"]"),
+        WEB(", \"stop_timeout\": 10"),
     };
     char hashes[COUNT(different)][AT_HASH_LEN + 1];
     for (size_t i = 0; i < COUNT(different); i++) {
@@ -182,10 +212,10 @@ static void test_count(void) {
     copy(NULL, "b", "n2", AT_TASK_CLAIMED);
     CHECK(nothing_to_do());
 
-    /* A copy that is stopping or lost must be replaced; one whose node is
-     * merely disconnected must not. */
+    /* A copy that is lost must be replaced; one that is stopping, or whose
+     * node is merely disconnected, must not. */
     a->stopping = 1;
-    CHECK(plan().start);
+    CHECK(nothing_to_do());
     a->stopping = 0;
     node("n1", AT_NODE_DOWN, 0);
     CHECK(nothing_to_do());
@@ -208,6 +238,8 @@ static void test_update(void) {
 
     /* One at a time, each only after the last one settled. */
     a->stopping = 1;
+    CHECK(nothing_to_do());
+    copy("00000000", "a", "n1", AT_TASK_EXITED);
     CHECK(plan().start && !plan().stop);
     copy(NULL, "c", "n1", AT_TASK_STARTING);
     CHECK(nothing_to_do());
@@ -262,6 +294,16 @@ static void test_place(void) {
     CHECK(placed_on(""));
     copy(NULL, "a", "n1", AT_TASK_EXITED);
     CHECK(placed_on("n1"));
+
+    /* Only where the volumes are. n2 has "data". */
+    reset(WEB(", \"mounts\": [\"data:/a\", \"data:/b:ro\"]"));
+    CHECK(placed_on("n2"));
+    copy(NULL, "a", "n2", AT_TASK_RUNNING);
+    CHECK(placed_on("n2"));
+    node("n2", AT_NODE_DOWN, 0);
+    CHECK(placed_on(""));
+    reset(WEB(", \"mounts\": [\"data:/a\", \"other:/b\"]"));
+    CHECK(placed_on(""));
 }
 
 static void test_backoff(void) {
@@ -296,5 +338,6 @@ int main(void) {
     test_backoff();
     at_view_clear(&view);
     at_services_free(&services);
+    puts("test_services ok");
     return 0;
 }

@@ -120,6 +120,8 @@ static size_t expendable(const at_view *v, const char *owner, const at_service *
 /**
  * Decides what to do about a service. An update replaces one copy at a time,
  * and only while all copies run well, so that a bad one costs only one copy.
+ * A copy that is stopping keeps its place until it has ended, so that there
+ * are never more copies than wanted.
  *
  * @param v      the view
  * @param owner  the scheduler that runs the service
@@ -130,11 +132,15 @@ static size_t expendable(const at_view *v, const char *owner, const at_service *
 at_plan at_plan_service(const at_view *v, const char *owner, const at_service *s, uint64_t now) {
     at_plan       plan  = { 0, NULL };
     at_view_task *worst = NULL, *old = NULL;
-    size_t        copies = 0, highest = 0;
+    size_t        copies = 0, stopping = 0, highest = 0;
     int           all_well = 1;
     for (size_t i = 0; i < v->ntasks; i++) {
         at_view_task *t = v->tasks[i];
-        if (!is_copy(t, owner, s) || t->stopping) {
+        if (!is_copy(t, owner, s)) {
+            continue;
+        }
+        if (t->stopping) {
+            stopping++;
             continue;
         }
         copies++;
@@ -151,11 +157,11 @@ at_plan at_plan_service(const at_view *v, const char *owner, const at_service *s
         }
     }
 
-    if (copies < s->count) {
+    if (copies + stopping < s->count) {
         plan.start = 1;
     } else if (copies > s->count) {
         plan.stop = worst;
-    } else if (old && (all_well || is_idle(v, old))) {
+    } else if (copies == s->count && old && (all_well || is_idle(v, old))) {
         plan.stop = old;
     }
     return plan;
@@ -178,7 +184,7 @@ static int has_place(const at_view_node *n, const at_service *s, const at_servic
     }
 
     /* Two copies cannot have the same port of the same node. */
-    return at_view_fits(n, &s->task.resources) && (copies == 0 || s->task.nports == 0);
+    return at_view_fits(n, &s->task) && (copies == 0 || s->task.nports == 0);
 }
 
 /**

@@ -33,7 +33,6 @@ typedef struct task {
     int          busy; /* a Docker request is in progress; do not free */
     int          pulled;
     int          stop;
-    uint32_t     grace_ms;
     int          forgotten;  /* the master has recorded how it ended */
     uint64_t     forget_at;  /* when to remove the container */
     uint64_t     settled_at; /* older container lists do not apply */
@@ -56,6 +55,8 @@ static const char  *masters[16];
 static size_t       nmasters;
 static uint64_t     keep_ms = 600000;
 static at_resources total; /* 0 = ask Docker */
+static const char  *volumes[AT_MAX_VOLUMES], *volume_paths[AT_MAX_VOLUMES];
+static uint32_t     nvolumes;
 static char         os[AT_ID_MAX + 1], arch[AT_ID_MAX + 1];
 
 /* ---- tasks ---- */
@@ -397,6 +398,89 @@ static void on_created(int status, const char *body, size_t len, void *ctx) {
 }
 
 /**
+ * Finds a volume that this node offers.
+ *
+ * @param name  its name
+ * @return      the path of its file or directory, or NULL
+ */
+static const char *find_volume(const char *name) {
+    for (uint32_t i = 0; i < nvolumes; i++) {
+        if (strcmp(volumes[i], name) == 0) {
+            return volume_paths[i];
+        }
+    }
+    return NULL;
+}
+
+/**
+ * Checks whether a file or directory exists, where Docker would not.
+ *
+ * @param path  its path
+ * @return      nonzero if it does, or if Docker will check it
+ */
+static int path_exists(const char *path) {
+#ifdef _WIN32
+    /* Docker Desktop creates a directory that does not exist. */
+    uv_fs_t req;
+    int     r = uv_fs_stat(NULL, &req, path, NULL);
+    uv_fs_req_cleanup(&req);
+    return r == 0;
+#else
+    (void)path; /* if the agent is in a container itself, only Docker can tell */
+    return 1;
+#endif
+}
+
+/**
+ * Checks whether this node has the volumes that a task needs.
+ *
+ * @param s      the task
+ * @param error  set to what is wrong, if anything
+ * @param size   its size
+ * @return       nonzero if it has
+ */
+static int check_volumes(const at_task *s, char *error, size_t size) {
+    for (uint32_t i = 0; i < s->nmounts; i++) {
+        const char *path = find_volume(s->mounts[i].volume);
+        if (!path) {
+            snprintf(error, size, "this node has no volume %s", s->mounts[i].volume);
+            return 0;
+        }
+        // cppcheck-suppress knownConditionTrueFalse ; not on Windows
+        if (!path_exists(path)) {
+            snprintf(error, size, "volume %s: %s does not exist", s->mounts[i].volume, path);
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/**
+ * Describes the volumes a container is to have, and when Docker may kill it.
+ * As mounts rather than "Binds": with those Docker would create a directory
+ * that does not exist.
+ *
+ * @param doc   the JSON document
+ * @param root  the description of the container
+ * @param host  its "HostConfig"
+ * @param s     the task
+ */
+static void add_mounts(yyjson_mut_doc *doc, yyjson_mut_val *root, yyjson_mut_val *host, const at_task *s) {
+    yyjson_mut_val *mounts = yyjson_mut_obj_add_arr(doc, host, "Mounts");
+    for (uint32_t i = 0; i < s->nmounts; i++) {
+        yyjson_mut_val *m = yyjson_mut_arr_add_obj(doc, mounts);
+        yyjson_mut_obj_add_str(doc, m, "Type", "bind");
+        yyjson_mut_obj_add_str(doc, m, "Source", find_volume(s->mounts[i].volume));
+        yyjson_mut_obj_add_str(doc, m, "Target", s->mounts[i].path);
+        yyjson_mut_obj_add_bool(doc, m, "ReadOnly", s->mounts[i].read_only);
+    }
+
+    /* Docker remembers this, so it also counts after the agent restarts. */
+    uint32_t ms = s->stop_ms ? s->stop_ms : AT_DEFAULT_STOP_MS;
+    yyjson_mut_obj_add_uint(doc, root, "StopTimeout", (ms + 999) / 1000);
+}
+
+/**
  * Describes a task's container the way Docker wants it.
  *
  * @param t  the task
@@ -439,7 +523,11 @@ static char *container_json(const task *t) {
         }
         yyjson_mut_val *binding = yyjson_mut_arr_add_obj(doc, list);
         yyjson_mut_obj_add_strcpy(doc, binding, "HostPort", host_port);
+        if (s->ports[i].local) {
+            yyjson_mut_obj_add_str(doc, binding, "HostIp", "127.0.0.1");
+        }
     }
+    add_mounts(doc, root, host, s);
     char *json = yyjson_mut_write(doc, 0, NULL);
     yyjson_mut_doc_free(doc);
     return json;
@@ -451,8 +539,14 @@ static char *container_json(const task *t) {
  * @param t  the task
  */
 static void create(task *t) {
+    char error[512];
+    t->busy = 1;
+    if (!check_volumes(&t->spec, error, sizeof error)) {
+        fail_start(t, error);
+        return;
+    }
+
     char *json = container_json(t);
-    t->busy    = 1;
     if (!json) {
         fail_start(t, "the task contains text that is not UTF-8");
         return;
@@ -492,10 +586,8 @@ static void stop_task(task *t) {
         return; /* whoever is busy with it will check */
     }
     if (t->state == AT_TASK_RUNNING) {
-        char suffix[32];
-        snprintf(suffix, sizeof suffix, "/stop?t=%u", t->grace_ms / 1000);
-        uint64_t timeout = (uint64_t)t->grace_ms + 30000;
-        container_request(t, "POST", suffix, timeout > PULL_MS ? PULL_MS : (uint32_t)timeout, on_stopped);
+        /* We may not know how long Docker will wait before it kills it. */
+        container_request(t, "POST", "/stop", AT_MAX_STOP_MS + 30000, on_stopped);
     } else {
         fail_start(t, "stopped before it started");
     }
@@ -698,7 +790,7 @@ static void on_ready(at_client *c, void *ctx) {
     for (const task *t = tasks; t; t = t->next) {
         list[n++] = status_of(t);
     }
-    at_node_report report = { os, arch, total, list, (uint32_t)n };
+    at_node_report report = { os, arch, total, list, (uint32_t)n, volumes, nvolumes };
     at_buf         b      = { 0 };
     int            r      = at_encode_node_report(&b, &report);
     if (r != AT_OK) {
@@ -749,16 +841,15 @@ static void handle_start(const at_frame *f) {
  * @param f  the message
  */
 static void handle_ref(const at_frame *f) {
-    at_arena     arena = { 0 };
-    at_task_stop m;
-    if (at_decode_task_stop(&arena, f->data, f->len, &m) == AT_OK) {
-        task *t = find_task(m.task.owner, m.task.id);
+    at_arena    arena = { 0 };
+    at_task_ref m;
+    if (at_decode_task_ref(&arena, f->data, f->len, &m) == AT_OK) {
+        task *t = find_task(m.owner, m.id);
         if (!t && f->type == AT_MSG_TASK_STOP) {
-            at_task_status s = { m.task, AT_TASK_FAILED, -1, "the agent does not have this task" };
+            at_task_status s = { m, AT_TASK_FAILED, -1, "the agent does not have this task" };
             send_status(&s);
         } else if (t && f->type == AT_MSG_TASK_STOP) {
-            t->stop     = 1;
-            t->grace_ms = m.grace_ms;
+            t->stop = 1;
             stop_task(t);
         } else if (t && at_task_final(t->state) && !t->forgotten) {
             t->forgotten = 1;
@@ -856,7 +947,7 @@ static void on_adopt(int status, const char *body, size_t len, void *ctx) {
            (unsigned)(total.cpu_milli % 1000), (unsigned long long)(total.memory >> 20), adopted);
 
     static const at_client_handlers handlers = { on_ready, on_message, on_down, on_fatal };
-    at_client_options               o        = { masters, nmasters, cluster, node, AT_ROLE_AGENT, 0, MAX_BACKOFF_MS };
+    at_client_options               o        = { masters, nmasters, cluster, node, AT_ROLE_AGENT, 0, MAX_BACKOFF_MS, 0 };
     client                                   = at_client_start(net, &o, &handlers, NULL);
     if (!client) {
         at_die("a master address, the cluster name or the node name is not valid; or a master is on another machine, which takes --tls");
@@ -961,8 +1052,33 @@ static void usage(void) {
             "  --docker PATH     Docker's socket or named pipe\n"
             "  --cpu N           offer N CPUs; default: all\n"
             "  --memory SIZE     offer this much memory, e.g. 4g; default: all\n"
+            "  --volume NAME=PATH  offer a file or directory of this machine, by that\n"
+            "                    name; may be repeated\n"
             "  --keep SECS       keep exited containers, and their logs; default 600\n");
     exit(2);
+}
+
+/**
+ * Adds a volume that this node offers.
+ *
+ * @param arg  the volume, as NAME=PATH
+ * @return     nonzero if it is valid
+ */
+static int add_volume(const char *arg) {
+    const char *path = strchr(arg, '=');
+    if (!path || !path[1] || nvolumes == AT_MAX_VOLUMES) {
+        return 0;
+    }
+    size_t len  = (size_t)(path - arg);
+    char  *name = at_xcalloc(1, len + 1); /* stays for good */
+    memcpy(name, arg, len);
+    if (!at_id_valid(name) || find_volume(name)) {
+        free(name);
+        return 0;
+    }
+    volume_paths[nvolumes] = path + 1;
+    volumes[nvolumes++]    = name;
+    return 1;
 }
 
 /**
@@ -997,6 +1113,10 @@ int main(int argc, char **argv) {
             total.cpu_milli = at_parse_cpu(v);
         } else if (strcmp(a, "--memory") == 0 && at_parse_memory(v)) {
             total.memory = at_parse_memory(v);
+        } else if (strcmp(a, "--volume") == 0) {
+            if (!add_volume(v)) {
+                at_die("--volume %s is not valid: it must be NAME=PATH, with each name once", v);
+            }
         } else if (strcmp(a, "--keep") == 0) {
             keep_ms = strtoull(v, NULL, 10) * 1000;
         } else {

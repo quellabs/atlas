@@ -1,5 +1,5 @@
-/* atlas-services: keeps services running. It reads what should run from a file,
- * compares that with what does run, and starts and stops tasks to match. */
+/* atlas-services: keeps services running. It is told what should run, by a
+ * file or through the cluster, compares that with what does run, and starts and stops tasks to match. */
 #include "atlas/session.h"
 #include "atlas/state.h"
 #include "core/util.h"
@@ -11,9 +11,7 @@
 #include <string.h>
 #include <uv.h>
 
-#define TICK_MS       1000
-#define STOP_GRACE_MS 10000
-#define MAX_FILE      (4u << 20)
+#define TICK_MS 1000
 
 static at_net     *net;
 static at_client  *client;
@@ -26,9 +24,11 @@ static int               synced; /* the view is complete */
 static at_services       services;
 static at_service_state *states; /* one for each of the services */
 
-static const char *path;
-static char       *file_text; /* the file as last read, valid or not */
-static size_t      file_len;
+static const char *path; /* of the file; NULL if what was deployed to the cluster counts */
+static char       *text; /* the description of the services as last seen, valid or not */
+static size_t      text_len;
+static int         described; /* we have had a valid one */
+static int         standby;
 
 /* The claim we are waiting for. One at a time: the next one can then see what
  * the last one took. */
@@ -47,31 +47,7 @@ static uint64_t now_ms(void) {
     return uv_now(at_net_loop(net));
 }
 
-/* ---- the file ---- */
-
-/**
- * Reads the file, if it can be read and is not too large.
- *
- * @param len  set to its length
- * @return     its contents, to be freed, or NULL
- */
-static char *read_text(size_t *len) {
-    FILE *f = fopen(path, "rb");
-    if (!f) {
-        return NULL;
-    }
-
-    char *text = at_xcalloc(1, MAX_FILE + 1);
-    *len       = fread(text, 1, MAX_FILE + 1, f);
-    int failed = ferror(f);
-    fclose(f);
-
-    if (failed || *len > MAX_FILE) {
-        free(text);
-        return NULL;
-    }
-    return at_xrealloc(text, *len + 1);
-}
+/* ---- what should run ---- */
 
 /**
  * Replaces the services by those just read. What we remember about a service
@@ -97,34 +73,66 @@ static void replace_services(const at_services *fresh) {
 }
 
 /**
- * Reads the services if the file has changed. If it is not valid, the services
- * stay as they were.
+ * Uses a description of the services, if it is another one than the last. If it
+ * is not valid, the services stay as they were.
  *
- * @return  nonzero, unless the file cannot be read or is not valid
+ * @param fresh_text  the description, which is freed later
+ * @param len         its length
+ * @param from        where it comes from, for the log
+ * @return            nonzero, unless it is not valid
  */
-static int load(void) {
-    size_t len;
-    char  *text = read_text(&len);
-    if (!text) {
-        return 0;
-    }
-    if (file_text && len == file_len && memcmp(text, file_text, len) == 0) {
-        free(text);
+static int use_text(char *fresh_text, size_t len, const char *from) {
+    if (text && len == text_len && memcmp(fresh_text, text, len) == 0) {
+        free(fresh_text);
         return 1;
     }
-    free(file_text);
-    file_text = text;
-    file_len  = len;
+    free(text);
+    text     = fresh_text;
+    text_len = len;
 
     at_services fresh;
     char        error[256];
     if (!at_services_parse(&fresh, text, len, error, sizeof error)) {
-        at_log("%s: %s", path, error);
+        at_log("%s: %s", from, error);
         return 0;
     }
     replace_services(&fresh);
-    at_log("%s: %zu services", path, services.n);
+    described = 1;
+    at_log("%s: %zu services", from, services.n);
     return 1;
+}
+
+/**
+ * Looks at the file, if there is one.
+ *
+ * @return  nonzero, unless it cannot be read or is not valid
+ */
+static int load(void) {
+    size_t len;
+    if (!path) {
+        return 1;
+    }
+    char *fresh = at_read_file(path, AT_MAX_DOCUMENT, &len);
+    return fresh && use_text(fresh, len, path);
+}
+
+/**
+ * Handles the description of the services that was deployed to the cluster.
+ *
+ * @param f  the master's message
+ */
+static void got_document(const at_frame *f) {
+    at_arena    arena = { 0 };
+    at_document m;
+    if (at_decode_document(&arena, f->data, f->len, &m) != AT_OK) {
+        at_die("bad message from the master");
+    }
+    if (!path) { /* otherwise the file counts */
+        char *fresh = at_xcalloc(1, m.len + 1);
+        memcpy(fresh, m.data, m.len);
+        use_text(fresh, m.len, "deployed");
+    }
+    at_arena_free(&arena);
 }
 
 /* ---- starting and stopping ---- */
@@ -136,10 +144,10 @@ static int load(void) {
  * @param why  the reason, for the log
  */
 static void stop(at_view_task *t, const char *why) {
-    at_task_stop m = { t->info.status.task, STOP_GRACE_MS };
-    at_buf       b = { 0 };
-    at_log("stopping %s on %s: %s", m.task.id, t->info.node, why);
-    if (at_encode_task_stop(&b, &m) == AT_OK) {
+    const at_task_ref *ref = &t->info.status.task;
+    at_buf             b   = { 0 };
+    at_log("stopping %s on %s: %s", ref->id, t->info.node, why);
+    if (at_encode_task_ref(&b, ref) == AT_OK) {
         at_client_send(client, AT_MSG_TASK_STOP, 0, &b);
     }
     at_buf_free(&b);
@@ -176,6 +184,21 @@ static void claim_copy(const at_service *s, const char *node) {
 }
 
 /**
+ * Says why there is no place for another copy of a service.
+ *
+ * @param s  the service
+ * @return   the reason
+ */
+static const char *why_waiting(const at_service *s) {
+    for (size_t i = 0; i < view.nnodes; i++) {
+        if (at_view_has_volumes(view.nodes[i], &s->task)) {
+            return "no node has room for another copy";
+        }
+    }
+    return s->task.nmounts ? "no connected node has the volumes it needs" : "no node is connected";
+}
+
+/**
  * Starts another copy of a service, unless that has to wait.
  *
  * @param s      the service
@@ -196,7 +219,7 @@ static void start_copy(const at_service *s, at_service_state *state) {
         claim_copy(s, node);
     } else if (!state->waiting) {
         state->waiting = 1;
-        at_log("%s is waiting: no node has room for another copy", s->task.group);
+        at_log("%s is waiting: %s", s->task.group, why_waiting(s));
     }
 }
 
@@ -204,7 +227,7 @@ static void start_copy(const at_service *s, at_service_state *state) {
  * Brings what runs closer to what should run.
  */
 static void reconcile(void) {
-    if (!synced) {
+    if (!synced || !described) {
         return;
     }
 
@@ -285,6 +308,9 @@ static void on_result(const at_claim_result *r) {
     }
     claimed.seq = 0;
     if (r->code == AT_CLAIM_FENCED) {
+        if (standby) {
+            return; /* we are about to be disconnected, and will wait */
+        }
         at_die("a newer instance has taken over");
     }
     if (r->code == AT_CLAIM_ACCEPTED) {
@@ -338,6 +364,11 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
         got_task(f);
     } else if (f->type == AT_MSG_SYNCED) {
         synced = 1;
+        if (!described) {
+            at_log("no services have been deployed yet: atlas deploy FILE");
+        }
+    } else if (f->type == AT_MSG_DOCUMENT) {
+        got_document(f);
     } else if (f->type == AT_MSG_CLAIM_RESULT) {
         if (at_decode_claim_result(&arena, f->data, f->len, &result) != AT_OK) {
             at_die("bad message from the master");
@@ -413,10 +444,12 @@ static void on_signal(uv_signal_t *s, int sig) {
  */
 static void usage(void) {
     fprintf(stderr,
-            "usage: atlas-services [--master ADDR]... [--cluster NAME] [--tls DIR] [--id ID] FILE\n"
-            "Keeps the services in FILE running, and follows changes to it.\n"
+            "usage: atlas-services [--master ADDR]... [--cluster NAME] [--tls DIR] [--id ID] [--standby] [FILE]\n"
+            "Keeps the services running that were deployed with `atlas deploy`, or those\n"
+            "in FILE, and follows changes to them.\n"
             "The ID (default \"services\") tells schedulers apart: one that starts\n"
-            "with an ID that is in use takes over from the other.\n");
+            "with an ID that is in use takes over from the other, or with --standby waits\n"
+            "until the other is gone.\n");
     exit(2);
 }
 
@@ -430,8 +463,13 @@ static void usage(void) {
  */
 static void parse_args(int argc, char **argv, const char **masters, at_client_options *o) {
     int i = 1;
-    for (; i + 1 < argc && argv[i][0] == '-'; i += 2) {
-        if (strcmp(argv[i], "--master") == 0) {
+    for (; i < argc && argv[i][0] == '-'; i += 2) {
+        if (strcmp(argv[i], "--standby") == 0) {
+            standby = 1;
+            i--;
+        } else if (i + 1 == argc) {
+            usage();
+        } else if (strcmp(argv[i], "--master") == 0) {
             masters[o->nmasters++] = argv[i + 1];
         } else if (strcmp(argv[i], "--cluster") == 0) {
             o->cluster = argv[i + 1];
@@ -445,15 +483,16 @@ static void parse_args(int argc, char **argv, const char **masters, at_client_op
     }
 
     /* Tasks that were run by hand are not ours to manage. */
-    if (i + 1 != argc || argv[i][0] == '-' || strcmp(id, AT_ADMIN_OWNER) == 0) {
+    if (i + 1 < argc || strcmp(id, AT_ADMIN_OWNER) == 0) {
         usage();
     }
 
     if (!o->nmasters) {
         masters[o->nmasters++] = "127.0.0.1:7400";
     }
-    path       = argv[i];
+    path       = argv[i]; /* NULL if there is none */
     o->masters = masters;
+    o->standby = standby;
     o->id      = id;
 }
 
@@ -512,7 +551,7 @@ int main(int argc, char **argv) {
     }
     free(states);
     at_services_free(&services);
-    free(file_text);
+    free(text);
     free(masters);
     return exit_status;
 }

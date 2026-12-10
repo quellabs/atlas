@@ -131,9 +131,11 @@ static void on_fatal(at_client *c, int code, const char *message, void *ctx) {
 
 static const at_client_handlers client_handlers = { on_ready, on_message, on_down, on_fatal };
 
+static int standby; /* of clients that start now */
+
 static void start(cli *x, const char *cluster, uint64_t epoch) {
     static const char *const masters[] = { ADDR };
-    at_client_options        o         = { masters, 1, cluster, "web", AT_ROLE_SCHEDULER, epoch, 0 };
+    at_client_options        o         = { masters, 1, cluster, "web", AT_ROLE_SCHEDULER, epoch, 0, standby };
     x->client                          = at_client_start(net, &o, &client_handlers, x);
     CHECK(x->client);
 }
@@ -206,6 +208,11 @@ static void test_wrong_cluster(void) {
     CHECK(m.hellos == 0);
 }
 
+static void step_reject_busy(uv_timer_t *t) {
+    (void)t;
+    at_peer_reject(m.last, AT_REJECT_BUSY, NULL, "busy");
+}
+
 /* A second instance takes over. The first must be told, and nothing it sends
  * afterwards may arrive, even from the same moment. */
 static void step_takeover(uv_timer_t *t) {
@@ -222,6 +229,25 @@ static void test_fencing(void) {
     CHECK(before_a.down == 1 && before_a.fatal == AT_REJECT_FENCED);
     CHECK(before_b.ready == 1 && before_b.epoch == 2 && before_b.fatal == 0 && before_b.down == 0);
     /* on_peer_message checked that no claim came from a fenced epoch. */
+}
+
+/* One that stands by does not give up: not when another takes over, and not
+ * when the master says that another is there. */
+static void step_busy(uv_timer_t *t) {
+    (void)t;
+    standby = 0;
+    start(&b, "test", 0);
+    uv_timer_start(&step_timer, step_reject_busy, 100, 0);
+}
+
+static void test_standby(void) {
+    setup();
+    standby = 1;
+    start(&a, "test", 0);
+    uv_timer_start(&step_timer, step_busy, 300, 0);
+    finish(3000);
+    CHECK(before_a.fatal == 0 && before_a.down == 1 && before_a.ready == 2 && before_a.epoch == 3);
+    CHECK(before_b.fatal == AT_REJECT_BUSY && before_b.epoch == 2);
 }
 
 /* An instance that wakes up after the takeover is refused. */
@@ -328,7 +354,7 @@ static void raw_open(at_conn *c, void *ctx) {
         at_send(c, AT_MSG_HELLO, 0, "junk", 4);
     }
     if (raw_mode == 4) { /* another version */
-        at_hello h = { AT_ROLE_AGENT, "test", "n", 0 };
+        at_hello h = { AT_ROLE_AGENT, "test", "n", 0, 0 };
         CHECK(at_encode_hello(&buf, &h) == AT_OK);
         buf.data[5]++;
         at_send(c, AT_MSG_HELLO, 0, buf.data, buf.len);
@@ -370,7 +396,7 @@ static void test_bad_handshakes(void) {
 static void test_options(void) {
     setup();
     const char *const good[] = { ADDR }, *const bad[] = { "localhost:1" };
-    at_client_options o = { bad, 1, "test", "web", AT_ROLE_AGENT, 0, 0 };
+    at_client_options o = { bad, 1, "test", "web", AT_ROLE_AGENT, 0, 0, 0 };
     CHECK(!at_client_start(net, &o, &client_handlers, &a));
     o.masters = good;
     o.id      = "Web";
@@ -387,6 +413,7 @@ int main(void) {
     test_claim();
     test_wrong_cluster();
     test_fencing();
+    test_standby();
     test_stale_epoch();
     test_reconnect();
     test_half_open();
