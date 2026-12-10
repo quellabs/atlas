@@ -1,0 +1,356 @@
+# Atlas
+
+Atlas runs Docker containers on a group of machines. You describe what should run. Atlas finds a
+machine with room, starts it there, and replaces it when the container or the machine fails.
+
+It is written in C and has no database or coordination service to install next to it. Linux is the
+main platform; Windows works too.
+
+- [Where the ideas come from](#where-the-ideas-come-from): Mesos, Omega and others
+- [How it fits together](#how-it-fits-together)
+- [Building](#building)
+- [Trying it on one machine](#trying-it-on-one-machine)
+- [Setting up a cluster](#setting-up-a-cluster)
+- [Running services](#running-services)
+- [Daily operation](#daily-operation)
+- [When something fails](#when-something-fails)
+- [What it does not do yet](#what-it-does-not-do-yet)
+
+## Where the ideas come from
+
+Atlas looks like Apache Mesos from the outside and makes its decisions the way Google's Omega did.
+
+### From Apache Mesos: the shape
+
+Mesos treats a group of machines as one pool of CPU and memory. Its masters only look after the
+pool. *What* should run is up to separate programs, which Mesos calls frameworks. Atlas keeps this:
+
+| Mesos | Atlas |
+|---|---|
+| Master | `atlas-master` |
+| Agent on every machine | `atlas-agent` |
+| Framework, such as Marathon | Scheduler, such as `atlas-services` |
+| A machine says what it has, a framework what it needs | The same |
+| Tasks survive a restart of the agent | The same |
+
+### From Google Omega: how decisions are made
+
+Here Atlas leaves Mesos. In Mesos the master **offers** resources to one framework at a time. That
+framework sees only what it was offered, and while it makes up its mind the others cannot have it.
+
+Omega turned this around, and so does Atlas. Every scheduler sees the **whole cluster**, decides for
+itself, and hands in a **claim**: "task X on machine 3". The master checks the claim against the
+cluster as it is at that moment. If someone else was first, the claim is rejected and the scheduler
+tries again.
+
+| | Mesos | Omega and Atlas |
+|---|---|---|
+| A scheduler sees | What it is offered | Everything |
+| While one is deciding | Its offers are held back from others | Nobody waits |
+| Two want the same room | Cannot happen | The first claim wins, the other retries |
+
+This is *optimistic*: conflicts are allowed to happen, because they are rare and cheap. What differs
+from Omega is who does the checking. Omega's schedulers worked on a shared store; in Atlas the
+master decides on each claim, so its rules hold whatever mistake a scheduler makes: no machine
+overfull, no port used twice, no task without its volumes.
+
+### From elsewhere
+
+| Idea | Known from | In Atlas |
+|---|---|---|
+| Several masters that agree | Raft, by Ongaro and Ousterhout | Built in. Mesos needs ZooKeeper to choose its leader |
+| Say what you want, and let a program keep comparing that with what there is | Borg and Kubernetes | How `atlas-services` works |
+| A number that goes up with each new holder of a name, so that an old one is recognized | Google's Chubby | Every scheduler and agent has such an *epoch* |
+| Containers | Docker | Docker does the actual running |
+
+### What is left out on purpose
+
+Mesos and Omega were made for thousands of machines shared by many teams. Atlas has no quotas, no
+fair division between schedulers, and no priorities.
+
+Papers: [Mesos](https://www.usenix.org/conference/nsdi11/mesos-platform-fine-grained-resource-sharing-data-center)
+(Hindman and others, 2011), *Omega: flexible, scalable schedulers for large compute clusters*
+(Schwarzkopf and others, 2013), and [Raft](https://raft.github.io/) (Ongaro and Ousterhout, 2014).
+
+## How it fits together
+
+```
+   atlas (you)     atlas-services     other schedulers
+        \                |                /
+         \  claims       |               /
+          v              v              v
+       +-----------------------------------+
+       |  atlas-master   (leader)          |
+       |  atlas-master   atlas-master      |   agree through Raft
+       +-----------------------------------+
+            |  start, stop       ^  what became of it
+            v                    |
+       atlas-agent          atlas-agent        one on every machine
+            |                    |
+          Docker               Docker
+```
+
+| Program | What it does | How many |
+|---|---|---|
+| `atlas-master` | Knows the state of the cluster and decides on claims | 1, or 3 so that one may fail |
+| `atlas-agent` | Starts and stops containers on its machine | One per machine |
+| `atlas-services` | Keeps your services running | 1, or 2 so that one may fail |
+| `atlas` | The command you type | Wherever you like |
+
+A **node** is a machine with an agent. A **task** is one container. A **service** is a number of
+tasks that should always be running.
+
+**Containers outlive Atlas.** Stopping or crashing any of these programs stops no container.
+
+## Building
+
+Needed: a C11 compiler, CMake 3.20 or later, Ninja, Git, and an internet connection the first time,
+to fetch the libraries.
+
+```
+cmake -B build -G Ninja
+cmake --build build
+ctest --test-dir build
+```
+
+The build also checks the code, with whichever of Python, clang-format, cppcheck, clang and jscpd are
+installed. Add `-DATLAS_CHECKS=OFF` to the first command to leave that out.
+
+The four programs are in `build/`. There is no installer: copy them to a directory on your `PATH`.
+
+## Trying it on one machine
+
+Docker has to be running, and you must be allowed to use it. Without certificates Atlas talks to
+this machine only, so nothing is exposed.
+
+Start each of these in its own terminal:
+
+```
+atlas-master --init
+atlas-agent
+atlas-services --standby
+```
+
+Then:
+
+```
+atlas run --name hello --port 8080:80/local nginx:1.29
+atlas tasks
+curl http://127.0.0.1:8080
+atlas stop cli/hello
+```
+
+Use `--init` only the first time. The master keeps its state in `atlas.journal`, in the directory
+where it was started.
+
+## Setting up a cluster
+
+In this example the masters are 10.0.0.1, 10.0.0.2 and 10.0.0.3. Agents and people connect to the
+masters, on port 7400; agents need no open port for Atlas.
+
+### 1. Certificates
+
+Do this once, on your own machine:
+
+```
+atlas cert create ca
+atlas cert issue ca master    m1       m1
+atlas cert issue ca master    m2       m2
+atlas cert issue ca master    m3       m3
+atlas cert issue ca agent     node-1   node-1
+atlas cert issue ca scheduler services services
+atlas cert issue ca admin     alice    alice
+```
+
+The last two words are the ID and the directory to write to. Copy each directory to the machine that
+needs it. **Keep `ca/` to yourself**: whoever has it can do anything in the cluster.
+
+### 2. The masters
+
+On the first one:
+
+```
+atlas-master --init --name m1 --tls m1 --listen 0.0.0.0:7400 --address 10.0.0.1:7400
+```
+
+`--address` is where the others can reach it. Start the other two with `--join`, so that they wait
+to be added (here m2; m3 goes the same way):
+
+```
+atlas-master --join --name m2 --tls m2 --listen 0.0.0.0:7400 --address 10.0.0.2:7400
+```
+
+Tell your own machine where the masters are. This goes for the rest of this page:
+
+```
+export ATLAS_MASTER=10.0.0.1:7400,10.0.0.2:7400,10.0.0.3:7400
+export ATLAS_TLS=alice
+```
+
+Then add them, one at a time. Each gets a vote once it has caught up:
+
+```
+atlas master add m2 10.0.0.2:7400
+atlas master add m3 10.0.0.3:7400
+atlas masters
+```
+
+### 3. The agents
+
+On every machine that is to run containers:
+
+```
+atlas-agent --name node-1 --tls node-1 \
+    --master 10.0.0.1:7400 --master 10.0.0.2:7400 --master 10.0.0.3:7400 \
+    --volume app-data=/srv/app/storage
+```
+
+`--volume` is optional. It offers a file or directory of that machine to services, by name.
+`--cpu 2` or `--memory 4g` offer less than the whole machine.
+
+### 4. The scheduler
+
+On two machines, with the same certificate. One works, the other takes over if it disappears:
+
+```
+atlas-services --standby --tls services \
+    --master 10.0.0.1:7400 --master 10.0.0.2:7400 --master 10.0.0.3:7400
+```
+
+### Starting them with the machine
+
+On Linux, systemd can do that. For an agent, `/etc/systemd/system/atlas-agent.service`:
+
+```ini
+[Unit]
+After=docker.service network-online.target
+Wants=docker.service network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/atlas-agent --name node-1 --tls /etc/atlas/node-1 --master 10.0.0.1:7400 --master 10.0.0.2:7400 --master 10.0.0.3:7400
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+```
+
+The others go the same way. For a master, leave out `--init` and `--join` once it has run for the
+first time, and say where its journal goes: `--journal /var/lib/atlas/m1.journal`.
+
+## Running services
+
+Describe them all in one file, say `services.json`. Comments are allowed:
+
+```jsonc
+{
+  "services": {
+    "web": {
+      "image":  "nginx:1.29",
+      "count":  2,                           // how many copies; default 1
+      "cpu":    0.5,                         // default 0.1
+      "memory": "256m",                      // default 64m
+      "env":    { "MODE": "production" },
+      "ports":  ["8080:80/local"],           // local: only this machine can reach it
+      "mounts": ["app-data:/data:ro"],       // a volume that some machine offers; ro: read-only
+      "stop_timeout": 30                     // seconds to stop in; default 10
+    }
+  }
+}
+```
+
+```
+atlas deploy services.json    # run these services
+atlas services                # show what was deployed
+atlas tasks                   # show how that is going
+```
+
+The cluster stores the description; the file itself is no longer needed.
+
+- **The file is complete.** A service that is not in it is stopped.
+- **Change it and deploy again.** Copies are replaced one at a time, each only after the last one
+  has run for five seconds. If the new version will not start, the other copies are left alone.
+- **There are never too many copies.** A new one starts only after the old one has ended, so a
+  service with a single copy is briefly away.
+- **You do not say where a service runs.** It runs where there is room and where its volumes are. If
+  there is no such place it waits, and the log of `atlas-services` says why.
+
+[docs/services.md](docs/services.md) has the details.
+
+### One-off tasks
+
+For instance a database migration, before a deploy:
+
+```
+atlas run --wait --mount app-data:/data my-app:1.2 ./migrate.sh
+```
+
+With `--wait` the command lasts as long as the task and returns its exit code. What you start with
+`atlas run` is not restarted when it ends. Run `atlas` by itself for all options.
+
+## Daily operation
+
+| To | Do |
+|---|---|
+| See the machines and their volumes | `atlas nodes` |
+| See what runs | `atlas tasks` |
+| See the masters, and which one leads | `atlas masters` |
+| Read the output of a task | On its machine: `docker logs atlas-OWNER-T-ID` |
+| Stop a task | `atlas stop OWNER/ID`. One of a service is started again |
+| Stop a service | Remove it from the file and deploy |
+| Add a machine | Issue a certificate, start an agent |
+| Change what a machine offers | Restart its agent with other options; its tasks keep running |
+| Replace a master | `atlas master remove m2`, then start it without a journal and add it again |
+
+In `atlas tasks` a task is shown as `OWNER/ID`; for a task `services/web.1a2b3c4d.5e6f7a8b` the
+container is `atlas-services-T-web.1a2b3c4d.5e6f7a8b`. A container that has ended is kept for ten
+minutes, so that its output can still be read.
+
+**Logs.** Every program writes to its standard error. Under systemd: `journalctl -u atlas-agent`.
+
+**Backups.** Keep a copy of the masters' journals, the services file and the `ca` directory. Atlas
+does not copy what is in volumes.
+
+**Certificates** last five years; programs warn during the last thirty days.
+
+**Upgrading.** Replace the programs and restart them; containers keep running. But if
+`AT_PROTOCOL_VERSION` in `include/atlas/msg.h` has changed, all of them have to be upgraded together,
+with new journals: stop your services first, start the masters as if for the first time, and deploy
+again.
+
+## When something fails
+
+| What | What happens |
+|---|---|
+| A container ends | Its service starts another. If it keeps failing, less and less often, up to once a minute |
+| A machine | After a minute its tasks count as lost, and services start them elsewhere |
+| An agent | Its containers keep running; a restarted agent takes them over |
+| Docker does not answer | The agent changes nothing and keeps trying |
+| The leading master | Another takes over within seconds, if most masters are left |
+| Most masters | Nothing can be started or replaced, but all that runs keeps running |
+| `atlas-services` | What runs keeps running; a spare one takes over |
+
+Two things to know:
+
+- **A machine that is lost may still be running its containers**, if it was only the network that
+  failed. Until it is back they can overlap with their replacements.
+- **If most masters are lost for good, there is no repair yet.** That is what the copies of the
+  journals are for.
+
+## What it does not do yet
+
+- **Health checks.** Atlas sees that a container runs, not that it works.
+- **Showing a task's output** (`atlas logs`).
+- **Updating without a gap**, by starting the new copy first.
+- **Networking between services.** There is no load balancer and no way to look up a service.
+- **Private registries.** Atlas does not log in; make sure the image is on the machine.
+- **Keeping secrets.** Environment variables can be read by every admin and are in the journals. Use
+  a file in a volume.
+
+Anyone who may run tasks has to be trusted with the machines. See
+[docs/security.md](docs/security.md).
+
+## More
+
+[docs/](docs/README.md) explains how Atlas works inside, and why it was built that way.
+`tools/e2e.sh build` tests everything with real containers, in about eight minutes.
