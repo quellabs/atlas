@@ -15,7 +15,8 @@ it that way.
       "env":    { "NAME": "value" },
       "ports":  ["8080:80", "53:53/udp", "8081:81/local"],
       "mounts": ["data:/app/storage", "config:/etc/app:ro"],
-      "stop_timeout": 60         // seconds; default 10
+      "stop_timeout": 60,        // seconds; default 10
+      "health": { "command": "wget -qO- localhost", "every": 10, "grace": 30 }
     }
   }
 }
@@ -66,6 +67,7 @@ Without `--standby`, a new instance takes over at once and the older one stops.
 - A mount is `VOLUME:PATH`: a volume that some node offers, and where the container sees it.
   With `:ro` the container cannot change it. See [the agent](agent.md#volumes).
 - `stop_timeout` is how long a copy gets to stop by itself before it is killed; an hour at most.
+- `health` is explained [below](#health-checks).
 
 A service says what it *needs*, and never where it runs. So there is no way to name a node.
 
@@ -91,8 +93,8 @@ If no node will do, the service waits, and `atlas status` says why.
 
 ## Updates
 
-Copies are replaced one at a time: stop one, start another, wait until it has run for 5 seconds,
-and go on to the next. If any copy is not well, nothing more is stopped. So a bad version costs
+Copies are replaced one at a time: stop one, start another, wait until it has run for 5 seconds
+and is healthy, and go on to the next. If any copy is not well, nothing more is stopped. So a bad version costs
 one copy, and the others keep working.
 
 There are never more copies than wanted. A copy that is stopping counts as one until it has
@@ -109,4 +111,27 @@ The next attempt waits 1 second, then 2, 4, and so on up to a minute. A copy tha
 seconds resets this. A copy that is lost with its node does not count: that is not the service's
 fault.
 
-Whether a copy *works*, rather than merely runs, is not checked yet.
+## Health checks
+
+| `health` | |
+|---|---|
+| `command` | Succeeds, inside the container, if the copy works. Text is for `/bin/sh`; an array is a program and its arguments, for images without a shell |
+| `every` | Seconds between checks; default 10. A check that takes longer has failed |
+| `grace` | Seconds that a copy gets to start up; default 30. Until it has been healthy once, failures do not count for this long |
+
+`"health": "command"` is short for an object with only that. Three failures in a row make a copy
+unhealthy. A copy that becomes healthy sooner does not wait for its grace to end.
+
+Docker carries out the check, the agent reports the outcome, the masters store it, and the
+scheduler acts on it:
+
+- An unhealthy copy is replaced. This counts as a failure, as above, unless it had run for ten
+  minutes.
+- Only one at a time. If all copies fail at once the cause is often elsewhere, such as a database,
+  and stopping all of them would not help. So a check is best limited to what the copy itself can
+  do.
+- If another copy is missing, the unhealthy one is kept, because it may still do something; unless
+  there is no room for the missing one.
+- In an update, a new copy has to be healthy before the next old one is stopped.
+
+A check that an image brings along itself (`HEALTHCHECK`) is ignored.

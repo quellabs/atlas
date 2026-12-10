@@ -115,5 +115,5 @@ The protocol version is now 4. Everything must be upgraded together, and the mas
 ## Not needed yet
 
 - TLS and registry logins, until there is a second server. (TLS is there.)
-- Health checks
+- Health checks (They are there.)
 - Deploys without downtime

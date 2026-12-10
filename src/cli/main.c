@@ -175,6 +175,17 @@ static void print_nodes(void) {
 }
 
 /**
+ * Names the health of a task.
+ *
+ * @param health  an at_health
+ * @return        the name, or "" if it has no health check
+ */
+static const char *health_name(int health) {
+    static const char *const names[] = { "", "health not known yet", "healthy", "unhealthy" };
+    return health <= AT_HEALTH_BAD ? names[health] : "";
+}
+
+/**
  * Prints the tasks; those that have ended only if asked.
  */
 static void print_tasks(void) {
@@ -190,6 +201,8 @@ static void print_tasks(void) {
         snprintf(name, sizeof name, "%s/%s", t->status.task.owner, t->status.task.id);
         if (t->status.state == AT_TASK_EXITED) {
             snprintf(detail, sizeof detail, "code %d%s%s", t->status.exit_code, *t->status.message ? ", " : "", t->status.message);
+        } else if (t->status.state == AT_TASK_RUNNING) {
+            snprintf(detail, sizeof detail, "%s", health_name(t->status.health));
         } else {
             snprintf(detail, sizeof detail, "%s", t->status.message);
         }

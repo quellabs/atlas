@@ -233,6 +233,10 @@ static void reconcile(void) {
             stop(plan.stop, at_plan_is_current(plan.stop, s) ? "there are too many copies" : "it is out of date");
             plan = at_plan_service(&view, id, s, now_ms());
         }
+        if (plan.sick && (!plan.start || states[i].waiting)) {
+            at_plan_ended(&states[i], plan.sick, now_ms());
+            stop(plan.sick, "it fails its health check");
+        }
         if (plan.start) {
             start_copy(s, &states[i]);
         }

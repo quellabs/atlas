@@ -180,6 +180,76 @@ static int read_stop_timeout(const reader *r, yyjson_val *v) {
 }
 
 /**
+ * Reads the command of a service's health check: text for a shell, or an array
+ * with a program and its arguments.
+ *
+ * @param r  the reader
+ * @param v  the JSON value
+ * @return   nonzero if it is valid
+ */
+static int read_check(const reader *r, yyjson_val *v) {
+    at_task *t = &r->service->task;
+    if (yyjson_is_str(v) && yyjson_get_len(v)) {
+        t->check    = at_xcalloc(3, sizeof *t->check);
+        t->check[0] = "/bin/sh";
+        t->check[1] = "-c";
+        t->check[2] = yyjson_get_str(v);
+        t->ncheck   = 3;
+        return 1;
+    }
+
+    size_t      i, n;
+    yyjson_val *arg;
+    t->check = at_xcalloc(yyjson_arr_size(v) + 1, sizeof *t->check);
+    yyjson_arr_foreach(v, i, n, arg) {
+        if (!yyjson_is_str(arg) || t->ncheck == AT_MAX_ARGS) {
+            return bad(r, "health");
+        }
+        t->check[t->ncheck++] = yyjson_get_str(arg);
+    }
+    return t->ncheck ? 1 : bad(r, "health");
+}
+
+/**
+ * Reads the health check of a service.
+ *
+ * @param r  the reader
+ * @param v  the JSON value: the command, or an object
+ * @return   nonzero if it is valid
+ */
+static int read_health(const reader *r, yyjson_val *v) {
+    at_task *t  = &r->service->task;
+    t->check_ms = AT_DEFAULT_CHECK_MS;
+    t->grace_ms = AT_DEFAULT_GRACE_MS;
+    if (!yyjson_is_obj(v)) {
+        return read_check(r, v);
+    }
+
+    size_t      i, n;
+    yyjson_val *key, *value;
+    yyjson_obj_foreach(v, i, n, key, value) {
+        const char *name    = yyjson_get_str(key);
+        uint64_t    seconds = yyjson_get_uint(value);
+        int         is_time = yyjson_is_uint(value) && seconds && seconds <= AT_MAX_CHECK_MS / 1000;
+        if (yyjson_obj_get(v, name) != value) { /* it is there twice */
+            return bad(r, "health");
+        }
+        if (strcmp(name, "command") == 0) {
+            if (!read_check(r, value)) {
+                return 0;
+            }
+        } else if (strcmp(name, "every") == 0 && is_time) {
+            t->check_ms = (uint32_t)seconds * 1000;
+        } else if (strcmp(name, "grace") == 0 && is_time) {
+            t->grace_ms = (uint32_t)seconds * 1000;
+        } else {
+            return bad(r, "health");
+        }
+    }
+    return t->ncheck ? 1 : bad(r, "health");
+}
+
+/**
  * Reads one key of a service.
  *
  * @param r    the reader
@@ -219,6 +289,9 @@ static int read_key(const reader *r, const char *key, yyjson_val *v) {
     }
     if (strcmp(key, "stop_timeout") == 0) {
         return read_stop_timeout(r, v);
+    }
+    if (strcmp(key, "health") == 0) {
+        return read_health(r, v);
     }
     snprintf(r->error, r->size, "service \"%s\": there is no setting \"%s\"", s->task.group, key);
     return 0;
@@ -261,6 +334,13 @@ static uint32_t hash_more(uint32_t hash, const at_task *t) {
     }
     if (t->stop_ms) {
         snprintf(number, sizeof number, "stop %u", (unsigned)t->stop_ms);
+        hash = hash_text(hash, number);
+    }
+    for (uint32_t i = 0; i < t->ncheck; i++) {
+        hash = hash_text(hash_text(hash, "check"), t->check[i]);
+    }
+    if (t->ncheck) {
+        snprintf(number, sizeof number, "every %u grace %u", (unsigned)t->check_ms, (unsigned)t->grace_ms);
         hash = hash_text(hash, number);
     }
     return hash;
@@ -453,6 +533,7 @@ void at_services_free(at_services *s) {
         }
         free(t->env);
         free(t->args);
+        free(t->check);
         free(t->ports);
         at_mounts_free(t->mounts, t->nmounts);
     }

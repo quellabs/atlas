@@ -9,7 +9,8 @@
 /* What there is of a service. */
 typedef struct {
     uint32_t            running, starting, old, kept; /* kept: old ones that run and are not stopping */
-    const at_view_task *ended;                        /* the last copy, if it ended by itself */
+    const at_view_task *ended;                        /* the last copy, if it ended by itself or was not healthy */
+    uint32_t            unchecked;                    /* of those starting, how many wait for their health check */
     const char         *away;                         /* a disconnected node with a copy */
 } counts;
 
@@ -24,10 +25,11 @@ typedef struct {
  */
 static void count(counts *c, const at_view *v, const at_view_task *t, const at_service *s) {
     uint8_t             state   = t->info.status.state;
+    int                 sick    = t->info.status.health == AT_HEALTH_BAD;
     int                 current = at_plan_is_current(t, s);
     const at_view_node *n       = at_view_find_node(v, t->info.node);
     if (at_task_final(state)) {
-        if (current && state != AT_TASK_LOST && !t->stopping && !t->ended_before) {
+        if (current && state != AT_TASK_LOST && (!t->stopping || sick) && !t->ended_before) {
             c->ended = t;
         }
         return;
@@ -36,9 +38,15 @@ static void count(counts *c, const at_view *v, const at_view_task *t, const at_s
     if (!n || n->info.status != AT_NODE_UP) {
         c->away = t->info.node;
     }
+    if (current && sick) {
+        c->ended = t;
+    }
     if (!current || t->stopping) {
         c->old++;
         c->kept += state == AT_TASK_RUNNING && !t->stopping;
+    } else if (state == AT_TASK_RUNNING && !at_plan_is_healthy(t)) {
+        c->starting += !sick;
+        c->unchecked += !sick;
     } else if (state == AT_TASK_RUNNING) {
         c->running++;
         c->ended = NULL; /* that has been made good */
@@ -48,14 +56,16 @@ static void count(counts *c, const at_view *v, const at_view_task *t, const at_s
 }
 
 /**
- * Describes how the last copy of a service ended.
+ * Describes how the last copy of a service failed.
  *
  * @param t    the copy
  * @param out  set to the status
  */
 static void describe_end(const at_task_status *t, at_status *out) {
     out->kind = AT_STATUS_STUCK;
-    if (t->state == AT_TASK_EXITED) {
+    if (t->health == AT_HEALTH_BAD) {
+        snprintf(out->text, sizeof out->text, "failing: the last copy failed its health check; see atlas logs");
+    } else if (t->state == AT_TASK_EXITED) {
         snprintf(out->text, sizeof out->text, "failing: the last copy ended with exit code %d; see atlas logs", (int)t->exit_code);
     } else {
         snprintf(out->text, sizeof out->text, "failing: %s", t->message);
@@ -103,7 +113,7 @@ void at_status_of(const at_view *v, const char *owner, const at_service *s, int 
     } else if (c.ended && c.running < s->count) {
         describe_end(&c.ended->info.status, out);
     } else if (c.starting) {
-        set(out, AT_STATUS_BUSY, "starting");
+        set(out, AT_STATUS_BUSY, c.unchecked == c.starting ? "starting: waiting for its health check" : "starting");
     } else if (c.old) {
         set(out, AT_STATUS_BUSY, "updating");
     } else if (c.running > s->count) {

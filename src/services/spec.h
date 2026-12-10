@@ -11,7 +11,9 @@
  *         "env":    { "NAME": "value" },
  *         "ports":  ["8080:80", "53:53/udp", "8081:81/local"],
  *         "mounts": ["data:/app/storage", "config:/etc/app:ro"],
- *         "stop_timeout": 60                seconds; default 10
+ *         "stop_timeout": 60,               seconds; default 10
+ *         "health": { "command": "wget -qO- localhost", "every": 10, "grace": 30 }
+ *                                           or only the command
  *       }
  *     }
  *   }

@@ -9,7 +9,7 @@
 #include "atlas/net.h"
 
 /* Both sides must match. Raise it whenever an encoding changes. */
-#define AT_PROTOCOL_VERSION 4
+#define AT_PROTOCOL_VERSION 5
 
 #define AT_ID_MAX             63 /* [a-z0-9][a-z0-9._-]* */
 #define AT_TEXT_MAX           1024
@@ -22,6 +22,9 @@
 #define AT_PATH_MAX           1024
 #define AT_DEFAULT_STOP_MS    10000
 #define AT_MAX_STOP_MS        (60u * 60u * 1000u)
+#define AT_DEFAULT_CHECK_MS   10000
+#define AT_DEFAULT_GRACE_MS   30000
+#define AT_MAX_CHECK_MS       (60u * 60u * 1000u)
 #define AT_MAX_PLACEMENTS     256
 #define AT_MAX_CONDITIONS     256
 #define AT_MAX_REPORTED_TASKS 4096
@@ -154,6 +157,12 @@ typedef struct {
     at_mount    *mounts;
     uint32_t     nargs, nenv, nports, nmounts;
     uint32_t     stop_ms; /* how long it gets to stop before it is killed; 0 = the default */
+
+    /* The health check: a command that succeeds in the container if it works. */
+    const char **check;
+    uint32_t     ncheck;   /* 0 = none */
+    uint32_t     check_ms; /* how often, and how long it may take */
+    uint32_t     grace_ms; /* until the first success, failures do not count for this long */
 } at_task;
 
 /* See at_task_transition in state.h. */
@@ -166,11 +175,19 @@ enum at_task_state {
     AT_TASK_LOST    /* its node was declared lost, or its container vanished */
 };
 
+enum at_health {
+    AT_HEALTH_UNCHECKED,
+    AT_HEALTH_UNKNOWN, /* it has a check, with no outcome yet */
+    AT_HEALTH_GOOD,
+    AT_HEALTH_BAD
+};
+
 typedef struct {
     at_task_ref task;
     uint8_t     state;
     int32_t     exit_code;
     const char *message;
+    uint8_t     health; /* enum at_health; what it was last, if the task has ended */
 } at_task_status;
 
 typedef struct {
@@ -350,7 +367,7 @@ typedef struct {
     int32_t       exit_code;
     const char   *message;
     uint64_t      epoch, seq, ended;
-    uint8_t       stop;
+    uint8_t       stop, health;
 } at_saved_task;
 
 /* Text for a scheduler, which the masters keep without knowing what it means. */

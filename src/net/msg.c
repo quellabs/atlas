@@ -454,6 +454,14 @@ static void x_task(codec *x, at_task *t) {
     if (!x->err && t->stop_ms > AT_MAX_STOP_MS) {
         fail(x, AT_ERR_INVALID);
     }
+
+    X_LIST(x, t, check, ncheck, AT_MAX_ARGS, x_string);
+    x_u32(x, &t->check_ms);
+    x_u32(x, &t->grace_ms);
+    int wrong = t->check_ms < 1000 || t->check_ms > AT_MAX_CHECK_MS || t->grace_ms < 1000 || t->grace_ms > AT_MAX_CHECK_MS;
+    if (!x->err && t->ncheck && wrong) {
+        fail(x, AT_ERR_INVALID);
+    }
 }
 
 /**
@@ -542,6 +550,7 @@ static void x_task_status(codec *x, at_task_status *m) {
     x_enum(x, &m->state, AT_TASK_CLAIMED, AT_TASK_LOST);
     x_i32(x, &m->exit_code);
     x_text(x, &m->message);
+    x_enum(x, &m->health, AT_HEALTH_UNCHECKED, AT_HEALTH_BAD);
 }
 
 /**
@@ -657,6 +666,7 @@ static void x_saved_task(codec *x, at_saved_task *m) {
     x_u64(x, &m->seq);
     x_u64(x, &m->ended);
     x_enum(x, &m->stop, 0, 1);
+    x_enum(x, &m->health, AT_HEALTH_UNCHECKED, AT_HEALTH_BAD);
 }
 
 /**

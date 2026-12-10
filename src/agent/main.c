@@ -31,7 +31,8 @@ typedef struct task {
     uint8_t      state;
     int32_t      exit_code;
     char         message[512];
-    int          busy; /* a Docker request is in progress; do not free */
+    uint8_t      health; /* enum at_health */
+    int          busy;   /* a Docker request is in progress; do not free */
     int          pulled;
     int          stop;
     int          forgotten;  /* the master has recorded how it ended */
@@ -122,8 +123,12 @@ static at_task_status status_of(const task *t) {
         { t->owner, t->id },
         t->state,
         t->exit_code,
-        t->message
+        t->message,
+        t->health
     };
+    if (t->spec.ncheck && s.health == AT_HEALTH_UNCHECKED) {
+        s.health = AT_HEALTH_UNKNOWN;
+    }
     return s;
 }
 
@@ -482,6 +487,40 @@ static void add_mounts(yyjson_mut_doc *doc, yyjson_mut_val *root, yyjson_mut_val
 }
 
 /**
+ * Describes a task's health check, if it has one. Docker carries it out, and
+ * tells the outcome in its list of containers.
+ *
+ * @param doc     the JSON document
+ * @param root    the description of the container
+ * @param labels  its "Labels"
+ * @param s       the task
+ */
+static void add_check(yyjson_mut_doc *doc, yyjson_mut_val *root, yyjson_mut_val *labels, const at_task *s) {
+    if (!s->ncheck) {
+        return;
+    }
+    yyjson_mut_val *check = yyjson_mut_obj_add_obj(doc, root, "Healthcheck");
+    yyjson_mut_val *test  = yyjson_mut_obj_add_arr(doc, check, "Test");
+    yyjson_mut_arr_add_str(doc, test, "CMD");
+    for (uint32_t i = 0; i < s->ncheck; i++) {
+        yyjson_mut_arr_add_str(doc, test, s->check[i]);
+    }
+
+    /* In nanoseconds. At first it checks every second, so that a copy that
+     * starts fast counts as healthy fast; before version 25 Docker ignores
+     * that. */
+    uint64_t second = 1000000000u;
+    yyjson_mut_obj_add_uint(doc, check, "Interval", s->check_ms * (second / 1000));
+    yyjson_mut_obj_add_uint(doc, check, "Timeout", s->check_ms * (second / 1000));
+    yyjson_mut_obj_add_uint(doc, check, "StartPeriod", s->grace_ms * (second / 1000));
+    yyjson_mut_obj_add_uint(doc, check, "StartInterval", second);
+    yyjson_mut_obj_add_uint(doc, check, "Retries", 3);
+
+    /* An image can have a check of its own, which is not ours to act on. */
+    yyjson_mut_obj_add_str(doc, labels, "atlas.check", "1");
+}
+
+/**
  * Describes a task's container the way Docker wants it.
  *
  * @param t  the task
@@ -529,6 +568,7 @@ static char *container_json(const task *t) {
         }
     }
     add_mounts(doc, root, host, s);
+    add_check(doc, root, labels, s);
     char *json = yyjson_mut_write(doc, 0, NULL);
     yyjson_mut_doc_free(doc);
     return json;
@@ -651,6 +691,44 @@ static const char *label(yyjson_val *container, const char *key) {
 }
 
 /**
+ * Tells how a container's health check went.
+ *
+ * @param container  an entry of Docker's list
+ * @return           an at_health
+ */
+static uint8_t health_of(yyjson_val *container) {
+    if (!label(container, "atlas.check")) {
+        return AT_HEALTH_UNCHECKED;
+    }
+
+    /* For instance "Up 2 hours (healthy)". */
+    const char *text = yyjson_get_str(yyjson_obj_get(container, "Status"));
+    if (text && strstr(text, "(healthy)")) {
+        return AT_HEALTH_GOOD;
+    }
+    return text && strstr(text, "(unhealthy)") ? AT_HEALTH_BAD : AT_HEALTH_UNKNOWN;
+}
+
+/**
+ * Notes how the health check of a task went, and tells the master if that has
+ * changed.
+ *
+ * @param t       the task
+ * @param health  an at_health
+ */
+static void set_health(task *t, uint8_t health) {
+    if (t->state != AT_TASK_RUNNING || t->health == health) {
+        return;
+    }
+    t->health = health;
+    if (health == AT_HEALTH_BAD) {
+        at_log("task %s/%s fails its health check", t->owner, t->id);
+    }
+    at_task_status s = status_of(t);
+    send_status(&s);
+}
+
+/**
  * Compares a task with its container, and does what is needed. May free the
  * task.
  *
@@ -731,6 +809,9 @@ static void on_list(int status, const char *body, size_t len, void *ctx) {
             const char *owner = label(c, "atlas.owner"), *id = label(c, "atlas.task");
             if (owner && id && strcmp(owner, t->owner) == 0 && strcmp(id, t->id) == 0) {
                 state = yyjson_get_str(yyjson_obj_get(c, "State"));
+                if (state && strcmp(state, "running") == 0) {
+                    set_health(t, health_of(c));
+                }
             }
         }
         check_task(t, state);
@@ -847,7 +928,7 @@ static void handle_ref(const at_frame *f) {
     if (at_decode_task_ref(&arena, f->data, f->len, &m) == AT_OK) {
         task *t = find_task(m.owner, m.id);
         if (!t && f->type == AT_MSG_TASK_STOP) {
-            at_task_status s = { m, AT_TASK_FAILED, -1, "the agent does not have this task" };
+            at_task_status s = { m, AT_TASK_FAILED, -1, "the agent does not have this task", AT_HEALTH_UNCHECKED };
             send_status(&s);
         } else if (t && f->type == AT_MSG_TASK_STOP) {
             t->stop = 1;
@@ -1019,7 +1100,8 @@ static void on_adopt(int status, const char *body, size_t len, void *ctx) {
         }
         task *t = add_task(owner, id);
         /* If it has exited, the first poll finds out how. */
-        t->state = strcmp(state, "created") == 0 ? AT_TASK_STARTING : AT_TASK_RUNNING;
+        t->state  = strcmp(state, "created") == 0 ? AT_TASK_STARTING : AT_TASK_RUNNING;
+        t->health = health_of(c);
         adopted++;
     }
     yyjson_doc_free(doc);

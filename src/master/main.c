@@ -153,7 +153,7 @@ static int encode_node(at_buf *b, const at_node *n) {
 static int encode_task(at_buf *b, const at_cluster_task *t) {
     at_task_info m = {
         cluster->revision,
-        { { t->spec.owner, t->spec.task.id }, t->state, t->exit_code, t->message },
+        { { t->spec.owner, t->spec.task.id }, t->state, t->exit_code, t->message, t->health },
         t->spec.task.group,
         t->node->id,
         t->spec.task.image,

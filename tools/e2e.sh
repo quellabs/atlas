@@ -35,10 +35,10 @@ start_services() {
     services=$!
 }
 # Describes a service that stops quickly when asked to.
-service() { # count, image, version
+service() { # count, image, version, more JSON
     cat >"$dir/services.json" <<END
 { "services": { "web": { "image": "$2", "count": $1, "memory": "16m", "env": { "V": "$3" },
-    "args": ["sh", "-c", "trap exit TERM; while :; do sleep 0.2; done"] } } }
+    "args": ["sh", "-c", "trap exit TERM; while :; do sleep 0.2; done"] ${4:-} } } }
 END
 }
 copies() { echo "copies: $(atlas tasks | grep "services/web.* running" | grep -c "${1:-}")"; }
@@ -412,6 +412,22 @@ check "deploying a bad version says so" within 1 "not all is well" atlas deploy 
 check "and so does the status" within 1 "^web +0 of 2 +failing: .*pull access denied.*old version: 1" atlas status
 service 2 $image deployed
 check "going back repairs it" within 1 "all is well" atlas deploy services.json
+
+# Health checks. The copies are healthy as long as they have their file.
+healthy=', "health": { "command": "test -e /tmp/sick && exit 1 || exit 0", "every": 1, "grace": 2 }'
+service 2 $image healthy "$healthy"
+check "copies can have a health check" within 1 "all is well" atlas deploy services.json
+check "and be healthy" [ "$(atlas tasks | grep -c "web.* healthy")" = 2 ]
+sick=$(containers | grep T-web | head -n 1)
+docker exec $sick sh -c 'touch /tmp/sick'
+check "one that fails its check is replaced" absent 25 $sick containers
+check "the other is not" [ "$(containers | grep -c T-web)" -ge 1 ]
+check "both are healthy again" within 25 "^web +2 of 2 +running" atlas status
+service 2 $image sick ', "health": { "command": ["false"], "every": 1, "grace": 1 }'
+check "deploying what never gets healthy says so" within 1 "failing: the last copy failed its health check" atlas deploy services.json
+check "and leaves a copy of the old version" within 1 "V=healthy" versions
+service 2 $image deployed
+check "going back repairs that too" within 1 "all is well" atlas deploy services.json
 check "without waiting is possible too" [ "$(atlas deploy --no-wait services.json)" = "deployed 1 services" ]
 check "what was deployed can be seen" within 1 "V.*deployed" atlas services
 kill -9 $s1

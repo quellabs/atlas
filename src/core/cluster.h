@@ -34,6 +34,7 @@ typedef struct {
     int32_t       exit_code;
     char          message[256];
     uint64_t      epoch, seq; /* the claim that created it */
+    uint8_t       health;     /* enum at_health */
     int           stop;       /* its scheduler wants it stopped */
     uint64_t      ended;      /* its node confirmed the end; a later end has a higher number */
 } at_cluster_task;

@@ -232,7 +232,15 @@ static void confirm_end(at_cluster *c, at_cluster_task *t) {
 void at_cluster_task_status(at_cluster *c, const char *node, const at_task_status *s) {
     at_cluster_task *t = at_cluster_find_task(c, s->task.owner, s->task.id);
     if (t && strcmp(t->node->id, node) == 0) {
+        int other = t->health != s->health && !at_task_final(t->state);
+        int later = t->state != s->state; /* then set_state tells */
+        if (other) {
+            t->health = s->health;
+        }
         set_state(c, t, s->state, s->exit_code, s->message);
+        if (other && !later) {
+            task_changed(c, t);
+        }
         if (at_task_final(s->state)) {
             confirm_end(c, t);
         }

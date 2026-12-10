@@ -71,16 +71,27 @@ static int has_settled(const at_view_task *t, uint64_t now) {
 }
 
 /**
- * Checks whether a copy does not run yet, though its node is connected.
- * Stopping it takes nothing away.
+ * Checks whether a copy passes its health check, if it has one.
+ *
+ * @param t  the copy
+ * @return   nonzero if it does
+ */
+int at_plan_is_healthy(const at_view_task *t) {
+    uint8_t health = t->info.status.health;
+    return health == AT_HEALTH_UNCHECKED || health == AT_HEALTH_GOOD;
+}
+
+/**
+ * Checks whether a copy is known not to work, or not yet, though its node is
+ * connected. Stopping it takes nothing away.
  *
  * @param v  the view
  * @param t  the copy
  * @return   nonzero if so
  */
-static int is_idle(const at_view *v, const at_view_task *t) {
+static int is_useless(const at_view *v, const at_view_task *t) {
     const at_view_node *n = at_view_find_node(v, t->info.node);
-    return !is_running(t) && n && n->info.status == AT_NODE_UP;
+    return (!is_running(t) || t->info.status.health == AT_HEALTH_BAD) && n && n->info.status == AT_NODE_UP;
 }
 
 /**
@@ -93,11 +104,11 @@ static int is_idle(const at_view *v, const at_view_task *t) {
  */
 static int is_well(const at_view *v, const at_view_task *t, uint64_t now) {
     const at_view_node *n = at_view_find_node(v, t->info.node);
-    return is_running(t) && has_settled(t, now) && n && n->info.status == AT_NODE_UP;
+    return is_running(t) && at_plan_is_healthy(t) && has_settled(t, now) && n && n->info.status == AT_NODE_UP;
 }
 
 /**
- * Rates how well a copy can be missed: first those that do not run, then
+ * Rates how well a copy can be missed: first those that do not work, then
  * those out of date, then those on a node with many copies.
  *
  * @param v      the view
@@ -108,7 +119,7 @@ static int is_well(const at_view *v, const at_view_task *t, uint64_t now) {
  */
 static size_t expendable(const at_view *v, const char *owner, const at_service *s, const at_view_task *t) {
     size_t rating = copies_on(v, owner, s, t->info.node);
-    if (!is_running(t)) {
+    if (!is_running(t) || t->info.status.health == AT_HEALTH_BAD) {
         rating += 1000000;
     }
     if (!at_plan_is_current(t, s)) {
@@ -123,6 +134,9 @@ static size_t expendable(const at_view *v, const char *owner, const at_service *
  * A copy that is stopping keeps its place until it has ended, so that there
  * are never more copies than wanted.
  *
+ * A copy that fails its health check is replaced, one at a time too: if all of
+ * them fail, the cause may be elsewhere.
+ *
  * @param v      the view
  * @param owner  the scheduler that runs the service
  * @param s      the service
@@ -130,7 +144,7 @@ static size_t expendable(const at_view *v, const char *owner, const at_service *
  * @return       what to do
  */
 at_plan at_plan_service(const at_view *v, const char *owner, const at_service *s, uint64_t now) {
-    at_plan       plan  = { 0, NULL };
+    at_plan       plan  = { 0, NULL, NULL };
     at_view_task *worst = NULL, *old = NULL;
     size_t        copies = 0, stopping = 0, highest = 0;
     int           all_well = 1;
@@ -152,16 +166,22 @@ at_plan at_plan_service(const at_view *v, const char *owner, const at_service *s
             worst   = t;
             highest = rating;
         }
-        if (!at_plan_is_current(t, s) && (!old || is_idle(v, t))) {
+        if (!at_plan_is_current(t, s) && (!old || is_useless(v, t))) {
             old = t;
         }
+        if (at_plan_is_current(t, s) && is_useless(v, t) && is_running(t)) {
+            plan.sick = t;
+        }
+    }
+    if (stopping) {
+        plan.sick = NULL;
     }
 
     if (copies + stopping < s->count) {
         plan.start = 1;
     } else if (copies > s->count) {
         plan.stop = worst;
-    } else if (copies == s->count && old && (all_well || is_idle(v, old))) {
+    } else if (copies == s->count && old && (all_well || is_useless(v, old))) {
         plan.stop = old;
     }
     return plan;
@@ -272,8 +292,9 @@ void at_plan_why_waiting(const at_view *v, const at_service *s, char *out, size_
 }
 
 /**
- * Notes that a current copy of a service has ended by itself. If it did not
- * run for long, the next one has to wait, twice as long every time.
+ * Notes that a current copy of a service has ended by itself, or fails its
+ * health check. If it did not work for long, the next one has to wait, twice
+ * as long every time.
  *
  * @param state  what we remember about the service
  * @param t      the copy
@@ -285,7 +306,8 @@ void at_plan_ended(at_service_state *state, const at_view_task *t, uint64_t now)
         return; /* not the service's fault */
     }
 
-    if (has_settled(t, now)) {
+    int sick = t->info.status.health == AT_HEALTH_BAD;
+    if (has_settled(t, now) && (!sick || now - t->running_since >= AT_LONG_MS)) {
         state->failures = 0;
     } else {
         state->failures++;

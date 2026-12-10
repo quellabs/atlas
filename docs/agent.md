@@ -6,13 +6,14 @@ Windows), and to the master.
 ## Containers
 
 Each task is one container, called `atlas-OWNER-T-ID`. It has the task's CPU and memory
-limits, its environment and its ports, and four labels:
+limits, its environment and its ports, and these labels:
 
 | Label | |
 |---|---|
 | `atlas.cluster` | The cluster |
 | `atlas.node` | The node |
 | `atlas.owner`, `atlas.task` | The task |
+| `atlas.check` | It has a health check |
 
 An agent that starts looks for containers with its cluster and node in their labels, and
 takes them over. So the agent can be stopped, upgraded or crash without a task noticing.
@@ -53,6 +54,8 @@ Every two seconds the agent asks Docker for its containers and compares them wit
 thinks is running. Docker can also report changes as they happen, but such a report can be
 missed; a comparison cannot be. A container that has stopped is looked at for its exit
 code. One that is gone means the task is lost.
+
+Docker's list also tells how the health check of a container went. Only a change is reported.
 
 If Docker itself does not answer, the agent changes nothing and keeps trying.
 

@@ -31,6 +31,7 @@ static at_arena arena;
 
 static at_task sample_task(void) {
     static const char *args[]  = { "nginx", "-g", "daemon off;", "" };
+    static const char *check[] = { "/check", "x" };
     static const char *env[]   = { "A=1", "EMPTY=" };
     static at_port     ports[] = {
         { 8080, 80, AT_TCP, 1 },
@@ -41,7 +42,7 @@ static at_task sample_task(void) {
         { "config", "/etc/app", 1 }
     };
     at_resources resources = { 1500, 1ull << 33 };
-    at_task      t         = { "web-1", "web", "nginx:1.29", resources, args, env, ports, mounts, 4, 2, 2, 2, 600000 };
+    at_task      t         = { "web-1", "web", "nginx:1.29", resources, args, env, ports, mounts, 4, 2, 2, 2, 600000, check, 2, 5000, 60000 };
     return t;
 }
 
@@ -59,12 +60,12 @@ static void test_round_trips(void) {
     CHECK(!strcmp(reject2.leader, "10.0.0.2:7400") && !strcmp(reject2.message, ""));
 
     at_task_status statuses[] = {
-        { { "services", "web-1" }, AT_TASK_RUNNING, 0,  ""              },
-        { { "batch", "job-9" },    AT_TASK_EXITED,  -1, "out of memory" },
+        { { "services", "web-1" }, AT_TASK_RUNNING, 0,  "",              AT_HEALTH_GOOD },
+        { { "batch", "job-9" },    AT_TASK_EXITED,  -1, "out of memory", AT_HEALTH_BAD  },
     };
     at_task_status status2;
     ROUND_TRIP(task_status, &statuses[1], &status2);
-    CHECK(status2.exit_code == -1 && status2.state == AT_TASK_EXITED);
+    CHECK(status2.health == AT_HEALTH_BAD && status2.exit_code == -1 && status2.state == AT_TASK_EXITED);
 
     const char    *volumes[] = { "config", "data" };
     at_resources   total     = { 8000, 1ull << 34 };
@@ -82,6 +83,7 @@ static void test_round_trips(void) {
     CHECK(start2.task.resources.cpu_milli == 1500 && start2.task.resources.memory == 1ull << 33);
 
     CHECK(start2.task.ports[0].local && !start2.task.ports[1].local && start2.task.stop_ms == 600000);
+    CHECK(start2.task.ncheck == 2 && !strcmp(start2.task.check[1], "x") && start2.task.check_ms == 5000 && start2.task.grace_ms == 60000);
     CHECK(start2.task.nmounts == 2 && !strcmp(start2.task.mounts[1].path, "/etc/app") && start2.task.mounts[1].read_only);
 
     at_task_ref ref = { "services", "web-1" }, ref2;
@@ -168,6 +170,9 @@ static void test_invalid(void) {
     CHECK(at_encode_claim(&b, &claim) == AT_ERR_INVALID);
     p.task         = sample_task();
     p.task.stop_ms = AT_MAX_STOP_MS + 1;
+    CHECK(at_encode_claim(&b, &claim) == AT_ERR_INVALID);
+    p.task          = sample_task();
+    p.task.check_ms = 0;
     CHECK(at_encode_claim(&b, &claim) == AT_ERR_INVALID);
     claim.nplacements = AT_MAX_PLACEMENTS + 1;
     CHECK(at_encode_claim(&b, &claim) == AT_ERR_INVALID);

@@ -68,7 +68,8 @@ static void status(const char *node, const char *id, uint8_t state) {
         { "web", id },
         state,
         3,
-        "why"
+        "why",
+        AT_HEALTH_UNCHECKED
     };
     at_cluster_task_status(c, node, &s);
 }
@@ -233,11 +234,38 @@ static void test_node_loss(void) {
         { "web", "a" },
         AT_TASK_RUNNING,
         0,
-        ""
+        "",
+        AT_HEALTH_UNCHECKED
     };
     up("n1", &s, 1);
     CHECK(state("a") == AT_TASK_LOST && at_cluster_node(c, "n1")->status == AT_NODE_UP);
     CHECK(at_cluster_node(c, "n1")->used_cpu == 0);
+}
+
+static void health(const char *id, uint8_t task_state, uint8_t h) {
+    at_task_status s = {
+        { "web", id },
+        task_state,
+        0,
+        "",
+        h
+    };
+    at_cluster_task_status(c, "n1", &s);
+}
+
+static void test_health(void) {
+    setup();
+    claim1(1, "n1", "a", 1, 1);
+    const at_cluster_task *a = at_cluster_find_task(c, "web", "a");
+    health("a", AT_TASK_RUNNING, AT_HEALTH_UNKNOWN);
+    CHECK(a->health == AT_HEALTH_UNKNOWN && task_events == 2); /* the claim, and this */
+    health("a", AT_TASK_RUNNING, AT_HEALTH_UNKNOWN);
+    CHECK(task_events == 2);
+    health("a", AT_TASK_RUNNING, AT_HEALTH_BAD);
+    CHECK(a->health == AT_HEALTH_BAD && a->state == AT_TASK_RUNNING && task_events == 3);
+    health("a", AT_TASK_EXITED, AT_HEALTH_BAD);
+    health("a", AT_TASK_EXITED, AT_HEALTH_GOOD);
+    CHECK(a->health == AT_HEALTH_BAD && task_events == 4); /* that is how it ended */
 }
 
 static void test_report(void) {
@@ -252,7 +280,8 @@ static void test_report(void) {
         { "web", "a" },
         AT_TASK_EXITED,
         0,
-        ""
+        "",
+        AT_HEALTH_UNCHECKED
     };
     up("n1", &s, 1);
     CHECK(state("a") == AT_TASK_EXITED);  /* caught up */
@@ -297,7 +326,7 @@ static void test_forgetting(void) {
      * not, they count like the others. */
     CHECK(known("away") && known("back") && state("away") == AT_TASK_LOST);
     at_task_ref    ref = { "web", "back" };
-    at_task_status s   = { ref, AT_TASK_RUNNING, 0, "" };
+    at_task_status s   = { ref, AT_TASK_RUNNING, 0, "", 0 };
     up("n2", &s, 1);
     CHECK(!known("t6") && known("t7") && known("away") && known("back"));
     status("n2", "back", AT_TASK_EXITED);
@@ -316,7 +345,7 @@ static void test_forgetting(void) {
         CHECK(claim1(seq++, "n1", ids[i], 1, 1) == AT_CLAIM_ACCEPTED);
         status("n1", ids[i], AT_TASK_RUNNING);
         at_task_ref r = { "web", ids[i] };
-        many[i]       = (at_task_status){ r, AT_TASK_EXITED, 0, "" };
+        many[i]       = (at_task_status){ r, AT_TASK_EXITED, 0, "", 0 };
     }
     up("n1", many, 32); /* and the other half has disappeared */
     CHECK(c->ntasks == AT_KEEP_PER_GROUP && at_cluster_node(c, "n1")->used_cpu == 0);
@@ -436,6 +465,7 @@ int main(void) {
     test_conditions();
     test_status();
     test_node_loss();
+    test_health();
     test_report();
     test_forgetting();
     test_snapshot();

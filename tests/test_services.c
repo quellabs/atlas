@@ -13,6 +13,7 @@ static at_view          view;
 static at_services      services;
 static at_service_state state;
 static uint64_t         now;
+static uint8_t          health; /* of copies that are added or changed now */
 
 static int parse(at_services *out, const char *text) {
     char error[256] = "";
@@ -44,7 +45,7 @@ static at_view_task *copy(const char *hash, const char *name, const char *on, ui
     snprintf(id, sizeof id, "web.%s.%s", hash ? hash : services.items[0].hash, name);
     at_resources   r      = { 100, 64 * MB };
     at_task_ref    ref    = { "services", id };
-    at_task_status status = { ref, task_state, 0, "" };
+    at_task_status status = { ref, task_state, 0, "", health };
     at_task_info   info   = { 1, status, "web", on, "nginx", r, 0 };
     at_buf         b      = { 0 };
     CHECK(at_encode_task_info(&b, &info) == AT_OK);
@@ -72,7 +73,8 @@ static int placed_on(const char *node_id) {
 static void reset(const char *text) {
     at_view_clear(&view);
     memset(&state, 0, sizeof state);
-    now = 1000000;
+    now    = 1000000;
+    health = AT_HEALTH_UNCHECKED;
     use(text);
     node("n1", AT_NODE_UP, 0);
     node("n2", AT_NODE_UP, 100);
@@ -94,6 +96,13 @@ static void test_parse(void) {
     CHECK(t->ports[0].local && t->ports[0].protocol == AT_TCP && t->ports[1].local && t->ports[1].protocol == AT_UDP);
     CHECK(t->nmounts == 2 && !strcmp(t->mounts[0].volume, "data") && !strcmp(t->mounts[0].path, "/a") && !t->mounts[0].read_only);
     CHECK(!strcmp(t->mounts[1].volume, "x.1") && !strcmp(t->mounts[1].path, "/b") && t->mounts[1].read_only && t->stop_ms == 3600000);
+
+    use(WEB(", \"health\": {\"every\": 5, \"command\": [\"/c\", \"x\"]}"));
+    t = &services.items[0].task;
+    CHECK(t->ncheck == 2 && !strcmp(t->check[1], "x") && t->check_ms == 5000 && t->grace_ms == 30000);
+    use(WEB(", \"health\": \"a b\""));
+    t = &services.items[0].task;
+    CHECK(t->ncheck == 3 && !strcmp(t->check[0], "/bin/sh") && !strcmp(t->check[2], "a b") && t->check_ms == 10000);
 
     use(WEB(""));
     CHECK(services.items[0].count == 1 && services.items[0].task.resources.cpu_milli == 100);
@@ -159,6 +168,16 @@ static void test_invalid(void) {
         WEB(", \"stop_timeout\": 3601"),
         WEB(", \"stop_timeout\": \"10\""),
         WEB(", \"node\": \"n1\""),
+        WEB(", \"health\": \"\""),
+        WEB(", \"health\": 1"),
+        WEB(", \"health\": []"),
+        WEB(", \"health\": [1]"),
+        WEB(", \"health\": {}"),
+        WEB(", \"health\": {\"every\": 5}"),
+        WEB(", \"health\": {\"command\": \"a\", \"every\": 0}"),
+        WEB(", \"health\": {\"command\": \"a\", \"grace\": 3601}"),
+        WEB(", \"health\": {\"command\": \"a\", \"x\": 1}"),
+        WEB(", \"health\": {\"command\": \"a\", \"command\": \"b\"}"),
     };
     at_services out;
     for (size_t i = 0; i < COUNT(files); i++) {
@@ -190,6 +209,10 @@ static void test_hash(void) {
         WEB(", \"mounts\": [\"data:/b\"]"),
         WEB(", \"mounts\": [\"dat:/a\"]"),
         WEB(", \"stop_timeout\": 10"),
+        WEB(", \"health\": \"a\""),
+        WEB(", \"health\": [\"a\"]"),
+        WEB(", \"health\": {\"command\": \"a\", \"every\": 9}"),
+        WEB(", \"health\": {\"command\": \"a\", \"grace\": 9}"),
     };
     char hashes[COUNT(different)][AT_HASH_LEN + 1];
     for (size_t i = 0; i < COUNT(different); i++) {
@@ -307,6 +330,79 @@ static void test_place(void) {
     CHECK(placed_on(""));
 }
 
+static int status_is(int kind, uint32_t running, const char *text) {
+    at_status st;
+    at_status_of(&view, "services", &services.items[0], 1, &st);
+    return st.kind == kind && st.running == running && strncmp(st.text, text, strlen(text)) == 0;
+}
+
+static void test_health(void) {
+    reset(WEB(", \"count\": 2"));
+    at_view_task *a = copy(NULL, "a", "n1", AT_TASK_RUNNING);
+    at_view_task *b = copy(NULL, "b", "n2", AT_TASK_RUNNING);
+    CHECK(!plan().sick);
+
+    /* If both fail: one at a time, and not while its node is away. */
+    a->info.status.health = AT_HEALTH_BAD;
+    CHECK(plan().sick == a && nothing_to_do());
+    b->info.status.health = AT_HEALTH_BAD;
+    CHECK(plan().sick);
+    a->stopping = 1;
+    CHECK(!plan().sick && nothing_to_do());
+    a->stopping           = 0;
+    b->info.status.health = AT_HEALTH_GOOD;
+    node("n1", AT_NODE_DOWN, 0);
+    CHECK(!plan().sick);
+
+    /* An update waits for the new copy to be healthy. */
+    reset(WEB(", \"count\": 2"));
+    b                     = copy("00000000", "b", "n2", AT_TASK_RUNNING);
+    a                     = copy(NULL, "a", "n1", AT_TASK_RUNNING);
+    a->info.status.health = AT_HEALTH_UNKNOWN;
+    CHECK(nothing_to_do() && !plan().sick);
+    a->info.status.health = AT_HEALTH_BAD;
+    CHECK(nothing_to_do() && plan().sick == a);
+    a->info.status.health = AT_HEALTH_GOOD;
+    CHECK(plan().stop == b);
+
+    /* An old copy that fails can go at once. */
+    a->info.status.health = AT_HEALTH_UNKNOWN;
+    b->info.status.health = AT_HEALTH_BAD;
+    CHECK(plan().stop == b && !plan().sick);
+}
+
+static void test_health_backoff(void) {
+    reset(WEB(""));
+    at_view_task *t       = copy(NULL, "a", "n1", AT_TASK_RUNNING);
+    t->info.status.health = AT_HEALTH_BAD;
+    t->running_since      = now - AT_SETTLE_MS;
+    at_plan_ended(&state, t, now);
+    at_plan_ended(&state, t, now);
+    CHECK(state.failures == 2);
+    t->running_since = now - AT_LONG_MS; /* it worked for a long time */
+    at_plan_ended(&state, t, now);
+    CHECK(state.failures == 0);
+}
+
+static void test_health_status(void) {
+    reset(WEB(""));
+    health = AT_HEALTH_UNKNOWN;
+    copy(NULL, "a", "n1", AT_TASK_RUNNING);
+    CHECK(status_is(AT_STATUS_BUSY, 0, "starting: waiting for its health check"));
+    health = AT_HEALTH_BAD;
+    copy(NULL, "a", "n1", AT_TASK_RUNNING);
+    CHECK(status_is(AT_STATUS_STUCK, 0, "failing: the last copy failed its health check"));
+
+    /* The same while it is replaced. */
+    copy(NULL, "a", "n1", AT_TASK_EXITED)->stopping = 1;
+    health                                          = AT_HEALTH_UNKNOWN;
+    copy(NULL, "b", "n1", AT_TASK_RUNNING);
+    CHECK(status_is(AT_STATUS_STUCK, 0, "failing"));
+    health = AT_HEALTH_GOOD;
+    copy(NULL, "b", "n1", AT_TASK_RUNNING);
+    CHECK(status_is(AT_STATUS_WELL, 1, "running"));
+}
+
 static void test_backoff(void) {
     static const uint64_t delays[] = { 1000, 2000, 4000, 8000, 16000, 32000, 60000, 60000 };
     reset(WEB(""));
@@ -327,12 +423,6 @@ static void test_backoff(void) {
     CHECK(state.failures == 0 && state.next_start == now + 1000);
     at_plan_ended(&state, copy(NULL, "a", "n1", AT_TASK_LOST), now + 5);
     CHECK(state.failures == 0 && state.next_start == now + 1000);
-}
-
-static int status_is(int kind, uint32_t running, const char *text) {
-    at_status st;
-    at_status_of(&view, "services", &services.items[0], 1, &st);
-    return st.kind == kind && st.running == running && strncmp(st.text, text, strlen(text)) == 0;
 }
 
 static void test_status(void) {
@@ -408,6 +498,9 @@ int main(void) {
     test_update();
     test_place();
     test_backoff();
+    test_health();
+    test_health_backoff();
+    test_health_status();
     test_status();
     test_progress();
     at_view_clear(&view);

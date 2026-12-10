@@ -326,7 +326,8 @@ Describe them all in one file, say `services.json`. Comments are allowed:
       "env":    { "MODE": "production" },
       "ports":  ["8080:80/local"],           // local: only this machine can reach it
       "mounts": ["app-data:/data:ro"],       // a volume that some machine offers; ro: read-only
-      "stop_timeout": 30                     // seconds to stop in; default 10
+      "stop_timeout": 30,                    // seconds to stop in; default 10
+      "health": "curl -fs http://localhost/" // a command that succeeds if a copy works
     }
   }
 }
@@ -337,6 +338,13 @@ atlas deploy services.json    # run these services, and wait until they do
 atlas status                  # see how they are doing
 atlas logs web                # see what the copies of one have written
 ```
+
+**Health checks.** Without one, Atlas only knows that a container runs. With `health`, it runs that
+command inside the container every ten seconds. A copy for which it fails three times in a row is
+replaced, and an update goes on only once the new copy is healthy. The program has to be in the
+image: many have no `curl`. A copy that starts slowly, or should be checked more often, can say so:
+`"health": { "command": "...", "every": 5, "grace": 120 }`; see
+[docs/services.md](docs/services.md#health-checks).
 
 `atlas deploy` tells what happens, and ends with an exit code of 0 once everything runs well. If
 something is stuck for ten seconds, for instance because an image does not exist, it says why and
@@ -417,7 +425,6 @@ Two things to know:
 
 ## What it does not do yet
 
-- **Health checks.** Atlas sees that a container runs, not that it works.
 - **Following output as it is written.** `atlas logs` shows what there is, and is done.
 - **Updating without a gap**, by starting the new copy first.
 - **Networking between services.** There is no load balancer and no way to look up a service.
@@ -431,4 +438,4 @@ Anyone who may run tasks has to be trusted with the machines. See
 ## More
 
 [docs/](docs/README.md) explains how Atlas works inside, and why it was built that way.
-`tools/e2e.sh build` tests everything with real containers, in about eight minutes.
+`tools/e2e.sh build` tests everything with real containers, in about ten minutes.
