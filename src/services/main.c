@@ -1,7 +1,8 @@
-/* atlas-services: keeps services running. It is told what should run, by a
+/* atlas scheduler: keeps services running. It is told what should run, by a
  * file or through the cluster, compares that with what does run, and starts and stops tasks to match. */
 #include "atlas/session.h"
 #include "atlas/state.h"
+#include "cli/programs.h"
 #include "core/util.h"
 #include "services/plan.h"
 
@@ -444,7 +445,7 @@ static void on_signal(uv_signal_t *s, int sig) {
  */
 static void usage(void) {
     fprintf(stderr,
-            "usage: atlas-services [--master ADDR]... [--cluster NAME] [--tls DIR] [--id ID] [--standby] [FILE]\n"
+            "usage: atlas scheduler [--master ADDR]... [--cluster NAME] [--tls DIR] [--id ID] [--standby] [FILE]\n"
             "Keeps the services running that were deployed with `atlas deploy`, or those\n"
             "in FILE, and follows changes to them.\n"
             "The ID (default \"services\") tells schedulers apart: one that starts\n"
@@ -536,7 +537,7 @@ static void run(const at_client_options *o) {
  * @param argv  the arguments
  * @return      the exit status
  */
-int main(int argc, char **argv) {
+int at_scheduler_main(int argc, char **argv) {
     const char      **masters = at_xcalloc((size_t)argc + 1, sizeof *masters);
     at_client_options o       = { .cluster = "atlas", .role = AT_ROLE_SCHEDULER, .max_backoff_ms = 5000 };
     parse_args(argc, argv, masters, &o);

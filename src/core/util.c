@@ -7,8 +7,20 @@
 #include <string.h>
 #include <uv.h>
 
+static const char *log_name; /* what to put before each line, or NULL */
+
 /**
- * Writes a line with the time to stderr.
+ * Sets the name under which lines are logged.
+ *
+ * @param name  the name, which must stay
+ */
+void at_log_as(const char *name) {
+    log_name = name;
+}
+
+/**
+ * Writes a line with the time to stderr. All at once, since other programs may
+ * write there too.
  *
  * @param fmt  as for printf
  * @param ap   the values
@@ -20,9 +32,16 @@ static void log_line(const char *fmt, va_list ap) {
     if (!tm || !strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", tm)) {
         when[0] = 0;
     }
-    fprintf(stderr, "%s ", when);
-    vfprintf(stderr, fmt, ap);
-    fputc('\n', stderr);
+
+    char   line[4096];
+    size_t max = sizeof line - 1; /* leaves room for the newline */
+    size_t n   = (size_t)snprintf(line, max, "%s %s%s", when, log_name ? log_name : "", log_name ? ": " : "");
+    int    len = vsnprintf(line + n, max - n, fmt, ap);
+    if (len > 0) {
+        n += (size_t)len < max - n ? (size_t)len : max - n - 1;
+    }
+    line[n++] = '\n';
+    fwrite(line, 1, n, stderr);
     fflush(stderr);
 }
 

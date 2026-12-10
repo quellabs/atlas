@@ -1,7 +1,9 @@
-/* atlas: look at the cluster, and run and stop tasks by hand. */
+/* atlas: look at the cluster, and run and stop tasks by hand. The parts that
+ * keep running start here too. */
 #include "atlas/session.h"
 #include "atlas/state.h"
 #include "cli/cert.h"
+#include "cli/programs.h"
 #include "core/util.h"
 #include "core/view.h"
 #include "services/spec.h"
@@ -46,7 +48,7 @@ static int         accepted;
 /* stop */
 static char        stop_owner[AT_ID_MAX + 1];
 static const char *stop_id;
-/* master add, master remove */
+/* masters add, masters remove */
 static at_master_change change;
 /* deploy, services */
 static at_document document;
@@ -530,9 +532,14 @@ static void usage(void) {
             "                             their scheduler, default services\n"
             "  services [ID]              print what was deployed\n"
             "  masters                    list the masters\n"
-            "  master add ID ADDR         add a master, which was started with --join\n"
-            "  master remove ID\n"
+            "  masters add ID ADDR        add a master, which was started with --join\n"
+            "  masters remove ID\n"
             "  cert create|issue ...      make certificates\n"
+            "These keep running. Start them with --help to see their options:\n"
+            "  master                     keeps the state of the cluster\n"
+            "  agent                      runs containers on this machine\n"
+            "  scheduler                  keeps the services running\n"
+            "  dev [AGENT OPTION]...      all three, to try Atlas on one machine\n"
             "The masters' addresses can also be set in ATLAS_MASTER, separated by commas,\n"
             "and the directory with certificates in ATLAS_TLS.\n");
     exit(2);
@@ -747,10 +754,10 @@ static void parse_command(int argc, char **argv) {
         parse_run(argc + 1, argv, 1);
     } else if (strcmp(name, "stop") == 0 && argc == 1) {
         parse_stop(argv[1]);
-    } else if (strcmp(name, "master") == 0 && argc == 3 && strcmp(argv[1], "add") == 0) {
+    } else if (strcmp(name, "masters") == 0 && argc == 3 && strcmp(argv[1], "add") == 0) {
         command = CHANGE_MASTERS;
         change  = (at_master_change){ 1, argv[2], argv[3] };
-    } else if (strcmp(name, "master") == 0 && argc == 2 && strcmp(argv[1], "remove") == 0) {
+    } else if (strcmp(name, "masters") == 0 && argc == 2 && strcmp(argv[1], "remove") == 0) {
         command = CHANGE_MASTERS;
         change  = (at_master_change){ 0, argv[2], "" };
     } else {
@@ -784,6 +791,33 @@ static void run(void) {
 }
 
 /**
+ * Runs one of the parts that keep running, if that is what is asked.
+ *
+ * @param argc  number of arguments
+ * @param argv  the arguments
+ * @return      the exit status, or -1 if it is another command
+ */
+static int run_part(int argc, char **argv) {
+    static const struct {
+        const char *name;
+        int         (*run)(int argc, char **argv);
+    } parts[] = {
+        { "master",    at_master_main    },
+        { "agent",     at_agent_main     },
+        { "scheduler", at_scheduler_main },
+        { "dev",       at_dev_main       },
+    };
+
+    for (size_t i = 0; argc > 1 && i < sizeof parts / sizeof *parts; i++) {
+        if (strcmp(argv[1], parts[i].name) == 0) {
+            at_log_as(parts[i].name);
+            return parts[i].run(argc - 1, argv + 1);
+        }
+    }
+    return -1;
+}
+
+/**
  * Runs a command.
  *
  * @param argc  number of arguments
@@ -791,6 +825,11 @@ static void run(void) {
  * @return      the exit status
  */
 int main(int argc, char **argv) {
+    int part = run_part(argc, argv);
+    if (part >= 0) {
+        return part;
+    }
+
     int i = parse_options(argc, argv);
     if (strcmp(argv[i], "cert") == 0) {
         return at_cert_command(argc - i - 1, argv + i + 1);

@@ -15,6 +15,7 @@
 #define AT_PRINTF(f, a)
 #endif
 
+void                           at_log_as(const char *name);
 void                           at_log(const char *fmt, ...) AT_PRINTF(1, 2);
 __attribute__((noreturn)) void at_die(const char *fmt, ...) AT_PRINTF(1, 2);
 

@@ -9,7 +9,7 @@ function does is in the code, above the function.
 
 | Document | What is in it |
 |---|---|
-| [architecture.md](architecture.md) | The programs, what each one is responsible for, and the main ideas |
+| [architecture.md](architecture.md) | The parts, what each one is responsible for, and the main ideas |
 | [network.md](network.md) | How programs talk: connections, sessions and messages |
 | [security.md](security.md) | Certificates, and who may do what |
 | [state.md](state.md) | What the cluster knows, how it changes, and how claims are decided |
@@ -22,9 +22,8 @@ function does is in the code, above the function.
 On one machine, without certificates:
 
 ```
-atlas-master --init
-atlas-agent
-atlas run nginx:1.29
+atlas dev                # leave this running
+atlas run nginx:1.29     # in another terminal
 atlas tasks
 ```
 

@@ -1,33 +1,40 @@
 # Architecture
 
 ```
-   atlas (CLI)     atlas-services     other schedulers
+   atlas (CLI)     atlas scheduler    other schedulers
         \                |                /
          \  claims       |               /
           v              v              v
        +-----------------------------------+
-       |  atlas-master   (leader)          |      cluster state:
+       |  atlas master   (leader)          |      cluster state:
        |    ^  Raft  v                     |      nodes, tasks, epochs,
-       |  atlas-master   atlas-master      |      documents
+       |  atlas master   atlas master      |      documents
        +-----------------------------------+
             |  start, stop       ^  status
             v                    |
-       atlas-agent          atlas-agent         one on every node
+       atlas agent          atlas agent         one on every node
             |                    |
           Docker               Docker
 ```
 
-## The programs
+## The parts
 
-**atlas-master** holds the state of the cluster, and is the only one that can
+There is one program, `atlas`. Three of its commands keep running, and are the parts of a
+cluster. They are packed together so that there is one thing to install, of one version;
+but each is a process of its own, and they only talk over the network. So the scheduler for
+services has no advantage over one that you write yourself.
+
+`atlas dev` starts all three on one machine.
+
+**atlas master** holds the state of the cluster, and is the only one that can
 change it. It decides whether a claim is accepted. It does *not* decide what
 should run or where: it knows nothing about services. Several masters keep the
 same state; one of them, the leader, does the talking.
 
-**atlas-agent** runs on every node. It starts and stops containers as it is told
+**atlas agent** runs on every node. It starts and stops containers as it is told
 to, and reports what became of them.
 
-**Schedulers** decide what runs where. `atlas-services` is one: it gets a
+**Schedulers** decide what runs where. `atlas scheduler` is one: it gets a
 description of services and keeps them running. The `atlas` command is one too,
 in a small way: `atlas run` picks a node. Others can be added without changing
 the master.
@@ -53,7 +60,7 @@ by then, tries again.
 
 What a node has is part of that shared state: its resources, its platform, and the names of
 the [volumes](agent.md#volumes) it offers. A claim always names a node, but how a scheduler
-picks one is its own business. `atlas-services` goes by what a service needs, and has no way
+picks one is its own business. `atlas scheduler` goes by what a service needs, and has no way
 to name a node; a person may, with `atlas run --node`.
 
 ## Rules that the rest follows from
@@ -80,7 +87,7 @@ to name a node; a person may, with `atlas run --node`.
 5. **When in doubt, leave it running.** An agent that loses the master keeps its
    tasks going. A container nobody knows is left alone, not killed.
 
-6. **One thread.** Each program runs on one event loop (libuv), so there are no
+6. **One thread.** Each part runs on one event loop (libuv), so there are no
    locks. Only writing to disk happens on another thread.
 
 ## Dependencies
@@ -104,5 +111,5 @@ Linux is the main platform; Windows works too.
 | `src/net` | Frames, connections, TLS, sessions, message encoding |
 | `src/core` | The cluster state and its rules; shared helpers |
 | `src/raft` | Raft itself, without any input or output |
-| `src/master`, `src/agent`, `src/services`, `src/cli` | The programs |
+| `src/master`, `src/agent`, `src/services`, `src/cli` | The parts, and the commands |
 | `tests` | Unit tests; `tools/e2e.sh` tests everything with real containers |

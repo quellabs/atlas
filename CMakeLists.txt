@@ -67,18 +67,24 @@ add_executable(netload tools/netload.c)
 target_link_libraries(netload PRIVATE atlas_net)
 target_compile_options(netload PRIVATE -Wall -Wextra)
 
-add_executable(atlas-master src/master/main.c src/master/journal.c src/master/record.c src/master/replica.c)
-target_link_libraries(atlas-master PRIVATE atlas_net)
-add_executable(atlas-agent src/agent/main.c src/agent/docker.c)
-target_link_libraries(atlas-agent PRIVATE atlas_net llhttp_static yyjson)
-add_executable(atlas src/cli/main.c src/cli/cert.c src/services/spec.c)
-target_link_libraries(atlas PRIVATE atlas_net yyjson)
-add_executable(atlas-services src/services/main.c src/services/plan.c src/services/spec.c)
-target_link_libraries(atlas-services PRIVATE atlas_net yyjson)
-foreach(name atlas-master atlas-agent atlas atlas-services)
-  target_include_directories(${name} PRIVATE src)
-  target_compile_options(${name} PRIVATE -Wall -Wextra -Wshadow)
-endforeach()
+# One program; src/cli/main.c runs the part that is asked for.
+add_executable(atlas
+  src/agent/docker.c
+  src/agent/main.c
+  src/cli/cert.c
+  src/cli/dev.c
+  src/cli/main.c
+  src/master/journal.c
+  src/master/main.c
+  src/master/record.c
+  src/master/replica.c
+  src/services/main.c
+  src/services/plan.c
+  src/services/spec.c
+)
+target_include_directories(atlas PRIVATE src)
+target_link_libraries(atlas PRIVATE atlas_net llhttp_static yyjson)
+target_compile_options(atlas PRIVATE -Wall -Wextra -Wshadow)
 
 enable_testing()
 foreach(name test_cluster test_frame test_journal test_msg test_raft test_services test_session test_tls test_transport)

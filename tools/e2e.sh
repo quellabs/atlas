@@ -19,7 +19,7 @@ cd "$dir" # certificates are in directories here, by their role or name
 export ATLAS_TLS=admin
 
 start_master() {
-    (cd "$dir" && exec "$bin/atlas-master" --init --listen 127.0.0.1:$port --tls master --cluster $cluster --lost-after $patience --compact 4k 2>>master.log) &
+    (cd "$dir" && exec "$bin/atlas" master --init --listen 127.0.0.1:$port --tls master --cluster $cluster --lost-after $patience --compact 4k 2>>master.log) &
     master=$!
 }
 # The second node has volumes. Docker for Windows wants Windows paths.
@@ -27,11 +27,11 @@ host=$(cygpath -m "$dir" 2>/dev/null || echo "$dir")
 mkdir "$dir/data"
 volumes() { [ $1 = 1 ] || echo "--volume e2e-data=$host/data --volume e2e-gone=$host/gone"; }
 start_agent() { # number
-    "$bin/atlas-agent" --cluster $cluster --master $ATLAS_MASTER --tls e2e-$1 --name e2e-$1 --cpu 1 --memory 512m --keep 4 $(volumes $1) 2>>"$dir/agent$1.log" &
+    "$bin/atlas" agent --cluster $cluster --master $ATLAS_MASTER --tls e2e-$1 --name e2e-$1 --cpu 1 --memory 512m --keep 4 $(volumes $1) 2>>"$dir/agent$1.log" &
     eval "agent$1=$!"
 }
 start_services() {
-    (cd "$dir" && exec "$bin/atlas-services" --cluster $cluster --master $ATLAS_MASTER --tls services services.json 2>>services.log) &
+    (cd "$dir" && exec "$bin/atlas" scheduler --cluster $cluster --master $ATLAS_MASTER --tls services services.json 2>>services.log) &
     services=$!
 }
 # Describes a service that stops quickly when asked to.
@@ -282,7 +282,7 @@ check "never two at once, even if the scheduler restarts" [ $most = 1 ]
 echo '{ "services": {} }' >"$dir/services.json"
 check "and it can be removed" absent 15 T-slow containers
 
-"$bin/atlas-agent" --cluster $cluster --master $ATLAS_MASTER --tls e2e-2 --name e2e-2 2>>"$dir/twin.log" &
+"$bin/atlas" agent --cluster $cluster --master $ATLAS_MASTER --tls e2e-2 --name e2e-2 2>>"$dir/twin.log" &
 twin=$!
 check "an agent whose name is taken over exits" within 10 "newer instance has taken over" cat "$dir/agent2.log"
 kill -9 $twin 2>/dev/null
@@ -294,7 +294,7 @@ all=$first,$second,$third
 m1=$master m2= m3=
 start_m1() { start_master; m1=$master; }
 start_m() { # number: 2 or 3
-    "$bin/atlas-master" --join --name m$1 --listen 127.0.0.1:$((port + $1 - 1)) --tls m$1 --cluster $cluster \
+    "$bin/atlas" master --join --name m$1 --listen 127.0.0.1:$((port + $1 - 1)) --tls m$1 --cluster $cluster \
         --journal m$1.journal --lost-after $patience --compact 4k 2>>"$dir/m$1.log" &
     eval "m$1=$!"
 }
@@ -302,7 +302,7 @@ leader() { atlas --master $all masters | sed -n 's/^m\([123]\) .* leader .*/\1/p
 kill_master() { eval "kill -9 \$m$1; wait \$m$1" 2>/dev/null; }
 restart_master() { if [ $1 = 1 ]; then start_m1; else start_m $1; fi; }
 
-(cd "$dir" && timeout 5 "$bin/atlas-master" --listen $third --tls m3 --cluster $cluster --journal none.journal 2>blank.log)
+(cd "$dir" && timeout 5 "$bin/atlas" master --listen $third --tls m3 --cluster $cluster --journal none.journal 2>blank.log)
 check "a master does not start a new cluster by accident" grep -q -- "Use --init" "$dir/blank.log"
 
 # From here on, the agents and the scheduler know all three. Finding the next
@@ -311,11 +311,11 @@ patience=15
 kill_master 1; start_m1
 kill $agent1 $services; wait $agent1 $services 2>/dev/null
 start_agent() {
-    "$bin/atlas-agent" --cluster $cluster --master $first --master $second --master $third --tls e2e-$1 --name e2e-$1 --cpu 1 --memory 512m --keep 4 $(volumes $1) 2>>"$dir/agent$1.log" &
+    "$bin/atlas" agent --cluster $cluster --master $first --master $second --master $third --tls e2e-$1 --name e2e-$1 --cpu 1 --memory 512m --keep 4 $(volumes $1) 2>>"$dir/agent$1.log" &
     eval "agent$1=$!"
 }
 start_services() {
-    (cd "$dir" && exec "$bin/atlas-services" --cluster $cluster --master $first --master $second --master $third --tls services services.json 2>>services.log) &
+    (cd "$dir" && exec "$bin/atlas" scheduler --cluster $cluster --master $first --master $second --master $third --tls services services.json 2>>services.log) &
     services=$!
 }
 service 2 $image one
@@ -323,13 +323,13 @@ start_agent 1; start_agent 2; start_services
 check "a service runs" within 20 "copies: 2" copies
 
 check "one master, to begin with" within 5 "^m1 .* leader +yes" atlas masters
-check "a master is added" within 1 "m2 added" atlas master add m2 $second
+check "a master is added" within 1 "m2 added" atlas masters add m2 $second
 check "it has no vote while it is not there" within 1 "^m2 .* not yet" atlas masters
-check "one at a time" within 1 "refused: " atlas master add m2 $second
+check "one at a time" within 1 "refused: " atlas masters add m2 $second
 start_m 2
 check "once it is there it gets one" within 10 "^m2 .* up +yes" atlas masters
 start_m 3
-check "a third" within 5 "m3 added" atlas master add m3 $third
+check "a third" within 5 "m3 added" atlas masters add m3 $third
 check "gets one too" within 10 "^m3 .* up +yes" atlas masters
 check "a master that does not lead knows who does" within 1 "e2e-1 +up" atlas --master $third nodes
 check "a certificate of an agent does not make a master" [ -z "$(atlas masters | grep e2e)" ]
@@ -369,7 +369,7 @@ check "three again" within 15 "^m$old .* up +yes" atlas masters
 # The services move into the cluster.
 kill -9 $services
 standby() { # number
-    "$bin/atlas-services" --cluster $cluster --master $first --master $second --master $third --tls services --standby 2>>"$dir/standby$1.log" &
+    "$bin/atlas" scheduler --cluster $cluster --master $first --master $second --master $third --tls services --standby 2>>"$dir/standby$1.log" &
     eval "s$1=$!"
 }
 standby 1
@@ -422,12 +422,12 @@ kill_master $lost
 rm "$dir/m$lost.journal"
 start_m $lost
 check "a master without its journal does not take part" within 10 "its journal is gone" cat "$dir/m$lost.log"
-check "it is removed" within 2 "m$lost removed" atlas master remove m$lost
-check "and added again" within 5 "m$lost added" atlas master add m$lost 127.0.0.1:$((port + lost - 1))
+check "it is removed" within 2 "m$lost removed" atlas masters remove m$lost
+check "and added again" within 5 "m$lost added" atlas masters add m$lost 127.0.0.1:$((port + lost - 1))
 check "it gets the whole state" within 15 "^m$lost .* up +yes" atlas masters
 
 old=$(leader)
-check "a leader can be removed" within 5 "m$old removed" atlas master remove m$old
+check "a leader can be removed" within 5 "m$old removed" atlas masters remove m$old
 check "another takes its place" within 15 "^m[^$old] .* leader" atlas masters
 check "and it is not in the list" [ -z "$(atlas masters | grep "^m$old ")" ]
 check "the service has not noticed" within 15 "copies: 2" copies

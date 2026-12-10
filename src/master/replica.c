@@ -764,7 +764,7 @@ static void check_cluster(at_replica *r) {
         at_log("starting a new cluster");
         at_raft_init(r->raft, at_random64(), o->address);
     } else if (o->join) {
-        at_log("waiting to be added to a cluster: atlas master add %s ADDRESS", o->id);
+        at_log("waiting to be added to a cluster: atlas masters add %s ADDRESS", o->id);
     } else {
         at_die("the journal %s does not exist, or is empty. Use --init to start a new cluster, or --join to become a master of an existing one", o->path);
     }

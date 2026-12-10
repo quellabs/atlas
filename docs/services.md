@@ -1,6 +1,7 @@
 # Services
 
-`atlas-services` is a scheduler. It is told what should run, as JSON, and keeps it that way.
+`atlas scheduler` runs the scheduler for services. It is told what should run, as JSON, and keeps
+it that way.
 
 ```jsonc
 {
@@ -30,22 +31,22 @@ atlas deploy services.json    # run these services, and no others
 atlas services                # print what was deployed
 ```
 
-The masters store the description, so it survives any machine, and `atlas-services` can run
+The masters store the description, so it survives any machine, and the scheduler can run
 anywhere. They do not know what it means: to them it is a text for the scheduler with the ID
 `services`. `atlas deploy` is what checks it for mistakes.
 
 A file holds *all* services. One that is left out is stopped.
 
-For trying things out, `atlas-services FILE` reads a file of its own instead, and looks every
+For trying things out, `atlas scheduler FILE` reads a file of its own instead, and looks every
 second whether it has changed. What was deployed then does not count.
 
 ## A spare scheduler
 
-While `atlas-services` is away, everything keeps running, but nothing is replaced. So start it
+While the scheduler is away, everything keeps running, but nothing is replaced. So start it
 on two machines:
 
 ```
-atlas-services --standby --master ... --tls DIR
+atlas scheduler --standby --master ... --tls DIR
 ```
 
 They have the same ID, and the same certificate. One does the work; the other waits until that

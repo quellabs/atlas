@@ -1,6 +1,6 @@
 # The agent
 
-`atlas-agent` runs on every node. It talks to Docker through its socket (a named pipe on
+`atlas agent` runs on every node. It talks to Docker through its socket (a named pipe on
 Windows), and to the master.
 
 ## Containers
@@ -32,7 +32,7 @@ that is stopped while it starts is given up at the next step.
 A volume is a file or directory of the node that tasks may use, under a name:
 
 ```
-atlas-agent --volume quelize-data=/srv/quelize/storage --volume quelize-config=/srv/quelize/config
+atlas agent --volume quelize-data=/srv/quelize/storage --volume quelize-config=/srv/quelize/config
 ```
 
 The agent reports the names, so every scheduler can see which node has what (`atlas nodes`

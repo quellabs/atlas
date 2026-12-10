@@ -113,7 +113,7 @@ The first master starts a cluster:
 
 ```
 atlas cert issue ca master m1 m1
-atlas-master --init --name m1 --tls m1 --listen 0.0.0.0:7400 --address 10.0.0.1:7400
+atlas master --init --name m1 --tls m1 --listen 0.0.0.0:7400 --address 10.0.0.1:7400
 ```
 
 `--address` is where the others and the agents can reach it. Every other master starts with `--join`
@@ -121,18 +121,18 @@ and waits until it is added:
 
 ```
 atlas cert issue ca master m2 m2
-atlas-master --join --name m2 --tls m2 --listen 0.0.0.0:7400 --address 10.0.0.2:7400
+atlas master --join --name m2 --tls m2 --listen 0.0.0.0:7400 --address 10.0.0.2:7400
 ```
 
 ```
-atlas master add m2 10.0.0.2:7400
+atlas masters add m2 10.0.0.2:7400
 atlas masters
 ```
 
 `--init` and `--join` count only while there is no journal. A master that finds neither a journal nor
 one of these refuses to start: creating a new, empty cluster by accident is worse.
 
-A master that is gone for good is removed with `atlas master remove m2`, and can then be added
+A master that is gone for good is removed with `atlas masters remove m2`, and can then be added
 again, with an empty journal.
 
 Use `--init` only the first time. A first master that has lost its journal, and is started with it

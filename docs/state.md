@@ -93,7 +93,7 @@ A document is a text of at most 512 KiB, with the ID of the scheduler it is for 
 That scheduler gets it after it connects, and whenever it changes; no other does. Storing it
 again replaces it, and the last one counts.
 
-The masters do not look inside. Only `atlas-services` knows what a service is, so a new kind
+The masters do not look inside. Only `atlas scheduler` knows what a service is, so a new kind
 of scheduler needs no change to the masters. See [deploying](services.md#deploying).
 
 ## Fencing

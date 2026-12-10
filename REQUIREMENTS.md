@@ -12,7 +12,7 @@ Everything it needs has been built. The documentation is in
 The server offers its files by name:
 
 ```
-atlas-agent --volume quelize-data=/srv/quelize/storage \
+atlas agent --volume quelize-data=/srv/quelize/storage \
             --volume quelize-database=/srv/quelize/database.local.php
 ```
 
@@ -82,7 +82,7 @@ waits and the log says why.
 
 A billing run may take 10 minutes, and should not be killed halfway. The time is
 stored with the task, so it applies to every stop: also when the service was
-changed or removed from the file, when `atlas-services` has restarted, and when
+changed or removed from the file, when the scheduler has restarted, and when
 someone uses `atlas stop`.
 
 ### 4. Ports for this server only
@@ -100,8 +100,7 @@ Quelize's billing is safe in that case by itself.
 
 ## Upgrading
 
-The protocol version is now 4. Masters, agents, schedulers and the `atlas`
-command must be upgraded together, and the masters' journals made anew.
+The protocol version is now 4. Everything must be upgraded together, and the masters' journals made anew.
 
 ## Left for Quelize to do
 

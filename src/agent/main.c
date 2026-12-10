@@ -1,4 +1,4 @@
-/* atlas-agent: runs this node's tasks as Docker containers.
+/* atlas agent: runs this node's tasks as Docker containers.
  *
  * Containers are labelled with their task, so they survive the agent: it finds
  * them again when it starts. Every two seconds it compares what Docker has with
@@ -6,6 +6,7 @@
 #include "agent/docker.h"
 #include "atlas/session.h"
 #include "atlas/state.h"
+#include "cli/programs.h"
 #include "core/util.h"
 
 #include <signal.h>
@@ -1044,7 +1045,7 @@ static void on_signal(uv_signal_t *s, int sig) {
  */
 static void usage(void) {
     fprintf(stderr,
-            "usage: atlas-agent [options]\n"
+            "usage: atlas agent [options]\n"
             "  --master ADDR     may be repeated; default 127.0.0.1:7400\n"
             "  --cluster NAME    default atlas\n"
             "  --name NODE       default: the host name\n"
@@ -1088,7 +1089,7 @@ static int add_volume(const char *arg) {
  * @param argv  the arguments
  * @return      the exit status
  */
-int main(int argc, char **argv) {
+int at_agent_main(int argc, char **argv) {
     const char *docker_path = NULL, *tls_dir = NULL;
     char        host[256] = "";
     size_t      host_len  = sizeof host;

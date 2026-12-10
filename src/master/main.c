@@ -1,10 +1,11 @@
-/* atlas-master: keeps the cluster state and decides on claims.
+/* atlas master: keeps the cluster state and decides on claims.
  *
  * Nothing changes the state directly. A change is proposed to the masters; once
  * most of them have it, on_commit applies it and tells the peers concerned. The
  * masters that do not lead run the same code with nobody connected. */
 #include "atlas/session.h"
 #include "core/cluster.h"
+#include "cli/programs.h"
 #include "core/util.h"
 #include "master/replica.h"
 
@@ -897,7 +898,7 @@ static void on_signal(uv_signal_t *s, int sig) {
  */
 static void usage(void) {
     fprintf(stderr,
-            "usage: atlas-master [options]\n"
+            "usage: atlas master [options]\n"
             "  --init              start a new cluster, if there is no journal yet\n"
             "  --join              become a master of an existing one, if there is no journal yet\n"
             "  --name ID           this master's ID, as in its certificate; default m1\n"
@@ -1015,7 +1016,7 @@ static void run(void) {
  * @param argv  the arguments
  * @return      the exit status
  */
-int main(int argc, char **argv) {
+int at_master_main(int argc, char **argv) {
     static const at_server_handlers  handlers = { on_hello, on_message, on_close };
     static const at_replica_handlers changes  = { on_commit, on_save, on_restore, on_lead, on_masters, send_to_master };
     parse_args(argc, argv);
