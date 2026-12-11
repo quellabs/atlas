@@ -22,5 +22,6 @@ enum {
 
 void at_docker_request(at_docker *d, const char *method, const char *path, const char *body,
                        uint32_t timeout_ms, int flags, at_docker_cb cb, void *ctx);
+void at_docker_pull(at_docker *d, const char *path, const char *login, uint32_t timeout_ms, at_docker_cb cb, void *ctx);
 
 #endif

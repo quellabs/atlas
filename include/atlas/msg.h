@@ -12,7 +12,7 @@
  * understand: see docs/upgrade.md. Raise the first whenever an encoding
  * changes, and keep the second one lower, so that a running cluster can be
  * upgraded. Both sides of a connection speak the older one's language. */
-#define AT_PROTOCOL_VERSION 7
+#define AT_PROTOCOL_VERSION 8
 #define AT_PROTOCOL_OLDEST  5
 
 #define AT_ID_MAX             63 /* [a-z0-9][a-z0-9._-]* */
@@ -42,6 +42,9 @@
 #define AT_MAX_PIECE          (256u * 1024u) /* of a program */
 #define AT_MAX_SIGNATURE      128
 #define AT_HASH               32 /* bytes */
+#define AT_MAX_REGISTRIES     64
+#define AT_REGISTRY_MAX       253
+#define AT_LOGIN_MAX          16384 /* of a password, which can be a whole file */
 
 enum at_msg_type {
     /* Session: handled by session.h, never seen by the application. */
@@ -55,6 +58,12 @@ enum at_msg_type {
     AT_MSG_TASK_STOP   = 0x0202, /* supervisor -> master -> worker */
     AT_MSG_TASK_STATUS = 0x0203, /* worker -> master */
     AT_MSG_TASK_FORGET = 0x0204, /* master -> worker: its end is recorded; an at_task_ref */
+    /* Logins for registries, since version 8. A worker asks for the one that a
+     * task's image takes, with any request ID; the answer has the same. */
+    AT_MSG_LOGIN_GET     = 0x0205, /* worker -> master: an at_task_ref */
+    AT_MSG_LOGIN         = 0x0206, /* and back: an at_login; without a username if there is none */
+    AT_MSG_LOGIN_CHECK   = 0x0207, /* master -> worker: an at_login; does it work? */
+    AT_MSG_LOGIN_CHECKED = 0x0208, /* and back: an at_master_result */
     /* Supervisors */
     AT_MSG_CLAIM        = 0x0300, /* supervisor -> master */
     AT_MSG_CLAIM_RESULT = 0x0301, /* master -> supervisor */
@@ -79,8 +88,11 @@ enum at_msg_type {
                                 * back: whether the supervisor with that name is connected */
     AT_MSG_LOGS          = 0x0406, /* admin -> master -> worker: an at_log_request */
     AT_MSG_LOG           = 0x0407, /* worker -> master -> admin: an at_log_lines, with the request ID of AT_MSG_LOGS */
+    AT_MSG_LOGIN_SET     = 0x0408, /* admin -> master: an at_login, or one without a username to remove it;
+                                * and an at_master_result back. Since version 8 */
     /* Masters */
     AT_MSG_RAFT = 0x0500, /* an at_raft_message */
+    AT_MSG_KEY  = 0x0501, /* the leader -> the others: the key of the logins. Since version 8 */
     /* Upgrading, since version 6: see docs/upgrade.md. A program is fetched
      * piece by piece, by whoever is told of it. */
     AT_MSG_UPGRADE        = 0x0600, /* admin -> master, and master -> server: an at_program */
@@ -105,6 +117,9 @@ enum at_role {
 
 /* The document with the password of the web page; not a supervisor's ID. */
 #define AT_PASSWORD_DOCUMENT "atlas.password"
+
+/* The one with the logins for registries, encrypted. */
+#define AT_LOGINS_DOCUMENT "atlas.logins"
 
 /* A program, such as this one. */
 typedef struct {
@@ -411,6 +426,13 @@ typedef struct {
     uint32_t       len; /* 0 = there is none */
 } at_document;
 
+/* What a registry wants to know before it gives us images. */
+typedef struct {
+    const char *registry; /* "ghcr.io" */
+    const char *username; /* or "", for none */
+    const char *password;
+} at_login;
+
 /* Asks for the last lines that a task has written. */
 typedef struct {
     at_task_ref task;
@@ -472,6 +494,7 @@ typedef struct {
 void at_arena_free(at_arena *a);
 
 int at_id_valid(const char *id);
+int at_registry_valid(const char *name);
 
 /* Both return AT_OK or an error. A failed decode may leave memory in the arena,
  * so free it either way. */
@@ -502,5 +525,6 @@ AT_DECLARE_MESSAGE(log_lines)
 AT_DECLARE_MESSAGE(program)
 AT_DECLARE_MESSAGE(piece)
 AT_DECLARE_MESSAGE(server_list)
+AT_DECLARE_MESSAGE(login)
 
 #endif

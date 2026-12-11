@@ -240,13 +240,14 @@ void at_docker_free(at_docker *d) {
  * @param method      the HTTP method
  * @param path        the path, with any query
  * @param body        JSON, or NULL
+ * @param login       the value of X-Registry-Auth, or NULL
  * @param timeout_ms  how long it may take
  * @param flags       AT_DOCKER_TAIL, or 0
  * @param cb          called with the result
  * @param ctx         passed to cb
  */
-void at_docker_request(at_docker *d, const char *method, const char *path, const char *body,
-                       uint32_t timeout_ms, int flags, at_docker_cb cb, void *ctx) {
+static void send_request(at_docker *d, const char *method, const char *path, const char *body, const char *login,
+                         uint32_t timeout_ms, int flags, at_docker_cb cb, void *ctx) {
     if (d->closing) {
         return;
     }
@@ -261,12 +262,12 @@ void at_docker_request(at_docker *d, const char *method, const char *path, const
     }
     d->requests = r;
 
-    size_t cap = strlen(path) + (body ? strlen(body) : 0) + 256;
+    size_t cap = strlen(path) + (body ? strlen(body) : 0) + (login ? strlen(login) : 0) + 256;
     r->out     = at_xcalloc(1, cap);
     snprintf(r->out, cap,
              "%s %s HTTP/1.1\r\nHost: docker\r\nConnection: close\r\n"
-             "Content-Type: application/json\r\nContent-Length: %zu\r\n\r\n%s",
-             method, path, body ? strlen(body) : 0, body ? body : "");
+             "Content-Type: application/json\r\n%s%s%sContent-Length: %zu\r\n\r\n%s",
+             method, path, login ? "X-Registry-Auth: " : "", login ? login : "", login ? "\r\n" : "", body ? strlen(body) : 0, body ? body : "");
 
     llhttp_settings_init(&r->settings);
     r->settings.on_body             = on_body;
@@ -280,4 +281,35 @@ void at_docker_request(at_docker *d, const char *method, const char *path, const
     r->open_handles                                    = 2;
     uv_timer_start(&r->timer, on_timeout, timeout_ms, 0);
     uv_pipe_connect(&r->connect_req, &r->pipe, d->path, on_connected);
+}
+
+/**
+ * Sends a request to Docker. The callback is never called directly from here.
+ *
+ * @param d           the Docker connection
+ * @param method      the HTTP method
+ * @param path        the path, with any query
+ * @param body        JSON, or NULL
+ * @param timeout_ms  how long it may take
+ * @param flags       AT_DOCKER_TAIL, or 0
+ * @param cb          called with the result
+ * @param ctx         passed to cb
+ */
+void at_docker_request(at_docker *d, const char *method, const char *path, const char *body,
+                       uint32_t timeout_ms, int flags, at_docker_cb cb, void *ctx) {
+    send_request(d, method, path, body, NULL, timeout_ms, flags, cb, ctx);
+}
+
+/**
+ * Asks Docker to pull an image.
+ *
+ * @param d           the Docker connection
+ * @param path        the path, with the query
+ * @param login       the value of X-Registry-Auth, or NULL
+ * @param timeout_ms  how long it may take
+ * @param cb          called with the result, of which only the end is kept
+ * @param ctx         passed to cb
+ */
+void at_docker_pull(at_docker *d, const char *path, const char *login, uint32_t timeout_ms, at_docker_cb cb, void *ctx) {
+    send_request(d, "POST", path, NULL, login, timeout_ms, AT_DOCKER_TAIL, cb, ctx);
 }

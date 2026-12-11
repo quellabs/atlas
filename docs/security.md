@@ -12,7 +12,7 @@ which gives everyone a certificate with two things in it:
 |---|---|
 | `worker` | Connect as the node in its certificate, and report on that node's tasks |
 | `supervisor` | Connect with the ID in its certificate, claim resources, stop its own tasks and read their output, and replace its own document |
-| `admin` | Run tasks, stop any task, deploy services, read the output of any task, set the password of the web page, and add and remove masters |
+| `admin` | Run tasks, stop any task, deploy services, read the output of any task, set the password of the web page and the logins for registries, and add and remove masters |
 | `master` | Be connected to, and take part in Raft |
 
 Replacing the Atlas program on the servers takes the CA's key, which none of these have: see
@@ -31,6 +31,33 @@ Host names are not checked: addresses change, and what matters is the role.
 
 Browsers have no certificate, so the supervisor's [web page](web.md) wants a password instead. It
 uses TLS too, with a certificate that the supervisor has signed itself.
+
+## Logins for registries
+
+The [logins for private images](../README.md#private-images) go from `atlas deploy` to the masters,
+who keep them as one of their documents. It is encrypted, with AES-256-GCM.
+
+**The key** is in a file next to the journal, `atlas.journal.key`, which on Linux only its owner can
+read. The leader makes it when it gets the first login, and gives it to the other masters over TLS,
+before they get the login itself. So a copy of a journal is of no use without that file: do not put
+the two in the same backup. If the key is lost, deploying again repairs it.
+
+**Who gets a login.** Only a worker, for a task that the masters have given it, for the registry of
+that task's image, and only when Docker does not have the image yet. The worker keeps it in memory
+until Docker has it. Besides, one worker gets a new login to try it out. No message gives a login to
+an admin or a supervisor.
+
+**What this does not help against:**
+
+- Someone who breaks into a master has both the key and the journal.
+- Someone with a worker's machine or certificate can wait for a task with such an image.
+- Once Docker has an image, every task on that machine can use it.
+- Whoever may run tasks may run any image that the logins give access to.
+
+So use a token that can only download images.
+
+Encrypting logins for the workers, so that even the masters cannot read them, would need workers to
+let new ones in on the secret. That is a lot for something that can only download images.
 
 ## Without certificates
 

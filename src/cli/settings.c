@@ -11,6 +11,7 @@
 
 #define FOLDER   ".atlas"
 #define FILE_MAX (64u * 1024u)
+#define LENIENT  (YYJSON_READ_ALLOW_COMMENTS | YYJSON_READ_ALLOW_TRAILING_COMMAS | YYJSON_READ_ALLOW_BOM)
 
 /* ---- the file ---- */
 
@@ -34,6 +35,59 @@ static int read_masters(at_settings *s, yyjson_val *v) {
 }
 
 /**
+ * Reads the login for a registry.
+ *
+ * @param s      where to put it
+ * @param name   the registry
+ * @param v      the JSON value: the login, or false to remove it
+ * @param error  set to what is wrong
+ * @param size   room in error
+ * @return       nonzero if it is valid
+ */
+static int read_login(at_settings *s, const char *name, yyjson_val *v, char *error, size_t size) {
+    if (!at_registry_valid(name)) {
+        snprintf(error, size, "\"%s\" is not a registry: write only its name, such as ghcr.io; or docker.io for Docker Hub", name);
+        return 0;
+    }
+    if (s->nlogins == AT_MAX_REGISTRIES) {
+        snprintf(error, size, "there are too many registries");
+        return 0;
+    }
+
+    const char *username = yyjson_get_str(yyjson_obj_get(v, "username"));
+    const char *password = yyjson_get_str(yyjson_obj_get(v, "password"));
+    int         remove   = yyjson_is_false(v);
+    int         ok       = username && password && *username && *password && yyjson_obj_size(v) == 2;
+    ok                   = ok && strlen(username) <= AT_TEXT_MAX && strlen(password) <= AT_LOGIN_MAX;
+    if (!ok && !remove) {
+        snprintf(error, size, "\"%s\" needs a \"username\" and a \"password\", and nothing else", name);
+        return 0;
+    }
+    s->logins[s->nlogins++] = (at_login){ name, remove ? "" : username, remove ? "" : password };
+    return 1;
+}
+
+/**
+ * Reads the logins for registries.
+ *
+ * @param s      where to put them
+ * @param v      the JSON value
+ * @param error  set to what is wrong, if it is in one of them
+ * @param size   room in error
+ * @return       nonzero if they are valid
+ */
+static int read_logins(at_settings *s, yyjson_val *v, char *error, size_t size) {
+    size_t      i, n;
+    yyjson_val *key, *item;
+    yyjson_obj_foreach(v, i, n, key, item) {
+        if (!read_login(s, yyjson_get_str(key), item, error, size)) {
+            return 0;
+        }
+    }
+    return yyjson_is_obj(v);
+}
+
+/**
  * Reads what was parsed.
  *
  * @param s      the settings, of which the document has been parsed
@@ -53,13 +107,17 @@ static int read_all(at_settings *s, char *error, size_t size) {
             s->tls = text;
         } else if (strcmp(name, "cluster") == 0) {
             s->cluster = text;
+        } else if (strcmp(name, "registries") == 0) {
+            ok = read_logins(s, value, error, size);
         } else {
             snprintf(error, size, "there is no setting \"%s\"", name);
             return 0;
         }
 
         if (!ok) {
-            snprintf(error, size, "\"%s\" is not valid", name);
+            if (!*error) {
+                snprintf(error, size, "\"%s\" is not valid", name);
+            }
             return 0;
         }
     }
@@ -83,7 +141,8 @@ static int read_all(at_settings *s, char *error, size_t size) {
 int at_settings_parse(at_settings *s, const char *text, size_t len, char *error, size_t size) {
     yyjson_read_err e;
     memset(s, 0, sizeof *s);
-    s->doc = yyjson_read_opts((char *)(uintptr_t)text, len, YYJSON_READ_ALLOW_COMMENTS | YYJSON_READ_ALLOW_TRAILING_COMMAS | YYJSON_READ_ALLOW_BOM, NULL, &e);
+    *error = '\0';
+    s->doc = yyjson_read_opts((char *)(uintptr_t)text, len, LENIENT, NULL, &e);
     if (!s->doc) {
         snprintf(error, size, "%s", e.msg);
         return 0;
@@ -163,6 +222,25 @@ int at_settings_read(at_settings *s) {
 /* ---- writing ---- */
 
 /**
+ * Keeps the registries that are in the file now: a person has put them there.
+ *
+ * @param doc   the new settings
+ * @param root  their JSON object
+ * @param path  the file
+ */
+static void keep_registries(yyjson_mut_doc *doc, yyjson_mut_val *root, const char *path) {
+    size_t      len  = 0;
+    char       *text = at_read_file(path, FILE_MAX, &len);
+    yyjson_doc *old  = text ? yyjson_read_opts(text, len, LENIENT, NULL, NULL) : NULL;
+    yyjson_val *v    = yyjson_obj_get(yyjson_doc_get_root(old), "registries");
+    if (v) {
+        yyjson_mut_obj_add_val(doc, root, "registries", yyjson_val_mut_copy(doc, v));
+    }
+    yyjson_doc_free(old);
+    free(text);
+}
+
+/**
  * Writes the settings, in place of the ones that were there.
  *
  * @param s  the settings
@@ -184,9 +262,10 @@ int at_settings_write(const at_settings *s) {
     }
 
     size_t len;
-    char  *text   = yyjson_mut_write(doc, YYJSON_WRITE_PRETTY_TWO_SPACES | YYJSON_WRITE_NEWLINE_AT_END, &len);
     char  *folder = at_settings_path("");
     char  *path   = at_settings_path("config.json");
+    keep_registries(doc, root, path);
+    char *text = yyjson_mut_write(doc, YYJSON_WRITE_PRETTY_TWO_SPACES | YYJSON_WRITE_NEWLINE_AT_END, &len);
     at_make_folder(folder, 0700);
     int ok = text && at_replace_file(path, text, len, AT_PRIVATE);
 

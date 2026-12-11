@@ -893,6 +893,36 @@ static void x_server_list(codec *x, at_server_list *m) {
     X_LIST(x, m, servers, nservers, AT_MAX_SERVERS, x_server);
 }
 
+/**
+ * Checks whether text can be the name of a registry: the first part of an
+ * image's name, as Docker sees it.
+ *
+ * @param name  the text
+ * @return      nonzero if it can
+ */
+int at_registry_valid(const char *name) {
+    size_t n = strspn(name, "abcdefghijklmnopqrstuvwxyz0123456789.-:[]");
+    if (name[n] || n > AT_REGISTRY_MAX) {
+        return 0;
+    }
+    return strpbrk(name, ".:") != NULL || strcmp(name, "localhost") == 0;
+}
+
+/**
+ * Encodes or decodes a login for a registry.
+ *
+ * @param x  the codec
+ * @param m  the login
+ */
+static void x_login(codec *x, at_login *m) {
+    x_str(x, &m->registry, AT_REGISTRY_MAX);
+    x_text(x, &m->username);
+    x_str(x, &m->password, AT_LOGIN_MAX);
+    if (!x->err && !at_registry_valid(m->registry)) {
+        fail(x, AT_ERR_INVALID);
+    }
+}
+
 /* Defines at_encode_name and at_decode_name, both in terms of x_name. Both
  * return AT_OK or an error. */
 #define DEFINE_MESSAGE(name)                                                        \
@@ -941,3 +971,4 @@ DEFINE_MESSAGE(log_lines)
 DEFINE_MESSAGE(program)
 DEFINE_MESSAGE(piece)
 DEFINE_MESSAGE(server_list)
+DEFINE_MESSAGE(login)

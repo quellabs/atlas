@@ -124,6 +124,9 @@ static void test_round_trips(void) {
     at_log_lines lines = { 1, (const uint8_t *)"x\n", 2 }, lines2;
     ROUND_TRIP(log_lines, &lines, &lines2);
     CHECK(ask2.lines == 100 && lines2.ok && lines2.len == 2);
+    at_login login = { "ghcr.io", "alice", "secret" }, login2;
+    ROUND_TRIP(login, &login, &login2);
+    CHECK(!strcmp(login2.registry, "ghcr.io") && !strcmp(login2.username, "alice") && !strcmp(login2.password, "secret"));
     at_synced synced = { 99 }, synced2;
     ROUND_TRIP(synced, &synced, &synced2);
 }

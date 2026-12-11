@@ -77,6 +77,7 @@ static int show_all;
 static at_document document;
 static at_services services;
 static int         no_wait, replace;
+static size_t      logins_done; /* how many of those in the settings the cluster has */
 static int         deployed;
 static int         supervisor_known, supervisor_there; /* whether we know that, and whether it is connected */
 static at_progress progress;
@@ -368,6 +369,10 @@ static void remember(const at_master_list *list) {
     if (tls) {
         printf("  certificate  %s\n", tls);
     }
+    at_settings_read(&settings); /* it keeps the registries that were there */
+    for (size_t i = 0; i < settings.nlogins; i++) {
+        printf("  registry     %s, for the next atlas deploy\n", settings.logins[i].registry);
+    }
     free(path);
     free(tls);
 }
@@ -437,16 +442,28 @@ static void send_change(void) {
 }
 
 /**
+ * Reads how something went. Exits if the message is not valid.
+ *
+ * @param f      the message
+ * @param arena  owns what is read
+ * @return       how it went
+ */
+static at_master_result read_result(const at_frame *f, at_arena *arena) {
+    at_master_result r;
+    if (at_decode_master_result(arena, f->data, f->len, &r) != AT_OK) {
+        at_die("bad message from the master");
+    }
+    return r;
+}
+
+/**
  * Handles the answer to that.
  *
  * @param f  the message
  */
 static void got_master_result(const at_frame *f) {
     at_arena         arena = { 0 };
-    at_master_result r;
-    if (at_decode_master_result(&arena, f->data, f->len, &r) != AT_OK) {
-        at_die("bad message from the master");
-    }
+    at_master_result r     = read_result(f, &arena);
     if (!r.ok) {
         fprintf(stderr, "refused: %s\n", r.message);
     } else if (change.add) {
@@ -542,6 +559,52 @@ static void deploy_over(const at_frame *f) {
         finish(1);
     } else {
         send_document(AT_MSG_DOCUMENT_SET);
+    }
+    at_arena_free(&arena);
+}
+
+/**
+ * Starts a deploy: first the cluster gets the logins for registries that are
+ * in the settings, one by one.
+ */
+static void start_deploy(void) {
+    if (logins_done == settings.nlogins) {
+        send_document(replace ? AT_MSG_DOCUMENT_SET : AT_MSG_DOCUMENT_GET);
+        return;
+    }
+    if (at_client_version(client) < 8) {
+        fprintf(stderr, "The cluster has to be upgraded before it can log in to registries; see atlas upgrade.\n");
+        finish(1);
+        return;
+    }
+
+    at_buf b = { 0 };
+    if (at_encode_login(&b, &settings.logins[logins_done]) == AT_OK) {
+        at_client_send(client, AT_MSG_LOGIN_SET, 1, &b);
+    }
+    at_buf_free(&b);
+}
+
+/**
+ * Handles the answer to a login, and goes on with the deploy if it was stored.
+ *
+ * @param f  the message
+ */
+static void got_login(const at_frame *f) {
+    at_arena         arena = { 0 };
+    at_master_result r     = read_result(f, &arena);
+
+    if (!r.ok) {
+        fprintf(stderr, "cannot log in to %s: %s\n", settings.logins[logins_done].registry, r.message);
+        fprintf(stderr, "Nothing has been deployed. The logins are in .atlas/config.json, in your home directory.\n");
+        finish(1);
+    } else {
+        if (*r.message) {
+            printf("%s\n", r.message);
+            fflush(stdout);
+        }
+        logins_done++;
+        start_deploy();
     }
     at_arena_free(&arena);
 }
@@ -762,9 +825,11 @@ static void on_ready(at_client *c, void *ctx) {
         upgrade(at_upgrade_connected(c));
     } else if (command == CHANGE_MASTERS) {
         send_change();
-    } else if (command == PASSWORD || (command == DEPLOY && !deployed && replace)) {
+    } else if (command == DEPLOY && !deployed) {
+        start_deploy();
+    } else if (command == PASSWORD) {
         send_document(AT_MSG_DOCUMENT_SET);
-    } else if (command == SERVICES || (command == DEPLOY && !deployed)) {
+    } else if (command == SERVICES) {
         send_document(AT_MSG_DOCUMENT_GET);
     } else if (command == DEPLOY || command == STATUS) {
         if (command == STATUS) {
@@ -861,6 +926,9 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
         break;
     case AT_MSG_SUPERVISOR:
         got_supervisor(f);
+        break;
+    case AT_MSG_LOGIN_SET:
+        got_login(f);
         break;
     case AT_MSG_LOG:
         got_log(f);

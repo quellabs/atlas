@@ -6,6 +6,14 @@
  *     "tls":     "alice",          the certificates: a directory, next to the file
  *     "cluster": "atlas"           its name; this is the default
  *   }
+ *
+ * People add the logins for the registries that their images come from, which
+ * "atlas deploy" gives to the cluster:
+ *
+ *     "registries": {
+ *       "ghcr.io":   { "username": "alice", "password": "secret" },
+ *       "docker.io": false           remove this one
+ *     }
  */
 #ifndef ATLAS_SETTINGS_H
 #define ATLAS_SETTINGS_H
@@ -16,8 +24,10 @@ typedef struct {
     struct yyjson_doc *doc; /* owns the text, if it was read */
     const char        *masters[AT_MAX_MASTERS];
     size_t             nmasters;
-    const char        *tls;     /* or NULL */
-    const char        *cluster; /* or NULL */
+    const char        *tls;                       /* or NULL */
+    const char        *cluster;                   /* or NULL */
+    at_login           logins[AT_MAX_REGISTRIES]; /* those without a username are to be removed */
+    size_t             nlogins;
 } at_settings;
 
 int  at_settings_parse(at_settings *s, const char *text, size_t len, char *error, size_t size);

@@ -22,7 +22,9 @@ The worker touches no other containers.
 ## Starting
 
 1. Create the container.
-2. If Docker does not have the image: pull it, and create the container again.
+2. If Docker does not have the image: ask the master for the
+   [login](security.md#logins-for-registries) that it takes, if there is one; pull it, and create the
+   container again.
 3. Start it.
 
 If any of these fails, so does the task, with Docker's explanation as its message. A task

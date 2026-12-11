@@ -58,6 +58,7 @@ add_library(atlas_net STATIC
   src/net/msg.c
   src/net/password.c
   src/net/program.c
+  src/net/seal.c
   src/net/session.c
   src/net/tls.c
   src/net/transport.c
@@ -83,6 +84,7 @@ add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/web_files.c
 # One program; src/cli/main.c runs the part that is asked for.
 add_executable(atlas
   src/worker/docker.c
+  src/worker/login.c
   src/worker/main.c
   src/cli/cert.c
   src/cli/config.c
@@ -95,6 +97,7 @@ add_executable(atlas
   src/cli/settings.c
   src/cli/upgrade.c
   src/master/journal.c
+  src/master/logins.c
   src/master/main.c
   src/master/record.c
   src/master/replica.c
@@ -119,7 +122,7 @@ target_link_libraries(atlas PRIVATE atlas_net llhttp_static yyjson)
 target_compile_options(atlas PRIVATE -Wall -Wextra -Wshadow)
 
 enable_testing()
-foreach(name test_cluster test_config test_frame test_journal test_msg test_raft test_services test_session test_settings test_tls test_transport test_web)
+foreach(name test_cluster test_config test_frame test_journal test_logins test_msg test_raft test_services test_session test_settings test_tls test_transport test_web)
   add_executable(${name} tests/${name}.c)
   target_include_directories(${name} PRIVATE src)
   target_link_libraries(${name} PRIVATE atlas_net)
@@ -129,6 +132,8 @@ foreach(name test_cluster test_config test_frame test_journal test_msg test_raft
 endforeach()
 
 target_sources(test_journal PRIVATE src/master/journal.c)
+target_sources(test_logins PRIVATE src/cli/files.c src/master/logins.c src/worker/login.c)
+target_link_libraries(test_logins PRIVATE yyjson)
 target_sources(test_services PRIVATE src/services/plan.c src/services/spec.c src/services/status.c src/cli/progress.c)
 target_link_libraries(test_services PRIVATE yyjson)
 target_sources(test_config PRIVATE src/cli/config.c src/cli/files.c)

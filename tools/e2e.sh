@@ -54,7 +54,7 @@ atlas() { "$bin/atlas" --cluster $cluster "$@" 2>&1 | tr -d '\r'; }
 containers() { docker ps "$@" --filter "$label" --format '{{.Names}}'; }
 cleanup() {
     kill -9 $master ${m1:-} ${m2:-} ${m3:-} $worker1 $worker2 $services 2>/dev/null
-    docker rm -f $(containers -a) >/dev/null 2>&1
+    docker rm -f $(containers -a) atlas-e2e-registry >/dev/null 2>&1
     [ $failures -gt 0 ] || { sleep 1; cd /; rm -rf "$dir"; }
 }
 trap cleanup EXIT
@@ -482,6 +482,62 @@ check "a new password" within 1 "password is set" password "the second password"
 check "logs everyone out" within 2 " 401" web $page/api/state
 check "the masters do not know it" [ -z "$(grep -l "second password" *.journal)" ]
 check "the page of a spare says so" within 1 "is a spare" web https://127.0.0.1:17782/
+
+# A private registry, which wants a login. Docker's own settings stay as they are.
+registry=127.0.0.1:17790
+private=$registry/private:1
+settings="$dir/home/.atlas/config.json"
+cp "$settings" plain.json
+remember() { sed "0,/{/s//{ \"registries\": { \"$registry\": $1 },/" plain.json >"$settings"; }
+forget_image() { docker rmi -f $private; true; }
+# The file has alice and registry-secret, as htpasswd -B makes it.
+docker rm -f atlas-e2e-registry >/dev/null 2>&1
+docker run -d --name atlas-e2e-registry -p $registry:5000 -e REGISTRY_AUTH=htpasswd -e REGISTRY_AUTH_HTPASSWD_REALM=e2e \
+    -e REGISTRY_AUTH_HTPASSWD_PATH=/htpasswd --entrypoint sh registry:2 -c \
+    'echo "alice:\$2y\$05\$Ki3ymDbdcFxXgv0ICtrLOuXBEuvdG.AVtAk/YnwLWk3kt4bvqRfEO" >/htpasswd; exec registry serve /etc/docker/registry/config.yml' >/dev/null
+check "there is a private registry" within 20 "401" curl -s -o /dev/null -w '%{http_code}' http://$registry/v2/
+docker tag $image $private
+mkdir docker
+echo registry-secret | docker --config "$host/docker" login -u alice --password-stdin $registry >/dev/null 2>&1
+check "with an image" docker --config "$host/docker" push $private
+forget_image >/dev/null 2>&1
+check "without a login it cannot be used" within 1 "no basic auth" atlas run --name private1 --memory 8m --wait $private true
+service 2 $private private
+remember '{ "username": "alice", "password": "wrong" }'
+check "a wrong login is not accepted" within 1 "cannot log in to $registry" person deploy "$host/services.json"
+check "and stops the deploy" within 1 "V.*deployed" atlas services
+remember '{ "username": "alice" }'
+check "one that is not complete neither" within 1 "needs a .*password" person nodes
+remember '{ "username": "alice", "password": "registry-secret" }'
+person deploy "$host/services.json" >private.log
+check "the right one is" within 1 "Logged in to $registry" cat private.log
+check "and the service runs" within 1 "all is well" cat private.log
+check "deploying again does not log in again" [ "$(person deploy --no-wait "$host/services.json")" = "deployed 1 services" ]
+check "the journals do not have the password" [ -z "$(grep -l registry-secret *.journal)" ]
+check "nor do the logs" [ -z "$(grep -l registry-secret *.log)" ]
+check "all masters have the key" [ "$(cat *.journal.key | wc -c)" = 96 ]
+check "a person keeps the login" within 1 "registry +$registry" person connect --cluster $cluster $first --tls "$host/admin"
+check "really" within 1 "registry-secret" cat "$settings"
+atlas deploy --replace page.json >/dev/null
+atlas stop cli/private1 >/dev/null
+check "the copies end" absent 30 "$private" docker ps --format '{{.Image}}'
+docker rm -f $(docker ps -aq --filter "ancestor=$private") >/dev/null 2>&1
+forget_image >/dev/null 2>&1
+old=$(leader)
+kill_master $old
+check "another master can use it" within 15 "running" atlas run --name private2 --memory 8m $private sleep 600
+restart_master $old
+check "all masters are there" within 15 "^m$old .* up +yes" atlas masters
+atlas stop cli/private2 >/dev/null
+check "its task ends" within 15 "cli/private2 .*exited" atlas tasks --all
+service 2 $image deployed
+remember false
+check "a login can be removed" within 1 "Logged out of $registry" person deploy --replace "$host/services.json"
+docker rm -f $(docker ps -aq --filter "ancestor=$private") >/dev/null 2>&1
+forget_image >/dev/null 2>&1
+check "then the image cannot be used any more" within 1 "no basic auth" atlas run --name private3 --memory 8m --wait $private true
+cp plain.json "$settings"
+docker rm -f atlas-e2e-registry >/dev/null
 
 service 2 atlas-e2e-no-such-image:1 bad
 check "deploying a bad version says so" within 1 "not all is well" atlas deploy services.json

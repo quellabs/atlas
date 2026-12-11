@@ -25,7 +25,7 @@ Nothing changes it directly:
 | `TASK_STATUS` | A worker says what became of a task |
 | `CLAIM` | A supervisor wants to start tasks |
 | `TASK_STOP` | A supervisor wants to stop one |
-| `DOCUMENT` | An admin, or a supervisor itself, stores its text. The scrambled password of the web page is one too |
+| `DOCUMENT` | An admin, or a supervisor itself, stores its text. The scrambled password of the web page is one too, and so are the encrypted logins for registries |
 
 A claim is decided when its record is *applied*, not when it arrives. So all masters
 decide on it, against the same state, and come to the same answer.

@@ -4,6 +4,7 @@
  * them again when it starts. Every two seconds it compares what Docker has with
  * what it thinks is running, so no exit can be missed for long. */
 #include "worker/docker.h"
+#include "worker/login.h"
 #include "atlas/session.h"
 #include "atlas/state.h"
 #include "cli/programs.h"
@@ -37,6 +38,7 @@ typedef struct task {
     uint8_t      health; /* enum at_health */
     int          busy;   /* a Docker request is in progress; do not free */
     int          pulled;
+    uint64_t     login_id; /* it waits for a login, which it asked for with this ID; or 0 */
     int          stop;
     int          forgotten;  /* the master has recorded how it ended */
     uint64_t     forget_at;  /* when to remove the container */
@@ -367,9 +369,10 @@ static void on_pulled(int status, const char *body, size_t len, void *ctx) {
 /**
  * Pulls a task's image.
  *
- * @param t  the task
+ * @param t      the task
+ * @param login  the login for its registry, or NULL
  */
-static void pull(task *t) {
+static void pull(task *t, const at_login *login) {
     const char *image = t->spec.image, *slash = strrchr(image, '/');
     /* Without a tag, Docker would pull every tag there is. */
     int    tagged = strchr(slash ? slash : image, ':') || strchr(image, '@');
@@ -377,10 +380,93 @@ static void pull(task *t) {
     size_t cap    = strlen(name) + 64;
     char  *path   = at_xcalloc(1, cap);
     snprintf(path, cap, "/images/create?fromImage=%s%s", name, tagged ? "" : "&tag=latest");
-    at_log("pulling %s", image);
-    at_docker_request(docker, "POST", path, NULL, PULL_MS, AT_DOCKER_TAIL, on_pulled, t);
+    char *header = login ? at_login_header(login) : NULL;
+    at_log("pulling %s%s%s", image, login ? ", logged in as " : "", login ? login->username : "");
+    at_docker_pull(docker, path, header, PULL_MS, on_pulled, t);
+    free(header);
     free(path);
     free(name);
+}
+
+/**
+ * Asks the master for the login that the image of a task takes. If we are
+ * disconnected, we ask again once we are back.
+ *
+ * @param t  the task
+ */
+static void ask_login(task *t) {
+    static uint64_t last;
+    if (at_client_version(client) < 8) {
+        t->login_id = 0;
+        pull(t, NULL);
+        return;
+    }
+
+    at_task_ref ref = { t->owner, t->id };
+    at_buf      b   = { 0 };
+    t->login_id     = ++last;
+    if (at_encode_task_ref(&b, &ref) == AT_OK) {
+        at_client_send(client, AT_MSG_LOGIN_GET, t->login_id, &b);
+    }
+    at_buf_free(&b);
+}
+
+/**
+ * Handles the master's answer with a login: pulls the image.
+ *
+ * @param f  the message
+ */
+static void handle_login(const at_frame *f) {
+    at_arena arena = { 0 };
+    at_login m;
+    task    *t = tasks;
+    while (t && (!t->login_id || t->login_id != f->request_id)) {
+        t = t->next;
+    }
+    if (t && at_decode_login(&arena, f->data, f->len, &m) == AT_OK) {
+        t->login_id = 0;
+        if (!stop_wanted(t)) {
+            pull(t, *m.username ? &m : NULL);
+        }
+    }
+    at_arena_free(&arena);
+}
+
+/**
+ * Called when Docker has tried a login.
+ *
+ * @param status  the HTTP status, or 0 if Docker could not be reached
+ * @param body    Docker's response
+ * @param len     its length
+ * @param ctx     the request's ID
+ */
+static void on_login_checked(int status, const char *body, size_t len, void *ctx) {
+    char   error[512] = "";
+    at_buf b          = { 0 };
+    if (status != 200 && status != 204) {
+        error_text(status, body, len, error, sizeof error);
+    }
+    at_master_result m = { !*error, error };
+    if (at_encode_master_result(&b, &m) == AT_OK) {
+        at_client_send(client, AT_MSG_LOGIN_CHECKED, (uint64_t)(uintptr_t)ctx, &b);
+    }
+    at_buf_free(&b);
+}
+
+/**
+ * Handles the master's question whether a login works.
+ *
+ * @param f  the message
+ */
+static void handle_login_check(const at_frame *f) {
+    at_arena arena = { 0 };
+    at_login m;
+    char    *json = at_decode_login(&arena, f->data, f->len, &m) == AT_OK ? at_login_json(&m) : NULL;
+    if (json) {
+        at_docker_request(docker, "POST", "/auth", json, DOCKER_MS, 0, on_login_checked, (void *)(uintptr_t)f->request_id);
+    }
+    free(json);
+    at_arena_free(&arena);
 }
 
 /**
@@ -400,7 +486,7 @@ static void on_created(int status, const char *body, size_t len, void *ctx) {
     if (status == 201 || status == 409) {
         container_request(t, "POST", "/start", DOCKER_MS, on_started); /* 409: it exists */
     } else if (status == 404 && !t->pulled) {
-        pull(t);
+        ask_login(t);
     } else {
         fail_docker(t, status, body, len);
     }
@@ -885,6 +971,12 @@ static void on_ready(at_client *c, void *ctx) {
     at_client_send(c, AT_MSG_NODE_REPORT, 0, &b);
     at_buf_free(&b);
     free(list);
+
+    for (task *t = tasks; t; t = t->next) {
+        if (t->login_id) {
+            ask_login(t);
+        }
+    }
 }
 
 /**
@@ -1044,6 +1136,10 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
         handle_ref(f);
     } else if (f->type == AT_MSG_LOGS) {
         handle_logs(f);
+    } else if (f->type == AT_MSG_LOGIN) {
+        handle_login(f);
+    } else if (f->type == AT_MSG_LOGIN_CHECK) {
+        handle_login_check(f);
     } else {
         at_log("ignoring message 0x%04x", f->type);
     }

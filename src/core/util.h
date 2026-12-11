@@ -33,6 +33,8 @@ int      at_parse_port(const char *s, at_port *out);
 int      at_parse_mount(const char *s, at_mount *out);
 void     at_mounts_free(at_mount *mounts, uint32_t n);
 
+void at_image_registry(const char *image, char out[AT_REGISTRY_MAX + 1]);
+
 char *at_read_file(const char *path, size_t max, size_t *len);
 
 uint64_t at_random64(void);

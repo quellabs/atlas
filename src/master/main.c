@@ -7,7 +7,9 @@
 #include "core/cluster.h"
 #include "cli/programs.h"
 #include "core/util.h"
+#include "master/logins.h"
 #include "master/replica.h"
+#include "net/seal.h"
 #include "upgrade/install.h"
 #include "upgrade/keeper.h"
 #include "upgrade/rollout.h"
@@ -42,6 +44,9 @@ typedef struct link {
     int          watching;
     char         logs_of[AT_ID_MAX + 1]; /* the node it waits for, for the output of a task; or "" */
     uint64_t     change, request;        /* admin: the change of masters it waits for, and what it called that */
+    at_buf       login;                  /* admin: the login that it wants stored, an at_login; or empty */
+    uint64_t     login_request;
+    char         login_node[AT_ID_MAX + 1]; /* the node that checks it, or "" */
 } link;
 
 static at_net     *net;
@@ -254,6 +259,78 @@ static void send_document(at_peer *p, uint16_t type, uint64_t request_id, const 
     at_buf_free(&b);
 }
 
+/* ---- logins for registries ---- */
+
+/**
+ * Checks whether a peer knows about logins.
+ *
+ * @param l  the peer's link
+ * @return   nonzero if it does
+ */
+static int knows_logins(const link *l) {
+    return is_accepted(l) && at_peer_version(l->peer) >= 8;
+}
+
+/**
+ * Gives the key of the logins to another master. This happens before it gets
+ * the logins themselves, so a master that has those can read them.
+ *
+ * @param l  the master's link
+ */
+static void send_key(const link *l) {
+    at_buf b = { 0 };
+    if (at_logins_key() && l->role == AT_ROLE_MASTER && knows_logins(l)) {
+        at_buf_add(&b, at_logins_key(), AT_SEAL_KEY);
+        at_peer_send(l->peer, AT_MSG_KEY, 0, &b);
+    }
+    at_buf_free(&b);
+}
+
+/**
+ * Gives the key of the logins to all other masters.
+ */
+static void send_keys(void) {
+    for (const link *l = links; l; l = l->next) {
+        send_key(l);
+    }
+}
+
+/**
+ * Answers an admin who wants a login stored.
+ *
+ * @param l        the admin's link
+ * @param ok       whether it is stored
+ * @param message  what to tell them, or ""
+ */
+static void answer_login(link *l, int ok, const char *message) {
+    at_master_result m = { (uint8_t)ok, message };
+    at_buf           b = { 0 };
+    if (at_encode_master_result(&b, &m) == AT_OK) {
+        at_peer_send(l->peer, AT_MSG_LOGIN_SET, l->login_request, &b);
+    }
+    at_buf_free(&b);
+    at_buf_free(&l->login);
+    l->login_node[0] = '\0';
+}
+
+/**
+ * Tells an admin that their login has been stored.
+ *
+ * @param l  the admin's link
+ */
+static void login_stored(link *l) {
+    char     message[AT_REGISTRY_MAX + 128] = "";
+    at_arena arena                          = { 0 };
+    at_login m;
+    if (at_decode_login(&arena, l->login.data, l->login.len, &m) == AT_OK) {
+        const char *what = *m.username ? "Logged in to" : "Logged out of";
+        const char *but  = *m.username && !l->login_node[0] ? " No machine was there to check the password." : "";
+        snprintf(message, sizeof message, "%s %s.%s", what, m.registry, but);
+    }
+    at_arena_free(&arena);
+    answer_login(l, 1, message);
+}
+
 /* ---- applying committed records ---- */
 
 /**
@@ -418,8 +495,10 @@ static int has_page(const link *l) {
 static void apply_document(const at_record *r) {
     at_buf empty = { 0 };
     at_cluster_set_document(cluster, r->id, r->data, r->len);
-    for (const link *l = links; l; l = l->next) {
-        if (l->nonce == r->num) {
+    for (link *l = links; l; l = l->next) {
+        if (l->nonce == r->num && strcmp(r->id, AT_LOGINS_DOCUMENT) == 0) {
+            login_stored(l);
+        } else if (l->nonce == r->num) {
             at_peer_send(l->peer, AT_MSG_DOCUMENT_SET, 0, &empty);
         }
     }
@@ -600,6 +679,7 @@ static void on_lead(int leading, void *ctx) {
     (void)ctx;
     if (leading) {
         start_leading();
+        send_keys();
         return;
     }
     for (const link *l = links; l; l = l->next) {
@@ -701,7 +781,9 @@ static void restart(void) {
  */
 static void on_master_message(at_client *c, const at_frame *f, void *ctx) {
     (void)ctx;
-    if (at_updater_message(net, c, f) == AT_UPDATER_RESTART) {
+    if (f->type == AT_MSG_KEY) {
+        at_logins_set_key(f->data, f->len);
+    } else if (at_updater_message(net, c, f) == AT_UPDATER_RESTART) {
         restart();
     }
 }
@@ -769,7 +851,7 @@ static int about_document(const link *l, const at_frame *f, at_arena *arena) {
         return 0;
     }
     int password = strcmp(m.name, AT_PASSWORD_DOCUMENT) == 0;
-    if (l->role != AT_ROLE_ADMIN && strcmp(m.name, at_peer_id(l->peer)) != 0) {
+    if (strcmp(m.name, AT_LOGINS_DOCUMENT) == 0 || (l->role != AT_ROLE_ADMIN && strcmp(m.name, at_peer_id(l->peer)) != 0)) {
         return 0;
     }
     if (f->type == AT_MSG_DOCUMENT_GET) { /* nobody needs to see the password */
@@ -779,6 +861,162 @@ static int about_document(const link *l, const at_frame *f, at_arena *arena) {
         commit(R_DOCUMENT, m.name, l->nonce, m.data, m.len);
     }
     return f->type == AT_MSG_DOCUMENT_GET || m.len;
+}
+
+/**
+ * Encrypts the login that an admin wants stored, and stores it.
+ *
+ * @param l  the admin's link
+ */
+static void store_login(link *l) {
+    at_arena arena = { 0 };
+    at_buf   b     = { 0 };
+    at_login m;
+    if (!at_logins_key() && at_logins_make_key()) {
+        send_keys();
+    }
+
+    int ok = at_decode_login(&arena, l->login.data, l->login.len, &m) == AT_OK;
+    ok     = ok && at_logins_change(at_cluster_document(cluster, AT_LOGINS_DOCUMENT), &m, &b);
+    if (ok) {
+        at_log("storing the login for %s", m.registry);
+        commit(R_DOCUMENT, AT_LOGINS_DOCUMENT, l->nonce, b.data, b.len);
+    } else {
+        answer_login(l, 0, "the master cannot encrypt it");
+    }
+    at_buf_free(&b);
+    at_arena_free(&arena);
+}
+
+/**
+ * Lets a worker check the login that an admin wants stored.
+ *
+ * @param l  the admin's link
+ * @return   nonzero if there is a worker that does
+ */
+static int check_login(link *l) {
+    for (const link *w = links; w; w = w->next) {
+        if (w->role == AT_ROLE_WORKER && w->reported && knows_logins(w)) {
+            snprintf(l->login_node, sizeof l->login_node, "%s", at_peer_id(w->peer));
+            at_peer_send(w->peer, AT_MSG_LOGIN_CHECK, l->nonce, &l->login);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/**
+ * Checks whether a login is stored already; or, for one to be removed, whether
+ * it is not.
+ *
+ * @param m  the login
+ * @return   nonzero if so
+ */
+static int has_login(const at_login *m) {
+    struct yyjson_doc *all  = at_logins_open(at_cluster_document(cluster, AT_LOGINS_DOCUMENT));
+    at_login           have = at_logins_find(all, m->registry);
+    int                same = strcmp(have.username, m->username) == 0 && strcmp(have.password, m->password) == 0;
+    at_logins_close(all);
+    return same;
+}
+
+/**
+ * Handles an admin's login for a registry, or the wish to remove it.
+ *
+ * @param l      the admin's link
+ * @param f      the message
+ * @param arena  owns what is decoded
+ * @return       0 if the message is not acceptable
+ */
+static int set_login(link *l, const at_frame *f, at_arena *arena) {
+    at_login m;
+    if (l->login.len || at_decode_login(arena, f->data, f->len, &m) != AT_OK) {
+        return 0;
+    }
+    l->login_request = f->request_id;
+    at_buf_add(&l->login, f->data, f->len);
+
+    /* An older master has no key, and could not use it as the leader. */
+    if (cluster->level < 8) {
+        answer_login(l, 0, "all masters have to be upgraded first; if they are, try again in a moment");
+    } else if (has_login(&m)) {
+        answer_login(l, 1, "");
+    } else if (!*m.username || !check_login(l)) {
+        store_login(l);
+    }
+    return 1;
+}
+
+/**
+ * Handles a worker's answer whether a login works.
+ *
+ * @param node   the worker's node
+ * @param f      the message
+ * @param arena  owns what is decoded
+ * @return       0 if the message is not acceptable
+ */
+static int login_checked(const char *node, const at_frame *f, at_arena *arena) {
+    at_master_result m;
+    if (at_decode_master_result(arena, f->data, f->len, &m) != AT_OK) {
+        return 0;
+    }
+
+    link *l = links;
+    while (l && (l->nonce != f->request_id || strcmp(l->login_node, node) != 0)) {
+        l = l->next;
+    }
+    if (l && m.ok) {
+        store_login(l);
+    } else if (l) {
+        answer_login(l, 0, m.message);
+    }
+    return 1;
+}
+
+/**
+ * Gives a worker the login for the image of one of its tasks.
+ *
+ * @param l      the worker's link
+ * @param f      the message
+ * @param arena  owns what is decoded
+ * @return       0 if the message is not acceptable
+ */
+static int give_login(const link *l, const at_frame *f, at_arena *arena) {
+    at_task_ref m;
+    char        registry[AT_REGISTRY_MAX + 1] = "docker.io";
+    if (at_decode_task_ref(arena, f->data, f->len, &m) != AT_OK) {
+        return 0;
+    }
+
+    /* It gets no more than it needs. */
+    const at_cluster_task *t   = at_cluster_find_task(cluster, m.owner, m.id);
+    struct yyjson_doc     *all = NULL;
+    if (t && strcmp(t->node->id, at_peer_id(l->peer)) == 0) {
+        at_image_registry(t->spec.task.image, registry);
+        all = at_logins_open(at_cluster_document(cluster, AT_LOGINS_DOCUMENT));
+    }
+
+    at_login login = at_logins_find(all, registry);
+    at_buf   b     = { 0 };
+    if (at_encode_login(&b, &login) == AT_OK) {
+        at_peer_send(l->peer, AT_MSG_LOGIN, f->request_id, &b);
+    }
+    at_buf_free(&b);
+    at_logins_close(all);
+    return 1;
+}
+
+/**
+ * Tells admins whose login was being checked by a worker that has gone.
+ *
+ * @param node  its node
+ */
+static void stop_login_checks(const char *node) {
+    for (link *l = links; l && !stopping; l = l->next) {
+        if (strcmp(l->login_node, node) == 0) {
+            answer_login(l, 0, "the machine that was checking it has gone; try again");
+        }
+    }
 }
 
 /**
@@ -906,6 +1144,9 @@ static int from_admin(link *l, const at_frame *f, at_arena *arena) {
     if (f->type == AT_MSG_SUPERVISOR) {
         return about_supervisor(l, f, arena);
     }
+    if (f->type == AT_MSG_LOGIN_SET) {
+        return set_login(l, f, arena);
+    }
 
     at_master_change m;
     if (f->type != AT_MSG_MASTER_CHANGE || l->change || at_decode_master_change(arena, f->data, f->len, &m) != AT_OK) {
@@ -945,11 +1186,14 @@ static void on_hello(at_peer *p, uint64_t epoch, void *ctx) {
         at_peer_reject(p, AT_REJECT_VERSION, NULL, "that master is too old for this cluster; it has to be upgraded");
     } else if (l->role == AT_ROLE_MASTER) {
         at_peer_accept(p, 1);
+        if (at_replica_leading(replica)) {
+            send_key(l);
+        }
     } else if (!at_replica_leading(replica)) {
         send_to_leader(p);
     } else if (l->role == AT_ROLE_ADMIN) {
         at_peer_accept(p, 1);
-    } else if (l->role == AT_ROLE_SUPERVISOR && (strcmp(id, AT_ADMIN_OWNER) == 0 || strcmp(id, AT_PASSWORD_DOCUMENT) == 0)) {
+    } else if (l->role == AT_ROLE_SUPERVISOR && (strcmp(id, AT_ADMIN_OWNER) == 0 || strcmp(id, AT_PASSWORD_DOCUMENT) == 0 || strcmp(id, AT_LOGINS_DOCUMENT) == 0)) {
         at_peer_reject(p, AT_REJECT_DENIED, NULL, "this supervisor ID is reserved");
     } else if (epoch && at_fence_current(cluster->fence, l->role, id, epoch)) {
         at_peer_accept(p, epoch); /* a reconnect changes nothing */
@@ -986,6 +1230,10 @@ static void on_close(at_peer *p, int reason, void *ctx) {
         at_log("worker %s disconnected (%s)", at_peer_id(p), at_close_reason_name(reason));
         commit(R_NODE_DOWN, at_peer_id(p), 0, NULL, 0);
     }
+    if (l->role == AT_ROLE_WORKER) {
+        stop_login_checks(at_peer_id(p));
+    }
+    at_buf_free(&l->login);
     free(l);
 }
 
@@ -1019,6 +1267,12 @@ static int from_worker(link *l, const at_frame *f, at_arena *arena) {
     }
     if (f->type == AT_MSG_LOG) {
         return pass_logs(id, f, arena);
+    }
+    if (f->type == AT_MSG_LOGIN_GET) {
+        return give_login(l, f, arena);
+    }
+    if (f->type == AT_MSG_LOGIN_CHECKED) {
+        return login_checked(id, f, arena);
     }
     return 0;
 }
@@ -1290,6 +1544,7 @@ int at_master_main(int argc, char **argv) {
     last_nonce = at_random64(); /* other masters see our nonces too */
     check_addresses();
     create_cluster();
+    at_logins_start(options.path);
 
     /* Listening comes first: it keeps a second master off the same journal. No
      * connection is handled until the loop runs. */
@@ -1307,5 +1562,6 @@ int at_master_main(int argc, char **argv) {
     at_server_free(server);
     at_replica_free(replica);
     at_cluster_free(cluster);
+    at_logins_stop();
     return at_install_status(0);
 }

@@ -394,6 +394,30 @@ The cluster stores the description; the file itself is no longer needed.
 
 [docs/services.md](docs/services.md) has the details.
 
+### Private images
+
+Images that take a login, such as your own on GitHub, need one more thing: the login. Add it to
+`.atlas/config.json` in your home directory, where Atlas also remembers your cluster:
+
+```json
+"registries": {
+  "ghcr.io": { "username": "alice", "password": "..." }
+}
+```
+
+Then run `atlas deploy` as usual. It gives the login to the cluster, and from then on every machine
+can use it, also those that you add later. One of your machines tries it first; if it does not work,
+nothing is deployed.
+
+- **Docker Hub** is called `docker.io`.
+- **Use a token** that can only download images, instead of your real password. GitHub, GitLab and
+  Docker Hub all have those.
+- **To remove a login**, put `"ghcr.io": false` there, and deploy.
+- **A colleague** who deploys does not need the login too.
+
+The masters keep it encrypted, and it is never shown.
+[docs/security.md](docs/security.md#logins-for-registries) has the details.
+
 ### One-off tasks
 
 For instance a database migration, before a deploy:
@@ -433,6 +457,7 @@ goes ahead. [docs/web.md](docs/web.md) has the details.
 | See what runs | `atlas tasks`, or with `--all` also what has ended |
 | See and change the services in a browser | `atlas password`, then [the web page](#the-web-page) |
 | See the masters, and which one leads | `atlas masters` |
+| Use private images | [Add the login](#private-images) and deploy |
 | Read the output of a service or task | `atlas logs NAME` |
 | Stop a task | `atlas stop OWNER/ID`. One of a service is started again |
 | Stop a service | Remove it from the file and deploy |
@@ -447,7 +472,7 @@ minutes, so that its output can still be read.
 
 **Logs.** Every part writes to its standard error. Under systemd: `journalctl -u atlas-worker`.
 
-**Backups.** Keep a copy of the masters' journals, the services file and the `ca` directory. Atlas
+**Backups.** Keep a copy of the masters' journals (not of `atlas.journal.key`), the services file and the `ca` directory. Atlas
 does not copy what is in volumes.
 
 **Certificates** last five years; Atlas warns during the last thirty days.
@@ -497,7 +522,8 @@ Two things to know:
 - **Following output as it is written.** `atlas logs` shows what there is, and is done.
 - **Updating without a gap**, by starting the new copy first.
 - **Networking between services.** There is no load balancer and no way to look up a service.
-- **Private registries.** Atlas does not log in; make sure the image is on the machine.
+- **Amazon's registry.** Its passwords work for twelve hours, so private images there take a new login
+  for every download after that. Other [private images](#private-images) are no trouble.
 - **Keeping secrets.** Environment variables can be read by every admin and are in the journals. Use
   a file in a volume.
 

@@ -279,6 +279,22 @@ void at_mounts_free(at_mount *mounts, uint32_t n) {
 }
 
 /**
+ * Tells which registry an image comes from.
+ *
+ * @param image  the image
+ * @param out    set to the registry
+ */
+void at_image_registry(const char *image, char out[AT_REGISTRY_MAX + 1]) {
+    size_t n = strcspn(image, "/");
+    snprintf(out, AT_REGISTRY_MAX + 1, "%.*s", n > AT_REGISTRY_MAX ? 0 : (int)n, image);
+
+    /* Without the name of a registry it is Docker Hub, which has two names. */
+    if (!image[n] || !at_registry_valid(out) || strcmp(out, "index.docker.io") == 0) {
+        snprintf(out, AT_REGISTRY_MAX + 1, "docker.io");
+    }
+}
+
+/**
  * Reads a file, if it can be read and is not too large.
  *
  * @param path  its path
