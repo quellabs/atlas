@@ -11,13 +11,11 @@
 /* Tasks that have ended are kept for people to look at: the last ones of each
  * group, and the last ones of all. But one whose node has not confirmed the end
  * is always kept. The node may be away, with the task still running, and must be
- * told to stop it when it returns. */
+ * told to stop it when it returns. So is one whose owner still has to say that
+ * it knows; if it has too many of those, it cannot claim more. */
 #define AT_KEEP_PER_GROUP 20
 #define AT_KEEP_ENDED     1000
-
-/* What the masters save is in one language, its level: see docs/upgrade.md.
- * This was the first one; a cluster that has none saved has this. */
-#define AT_FIRST_LEVEL 5
+#define AT_KEEP_UNSEEN    1000
 
 typedef struct {
     char         id[AT_ID_MAX + 1];
@@ -39,12 +37,14 @@ typedef struct {
     char          message[256];
     uint64_t      epoch, seq; /* the claim that created it */
     uint8_t       health;     /* enum at_health */
-    int           stop;       /* its supervisor wants it stopped */
+    int           stop;       /* its manager wants it stopped */
     uint64_t      ended;      /* its node confirmed the end; a later end has a higher number */
+    int           unseen;     /* its owner is to say so when it knows of the end, and has not yet */
 } at_cluster_task;
 
 typedef struct {
     char     name[AT_ID_MAX + 1];
+    int      secret;
     uint8_t *data;
     size_t   len;
 } at_stored_document;
@@ -64,7 +64,7 @@ typedef struct {
     size_t              ndocuments;
     uint64_t            revision; /* raised by the caller for every change it applies */
     uint64_t            ended;    /* the last number given to a confirmed end */
-    int                 level;    /* the language of what the masters save */
+    int                 version;  /* of what the masters save, an AT_STATE_VERSION; 0 until they agreed on one */
     at_cluster_events   events;
 } at_cluster;
 
@@ -73,6 +73,7 @@ void        at_cluster_free(at_cluster *c);
 
 at_node         *at_cluster_node(const at_cluster *c, const char *id);
 at_cluster_task *at_cluster_find_task(const at_cluster *c, const char *owner, const char *id);
+size_t           at_cluster_taken_ports(const at_cluster *c, const at_node *n, at_taken_port **out);
 
 void at_cluster_node_up(at_cluster *c, const char *id, const at_node_report *report);
 void at_cluster_node_down(at_cluster *c, const char *id);
@@ -80,14 +81,22 @@ void at_cluster_node_lost(at_cluster *c, const char *id);
 
 void at_cluster_task_status(at_cluster *c, const char *node, const at_task_status *s);
 
-at_cluster_task *at_cluster_task_stop(at_cluster *c, const at_task_ref *ref);
+at_cluster_task *at_cluster_task_stop(at_cluster *c, uint64_t epoch, const at_task_ref *ref);
 
-void at_cluster_claim(at_cluster *c, const char *owner, uint64_t epoch, const at_claim *claim,
+void at_cluster_task_seen(at_cluster *c, uint64_t epoch, const at_task_ref *ref);
+
+void at_cluster_claim(at_cluster *c, const char *owner, uint64_t epoch, const at_claim *claim, int keep,
                       at_claim_result *result);
 
 const at_stored_document *at_cluster_document(const at_cluster *c, const char *name);
-void                      at_cluster_set_level(at_cluster *c, uint64_t level);
+const at_stored_document *at_cluster_secret(const at_cluster *c, const char *name);
+void                      at_cluster_check_version(uint64_t version);
+void                      at_cluster_set_version(at_cluster *c, uint64_t version);
 void                      at_cluster_set_document(at_cluster *c, const char *name, const uint8_t *data, size_t len);
+void                      at_cluster_set_secret(at_cluster *c, const char *name, const uint8_t *data, size_t len);
+
+int    at_cluster_manager(const at_cluster *c, const char *id, at_manager_info *info);
+size_t at_cluster_remove_manager(at_cluster *c, const char *id);
 
 /* ---- saving and loading the whole state (snapshot.c) ---- */
 
@@ -98,7 +107,8 @@ enum at_saved_kind {
     AT_SAVED_ENDED,
     AT_SAVED_REVISION,
     AT_SAVED_DOCUMENT,
-    AT_SAVED_LEVEL /* comes first; num = the level */
+    AT_SAVED_SECRET,
+    AT_SAVED_VERSION /* comes first; num = the version of all this */
 };
 
 typedef void (*at_save_cb)(int kind, const char *id, uint64_t num, const uint8_t *data, size_t len, void *ctx);

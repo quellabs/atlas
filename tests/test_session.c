@@ -140,7 +140,7 @@ static int standby; /* of clients that start now */
 
 static void start(cli *x, const char *cluster, uint64_t epoch) {
     static const char *const masters[] = { ADDR };
-    at_client_options        o         = { masters, 1, cluster, "web", AT_ROLE_SUPERVISOR, epoch, 0, standby };
+    at_client_options        o         = { masters, 1, cluster, "web", AT_ROLE_MANAGER, epoch, 0, standby };
     x->client                          = at_client_start(net, &o, &client_handlers, x);
     CHECK(x->client);
 }
@@ -266,7 +266,7 @@ static void step_stale(uv_timer_t *t) {
 static void test_stale_epoch(void) {
     setup();
     uint64_t e;
-    at_fence_admit(fence, AT_ROLE_SUPERVISOR, "web", 0, &e);
+    at_fence_admit(fence, AT_ROLE_MANAGER, "web", 0, &e);
     start(&a, "test", 0);
     uv_timer_start(&step_timer, step_stale, 300, 0);
     finish(1000);
@@ -409,7 +409,7 @@ static void old_frame(at_conn *c, const at_frame *f, void *ctx) {
     at_buf     buf   = { 0 };
     at_hello   hello;
     at_reject  no  = { AT_REJECT_VERSION, NULL, "too new" };
-    at_welcome yes = { 7 };
+    at_welcome yes = { 7, AT_STATE_VERSION };
     CHECK(f->type == AT_MSG_HELLO && at_decode_hello(&arena, f->data, f->len, &hello) == AT_OK);
     old_hellos++;
     if (hello.version > AT_PROTOCOL_OLDEST) {

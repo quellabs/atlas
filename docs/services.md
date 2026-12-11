@@ -1,6 +1,6 @@
 # Services
 
-`atlas supervisor` runs the supervisor for services. It is told what should run, as JSON, and keeps
+`atlas manager supervisor` runs the supervisor for services. It is told what should run, as JSON, and keeps
 it that way.
 
 ```jsonc
@@ -48,7 +48,7 @@ If someone has changed the services on the [web page](web.md), `atlas deploy` do
 accident: it shows what differs, and stops, unless the file was made from the latest one, or
 `--replace` is added.
 
-For trying things out, `atlas supervisor --services FILE` reads a file of its own instead, and looks every
+For trying things out, `atlas manager supervisor --services FILE` reads a file of its own instead, and looks every
 second whether it has changed. What was deployed then does not count.
 
 ## A spare supervisor
@@ -57,10 +57,10 @@ While the supervisor is away, everything keeps running, but nothing is replaced.
 on two machines:
 
 ```
-atlas supervisor services
+atlas manager supervisor services
 ```
 
-This is the folder from `atlas supervisor --create-config services`, whose settings say
+This is the folder from `atlas manager supervisor --create-config services`, whose settings say
 `"standby": true`. They have the same ID, and the same certificate. One does the work; the other waits until that
 one is no longer connected, and takes over. The first, when it returns, becomes the spare one.
 They may also trade places when another master starts to lead. Nothing that runs notices.
@@ -89,7 +89,7 @@ It makes one claim at a time, so that each one can see what the one before it to
 
 ## Where copies go
 
-Only to nodes that have all the volumes the service mounts, and room for it. Of those, to the
+Only to nodes that have all the volumes the service mounts, its ports free, and room for it. Of those, to the
 one with the fewest copies of that service, and if that is a tie, the most free
 memory. Two copies that need the same port cannot share a node. A node that turned out to have
 no room is left alone for 10 seconds.

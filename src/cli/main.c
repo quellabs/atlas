@@ -5,6 +5,7 @@
 #include "cli/cert.h"
 #include "cli/config.h"
 #include "cli/create.h"
+#include "cli/files.h"
 #include "cli/password.h"
 #include "cli/programs.h"
 #include "cli/progress.h"
@@ -41,6 +42,8 @@ static enum {
     STOP,
     MASTERS,
     CHANGE_MASTERS,
+    MANAGERS,
+    REMOVE_MANAGER,
     DEPLOY,
     SERVICES,
     STATUS,
@@ -175,10 +178,25 @@ static void got_task(const at_frame *f) {
 /* ---- commands, once we know the whole state ---- */
 
 /**
+ * Prints which ports of a node are taken, as a column.
+ *
+ * @param n  the node
+ */
+static void print_ports(const at_node_info *n) {
+    int width = 0;
+    for (uint32_t i = 0; i < n->nports; i++) {
+        char name[AT_PORT_NAME];
+        at_view_port_name(&n->ports[i], name);
+        width += printf("%s%s", i ? "," : "", name);
+    }
+    printf("%*s", width < 18 ? 18 - width : 0, "");
+}
+
+/**
  * Prints the nodes.
  */
 static void print_nodes(void) {
-    printf("%-20s %-6s %-14s %15s %21s  %s\n", "NODE", "STATUS", "PLATFORM", "CPU USED", "MEMORY USED (MiB)", "VOLUMES");
+    printf("%-20s %-6s %-14s %15s %21s  %-18s %s\n", "NODE", "STATUS", "PLATFORM", "CPU USED", "MEMORY USED (MiB)", "PORTS USED", "VOLUMES");
     for (size_t i = 0; i < view.nnodes; i++) {
         const at_node_info *n = &view.nodes[i]->info;
         char                platform[2 * AT_ID_MAX + 2], cpu[32], memory[48];
@@ -186,7 +204,8 @@ static void print_nodes(void) {
         snprintf(cpu, sizeof cpu, "%.2f / %.2f", n->used.cpu_milli / 1000.0, n->total.cpu_milli / 1000.0);
         snprintf(memory, sizeof memory, "%llu / %llu", (unsigned long long)(n->used.memory >> 20),
                  (unsigned long long)(n->total.memory >> 20));
-        printf("%-20s %-6s %-14s %15s %21s ", n->id, node_status_name(n->status), platform, cpu, memory);
+        printf("%-20s %-6s %-14s %15s %21s  ", n->id, node_status_name(n->status), platform, cpu, memory);
+        print_ports(n);
         for (uint32_t k = 0; k < n->nvolumes; k++) {
             printf(" %s", n->volumes[k]);
         }
@@ -263,7 +282,7 @@ static void send_claim(void) {
     static char chosen[AT_ID_MAX + 1];
     const char *node = on_node || seq ? on_node : choose_node();
     if (!node) {
-        fprintf(stderr, "no connected node has room for this task, and the volumes it needs\n");
+        fprintf(stderr, "no connected node has room for this task, and the volumes and free ports it needs\n");
         finish(1);
         return;
     }
@@ -485,10 +504,11 @@ static void got_master_result(const at_frame *f) {
  * @param type  the message type
  */
 static void send_document(uint16_t type) {
-    at_document m = { document.name, NULL, 0 };
-    at_buf      b = { 0 };
-    if (at_encode_document(&b, type == AT_MSG_DOCUMENT_SET ? &document : &m) != AT_OK) {
-        at_die("the supervisor's ID is not valid");
+    int         whole = type == AT_MSG_DOCUMENT_SET || type == AT_MSG_SECRET_SET;
+    at_document m     = { document.name, NULL, 0 };
+    at_buf      b     = { 0 };
+    if (at_encode_document(&b, whole ? &document : &m) != AT_OK) {
+        at_misuse("atlas --help", "\"%s\" is not the ID of a manager", m.name);
     }
     at_client_send(client, type, 1, &b);
     at_buf_free(&b);
@@ -500,7 +520,7 @@ static void send_document(uint16_t type) {
 static void watch_services(void) {
     at_buf empty     = { 0 };
     supervisor_known = 0;
-    send_document(AT_MSG_SUPERVISOR);
+    send_document(AT_MSG_MANAGER);
     at_client_send(client, AT_MSG_WATCH, 0, &empty);
 }
 
@@ -527,7 +547,7 @@ static void got_supervisor(const at_frame *f) {
 static void on_progress(uv_timer_t *timer) {
     static unsigned ticks;
     if (++ticks % 4 == 0) {
-        send_document(AT_MSG_SUPERVISOR);
+        send_document(AT_MSG_MANAGER);
     }
     if (!synced || !supervisor_known) {
         return;
@@ -572,12 +592,6 @@ static void start_deploy(void) {
         send_document(replace ? AT_MSG_DOCUMENT_SET : AT_MSG_DOCUMENT_GET);
         return;
     }
-    if (at_client_version(client) < 8) {
-        fprintf(stderr, "The cluster has to be upgraded before it can log in to registries; see atlas upgrade.\n");
-        finish(1);
-        return;
-    }
-
     at_buf b = { 0 };
     if (at_encode_login(&b, &settings.logins[logins_done]) == AT_OK) {
         at_client_send(client, AT_MSG_LOGIN_SET, 1, &b);
@@ -610,15 +624,34 @@ static void got_login(const at_frame *f) {
 }
 
 /**
- * Handles the news that the services, or the password, have been stored.
+ * Sends the password: the secret of the supervisor whose page it is for.
  */
-static void on_deployed(void) {
-    if (command == PASSWORD) {
+static void send_password(void) {
+    send_document(AT_MSG_SECRET_SET);
+}
+
+/**
+ * Handles whether the password has been stored.
+ *
+ * @param f  the message
+ */
+static void got_password(const at_frame *f) {
+    at_arena         arena = { 0 };
+    at_master_result r     = read_result(f, &arena);
+    if (r.ok) {
         printf("The password is set. The web page is on the server of the supervisor, at port 7480:\n");
         printf(tls_dir ? "  https://SERVER:7480\n" : "  http://127.0.0.1:7480\n");
-        finish(0);
-        return;
+    } else {
+        fprintf(stderr, "The password has not been set: %s\n", r.message);
     }
+    finish(!r.ok);
+    at_arena_free(&arena);
+}
+
+/**
+ * Handles the news that the services have been stored.
+ */
+static void on_deployed(void) {
     deployed = 1;
     printf("deployed %zu services\n", services.n);
     fflush(stdout);
@@ -809,6 +842,61 @@ static void upgrade(int result) {
     }
 }
 
+/* ---- managers ---- */
+
+/**
+ * Asks for the managers, or to remove one.
+ */
+static void ask_managers(void) {
+    at_buf empty = { 0 };
+    if (at_client_version(client) < AT_PROTOCOL_MANAGERS) {
+        fprintf(stderr, "the masters have an older Atlas, which cannot do that; see atlas upgrade\n");
+        finish(1);
+    } else if (command == MANAGERS) {
+        at_client_send(client, AT_MSG_MANAGERS, 1, &empty);
+    } else {
+        send_document(AT_MSG_MANAGER_REMOVE);
+    }
+}
+
+/**
+ * Prints the managers.
+ *
+ * @param f  the message with the list
+ */
+static void print_managers(const at_frame *f) {
+    at_arena        arena = { 0 };
+    at_manager_list list;
+    if (at_decode_manager_list(&arena, f->data, f->len, &list) != AT_OK) {
+        at_die("bad message from the master");
+    }
+
+    printf("%-20s %-10s %7s %9s %13s\n", "MANAGER", "STATUS", "TASKS", "CPU", "MEMORY (MiB)");
+    for (uint32_t i = 0; i < list.nmanagers; i++) {
+        const at_manager_info *m = &list.managers[i];
+        printf("%-20s %-10s %7u %9.2f %13llu\n", m->id, m->connected ? "connected" : "away", m->ntasks, m->used.cpu_milli / 1000.0, (unsigned long long)(m->used.memory >> 20));
+    }
+    at_arena_free(&arena);
+    finish(0);
+}
+
+/**
+ * Handles the answer to whether a manager could be removed.
+ *
+ * @param f  the message
+ */
+static void got_removed(const at_frame *f) {
+    at_arena         arena = { 0 };
+    at_master_result r     = read_result(f, &arena);
+    if (r.ok) {
+        printf("%s removed%s%s\n", document.name, *r.message ? "; " : "", r.message);
+    } else {
+        fprintf(stderr, "cannot remove %s: %s\n", document.name, r.message);
+    }
+    finish(!r.ok);
+    at_arena_free(&arena);
+}
+
 /* ---- session ---- */
 
 /**
@@ -825,10 +913,12 @@ static void on_ready(at_client *c, void *ctx) {
         upgrade(at_upgrade_connected(c));
     } else if (command == CHANGE_MASTERS) {
         send_change();
+    } else if (command == MANAGERS || command == REMOVE_MANAGER) {
+        ask_managers();
     } else if (command == DEPLOY && !deployed) {
         start_deploy();
     } else if (command == PASSWORD) {
-        send_document(AT_MSG_DOCUMENT_SET);
+        send_password();
     } else if (command == SERVICES) {
         send_document(AT_MSG_DOCUMENT_GET);
     } else if (command == DEPLOY || command == STATUS) {
@@ -915,6 +1005,9 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
     case AT_MSG_DOCUMENT_SET:
         on_deployed();
         break;
+    case AT_MSG_SECRET_SET:
+        got_password(f);
+        break;
     case AT_MSG_DOCUMENT_GET:
         if (command == STATUS) {
             got_services(f);
@@ -924,8 +1017,14 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
             print_document(f);
         }
         break;
-    case AT_MSG_SUPERVISOR:
+    case AT_MSG_MANAGER:
         got_supervisor(f);
+        break;
+    case AT_MSG_MANAGERS:
+        print_managers(f);
+        break;
+    case AT_MSG_MANAGER_REMOVE:
+        got_removed(f);
         break;
     case AT_MSG_LOGIN_SET:
         got_login(f);
@@ -1023,7 +1122,7 @@ static void print_usage(FILE *out) {
             "                             run these services and no others, and wait until they\n"
             "                             do; ID is their supervisor's, default services; with\n"
             "                             --replace even if they were changed on the web page\n"
-            "  password                   set the password of the web page\n"
+            "  password [ID]              set the password of the web page; ID as for services\n"
             "  status [ID]                how the services are doing\n"
             "  logs [--lines N] NAME      what a service or task has written; default 100 lines\n"
             "  services [ID]              print what was deployed\n"
@@ -1051,6 +1150,8 @@ static void print_usage(FILE *out) {
             "  masters                    list the masters\n"
             "  masters add ID ADDR        let a new master take part\n"
             "  masters remove ID\n"
+            "  managers                   list the managers, and what they use\n"
+            "  managers remove ID         stop the tasks of a manager that is gone, and forget it\n"
             "  cert create|issue ...      make certificates\n"
             "  upgrade FILE [--ca FOLDER] replace Atlas on all servers by the program FILE, one\n"
             "                             server at a time; FOLDER has the cluster's key, default ca\n"
@@ -1060,11 +1161,12 @@ static void print_usage(FILE *out) {
             "These keep running, on servers:\n"
             "  master FOLDER              keeps the state of the cluster\n"
             "  worker FOLDER              runs containers\n"
-            "  supervisor FOLDER          keeps the services running\n"
+            "  manager supervisor FOLDER  keeps the services running\n"
+            "  manager NAME -- PROGRAM    a manager of your own, see atlas manager --help\n"
             "The FOLDER has its settings. These make one, to copy to the server:\n"
             "  master --create-config NAME ADDRESS\n"
             "  worker --create-config NAME\n"
-            "  supervisor --create-config services\n"
+            "  manager supervisor --create-config services\n"
             "For their options: atlas worker --help, and so on. All three, to try Atlas on this\n"
             "machine, without a FOLDER: atlas dev [WORKER OPTION]...\n"
             "\n"
@@ -1371,6 +1473,8 @@ static int parse_look(int argc, char **argv) {
         show_all = argc;
     } else if (strcmp(name, "masters") == 0 && argc == 0) {
         command = MASTERS;
+    } else if (strcmp(name, "managers") == 0 && argc == 0) {
+        command = MANAGERS;
     } else if ((strcmp(name, "services") == 0 || strcmp(name, "status") == 0) && argc <= 1) {
         command       = name[1] == 'e' ? SERVICES : STATUS;
         document.name = argc ? argv[1] : "services";
@@ -1394,9 +1498,12 @@ static int parse_act(int argc, char **argv) {
     if (strcmp(name, "upgrade") == 0) {
         command = UPGRADE;
         at_upgrade_args(argc, argv);
-    } else if (strcmp(name, "password") == 0 && argc == 0) {
+    } else if (strcmp(name, "password") == 0 && argc <= 1) {
         command       = PASSWORD;
-        document.name = AT_PASSWORD_DOCUMENT;
+        document.name = argc ? argv[1] : "services";
+        if (!at_id_valid(document.name)) {
+            at_misuse("atlas --help", "\"%s\" is not the ID of a supervisor", document.name);
+        }
         document.data = (const uint8_t *)at_ask_password();
         document.len  = (uint32_t)strlen((const char *)document.data);
     } else if (strcmp(name, "run") == 0) {
@@ -1410,6 +1517,9 @@ static int parse_act(int argc, char **argv) {
     } else if (strcmp(name, "masters") == 0 && argc == 2 && strcmp(argv[1], "remove") == 0) {
         command = CHANGE_MASTERS;
         change  = (at_master_change){ 0, argv[2], "" };
+    } else if (strcmp(name, "managers") == 0 && argc == 2 && strcmp(argv[1], "remove") == 0) {
+        command       = REMOVE_MANAGER;
+        document.name = argv[2];
     } else {
         return strcmp(name, "deploy") == 0 && parse_deploy(argc, argv);
     }
@@ -1423,7 +1533,7 @@ static int parse_act(int argc, char **argv) {
  * @param argv  the name, and the arguments
  */
 static void parse_command(int argc, char **argv) {
-    static const char *const commands[] = { "nodes", "tasks", "masters", "services", "status", "logs", "run", "stop", "deploy", "connect", "password", "upgrade", "master", "worker", "supervisor", "dev" };
+    static const char *const commands[] = { "nodes", "tasks", "masters", "managers", "services", "status", "logs", "run", "stop", "deploy", "connect", "password", "upgrade", "master", "worker", "manager", "dev" };
     if (argc && strcmp(argv[1], "--help") == 0) {
         print_usage(stdout);
         exit(0);
@@ -1467,6 +1577,40 @@ static void run(void) {
 }
 
 /**
+ * Runs a manager of one's own.
+ *
+ * @param argc  number of arguments
+ * @param argv  "manager", its name or its folder with settings, and the rest
+ * @return      the exit status
+ */
+static int run_manager(int argc, char **argv) {
+    const char *help = "atlas manager --help";
+    if (argc > 1 && strcmp(argv[1], "--create-config") == 0) {
+        return at_create_command("manager", argc - 1, argv + 1);
+    }
+    if (argc > 1 && strcmp(argv[1], "--help") == 0) {
+        return at_manager_main(argc, argv, NULL);
+    }
+    at_log_as("manager");
+    if (argc < 2 || argv[1][0] == '-') {
+        at_misuse(help, "which manager? Such as: atlas manager supervisor, or atlas manager batch -- python batch.py");
+    }
+
+    char       *config = at_path_join(argv[1], "config.json");
+    const char *folder = at_path_exists(config) ? argv[1] : NULL;
+    free(config);
+    if (folder) {
+        argv = at_config_args("manager", &argc, argv);
+    } else if (!at_id_valid(argv[1])) {
+        at_misuse(help, "\"%s\" is not a folder with settings, nor a name for a manager, of small letters, digits, dots and dashes", argv[1]);
+    }
+
+    at_install_start();
+    at_keeper_child();
+    return at_manager_main(argc, argv, folder);
+}
+
+/**
  * Runs one of the parts that keep running, if that is what is asked.
  *
  * @param argc  number of arguments
@@ -1484,8 +1628,16 @@ static int run_part(int argc, char **argv) {
         { "dev",        at_dev_main        },
     };
 
+    int manager = argc > 1 && strcmp(argv[1], "manager") == 0;
+    if (manager) { /* its name follows */
+        argc--;
+        argv++;
+    }
+    if (manager && (argc < 2 || strcmp(argv[1], "supervisor") != 0)) {
+        return run_manager(argc, argv);
+    }
     for (size_t i = 0; argc > 1 && i < sizeof parts / sizeof *parts; i++) {
-        if (strcmp(argv[1], parts[i].name) == 0) {
+        if (strcmp(argv[1], parts[i].name) == 0 && manager == (parts[i].run == at_supervisor_main)) {
             at_log_as(parts[i].name);
             argc--;
             argv++;

@@ -2,6 +2,7 @@
 
 #include "core/util.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -25,7 +26,7 @@ at_view_node *at_view_find_node(const at_view *v, const char *id) {
  * Finds a task.
  *
  * @param v      the view
- * @param owner  the supervisor that owns it
+ * @param owner  the manager that owns it
  * @param id     its ID
  * @return       the task, or NULL
  */
@@ -65,6 +66,16 @@ at_view_node *at_view_got_node(at_view *v, const at_frame *f) {
     n->arena = arena;
     n->info  = info;
     return n;
+}
+
+/**
+ * Names a port.
+ *
+ * @param p    the port
+ * @param out  set to the name, such as 80 or 53/udp
+ */
+void at_view_port_name(const at_taken_port *p, char out[AT_PORT_NAME]) {
+    snprintf(out, AT_PORT_NAME, "%u%s", (unsigned)p->port, p->protocol == AT_UDP ? "/udp" : "");
 }
 
 /**
@@ -131,19 +142,39 @@ int at_view_has_volumes(const at_view_node *n, const at_task *t) {
 }
 
 /**
- * Checks whether a node can run a task: it is connected, has enough free
+ * Checks whether a node has room for a task: it is connected, has enough free
  * resources and has the volumes. Its ports may still be taken.
+ *
+ * @param n  the node
+ * @param t  the task
+ * @return   nonzero if it has
+ */
+int at_view_has_room(const at_view_node *n, const at_task *t) {
+    const at_resources *total = &n->info.total, *used = &n->info.used, *r = &t->resources;
+    if (!at_view_has_volumes(n, t) || used->cpu_milli > total->cpu_milli || used->memory > total->memory) {
+        return 0;
+    }
+    return r->cpu_milli <= total->cpu_milli - used->cpu_milli && r->memory <= total->memory - used->memory;
+}
+
+/**
+ * Checks whether a node can run a task: it has room for it, and its ports are
+ * free.
  *
  * @param n  the node
  * @param t  the task
  * @return   nonzero if it can
  */
 int at_view_fits(const at_view_node *n, const at_task *t) {
-    const at_resources *total = &n->info.total, *used = &n->info.used, *r = &t->resources;
-    if (!at_view_has_volumes(n, t) || used->cpu_milli > total->cpu_milli || used->memory > total->memory) {
-        return 0;
+    for (uint32_t i = 0; i < t->nports; i++) {
+        for (uint32_t k = 0; k < n->info.nports; k++) {
+            const at_taken_port *p = &n->info.ports[k];
+            if (p->port == t->ports[i].host && p->protocol == t->ports[i].protocol) {
+                return 0;
+            }
+        }
     }
-    return r->cpu_milli <= total->cpu_milli - used->cpu_milli && r->memory <= total->memory - used->memory;
+    return at_view_has_room(n, t);
 }
 
 /**

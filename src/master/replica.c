@@ -320,6 +320,23 @@ static int load_entry(at_replica *r, const at_record *rec) {
 }
 
 /**
+ * Checks whether an entry of the journal is one that we can read: a term, a
+ * kind and a record.
+ *
+ * @param r    the replica
+ * @param rec  the entry
+ */
+static void check_entry(at_replica *r, const at_record *rec) {
+    at_record      inner;
+    char           id[AT_RECORD_ID_MAX + 1];
+    const uint8_t *data = rec->data + 9;
+    size_t         left = rec->len - 9;
+    if (rec->len > 9 && rec->data[8] == AT_ENTRY_RECORD && at_record_read(&data, &left, &inner, id)) {
+        r->h.check(&inner, r->ctx);
+    }
+}
+
+/**
  * Loads a record of the journal.
  *
  * @param rec  the record
@@ -333,6 +350,7 @@ static void on_load(const at_record *rec, void *ctx) {
         at_raft_load_vote(r->raft, rec->num, rec->id);
         break;
     case J_ENTRY:
+        check_entry(r, rec);
         ok = load_entry(r, rec);
         break;
     case J_SNAPSHOT:
@@ -430,8 +448,8 @@ static void on_tell(const char *text, void *ctx) {
  */
 static void on_ready(at_client *c, void *ctx) {
     link *l = ctx;
-    if (at_client_version(c) < l->replica->h.level(l->replica->ctx)) {
-        at_log("master %s is too old for this cluster; it has to be upgraded", l->id);
+    if (at_client_state(c) < l->replica->h.version(l->replica->ctx)) {
+        at_log("master %s cannot read what the others save", l->id);
         l->refused = 1;
         at_client_stop(c);
         return;
@@ -828,6 +846,15 @@ at_replica *at_replica_start(at_net *net, const at_replica_options *o, const at_
     uv_timer_start(&r->timer, on_tick, AT_RAFT_TICK_MS, AT_RAFT_TICK_MS);
     settle(r);
     return r;
+}
+
+/**
+ * Has old records removed from the journal soon.
+ *
+ * @param r  the replica
+ */
+void at_replica_compact(at_replica *r) {
+    at_journal_compact(r->journal);
 }
 
 /**

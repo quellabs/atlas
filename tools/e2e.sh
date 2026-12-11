@@ -1,10 +1,11 @@
 #!/bin/sh
 # End-to-end test: masters and two workers running real containers.
-# Usage: tools/e2e.sh BUILD_DIR   (needs Docker; takes about nine minutes;
+# Usage: tools/e2e.sh BUILD_DIR   (needs Docker and Python; takes about 25 minutes;
 # a Docker that is elsewhere must see the same files, in $TMPDIR)
 # Touches only containers labelled atlas.cluster=atlas-e2e.
 set -u
 bin=$(cd "$1" && pwd)
+script=$(cd "$(dirname "$0")" && pwd)/e2e.sh
 dir=$(mktemp -d)
 cluster=atlas-e2e
 port=17700
@@ -38,7 +39,7 @@ END
     eval "worker$1=$!"
 }
 start_services() {
-    (cd "$dir" && exec "$bin/atlas" supervisor --cluster $cluster --master $ATLAS_MASTER --tls services --no-web --services services.json 2>>services.log) &
+    (cd "$dir" && exec "$bin/atlas" manager supervisor --cluster $cluster --master $ATLAS_MASTER --tls services --no-web --services services.json 2>>services.log) &
     services=$!
 }
 # Describes a service that stops quickly when asked to.
@@ -92,7 +93,7 @@ cert issue ca master m2 m2
 cert issue ca master m3 m3
 "$bin/atlas" worker --create-config e2e-1 --master $ATLAS_MASTER --cluster $cluster
 "$bin/atlas" worker --create-config e2e-2 --master $ATLAS_MASTER --cluster $cluster
-cert issue ca supervisor services services
+cert issue ca manager services services
 cert issue ca admin me admin
 cert create ca2
 cert issue ca2 admin me stranger
@@ -106,6 +107,75 @@ start_master; start_worker 1; start_worker 2
 
 check "both nodes connect" within 15 "e2e-1 +up" atlas nodes
 check "both nodes connect (2)" within 15 "e2e-2 +up" atlas nodes
+
+# A manager of one's own: the example, which runs jobs.
+python=$(command -v python >/dev/null && echo python || echo python3)
+examples=${script%/*}/../examples
+"$bin/atlas" manager --create-config batch --master $ATLAS_MASTER --cluster $cluster -- $python batch.py jobs.json results.txt >/dev/null
+cp "$examples/batch.py" batch/
+job() { echo "{ \"id\": \"$1\", \"image\": \"$image\", \"cpu\": 0.5, \"memory\": 16777216, \"args\": [\"sh\", \"-c\", \"sleep $2; exit $3\"] }"; }
+echo "[$(job j1 1 0), $(job j2 1 0), $(job j3 1 0), $(job j4 1 0), $(job j5 1 0), $(job j6 1 3)]" >batch/jobs.json
+run_batch() { timeout 120 "$bin/atlas" manager batch "$@" 2>>batch.log; }
+ran() { sort "batch/results.txt" | tr -d '\r' | sed 's/ *$//' | tr '\n' ','; }
+check "a manager of one's own runs" run_batch
+check "it has run every job once" [ "$(ran)" = "j1 exited 0,j2 exited 0,j3 exited 0,j4 exited 0,j5 exited 0,j6 exited 3," ]
+check "and knows the results after a restart" run_batch
+check "without running anything again" [ "$(ran | tr ',' '\n' | wc -l)" = 6 ]
+
+# It is killed, and later the master, while jobs run.
+rm batch/results.txt
+echo "[$(job k1 6 0), $(job k2 6 0), $(job k3 1 0), $(job k4 12 0), $(job k5 1 0), $(job k6 1 0)]" >batch/jobs.json
+"$bin/atlas" manager batch 2>>batch.log &
+batch=$!
+check "it runs other jobs" within 15 "batch/k4 .* running" atlas tasks
+kill -9 $batch; wait $batch 2>/dev/null
+check "which keep running when it is gone" within 1 "batch/k4 .* running" atlas tasks
+run_batch & batch=$!
+check "it starts again" within 10 "batch/k6 .* (running|starting|exited)" atlas tasks --all
+kill -9 $master; wait $master 2>/dev/null
+sleep 2
+start_master
+wait $batch; code=$?
+check "it goes on when the master returns" [ $code = 0 ]
+check "every job has run once" [ "$(ran)" = "k1 exited 0,k2 exited 0,k3 exited 0,k4 exited 0,k5 exited 0,k6 exited 0," ]
+
+# Mistakes, and two with the same ID.
+cat >batch/wrong.py <<'END'
+import sys
+print("oops")
+print('{"claim": {"id": 7, "tasks": [{"id": "x", "node": "e2e-1"}]}}')
+print('{"claim": {"id": 8, "tasks": [{"id": "x", "node": "nowhere", "image": "x"}]}}')
+print('{"log": {"task": "nothing"}}')
+for line in sys.stdin:
+    if '"error"' in line or '"claim"' in line:
+        print(line.strip(), file=sys.stderr, flush=True)
+END
+"$bin/atlas" manager batch -- $python batch/wrong.py 2>wrong.log &
+batch=$!
+check "it is told what it did wrong" within 5 "error.:.*JSON" cat wrong.log
+check "also with a claim" within 5 'id":7.*invalid.*no .."?image' cat wrong.log
+check "or if the master refuses one" within 5 'id":8.*no_node.*"task":"x"' cat wrong.log
+check "or if there is no such task" within 5 'task":"nothing","error"' cat wrong.log
+timeout 60 "$bin/atlas" manager batch -- $python -c 'import sys; sys.exit(9)' 2>>batch.log & second=$!
+check "a second one waits" within 10 "standing by" tail -n 3 batch.log
+kill -9 $batch; wait $batch 2>/dev/null
+wait $second; code=$?
+check "until the first is gone, and passes on how its program ends" [ $code = 9 ]
+
+# Managers are listed, and one that is gone can be removed.
+echo "[$(job r1 600 0)]" >batch/jobs.json
+"$bin/atlas" manager batch 2>>batch.log &
+batch=$!
+check "a manager is listed" within 15 "batch +connected +1 +0.50 +16" atlas managers
+check "it is not removed while it runs" within 1 "cannot remove batch: it is running, at 127.0.0.1" atlas managers remove batch
+kill -9 $batch; wait $batch 2>/dev/null
+check "nor does it vanish by itself" within 10 "batch +away +1 " atlas managers
+check "its task runs" within 10 "batch/r1 .* running" atlas tasks
+check "it can be removed" within 1 "batch removed; its task is being stopped" atlas managers remove batch
+check "which stops its task" absent 20 "batch/r1" atlas tasks
+check "and then it is gone" absent 2 "batch" atlas managers
+check "so it cannot be removed again" within 1 "no such manager" atlas managers remove batch
+check "nor what people run" within 1 "no such manager" atlas managers remove cli
 
 with() { # certificates, command...
     tls=$1; shift
@@ -138,8 +208,13 @@ check "a task ID cannot be reused" within 1 "claim rejected: the task ID" atlas 
 
 atlas run --name web --node e2e-2 --port 18080:80 $image sh -c 'mkdir /www; echo hello-atlas >/www/index.html; exec httpd -f -p 80 -h /www' >/dev/null
 check "a published port works" within 5 hello-atlas curl -s http://127.0.0.1:18080/
-check "a taken port is rejected" within 1 "claim rejected: not enough resources, or a port" atlas run --node e2e-2 --port 18080:81 $image true
+check "a node shows its taken ports" within 1 "e2e-2 .* 18080 .*e2e-data" atlas nodes
+check "a taken port is rejected" within 1 "claim rejected: a port is taken" atlas run --node e2e-2 --port 18080:81 $image true
+check "and avoided if there is a choice" within 1 "on e2e-1: claimed" atlas run --port 18080:81 $image true
 check "stopping a task works" within 1 "cli/web on e2e-2: exited" atlas stop cli/web
+check "and frees its port" absent 1 "e2e-2 .* 18080 " atlas nodes
+check "which another task can then have" within 1 "on e2e-2: running" atlas run --name again --node e2e-2 --port 18080:80 $image sleep 600
+atlas stop cli/again >/dev/null
 check "ended containers are cleaned up" absent 20 "T-(web|code)" containers -a
 
 check "a node shows its volumes" within 1 "e2e-2 .* e2e-data e2e-gone" atlas nodes
@@ -156,7 +231,7 @@ check "and another one finds that" wait_for 0 --mount e2e-data:/data $image grep
 check "it is on the node" grep -q kept "$dir/data/file"
 check "a read-only mount cannot be changed" wait_for 1 --mount e2e-data:/data:ro $image sh -c 'echo changed >/data/file'
 check "and is not" grep -q kept "$dir/data/file"
-check "without the volume there is no place" within 1 "volumes it needs" atlas run --mount e2e-none:/data $image true
+check "without the volume there is no place" within 1 "no connected node has room .* volumes" atlas run --mount e2e-none:/data $image true
 check "the master checks that too" within 1 "claim rejected: .* volume" atlas run --node e2e-1 --mount e2e-data:/data $image true
 check "a volume that is not there fails with a reason" within 1 "failed \(.*(exist|no such)" atlas run --memory 16m --mount e2e-gone:/data $image true
 check "and is not created" [ ! -e "$dir/gone" ]
@@ -352,7 +427,7 @@ start_worker() {
     eval "worker$1=$!"
 }
 start_services() {
-    (cd "$dir" && exec "$bin/atlas" supervisor --cluster $cluster --master $first --master $second --master $third --tls services --no-web --services services.json 2>>services.log) &
+    (cd "$dir" && exec "$bin/atlas" manager supervisor --cluster $cluster --master $first --master $second --master $third --tls services --no-web --services services.json 2>>services.log) &
     services=$!
 }
 service 2 $image one
@@ -415,7 +490,7 @@ check "three again" within 15 "^m$old .* up +yes" atlas masters
 # The services move into the cluster.
 kill -9 $services
 standby() { # number
-    "$bin/atlas" supervisor --cluster $cluster --master $first --master $second --master $third --tls services --web 127.0.0.1:1778$1 --standby 2>>"$dir/standby$1.log" &
+    "$bin/atlas" manager supervisor --cluster $cluster --master $first --master $second --master $third --tls services --web 127.0.0.1:1778$1 --standby 2>>"$dir/standby$1.log" &
     eval "s$1=$!"
 }
 standby 1
@@ -449,7 +524,7 @@ change() { # service, whether it is new, JSON, base
 paged='{"image":"'$image'","memory":"16m","args":["sh","-c","echo hello-page; trap exit TERM; while :; do sleep 0.2; done"]}'
 check "there is a web page" within 5 "<title>Atlas" web $page/
 check "without https too" within 1 "Location: https://127.0.0.1:17781/" curl -si http://127.0.0.1:17781/
-check "it is of no use without a password" within 1 '"password":false.* 401' web $page/api/state
+check "it is of no use without a password" within 1 '"password":false,"id":"services".* 401' web $page/api/state
 check "which can be set" within 1 "password is set" password "the first password"
 check "not a short one" within 1 "at least 10" password "short"
 check "then it has to be given" within 2 '"password":true.* 401' web $page/api/state
@@ -564,7 +639,7 @@ check "without waiting is possible too" [ "$(atlas deploy --no-wait services.jso
 check "what was deployed can be seen" within 1 "V.*deployed" atlas services
 kill -9 $s1
 docker kill $(containers | grep T-web | head -n 1) >/dev/null
-check "the status shows that no supervisor is there" within 1 "No supervisor is connected|^web +. of 2" atlas status
+check "the status shows that no supervisor is there" within 1 "The supervisor is not connected|^web +. of 2" atlas status
 check "the second takes over" within 40 "connected to the master" cat "$dir/standby2.log"
 check "and replaces a copy" within 25 "copies: 2" copies
 page=https://127.0.0.1:17782

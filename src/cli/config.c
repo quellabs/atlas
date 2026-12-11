@@ -21,26 +21,48 @@ enum kind {
 
 static const struct {
     const char *key, *option;
-    const char *parts; /* their first letters */
+    const char *parts; /* their letters, see letter_of */
     enum kind   kind;
 } keys[] = {
-    { "name",       "--name",       "mw",  TEXT   },
-    { "id",         "--id",         "s",   TEXT   },
-    { "cluster",    "--cluster",    "mws", TEXT   },
-    { "tls",        "--tls",        "mws", PATH   },
-    { "masters",    "--master",     "ws",  LIST   },
-    { "listen",     "--listen",     "m",   TEXT   },
-    { "address",    "--address",    "m",   TEXT   },
-    { "journal",    "--journal",    "m",   PATH   },
-    { "lost_after", "--lost-after", "m",   TEXT   },
-    { "docker",     "--docker",     "w",   TEXT   },
-    { "cpu",        "--cpu",        "w",   TEXT   },
-    { "memory",     "--memory",     "w",   TEXT   },
-    { "volumes",    "--volume",     "w",   PAIRS  },
-    { "keep",       "--keep",       "w",   TEXT   },
-    { "standby",    "--standby",    "s",   SWITCH },
-    { "web",        "--web",        "s",   PAGE   },
+    { "name",       "--name",       "mw",   TEXT   },
+    { "id",         "--id",         "so",   TEXT   },
+    { "cluster",    "--cluster",    "mwso", TEXT   },
+    { "tls",        "--tls",        "mwso", PATH   },
+    { "masters",    "--master",     "wso",  LIST   },
+    { "listen",     "--listen",     "m",    TEXT   },
+    { "address",    "--address",    "m",    TEXT   },
+    { "journal",    "--journal",    "m",    PATH   },
+    { "lost_after", "--lost-after", "m",    TEXT   },
+    { "docker",     "--docker",     "w",    TEXT   },
+    { "cpu",        "--cpu",        "w",    TEXT   },
+    { "memory",     "--memory",     "w",    TEXT   },
+    { "volumes",    "--volume",     "w",    PAIRS  },
+    { "keep",       "--keep",       "w",    TEXT   },
+    { "standby",    "--standby",    "so",   SWITCH },
+    { "web",        "--web",        "s",    PAGE   },
+    { "program",    "--program",    "o",    LIST   },
 };
+
+/**
+ * Returns the command that starts a part.
+ *
+ * @param part  the part; "manager" is one of your own
+ * @return      the command, without "atlas"
+ */
+const char *at_part_command(const char *part) {
+    return strcmp(part, "supervisor") == 0 ? "manager supervisor" : part;
+}
+
+/**
+ * Returns the letter that stands for a part.
+ *
+ * @param part  the part
+ * @return      m for master, w for worker, s for supervisor, o for a manager of
+ *              your own
+ */
+static char letter_of(const char *part) {
+    return strcmp(part, "manager") == 0 ? 'o' : part[0];
+}
 
 /* ---- from keys to options ---- */
 
@@ -186,11 +208,11 @@ static int read_all(at_config *c, const char *part, const char *dir, yyjson_val 
     yyjson_obj_foreach(root, i, n, key, value) {
         const char *name = yyjson_get_str(key);
         size_t      k    = 0;
-        while (k < nkeys && (strcmp(keys[k].key, name) != 0 || !strchr(keys[k].parts, part[0]))) {
+        while (k < nkeys && (strcmp(keys[k].key, name) != 0 || !strchr(keys[k].parts, letter_of(part)))) {
             k++;
         }
         if (k == nkeys) {
-            snprintf(error, size, "there is no setting \"%s\" for atlas %s", name, part);
+            snprintf(error, size, "there is no setting \"%s\" for atlas %s", name, at_part_command(part));
             return 0;
         }
 
@@ -298,8 +320,8 @@ char **at_config_args(const char *part, int *argc, char **argv) {
     char *path = at_path_join(argv[1], "config.json");
     if (!at_path_exists(path)) {
         char help[64];
-        snprintf(help, sizeof help, "atlas %s --help", part);
-        at_misuse(help, "there is no %s. To make such a folder, on your own computer: atlas %s --create-config NAME", path, part);
+        snprintf(help, sizeof help, "atlas %s --help", at_part_command(part));
+        at_misuse(help, "there is no %s. To make such a folder, on your own computer: atlas %s --create-config NAME", path, at_part_command(part));
     }
 
     add(&c, argv[0]);

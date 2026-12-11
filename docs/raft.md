@@ -17,7 +17,7 @@ The masters agree on one list of records, the **log**, and each applies it to it
 the state. Since [applying is deterministic](state.md), the copies are the same.
 
 They choose a **leader**. Only the leader adds to the log, and only it talks to workers,
-supervisors and people; the others refer them to it. A record is **committed** when most
+managers and people; the others refer them to it. A record is **committed** when most
 masters have it on disk. From then on it cannot get lost, since any new leader must be chosen
 by most masters, and so by at least one that has the record. Masters do not vote for one whose
 log is behind their own.
@@ -95,19 +95,18 @@ masters, so two clusters cannot get mixed up, even if they have the same name.
 voted, and no longer know it. When a leader greets it as a master with a vote while it knows nothing,
 it refuses and says so. It has to be removed and added again.
 
-**A master that is too old is refused**, once the others have been upgraded and save what it would
-not understand. See [upgrade.md](upgrade.md#versions-that-understand-each-other).
+**A master that cannot read what the others save is refused.** See [upgrade.md](upgrade.md#versions).
 
 ## What others notice
 
-Workers, supervisors and the `atlas` command may be given any master, or several. One that is not the
+Workers, managers and the `atlas` command may be given any master, or several. One that is not the
 leader tells them who is. When a leader is lost, they are all disconnected; they look for the new
 one, and report or ask for everything again, as after any disconnect.
 
 Meanwhile containers keep running. The new leader considers every node disconnected until its worker
 returns, and waits the usual minute before declaring it lost.
 
-A claim that was under way may or may not have been committed. The supervisor finds out from the new
+A claim that was under way may or may not have been committed. The manager finds out from the new
 state, or sends it again.
 
 ## Operating

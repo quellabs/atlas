@@ -28,6 +28,7 @@ static void test_valid(void) {
     CHECK(parse("supervisor", "{\"standby\": true, \"id\": \"s\"}") && are("--standby --id s"));
     CHECK(parse("supervisor", "{\"standby\": false}") && are(""));
     CHECK(parse("master", "{}") && are(""));
+    CHECK(parse("manager", "{\"id\": \"b\", \"program\": [\"python\", \"b.py\"]}") && are("--id b --program python --program b.py"));
     CHECK(parse("supervisor", "{\"web\": false}") && are("--no-web"));
     CHECK(parse("supervisor", "{\"web\": true}") && are(""));
     CHECK(parse("supervisor", "{\"web\": \"10.0.0.1:80\"}") && are("--web 10.0.0.1:80"));

@@ -525,12 +525,11 @@ static void x_hello(codec *x, at_hello *m) {
     x_id(x, &m->id);
     x_u64(x, &m->epoch);
     x_enum(x, &m->standby, 0, 1);
-    if (version >= 6) {
-        x_optional_id(x, &m->program.release);
-        x_optional_id(x, &m->program.platform);
-        x_hash(x, m->program.hash);
-        x_u64(x, &m->program.made);
-    }
+    x_optional_id(x, &m->program.release);
+    x_optional_id(x, &m->program.platform);
+    x_hash(x, m->program.hash);
+    x_u64(x, &m->program.made);
+    x_u16(x, &m->program.state);
 }
 
 /**
@@ -541,6 +540,7 @@ static void x_hello(codec *x, at_hello *m) {
  */
 static void x_welcome(codec *x, at_welcome *m) {
     x_u64(x, &m->epoch);
+    x_u16(x, &m->state);
     if (!x->err && !m->epoch) {
         fail(x, AT_ERR_INVALID);
     }
@@ -627,6 +627,20 @@ static void x_claim_result(codec *x, at_claim_result *m) {
 }
 
 /**
+ * Encodes or decodes a port that is taken.
+ *
+ * @param x  the codec
+ * @param p  the port
+ */
+static void x_taken_port(codec *x, at_taken_port *p) {
+    x_u16(x, &p->port);
+    x_enum(x, &p->protocol, AT_TCP, AT_UDP);
+    if (!x->err && !p->port) {
+        fail(x, AT_ERR_INVALID);
+    }
+}
+
+/**
  * Encodes or decodes NODE.
  *
  * @param x  the codec
@@ -641,6 +655,7 @@ static void x_node_info(codec *x, at_node_info *m) {
     x_resources(x, &m->total);
     x_resources(x, &m->used);
     X_LIST(x, m, volumes, nvolumes, AT_MAX_VOLUMES, x_id);
+    X_LIST(x, m, ports, nports, AT_MAX_TAKEN, x_taken_port);
 }
 
 /**
@@ -685,6 +700,7 @@ static void x_saved_task(codec *x, at_saved_task *m) {
     x_u64(x, &m->seq);
     x_u64(x, &m->ended);
     x_enum(x, &m->stop, 0, 1);
+    x_enum(x, &m->unseen, 0, 1);
     x_enum(x, &m->health, AT_HEALTH_UNCHECKED, AT_HEALTH_BAD);
 }
 
@@ -844,6 +860,8 @@ static void x_program(codec *x, at_program *m) {
     x_id(x, &m->platform);
     x_hash(x, m->hash);
     x_u64(x, &m->made);
+    x_u16(x, &m->state);
+    x_u16(x, &m->state_oldest);
     x_u16(x, &m->protocol);
     x_u16(x, &m->oldest);
     x_u32(x, &m->size);
@@ -866,6 +884,29 @@ static void x_piece(codec *x, at_piece *m) {
     if (!x->err && m->len > AT_MAX_PIECE) {
         fail(x, AT_ERR_INVALID);
     }
+}
+
+/**
+ * Encodes or decodes a manager in a list.
+ *
+ * @param x  the codec
+ * @param m  the manager
+ */
+static void x_manager(codec *x, at_manager_info *m) {
+    x_id(x, &m->id);
+    x_enum(x, &m->connected, 0, 1);
+    x_u32(x, &m->ntasks);
+    x_resources(x, &m->used);
+}
+
+/**
+ * Encodes or decodes a list of managers.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
+static void x_manager_list(codec *x, at_manager_list *m) {
+    X_LIST(x, m, managers, nmanagers, AT_MAX_MANAGERS, x_manager);
 }
 
 /**
@@ -971,4 +1012,5 @@ DEFINE_MESSAGE(log_lines)
 DEFINE_MESSAGE(program)
 DEFINE_MESSAGE(piece)
 DEFINE_MESSAGE(server_list)
+DEFINE_MESSAGE(manager_list)
 DEFINE_MESSAGE(login)

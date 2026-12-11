@@ -35,7 +35,12 @@ at_view_task *at_view_find_task(const at_view *v, const char *owner, const char 
 
 int at_view_has_volume(const at_view_node *n, const char *name);
 int at_view_has_volumes(const at_view_node *n, const at_task *t);
+int at_view_has_room(const at_view_node *n, const at_task *t);
 int at_view_fits(const at_view_node *n, const at_task *t);
+
+/* Room for the name of a port, such as 53/udp. */
+#define AT_PORT_NAME 12
+void at_view_port_name(const at_taken_port *p, char out[AT_PORT_NAME]);
 
 void at_view_remove_task(at_view *v, at_view_task *t);
 void at_view_clear(at_view *v);

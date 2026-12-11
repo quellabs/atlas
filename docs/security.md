@@ -5,14 +5,14 @@
 Both ends prove who they are. A cluster has its own **certificate authority** (CA),
 which gives everyone a certificate with two things in it:
 
-- a **role**: `master`, `worker`, `supervisor` or `admin` (the subject's `OU`)
-- an **ID**: the name of the node, supervisor or master (the subject's `CN`)
+- a **role**: `master`, `worker`, `manager` or `admin` (the subject's `OU`)
+- an **ID**: the name of the node, manager or master (the subject's `CN`)
 
 | Who | May |
 |---|---|
 | `worker` | Connect as the node in its certificate, and report on that node's tasks |
-| `supervisor` | Connect with the ID in its certificate, claim resources, stop its own tasks and read their output, and replace its own document |
-| `admin` | Run tasks, stop any task, deploy services, read the output of any task, set the password of the web page and the logins for registries, and add and remove masters |
+| `manager` | Connect with the ID in its certificate, claim resources, stop its own tasks and read their output, and replace its own document |
+| `admin` | Run tasks, stop any task, deploy services, read the output of any task, set the passwords of the web pages and the logins for registries, and add and remove masters |
 | `master` | Be connected to, and take part in Raft |
 
 Replacing the Atlas program on the servers takes the CA's key, which none of these have: see
@@ -45,7 +45,7 @@ the two in the same backup. If the key is lost, deploying again repairs it.
 **Who gets a login.** Only a worker, for a task that the masters have given it, for the registry of
 that task's image, and only when Docker does not have the image yet. The worker keeps it in memory
 until Docker has it. Besides, one worker gets a new login to try it out. No message gives a login to
-an admin or a supervisor.
+an admin or a manager.
 
 **What this does not help against:**
 

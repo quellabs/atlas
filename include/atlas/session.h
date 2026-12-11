@@ -20,7 +20,7 @@ void at_session_identify(const at_program *p);
 /* ---- master side ---- */
 
 typedef struct at_server at_server;
-typedef struct at_peer   at_peer; /* one connected worker or supervisor */
+typedef struct at_peer   at_peer; /* one connected worker or manager */
 
 /* All are required. */
 typedef struct {
@@ -54,7 +54,7 @@ void       *at_peer_data(const at_peer *p);
 
 const at_program *at_peer_program(const at_peer *p);
 
-/* ---- worker and supervisor side ---- */
+/* ---- worker and manager side ---- */
 
 typedef struct at_client at_client;
 
@@ -89,6 +89,7 @@ void       at_client_free(at_client *c);
 int      at_client_send(at_client *c, uint16_t type, uint64_t request_id, const at_buf *payload);
 uint64_t at_client_epoch(const at_client *c);
 int      at_client_version(const at_client *c);
+int      at_client_state(const at_client *c);
 int      at_client_waiting(const at_client *c);
 
 const char *at_client_other(const at_client *c);

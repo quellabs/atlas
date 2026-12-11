@@ -25,6 +25,8 @@ int  at_config_parse(at_config *c, const char *part, const char *dir, const char
 void at_config_load(at_config *c, const char *part, const char *path);
 void at_config_free(at_config *c);
 
+const char *at_part_command(const char *part);
+
 char **at_config_args(const char *part, int *argc, char **argv);
 
 #endif

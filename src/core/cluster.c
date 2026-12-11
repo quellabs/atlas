@@ -18,24 +18,33 @@ at_cluster *at_cluster_create(const at_cluster_events *events) {
         at_die("out of memory");
     }
     c->events = *events;
-    c->level  = AT_FIRST_LEVEL;
     return c;
 }
 
 /**
- * Sets the language of what the masters save. Exits if we do not know it.
+ * Exits if we cannot read what the masters have saved. Nothing may have been
+ * written by then.
  *
- * @param c      the cluster
- * @param level  the language
+ * @param version  the version of it
  */
-void at_cluster_set_level(at_cluster *c, uint64_t level) {
-    if (level > AT_PROTOCOL_VERSION) {
-        at_die("the cluster has been upgraded, and this Atlas is too old for it now");
+void at_cluster_check_version(uint64_t version) {
+    if (version > AT_STATE_VERSION) {
+        at_die("a newer Atlas has saved the cluster's state, and this one cannot read it");
     }
-    if (level < AT_PROTOCOL_OLDEST) {
-        at_die("this Atlas is too new for what is in the journal; use one in between first");
+    if (version < AT_STATE_OLDEST) {
+        at_die("an older Atlas has saved the cluster's state, and this one cannot read it any more");
     }
-    c->level = (int)level;
+}
+
+/**
+ * Sets the version of what the masters save. Exits if we do not know it.
+ *
+ * @param c        the cluster
+ * @param version  the version
+ */
+void at_cluster_set_version(at_cluster *c, uint64_t version) {
+    at_cluster_check_version(version);
+    c->version = (int)version;
 }
 
 /**
@@ -95,7 +104,7 @@ at_node *at_cluster_node(const at_cluster *c, const char *id) {
  * Finds a task.
  *
  * @param c      the cluster
- * @param owner  the supervisor that owns the task
+ * @param owner  the manager that owns the task
  * @param id     its ID
  * @return       the task, or NULL
  */
@@ -147,7 +156,8 @@ static void release(at_cluster_task *t) {
 
 /**
  * Moves a task to another state, and frees its resources if it has ended.
- * Does nothing if it cannot move there.
+ * Does nothing if it cannot move there. The node is told of first: whoever
+ * hears of the end of a task then already knows what that has freed.
  *
  * @param c          the cluster
  * @param t          the task
@@ -164,15 +174,13 @@ static void set_state(at_cluster *c, at_cluster_task *t, uint8_t state, int32_t 
     snprintf(t->message, sizeof t->message, "%s", message);
     if (at_task_final(state)) {
         release(t);
-    }
-    task_changed(c, t);
-    if (at_task_final(state)) {
         node_changed(c, t->node);
     }
+    task_changed(c, t);
 }
 
 /**
- * Finds the task that ended first, of those whose end is confirmed.
+ * Finds the task that ended first, of those that may be forgotten.
  *
  * @param c     the cluster
  * @param like  look only at the group of this task; or NULL
@@ -184,7 +192,7 @@ static at_cluster_task *first_ended(const at_cluster *c, const at_cluster_task *
     *n                     = 0;
     for (size_t i = 0; i < c->ntasks; i++) {
         at_cluster_task *t = c->tasks[i];
-        if (!t->ended) {
+        if (!t->ended || t->unseen) {
             continue;
         }
         if (like && (strcmp(t->spec.owner, like->spec.owner) != 0 || strcmp(t->spec.task.group, like->spec.task.group) != 0)) {
@@ -215,18 +223,13 @@ static void forget(at_cluster *c, at_cluster_task *t) {
 }
 
 /**
- * Notes that a node has confirmed that a task has ended. Forgets another one
- * if there are too many. The order of the tasks stays the same.
+ * Forgets a task if there are too many that have ended. The order of the tasks
+ * stays the same.
  *
  * @param c  the cluster
- * @param t  the task
+ * @param t  the task that has been added to those; it may be the one that goes
  */
-static void confirm_end(at_cluster *c, at_cluster_task *t) {
-    if (t->ended) {
-        return;
-    }
-    t->ended = ++c->ended;
-
+static void forget_one(at_cluster *c, const at_cluster_task *t) {
     size_t           n;
     at_cluster_task *first = first_ended(c, t, &n);
     if (n > AT_KEEP_PER_GROUP) {
@@ -235,6 +238,41 @@ static void confirm_end(at_cluster *c, at_cluster_task *t) {
     first = first_ended(c, NULL, &n);
     if (n > AT_KEEP_ENDED) {
         forget(c, first);
+    }
+}
+
+/**
+ * Notes that a node has confirmed that a task has ended.
+ *
+ * @param c  the cluster
+ * @param t  the task, which may be gone afterwards
+ */
+static void confirm_end(at_cluster *c, at_cluster_task *t) {
+    if (t->ended) {
+        return;
+    }
+    t->ended = ++c->ended;
+    if (!t->unseen) {
+        forget_one(c, t);
+    }
+}
+
+/**
+ * Notes that the owner of a task knows how it has ended, unless another
+ * instance has taken over from the one that says so.
+ *
+ * @param c      the cluster
+ * @param epoch  the epoch of the owner
+ * @param ref    which task
+ */
+void at_cluster_task_seen(at_cluster *c, uint64_t epoch, const at_task_ref *ref) {
+    at_cluster_task *t = at_cluster_find_task(c, ref->owner, ref->id);
+    if (!t || !t->unseen || !at_task_final(t->state) || !at_fence_current(c->fence, AT_ROLE_MANAGER, ref->owner, epoch)) {
+        return;
+    }
+    t->unseen = 0;
+    if (t->ended) {
+        forget_one(c, t);
     }
 }
 
@@ -265,13 +303,19 @@ void at_cluster_task_status(at_cluster *c, const char *node, const at_task_statu
 }
 
 /**
- * Notes that a task is to be stopped.
+ * Notes that a task is to be stopped, unless it is a manager that asks for
+ * it and another one has taken over from that.
  *
- * @param c    the cluster
- * @param ref  which task
- * @return      the task, or NULL if there is nothing to stop
+ * @param c      the cluster
+ * @param epoch  the epoch of the owner, or 0 if it is not fenced
+ * @param ref    which task
+ * @return       the task, or NULL if there is nothing to stop
  */
-at_cluster_task *at_cluster_task_stop(at_cluster *c, const at_task_ref *ref) {
+at_cluster_task *at_cluster_task_stop(at_cluster *c, uint64_t epoch, const at_task_ref *ref) {
+    if (epoch && !at_fence_current(c->fence, AT_ROLE_MANAGER, ref->owner, epoch)) {
+        return NULL;
+    }
+
     at_cluster_task *t = at_cluster_find_task(c, ref->owner, ref->id);
     if (!t || at_task_final(t->state)) {
         return NULL;
@@ -416,15 +460,16 @@ void at_cluster_node_lost(at_cluster *c, const char *id) {
 /* ---- documents ---- */
 
 /**
- * Finds a document.
+ * Finds a document or a secret.
  *
- * @param c     the cluster
- * @param name  its name
- * @return      the document, or NULL
+ * @param c       the cluster
+ * @param name    its name
+ * @param secret  which of the two
+ * @return        the document, or NULL
  */
-const at_stored_document *at_cluster_document(const at_cluster *c, const char *name) {
+static const at_stored_document *find_document(const at_cluster *c, const char *name, int secret) {
     for (size_t i = 0; i < c->ndocuments; i++) {
-        if (strcmp(c->documents[i].name, name) == 0) {
+        if (c->documents[i].secret == secret && strcmp(c->documents[i].name, name) == 0) {
             return &c->documents[i];
         }
     }
@@ -432,19 +477,42 @@ const at_stored_document *at_cluster_document(const at_cluster *c, const char *n
 }
 
 /**
- * Stores a document, in place of any with the same name.
+ * Finds a document.
  *
  * @param c     the cluster
  * @param name  its name
- * @param data  what is in it, which is copied
- * @param len   its length
+ * @return      the document, or NULL
  */
-void at_cluster_set_document(at_cluster *c, const char *name, const uint8_t *data, size_t len) {
-    const at_stored_document *old = at_cluster_document(c, name);
+const at_stored_document *at_cluster_document(const at_cluster *c, const char *name) {
+    return find_document(c, name, 0);
+}
+
+/**
+ * Finds what only one manager may know.
+ *
+ * @param c     the cluster
+ * @param name  the manager's ID
+ * @return      the secret, or NULL
+ */
+const at_stored_document *at_cluster_secret(const at_cluster *c, const char *name) {
+    return find_document(c, name, 1);
+}
+
+/**
+ * Stores a document or a secret, in place of any with the same name.
+ *
+ * @param c       the cluster
+ * @param name    its name
+ * @param secret  which of the two
+ * @param data    what is in it, which is copied
+ * @param len     its length
+ */
+static void store_document(at_cluster *c, const char *name, int secret, const uint8_t *data, size_t len) {
+    const at_stored_document *old = find_document(c, name, secret);
     size_t                    i   = old ? (size_t)(old - c->documents) : c->ndocuments++;
     if (!old) {
         c->documents    = at_xrealloc(c->documents, c->ndocuments * sizeof *c->documents);
-        c->documents[i] = (at_stored_document){ 0 };
+        c->documents[i] = (at_stored_document){ .secret = secret };
         snprintf(c->documents[i].name, sizeof c->documents[i].name, "%s", name);
     }
 
@@ -457,24 +525,178 @@ void at_cluster_set_document(at_cluster *c, const char *name, const uint8_t *dat
     }
 }
 
+/**
+ * Stores a document.
+ *
+ * @param c     the cluster
+ * @param name  its name
+ * @param data  what is in it, which is copied
+ * @param len   its length
+ */
+void at_cluster_set_document(at_cluster *c, const char *name, const uint8_t *data, size_t len) {
+    store_document(c, name, 0, data, len);
+}
+
+/**
+ * Stores what only one manager may know.
+ *
+ * @param c     the cluster
+ * @param name  the manager's ID
+ * @param data  the secret, which is copied
+ * @param len   its length
+ */
+void at_cluster_set_secret(at_cluster *c, const char *name, const uint8_t *data, size_t len) {
+    store_document(c, name, 1, data, len);
+}
+
+/* ---- managers ---- */
+
+/**
+ * Tells what a manager has in the cluster.
+ *
+ * @param c     the cluster
+ * @param id    its ID
+ * @param info  set to what it has; whether it is connected is not known here
+ * @return      nonzero if it has anything: a task that runs, one whose end it
+ *              has not seen, or a text
+ */
+int at_cluster_manager(const at_cluster *c, const char *id, at_manager_info *info) {
+    int some = at_cluster_document(c, id) || at_cluster_secret(c, id);
+    *info    = (at_manager_info){ .id = id };
+    for (size_t i = 0; i < c->ntasks; i++) {
+        const at_cluster_task *t = c->tasks[i];
+        if (strcmp(t->spec.owner, id) != 0) {
+            continue;
+        }
+        some |= t->unseen;
+        if (!at_task_final(t->state)) {
+            some = 1;
+            info->ntasks++;
+            info->used.cpu_milli += t->spec.task.resources.cpu_milli;
+            info->used.memory += t->spec.task.resources.memory;
+        }
+    }
+    return some;
+}
+
+/**
+ * Removes the texts of a manager.
+ *
+ * @param c   the cluster
+ * @param id  its ID
+ */
+static void remove_documents(at_cluster *c, const char *id) {
+    size_t n = 0;
+    for (size_t i = 0; i < c->ndocuments; i++) {
+        if (strcmp(c->documents[i].name, id) == 0) {
+            free(c->documents[i].data);
+        } else {
+            c->documents[n++] = c->documents[i];
+        }
+    }
+    c->ndocuments = n;
+}
+
+/**
+ * Removes a manager: its tasks are to be stopped, and its texts and what it
+ * has not seen yet are forgotten. An instance that still runs somewhere cannot
+ * change anything any more.
+ *
+ * @param c   the cluster
+ * @param id  its ID
+ * @return    how many tasks are to be stopped
+ */
+size_t at_cluster_remove_manager(at_cluster *c, const char *id) {
+    uint64_t epoch;
+    size_t   n = 0;
+    at_fence_admit(c->fence, AT_ROLE_MANAGER, id, 0, &epoch);
+    remove_documents(c, id);
+
+    /* From the end, as some go. */
+    for (size_t i = c->ntasks; i-- > 0;) {
+        at_cluster_task *t = c->tasks[i];
+        if (strcmp(t->spec.owner, id) != 0) {
+            continue;
+        }
+        t->unseen = 0;
+        if (t->ended) {
+            forget(c, t);
+        } else if (!at_task_final(t->state)) {
+            at_task_ref ref = { t->spec.owner, t->spec.task.id };
+            at_cluster_task_stop(c, 0, &ref);
+            n++;
+        }
+    }
+    return n;
+}
+
 /* ---- claims ---- */
 
 /**
- * Checks whether a node has room for a task, and its ports free.
+ * Checks whether a node has room for a task.
  *
- * @param c  the cluster
  * @param n  the node
  * @param t  the task
  * @return   nonzero if it fits
  */
-static int fits(const at_cluster *c, const at_node *n, const at_task *t) {
+static int fits(const at_node *n, const at_task *t) {
     uint64_t cpu = n->total.cpu_milli, memory = n->total.memory;
     if (n->used_cpu > cpu || t->resources.cpu_milli > cpu - n->used_cpu) {
         return 0;
     }
-    if (n->used_memory > memory || t->resources.memory > memory - n->used_memory) {
-        return 0;
+    return n->used_memory <= memory && t->resources.memory <= memory - n->used_memory;
+}
+
+/**
+ * Compares two ports, for sorting.
+ *
+ * @param a  one
+ * @param b  the other
+ * @return   their order, as for qsort
+ */
+static int compare_ports(const void *a, const void *b) {
+    const at_taken_port *p = a, *q = b;
+    return p->port != q->port ? (p->port > q->port) - (p->port < q->port) : p->protocol - q->protocol;
+}
+
+/**
+ * Lists the ports of a node that tasks have.
+ *
+ * @param c    the cluster
+ * @param n    the node
+ * @param out  set to the ports, in order; to be freed
+ * @return     how many
+ */
+size_t at_cluster_taken_ports(const at_cluster *c, const at_node *n, at_taken_port **out) {
+    size_t count = 0;
+    *out         = NULL;
+    for (size_t i = 0; i < c->ntasks; i++) {
+        const at_cluster_task *t = c->tasks[i];
+        if (t->node != n || at_task_final(t->state)) {
+            continue;
+        }
+        for (uint32_t k = 0; k < t->spec.task.nports; k++) {
+            const at_port *p = &t->spec.task.ports[k];
+            *out             = at_xrealloc(*out, (count + 1) * sizeof **out);
+            (*out)[count++]  = (at_taken_port){ p->host, p->protocol };
+        }
     }
+
+    if (count) {
+        qsort(*out, count, sizeof **out, compare_ports);
+    }
+    return count;
+}
+
+/**
+ * Checks whether a node has the ports free that a task needs.
+ *
+ * @param c  the cluster
+ * @param n  the node
+ * @param t  the task
+ * @return   nonzero if it has
+ */
+static int has_ports(const at_cluster *c, const at_node *n, const at_task *t) {
     for (uint32_t i = 0; i < t->nports; i++) {
         const at_port *p = &t->ports[i];
         for (uint32_t k = 0; k < i; k++) {
@@ -566,13 +788,14 @@ void at_cluster_load_state(at_cluster_task *t, uint8_t state, const char *messag
  * Adds one task of a claim to the cluster.
  *
  * @param c      the cluster
- * @param owner  the supervisor that owns the task
+ * @param owner  the manager that owns the task
  * @param epoch  the owner's epoch, or 0 if it is not fenced
  * @param seq    the claim's number
+ * @param keep   whether to keep its end until the owner has seen it
  * @param p      the task, and where it goes
  * @return       an at_claim_code
  */
-static int place(at_cluster *c, const char *owner, uint64_t epoch, uint64_t seq, const at_placement *p) {
+static int place(at_cluster *c, const char *owner, uint64_t epoch, uint64_t seq, int keep, const at_placement *p) {
     at_node *n = at_cluster_node(c, p->node);
     if (!n || n->status != AT_NODE_UP) {
         return AT_CLAIM_UNKNOWN_NODE;
@@ -583,14 +806,18 @@ static int place(at_cluster *c, const char *owner, uint64_t epoch, uint64_t seq,
     if (!has_volumes(n, &p->task)) {
         return AT_CLAIM_NO_VOLUME;
     }
-    if (!fits(c, n, &p->task)) {
+    if (!fits(n, &p->task)) {
         return AT_CLAIM_NO_FIT;
+    }
+    if (!has_ports(c, n, &p->task)) {
+        return AT_CLAIM_PORT_TAKEN;
     }
 
     at_task_start    start = { owner, p->task };
     at_cluster_task *t     = at_cluster_add_task(c, n, &start);
     t->epoch               = epoch;
     t->seq                 = seq;
+    t->unseen              = keep;
     return AT_CLAIM_ACCEPTED;
 }
 
@@ -598,7 +825,7 @@ static int place(at_cluster *c, const char *owner, uint64_t epoch, uint64_t seq,
  * Checks a condition of a claim.
  *
  * @param c      the cluster
- * @param owner  the supervisor that owns the task
+ * @param owner  the manager that owns the task
  * @param k      the condition
  * @return       nonzero if it holds
  */
@@ -616,7 +843,7 @@ static int holds(const at_cluster *c, const char *owner, const at_condition *k) 
  * Checks whether a claim is a repeat of one that was accepted.
  *
  * @param c      the cluster
- * @param owner  the supervisor that owns the task
+ * @param owner  the manager that owns the task
  * @param epoch  the owner's epoch, or 0 if it is not fenced
  * @param claim  the claim
  * @return       nonzero if it is
@@ -632,26 +859,46 @@ static int already_accepted(const at_cluster *c, const char *owner, uint64_t epo
 }
 
 /**
+ * Checks whether a manager leaves too many tasks that have ended for us to
+ * keep.
+ *
+ * @param c      the cluster
+ * @param owner  the manager
+ * @return       nonzero if it does
+ */
+static int leaves_too_many(const at_cluster *c, const char *owner) {
+    size_t n = 0;
+    for (size_t i = 0; i < c->ntasks; i++) {
+        const at_cluster_task *t = c->tasks[i];
+        n += t->unseen && at_task_final(t->state) && strcmp(t->spec.owner, owner) == 0;
+    }
+    return n >= AT_KEEP_UNSEEN;
+}
+
+/**
  * Decides on a claim, all or nothing. Repeating an accepted claim is accepted
  * again, without effect.
  *
  * @param c       the cluster
- * @param owner   the supervisor that owns the task
+ * @param owner   the manager that owns the task
  * @param epoch   the owner's epoch, or 0 if it is not fenced
  * @param claim   the claim
+ * @param keep    whether to keep the ends of its tasks until the owner has seen them
  * @param result  set to the answer
  */
-void at_cluster_claim(at_cluster *c, const char *owner, uint64_t epoch, const at_claim *claim,
+void at_cluster_claim(at_cluster *c, const char *owner, uint64_t epoch, const at_claim *claim, int keep,
                       at_claim_result *result) {
     static const char *const messages[AT_CLAIM_CODES] = {
         "",
-        "not enough resources, or a port is taken",
+        "not enough resources",
         "no such node, or it is not connected",
         "the task ID is in use",
         "a condition did not hold",
         "over quota",
         "a newer instance has taken over",
         "the node does not have a volume that the task needs",
+        "a port is taken",
+        "too many of its owner's tasks have ended without the owner having seen it",
     };
     memset(result, 0, sizeof *result);
     result->seq      = claim->seq;
@@ -659,9 +906,10 @@ void at_cluster_claim(at_cluster *c, const char *owner, uint64_t epoch, const at
 
     int    code  = AT_CLAIM_ACCEPTED;
     size_t first = c->ntasks;
-    if (epoch && !at_fence_current(c->fence, AT_ROLE_SUPERVISOR, owner, epoch)) {
+    if (epoch && !at_fence_current(c->fence, AT_ROLE_MANAGER, owner, epoch)) {
         code = AT_CLAIM_FENCED;
     } else if (!already_accepted(c, owner, epoch, claim)) {
+        code = keep && leaves_too_many(c, owner) ? AT_CLAIM_UNSEEN : AT_CLAIM_ACCEPTED;
         for (uint32_t i = 0; i < claim->nconditions && code == AT_CLAIM_ACCEPTED; i++) {
             result->index = i;
             if (!holds(c, owner, &claim->conditions[i])) {
@@ -670,7 +918,7 @@ void at_cluster_claim(at_cluster *c, const char *owner, uint64_t epoch, const at
         }
         for (uint32_t i = 0; i < claim->nplacements && code == AT_CLAIM_ACCEPTED; i++) {
             result->index = i;
-            code          = place(c, owner, epoch, claim->seq, &claim->placements[i]);
+            code          = place(c, owner, epoch, claim->seq, keep, &claim->placements[i]);
         }
     }
 

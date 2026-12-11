@@ -9,14 +9,13 @@
 
 typedef struct at_replica at_replica;
 
-/* The largest message that may become a record: a little less than fits in a
- * frame, so that it fits in other messages. */
-#define AT_MAX_RECORD (AT_FRAME_MAX_PAYLOAD - 4096u)
-
 /* All are required. Only lead may call back into the replica. */
 typedef struct {
     /* Changes the state. Also called for old records, after a start. */
     void (*apply)(const at_record *r, void *ctx);
+    /* Exits if an old record shows that the state is not ours to read. This is
+     * called at the start, before anything is written. */
+    void (*check)(const at_record *r, void *ctx);
     /* Adds the whole state to a buffer, and replaces it by that. */
     void (*save)(at_buf *out, void *ctx);
     void (*restore)(const uint8_t *data, size_t len, void *ctx);
@@ -28,8 +27,8 @@ typedef struct {
     void (*send)(const char *id, const at_buf *b, void *ctx);
     /* Handles another message from a master that we have connected to. */
     void (*message)(at_client *c, const at_frame *f, void *ctx);
-    /* Tells the oldest language that a master must speak. */
-    int (*level)(void *ctx);
+    /* Tells which version of the state another master has to know. */
+    int (*version)(void *ctx);
 } at_replica_handlers;
 
 typedef struct {
@@ -42,6 +41,7 @@ typedef struct {
 } at_replica_options;
 
 at_replica *at_replica_start(at_net *net, const at_replica_options *o, const at_replica_handlers *h, void *ctx);
+void        at_replica_compact(at_replica *r);
 void        at_replica_stop(at_replica *r);
 void        at_replica_free(at_replica *r);
 

@@ -152,7 +152,9 @@ static void log_in(at_http_request *r, yyjson_val *body) {
  * @param r  the request
  */
 static void ask_password(at_http_request *r) {
-    answer_json(r, 401, at_lock_is_set() ? "{\"password\":true}" : *host.connected ? "{\"password\":false}"
+    char json[AT_ID_MAX + 64];
+    snprintf(json, sizeof json, "{\"password\":false,\"id\":\"%s\"}", host.id);
+    answer_json(r, 401, at_lock_is_set() ? "{\"password\":true}" : *host.connected ? json
                                                                                    : "{\"connected\":false}");
 }
 
@@ -164,10 +166,7 @@ static void ask_password(at_http_request *r) {
  * @return  the reason, or NULL
  */
 static const char *why_fixed(void) {
-    if (host.fixed) {
-        return "The services are in a file on the supervisor's server, so they cannot be changed here.";
-    }
-    return at_client_version(host.client) < 7 ? "The masters have an older Atlas, so nothing can be changed here until they are upgraded." : NULL;
+    return host.fixed ? "The services are in a file on the supervisor's server, so they cannot be changed here." : NULL;
 }
 
 /**
@@ -314,9 +313,7 @@ static void ask_log(void) {
  * @param task  the container's task
  */
 static void want_log(at_http_request *r, const char *task) {
-    if (why_fixed() && !host.fixed) {
-        refuse(r, 409, why_fixed());
-    } else if (!*host.connected || nlogs == LOGS_MAX || !at_view_find_task(host.view, host.id, task)) {
+    if (!*host.connected || nlogs == LOGS_MAX || !at_view_find_task(host.view, host.id, task)) {
         refuse(r, 404, "There is no output to be had of that now.");
     } else {
         logs[nlogs].r = r;

@@ -27,16 +27,28 @@ static void use(const char *text) {
     CHECK(parse(&services, text) && services.n == 1);
 }
 
+static void got(const at_node_info *info) {
+    at_buf b = { 0 };
+    CHECK(at_encode_node_info(&b, info) == AT_OK);
+    at_frame f = { AT_MSG_NODE, 0, 0, b.data, b.len };
+    CHECK(at_view_got_node(&view, &f));
+    at_buf_free(&b);
+}
+
 static void node(const char *id, uint8_t status, uint64_t used_mb) {
     at_resources total = { 4000, 1024 * MB };
     at_resources used  = { 0, used_mb * MB };
     const char  *data  = "data";
-    at_node_info info  = { 1, id, status, "linux", "amd64", total, used, &data, !strcmp(id, "n2") };
-    at_buf       b     = { 0 };
-    CHECK(at_encode_node_info(&b, &info) == AT_OK);
-    at_frame f = { AT_MSG_NODE, 0, 0, b.data, b.len };
-    CHECK(at_view_got_node(&view, &f));
-    at_buf_free(&b);
+    at_node_info info  = { 1, id, status, "linux", "amd64", total, used, &data, !strcmp(id, "n2"), NULL, 0 };
+    got(&info);
+}
+
+/* Takes one port of a node, in place of any others; or with n = 0, none. */
+static void taken(const char *id, at_taken_port port, uint32_t n) {
+    at_node_info info = at_view_find_node(&view, id)->info;
+    info.ports        = &port;
+    info.nports       = n;
+    got(&info);
 }
 
 /* Adds or changes a copy of the service; hash NULL means the current one. */
@@ -464,6 +476,17 @@ static void test_status(void) {
     /* Why there is no place. */
     reset(WEB(", \"mounts\": [\"none:/a\"]"));
     CHECK(status_is(AT_STATUS_STUCK, 0, "waiting: no connected node has the volume none"));
+    reset(WEB(", \"ports\": [\"80:1\"]"));
+    at_taken_port http = { 80, AT_TCP }, udp = { 80, AT_UDP };
+    CHECK(placed_on("n1"));
+    taken("n1", http, 1);
+    CHECK(placed_on("n2"));
+    taken("n2", udp, 1);
+    CHECK(placed_on("n2"));
+    taken("n2", http, 1);
+    CHECK(placed_on("") && status_is(AT_STATUS_STUCK, 0, "waiting: its ports are taken on every node that has room"));
+    taken("n1", http, 0);
+    CHECK(placed_on("n1"));
     reset(WEB(", \"memory\": \"2g\""));
     CHECK(status_is(AT_STATUS_STUCK, 0, "waiting: no node has room for 0.10 CPU and 2048 MiB"));
     node("n1", AT_NODE_DOWN, 0);

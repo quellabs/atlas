@@ -1,6 +1,7 @@
 #include "check.h"
 #include "core/cluster.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #define GB (1ull << 30)
@@ -36,7 +37,7 @@ static void setup(void) {
     up("n1", NULL, 0);
     up("n2", NULL, 0);
     uint64_t epoch;
-    CHECK(at_fence_admit(c->fence, AT_ROLE_SUPERVISOR, "web", 0, &epoch) == AT_OK && epoch == 1);
+    CHECK(at_fence_admit(c->fence, AT_ROLE_MANAGER, "web", 0, &epoch) == AT_OK && epoch == 1);
     node_events = task_events = 0;
 }
 
@@ -50,10 +51,12 @@ static at_placement place(const char *node, const char *id, uint32_t cpu, uint64
     return p;
 }
 
+static int keep; /* the ends of what is claimed now, until they are seen */
+
 static at_claim_result claim_as(const char *owner, uint64_t epoch, uint64_t seq, at_placement *p, uint32_t n) {
     at_claim        m = { seq, p, NULL, n, 0 };
     at_claim_result r;
-    at_cluster_claim(c, owner, epoch, &m, &r);
+    at_cluster_claim(c, owner, epoch, &m, keep, &r);
     CHECK(r.seq == seq && r.message);
     return r;
 }
@@ -122,32 +125,88 @@ static void test_retry(void) {
 static void test_fencing(void) {
     setup();
     uint64_t epoch;
-    at_fence_admit(c->fence, AT_ROLE_SUPERVISOR, "web", 0, &epoch);
+    at_fence_admit(c->fence, AT_ROLE_MANAGER, "web", 0, &epoch);
     CHECK(epoch == 2 && claim1(1, "n1", "a", 1, 1) == AT_CLAIM_FENCED);
     at_placement p = place("n1", "a", 1, 1);
     CHECK(claim_as("web", 2, 1, &p, 1).code == AT_CLAIM_ACCEPTED);
     /* The admin is not fenced, and its IDs are its own. */
     CHECK(claim_as("cli", 0, 1, &p, 1).code == AT_CLAIM_ACCEPTED);
+
+    /* A stop from before someone took over does not count. */
+    at_task_ref a = { "web", "a" };
+    CHECK(!at_cluster_task_stop(c, 1, &a) && !at_cluster_find_task(c, "web", "a")->stop);
+    CHECK(at_cluster_task_stop(c, 2, &a) && at_cluster_find_task(c, "web", "a")->stop);
+    at_task_ref cli = { "cli", "a" };
+    CHECK(at_cluster_task_stop(c, 0, &cli));
+}
+
+static size_t taken(const char *node);
+
+static at_placement place_http(const char *node, const char *id) {
+    static at_port http = { 80, 8080, AT_TCP, 0 };
+    at_placement   p    = place(node, id, 1, 1);
+    p.task.ports        = &http;
+    p.task.nports       = 1;
+    return p;
+}
+
+/* Ports are free again once their task has ended, however that came about. */
+static void test_freeing_ports(void) {
+    setup();
+    at_placement p = place_http("n1", "a");
+    CHECK(claim_as("web", 1, 1, &p, 1).code == AT_CLAIM_ACCEPTED);
+    p.node    = "n2";
+    p.task.id = "b";
+    CHECK(claim_as("web", 1, 2, &p, 1).code == AT_CLAIM_ACCEPTED);
+
+    /* Not yet when it has only been asked to stop. */
+    at_task_ref a = { "web", "a" };
+    status("n1", "a", AT_TASK_RUNNING);
+    CHECK(at_cluster_task_stop(c, 0, &a) && taken("n1") == 1);
+    status("n1", "a", AT_TASK_EXITED);
+    CHECK(taken("n1") == 0);
+
+    /* The container was removed. */
+    p.node    = "n1";
+    p.task.id = "c";
+    CHECK(claim_as("web", 1, 3, &p, 1).code == AT_CLAIM_ACCEPTED);
+    status("n1", "c", AT_TASK_RUNNING);
+    up("n1", NULL, 0);
+    CHECK(state("c") == AT_TASK_LOST && taken("n1") == 0);
+
+    /* The node is away, and then gone. */
+    at_cluster_node_down(c, "n2");
+    CHECK(taken("n2") == 1);
+    at_cluster_node_lost(c, "n2");
+    CHECK(taken("n2") == 0);
+}
+
+/* How many ports of a node are taken. They are in order, TCP first. */
+static size_t taken(const char *node) {
+    at_taken_port *ports;
+    size_t         n = at_cluster_taken_ports(c, at_cluster_node(c, node), &ports);
+    CHECK(n == 0 || ports[0].port == 80);
+    CHECK(n < 2 || (ports[0].protocol == AT_TCP && ports[1].port == 80 && ports[1].protocol == AT_UDP));
+    free(ports);
+    return n;
 }
 
 static void test_ports(void) {
     setup();
-    at_port      http = { 80, 8080, AT_TCP, 0 }, dns = { 80, 53, AT_UDP, 0 }, local = { 80, 8080, AT_TCP, 1 };
-    at_placement p = place("n1", "a", 1, 1);
-    p.task.ports   = &http;
-    p.task.nports  = 1;
+    at_port      dns = { 80, 53, AT_UDP, 0 }, local = { 80, 8080, AT_TCP, 1 };
+    at_placement p = place_http("n1", "a");
     CHECK(claim_as("web", 1, 1, &p, 1).code == AT_CLAIM_ACCEPTED);
     p.task.id = "b";
-    CHECK(claim_as("web", 1, 2, &p, 1).code == AT_CLAIM_NO_FIT);
+    CHECK(claim_as("web", 1, 2, &p, 1).code == AT_CLAIM_PORT_TAKEN);
     p.task.ports = &local; /* taken, also for this machine only */
-    CHECK(claim_as("web", 1, 2, &p, 1).code == AT_CLAIM_NO_FIT);
+    CHECK(claim_as("web", 1, 2, &p, 1).code == AT_CLAIM_PORT_TAKEN);
     p.task.ports = &dns; /* same number, other protocol */
     CHECK(claim_as("web", 1, 3, &p, 1).code == AT_CLAIM_ACCEPTED);
-    p             = place("n2", "d", 1, 1); /* other node */
-    p.task.ports  = &http;
-    p.task.nports = 1;
+    p = place_http("n2", "d"); /* other node */
     CHECK(claim_as("web", 1, 4, &p, 1).code == AT_CLAIM_ACCEPTED);
+    CHECK(taken("n1") == 2 && taken("n2") == 1);
     status("n1", "a", AT_TASK_FAILED); /* frees the port */
+    CHECK(taken("n1") == 1 && taken("n2") == 1);
     p.node    = "n1";
     p.task.id = "e";
     CHECK(claim_as("web", 1, 5, &p, 1).code == AT_CLAIM_ACCEPTED);
@@ -158,7 +217,7 @@ static void test_ports(void) {
     p.task.id     = "f";
     p.task.ports  = twice;
     p.task.nports = 2;
-    CHECK(claim_as("web", 1, 6, &p, 1).code == AT_CLAIM_NO_FIT);
+    CHECK(claim_as("web", 1, 6, &p, 1).code == AT_CLAIM_PORT_TAKEN);
 }
 
 static void test_volumes(void) {
@@ -192,10 +251,10 @@ static void test_conditions(void) {
     at_placement    p = place("n1", "b", 1, 1);
     at_claim        m = { 2, &p, &k, 1, 1 };
     at_claim_result r;
-    at_cluster_claim(c, "web", 1, &m, &r);
+    at_cluster_claim(c, "web", 1, &m, keep, &r);
     CHECK(r.code == AT_CLAIM_CONDITION);
     status("n1", "a", AT_TASK_EXITED); /* ended tasks don't count */
-    at_cluster_claim(c, "web", 1, &m, &r);
+    at_cluster_claim(c, "web", 1, &m, keep, &r);
     CHECK(r.code == AT_CLAIM_ACCEPTED);
 }
 
@@ -209,11 +268,11 @@ static void test_status(void) {
     CHECK(state("a") == AT_TASK_RUNNING);
     at_task_ref stop   = { "web", "a" };
     int         events = task_events;
-    CHECK(at_cluster_task_stop(c, &stop)->stop == 1 && task_events == events + 1);
-    CHECK(at_cluster_task_stop(c, &stop) && task_events == events + 1); /* told once */
+    CHECK(at_cluster_task_stop(c, 0, &stop)->stop == 1 && task_events == events + 1);
+    CHECK(at_cluster_task_stop(c, 0, &stop) && task_events == events + 1); /* told once */
     status("n1", "a", AT_TASK_EXITED);
     CHECK(at_cluster_find_task(c, "web", "a")->exit_code == 3);
-    CHECK(at_cluster_task_stop(c, &stop) == NULL);
+    CHECK(at_cluster_task_stop(c, 0, &stop) == NULL);
 }
 
 static void test_node_loss(void) {
@@ -363,6 +422,106 @@ static void test_forgetting(void) {
     CHECK(c->ntasks == AT_KEEP_ENDED && !known("w9") && known("w10"));
 }
 
+static void seen(uint64_t epoch, const char *id) {
+    at_task_ref ref = { "web", id };
+    at_cluster_task_seen(c, epoch, &ref);
+}
+
+static void test_managers(void) {
+    at_manager_info info;
+    setup();
+    CHECK(!at_cluster_manager(c, "web", &info) && !at_cluster_manager(c, "none", &info));
+    at_cluster_set_document(c, "web", (const uint8_t *)"x", 1);
+    CHECK(at_cluster_manager(c, "web", &info) && !info.ntasks);
+    at_cluster_set_secret(c, "web", (const uint8_t *)"y", 1);
+    at_cluster_set_document(c, "other", (const uint8_t *)"z", 1);
+
+    keep = 1;
+    run_and_end(1, "n1", "done");
+    CHECK(claim1(2, "n1", "a", 500, GB) == AT_CLAIM_ACCEPTED && claim1(3, "n2", "b", 500, GB) == AT_CLAIM_ACCEPTED && claim1(4, "n2", "lost", 500, GB) == AT_CLAIM_ACCEPTED);
+    status("n2", "lost", AT_TASK_LOST);
+    at_placement p = place("n1", "a", 100, GB);
+    uint64_t     epoch;
+    at_fence_admit(c->fence, AT_ROLE_MANAGER, "other", 0, &epoch);
+    CHECK(claim_as("other", epoch, 5, &p, 1).code == AT_CLAIM_ACCEPTED);
+    CHECK(at_cluster_manager(c, "web", &info) && info.ntasks == 2 && info.used.cpu_milli == 1000 && info.used.memory == 2 * GB);
+
+    /* Its tasks are to stop; those of another are not. */
+    size_t n = c->ntasks;
+    CHECK(at_cluster_remove_manager(c, "web") == 2 && !known("done") && !known("lost") && c->ntasks == n - 2);
+    CHECK(at_cluster_find_task(c, "web", "a")->stop && at_cluster_find_task(c, "web", "b")->stop && !at_cluster_find_task(c, "other", "a")->stop);
+    CHECK(!at_cluster_document(c, "web") && !at_cluster_secret(c, "web") && at_cluster_document(c, "other")->data[0] == 'z');
+
+    /* An old instance is fenced off; and there is nothing left to see. */
+    CHECK(claim1(6, "n1", "c", 1, 1) == AT_CLAIM_FENCED && at_cluster_manager(c, "web", &info) && info.ntasks == 2);
+    status("n1", "a", AT_TASK_EXITED);
+    status("n2", "b", AT_TASK_EXITED);
+    CHECK(!at_cluster_manager(c, "web", &info) && at_cluster_remove_manager(c, "web") == 0 && !known("a"));
+    keep = 0;
+}
+
+static void test_seeing(void) {
+    uint64_t seq = 1000, epoch;
+    char     id[32];
+    setup();
+    keep = 1;
+    run_and_end(1, "n1", "job");
+    for (int i = 0; i < AT_KEEP_PER_GROUP + 5; i++) {
+        snprintf(id, sizeof id, "t%d", i);
+        run_and_end(seq++, "n1", id);
+    }
+
+    /* Nothing is forgotten; so a claim that is sent again runs nothing twice. */
+    CHECK(c->ntasks == AT_KEEP_PER_GROUP + 6 && claim1(1, "n1", "job", 1, 1) == AT_CLAIM_ACCEPTED && state("job") == AT_TASK_EXITED);
+
+    /* What has been seen is kept as long as any other. */
+    seen(1, "job");
+    CHECK(known("job"));
+    for (int i = 0; i < AT_KEEP_PER_GROUP; i++) {
+        snprintf(id, sizeof id, "t%d", i);
+        seen(1, id);
+        seen(1, id);
+    }
+    CHECK(!known("job") && known("t0") && c->ntasks == AT_KEEP_PER_GROUP + 5);
+
+    /* One that was replaced has nothing to say; and it has to have ended. */
+    at_fence_admit(c->fence, AT_ROLE_MANAGER, "web", 0, &epoch);
+    seen(1, "t20");
+    CHECK(at_cluster_find_task(c, "web", "t20")->unseen && known("t0"));
+    seen(2, "t20");
+    CHECK(!at_cluster_find_task(c, "web", "t20")->unseen && !known("t0"));
+    at_placement p = place("n1", "busy", 1, 1);
+    CHECK(claim_as("web", 2, seq++, &p, 1).code == AT_CLAIM_ACCEPTED);
+    seen(2, "busy");
+    CHECK(at_cluster_find_task(c, "web", "busy")->unseen);
+    seen(2, "none");
+
+    /* A lost one may be seen before its node confirms the end. */
+    p = place("n2", "away", 1, 1);
+    CHECK(claim_as("web", 2, seq++, &p, 1).code == AT_CLAIM_ACCEPTED);
+    status("n2", "away", AT_TASK_RUNNING);
+    at_cluster_node_down(c, "n2");
+    at_cluster_node_lost(c, "n2");
+    seen(2, "away");
+    CHECK(known("away") && !at_cluster_find_task(c, "web", "away")->ended && known("t1"));
+    up("n2", NULL, 0);
+    CHECK(known("away") && at_cluster_find_task(c, "web", "away")->ended && !known("t1"));
+
+    /* There is a limit to what one owner can leave. */
+    setup();
+    for (int i = 0; i < AT_KEEP_UNSEEN; i++) {
+        snprintf(id, sizeof id, "m%d", i);
+        run_and_end(seq++, "n1", id);
+    }
+    CHECK(claim1(seq, "n1", "more", 1, 1) == AT_CLAIM_UNSEEN && !known("more"));
+    CHECK(claim1(seq - 1, "n1", id, 1, 1) == AT_CLAIM_ACCEPTED); /* a repeat */
+    p = place("n1", "theirs", 1, 1);
+    CHECK(claim_as("cli", 0, 1, &p, 1).code == AT_CLAIM_ACCEPTED);
+    seen(1, id);
+    CHECK(claim1(seq, "n1", "more", 1, 1) == AT_CLAIM_ACCEPTED);
+    keep = 0;
+}
+
 /* ---- snapshots ---- */
 
 typedef struct {
@@ -406,18 +565,21 @@ static void test_snapshot(void) {
     p.task.nargs    = 1;
     CHECK(claim_as("web", 1, 7, &p, 1).code == AT_CLAIM_ACCEPTED);
     claim1(8, "n1", "ended", 500, GB);
+    keep = 1;
     claim1(9, "n2", "lost", 500, GB);
+    keep = 0;
     claim1(10, "n1", "stopping", 500, GB);
     status("n1", "ended", AT_TASK_FAILED);
     at_cluster_node_down(c, "n2");
     at_cluster_node_lost(c, "n2");
     at_task_ref stop = { "web", "stopping" };
-    CHECK(at_cluster_task_stop(c, &stop));
+    CHECK(at_cluster_task_stop(c, 0, &stop));
     at_cluster_set_document(c, "web", (const uint8_t *)"a longer one", 12);
     at_cluster_set_document(c, "db", (const uint8_t *)"x", 1);
     at_cluster_set_document(c, "web", (const uint8_t *)"{}", 2);
+    at_cluster_set_secret(c, "web", (const uint8_t *)"hush", 4);
     c->revision = 99;
-    at_cluster_set_level(c, AT_PROTOCOL_VERSION);
+    at_cluster_set_version(c, AT_STATE_VERSION);
 
     /* Loading and saving it again gives the same. */
     at_cluster_save(c, on_part, &before);
@@ -433,20 +595,23 @@ static void test_snapshot(void) {
 
     /* And everything still works. */
     const at_stored_document *d = at_cluster_document(c, "web");
-    CHECK(c->ndocuments == 2 && d && d->len == 2 && !memcmp(d->data, "{}", 2) && !at_cluster_document(c, "none"));
+    CHECK(c->ndocuments == 3 && d && d->len == 2 && !memcmp(d->data, "{}", 2) && !at_cluster_document(c, "none"));
+    d = at_cluster_secret(c, "web");
+    CHECK(d && d->len == 4 && !memcmp(d->data, "hush", 4) && !at_cluster_secret(c, "db"));
     CHECK(at_cluster_node(c, "n1")->nvolumes == 2 && !strcmp(at_cluster_node(c, "n1")->volumes[1], "data"));
     const at_cluster_task *t = at_cluster_find_task(c, "web", "stopping");
-    CHECK(t && t->stop && c->revision == 99 && c->level == AT_PROTOCOL_VERSION && before.parts[0].kind == AT_SAVED_LEVEL);
+    CHECK(t && t->stop && c->revision == 99 && c->version == AT_STATE_VERSION && before.parts[0].kind == AT_SAVED_VERSION);
     CHECK(at_cluster_node(c, "n1")->used_cpu == 600 && at_cluster_node(c, "n1")->used_memory == 2 * GB);
     CHECK(at_cluster_node(c, "n2")->used_cpu == 0 && at_cluster_node(c, "n2")->status == AT_NODE_LOST);
     CHECK(at_cluster_find_task(c, "web", "ended")->ended && !at_cluster_find_task(c, "web", "lost")->ended);
+    CHECK(at_cluster_find_task(c, "web", "lost")->unseen && !at_cluster_find_task(c, "web", "ended")->unseen);
     CHECK(claim_as("web", 1, 7, &p, 1).code == AT_CLAIM_ACCEPTED); /* a repeat */
     CHECK(claim_as("web", 2, 11, &p, 1).code == AT_CLAIM_FENCED);
     p.task.id = "ports2";
-    CHECK(claim_as("web", 1, 12, &p, 1).code == AT_CLAIM_NO_FIT); /* port taken */
+    CHECK(claim_as("web", 1, 12, &p, 1).code == AT_CLAIM_PORT_TAKEN);
 
     /* What is not valid is refused. */
-    CHECK(!at_cluster_load(c, 99, "", 0, NULL, 0));
+    CHECK(!at_cluster_load(c, 99, "", 0, NULL, 0) && !at_cluster_load(c, AT_SAVED_TASK, "", 0, NULL, 0));
     CHECK(!at_cluster_load(c, AT_SAVED_NODE, "", 0, NULL, 0) && !at_cluster_load(c, AT_SAVED_EPOCH, "x", 1, NULL, 0));
     for (size_t i = 0; i < before.n; i++) {
         const part *q = &before.parts[i];
@@ -462,6 +627,7 @@ int main(void) {
     test_retry();
     test_fencing();
     test_ports();
+    test_freeing_ports();
     test_volumes();
     test_conditions();
     test_status();
@@ -469,6 +635,8 @@ int main(void) {
     test_health();
     test_report();
     test_forgetting();
+    test_seeing();
+    test_managers();
     test_snapshot();
     at_cluster_free(c);
     puts("test_cluster ok");

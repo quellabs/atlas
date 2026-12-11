@@ -9,11 +9,23 @@
 #include "atlas/net.h"
 
 /* The language that programs speak, and the oldest one that they still
- * understand: see docs/upgrade.md. Raise the first whenever an encoding
- * changes, and keep the second one lower, so that a running cluster can be
- * upgraded. Both sides of a connection speak the older one's language. */
-#define AT_PROTOCOL_VERSION 8
-#define AT_PROTOCOL_OLDEST  5
+ * understand. The two sides of a connection speak the older one's. See
+ * docs/upgrade.md for when to raise these. A build may set them, for tests. */
+#ifndef AT_PROTOCOL_VERSION
+#define AT_PROTOCOL_VERSION 11
+#endif
+#define AT_PROTOCOL_OLDEST 10
+
+/* The same for what the masters save, which they all have to agree on. It has
+ * nothing to do with the language. */
+#ifndef AT_STATE_VERSION
+#define AT_STATE_VERSION 2
+#endif
+#define AT_STATE_OLDEST 1
+
+/* What they know from which version on: listing and removing managers. */
+#define AT_PROTOCOL_MANAGERS 11
+#define AT_STATE_REMOVING    2
 
 #define AT_ID_MAX             63 /* [a-z0-9][a-z0-9._-]* */
 #define AT_TEXT_MAX           1024
@@ -21,8 +33,9 @@
 #define AT_MAX_ARGS           256
 #define AT_MAX_ENV            256
 #define AT_MAX_PORTS          64
-#define AT_MAX_MOUNTS         64 /* of a task */
-#define AT_MAX_VOLUMES        64 /* of a node */
+#define AT_MAX_MOUNTS         64    /* of a task */
+#define AT_MAX_VOLUMES        64    /* of a node */
+#define AT_MAX_TAKEN          65535 /* ports of a node */
 #define AT_PATH_MAX           1024
 #define AT_DEFAULT_STOP_MS    10000
 #define AT_MAX_STOP_MS        (60u * 60u * 1000u)
@@ -33,8 +46,10 @@
 #define AT_MAX_CONDITIONS     256
 #define AT_MAX_REPORTED_TASKS 4096
 #define AT_MAX_MASTERS        9
+#define AT_MAX_MANAGERS       4096 /* in a list */
 #define AT_MAX_ENTRIES        1024 /* of Raft's log, in a message */
 #define AT_ADDR_MAX           63
+#define AT_MAX_RECORD         (AT_FRAME_MAX_PAYLOAD - 4096u) /* a claim or such; a little less than fits in a frame, so that it fits in other messages */
 #define AT_MAX_DOCUMENT       (512u * 1024u)
 #define AT_MAX_LOG            (512u * 1024u)
 #define AT_MAX_LOG_LINES      10000
@@ -55,45 +70,54 @@ enum at_msg_type {
     /* Workers */
     AT_MSG_NODE_REPORT = 0x0200, /* worker -> master, after every connect */
     AT_MSG_TASK_START  = 0x0201, /* master -> worker */
-    AT_MSG_TASK_STOP   = 0x0202, /* supervisor -> master -> worker */
+    AT_MSG_TASK_STOP   = 0x0202, /* manager -> master -> worker */
     AT_MSG_TASK_STATUS = 0x0203, /* worker -> master */
     AT_MSG_TASK_FORGET = 0x0204, /* master -> worker: its end is recorded; an at_task_ref */
-    /* Logins for registries, since version 8. A worker asks for the one that a
+    /* Logins for registries. A worker asks for the one that a
      * task's image takes, with any request ID; the answer has the same. */
     AT_MSG_LOGIN_GET     = 0x0205, /* worker -> master: an at_task_ref */
     AT_MSG_LOGIN         = 0x0206, /* and back: an at_login; without a username if there is none */
     AT_MSG_LOGIN_CHECK   = 0x0207, /* master -> worker: an at_login; does it work? */
     AT_MSG_LOGIN_CHECKED = 0x0208, /* and back: an at_master_result */
-    /* Supervisors */
-    AT_MSG_CLAIM        = 0x0300, /* supervisor -> master */
-    AT_MSG_CLAIM_RESULT = 0x0301, /* master -> supervisor */
+    /* Managers */
+    AT_MSG_CLAIM        = 0x0300, /* manager -> master */
+    AT_MSG_CLAIM_RESULT = 0x0301, /* master -> manager */
     /* After WATCH (empty) the master sends every node and task, then SYNCED,
      * then each change as it happens. */
     AT_MSG_WATCH  = 0x0302,
     AT_MSG_NODE   = 0x0303, /* an at_node_info */
     AT_MSG_TASK   = 0x0304, /* an at_task_info */
     AT_MSG_SYNCED = 0x0305,
-    /* An at_document, for the supervisor that it is named after: what it should
-     * do. Sent after WATCH, if there is one, and whenever it changes. Since
-     * version 7 every supervisor also gets the one with the password, and may
-     * send DOCUMENT_SET for its own, and LOGS for its own tasks. */
+    /* An at_document, for the manager that it is named after: what it should
+     * do. Sent after WATCH, if there is one, and whenever it changes. A
+     * manager may send DOCUMENT_SET for its own, and LOGS for its own tasks. */
     AT_MSG_DOCUMENT = 0x0306,
+    /* An at_task_ref: the manager knows how its task has ended, so the
+     * master may forget that. Until then the master keeps it. */
+    AT_MSG_TASK_SEEN = 0x0307, /* manager -> master */
+    /* An at_document, for the manager that it is named after: what nobody
+     * else may know. Sent when DOCUMENT is. */
+    AT_MSG_SECRET = 0x0308, /* master -> manager */
     /* Admins */
-    AT_MSG_MASTERS       = 0x0400, /* admin -> master (empty), and an at_master_list back */
-    AT_MSG_MASTER_CHANGE = 0x0401, /* admin -> master */
-    AT_MSG_MASTER_RESULT = 0x0402, /* master -> admin, once it is done or has failed */
-    AT_MSG_DOCUMENT_SET  = 0x0403, /* admin -> master: an at_document; and back (empty), once it is stored */
-    AT_MSG_DOCUMENT_GET  = 0x0404, /* admin -> master: an at_document without data; and the whole one back */
-    AT_MSG_SUPERVISOR    = 0x0405, /* admin -> master: an at_document without data; and an at_master_result
-                                * back: whether the supervisor with that name is connected */
-    AT_MSG_LOGS          = 0x0406, /* admin -> master -> worker: an at_log_request */
-    AT_MSG_LOG           = 0x0407, /* worker -> master -> admin: an at_log_lines, with the request ID of AT_MSG_LOGS */
-    AT_MSG_LOGIN_SET     = 0x0408, /* admin -> master: an at_login, or one without a username to remove it;
-                                * and an at_master_result back. Since version 8 */
+    AT_MSG_MASTERS        = 0x0400, /* admin -> master (empty), and an at_master_list back */
+    AT_MSG_MASTER_CHANGE  = 0x0401, /* admin -> master */
+    AT_MSG_MASTER_RESULT  = 0x0402, /* master -> admin, once it is done or has failed */
+    AT_MSG_DOCUMENT_SET   = 0x0403, /* admin -> master: an at_document; and back (empty), once it is stored */
+    AT_MSG_DOCUMENT_GET   = 0x0404, /* admin -> master: an at_document without data; and the whole one back */
+    AT_MSG_MANAGER        = 0x0405, /* admin -> master: an at_document without data; and an at_master_result
+                                * back: whether the manager with that name is connected */
+    AT_MSG_LOGS           = 0x0406, /* admin -> master -> worker: an at_log_request */
+    AT_MSG_LOG            = 0x0407, /* worker -> master -> admin: an at_log_lines, with the request ID of AT_MSG_LOGS */
+    AT_MSG_LOGIN_SET      = 0x0408, /* admin -> master: an at_login, or one without a username to remove it;
+                                * and an at_master_result back */
+    AT_MSG_SECRET_SET     = 0x0409, /* admin -> master: an at_document, see SECRET; and an at_master_result back */
+    AT_MSG_MANAGERS       = 0x040a, /* admin -> master (empty), and an at_manager_list back */
+    AT_MSG_MANAGER_REMOVE = 0x040b, /* admin -> master: an at_document without data; and an at_master_result
+                                * back: how many tasks are being stopped, or why it was refused */
     /* Masters */
     AT_MSG_RAFT = 0x0500, /* an at_raft_message */
-    AT_MSG_KEY  = 0x0501, /* the leader -> the others: the key of the logins. Since version 8 */
-    /* Upgrading, since version 6: see docs/upgrade.md. A program is fetched
+    AT_MSG_KEY  = 0x0501, /* the leader -> the others: the key of the logins */
+    /* Upgrading: see docs/upgrade.md. A program is fetched
      * piece by piece, by whoever is told of it. */
     AT_MSG_UPGRADE        = 0x0600, /* admin -> master, and master -> server: an at_program */
     AT_MSG_UPGRADE_RESULT = 0x0601, /* back, an at_master_result: the master has it; or why not */
@@ -107,16 +131,16 @@ enum at_msg_type {
 /* An admin is a person's tool: it is never fenced, its claims belong to the
  * owner AT_ADMIN_OWNER, and it may stop any task. */
 enum at_role {
-    AT_ROLE_WORKER     = 1,
-    AT_ROLE_SUPERVISOR = 2,
-    AT_ROLE_ADMIN      = 3,
-    AT_ROLE_MASTER     = 4
+    AT_ROLE_WORKER  = 1,
+    AT_ROLE_MANAGER = 2,
+    AT_ROLE_ADMIN   = 3,
+    AT_ROLE_MASTER  = 4
 };
 
 #define AT_ADMIN_OWNER "cli"
 
-/* The document with the password of the web page; not a supervisor's ID. */
-#define AT_PASSWORD_DOCUMENT "atlas.password"
+/* Documents whose name starts like this are the masters' own. */
+#define AT_RESERVED "atlas."
 
 /* The one with the logins for registries, encrypted. */
 #define AT_LOGINS_DOCUMENT "atlas.logins"
@@ -127,7 +151,9 @@ typedef struct {
     const char    *platform; /* "linux-amd64" */
     uint8_t        hash[AT_HASH];
     uint64_t       made;             /* when it was signed, in seconds; 0 if it was not */
+    uint16_t       state;            /* the newest version of what masters save that it knows */
     uint16_t       protocol, oldest; /* the languages it speaks; these and the rest not in HELLO */
+    uint16_t       state_oldest;
     uint32_t       size;
     const uint8_t *signature; /* of all of the above, by the CA */
     uint32_t       signature_len;
@@ -140,11 +166,12 @@ typedef struct {
     uint64_t    epoch;   /* 0 = new instance, take over; else resume this epoch */
     uint8_t     standby; /* do not take over while another instance is connected */
     uint16_t    version; /* the language to speak; 0 = AT_PROTOCOL_VERSION */
-    at_program  program; /* what is running; since version 6 */
+    at_program  program; /* what is running */
 } at_hello;
 
 typedef struct {
     uint64_t epoch;
+    uint16_t state; /* as that of a program */
 } at_welcome;
 
 enum at_reject_code {
@@ -188,7 +215,7 @@ typedef struct {
     uint8_t     read_only;
 } at_mount;
 
-/* A task ID is unique within the supervisor that owns the task, and is never
+/* A task ID is unique within the manager that owns the task, and is never
  * reused: a restarted task is a new task. */
 typedef struct {
     const char *owner;
@@ -280,13 +307,15 @@ typedef struct {
 
 enum at_claim_code {
     AT_CLAIM_ACCEPTED = 0,
-    AT_CLAIM_NO_FIT,       /* not enough resources, or a port is taken */
+    AT_CLAIM_NO_FIT,       /* not enough resources */
     AT_CLAIM_UNKNOWN_NODE, /* no such node, or it is lost */
     AT_CLAIM_DUPLICATE,    /* the task ID is in use */
     AT_CLAIM_CONDITION,    /* a condition did not hold */
     AT_CLAIM_QUOTA,
     AT_CLAIM_FENCED,
-    AT_CLAIM_NO_VOLUME, /* the node does not have a volume that the task needs */
+    AT_CLAIM_NO_VOLUME,  /* the node does not have a volume that the task needs */
+    AT_CLAIM_PORT_TAKEN, /* a port of the node is */
+    AT_CLAIM_UNSEEN,     /* see TASK_SEEN: too many tasks wait for that */
     AT_CLAIM_CODES
 };
 
@@ -307,13 +336,20 @@ enum at_node_status {
 };
 
 typedef struct {
-    uint64_t     revision;
-    const char  *id;
-    uint8_t      status;
-    const char  *os, *arch;
-    at_resources total, used;
-    const char **volumes;
-    uint32_t     nvolumes;
+    uint16_t port;
+    uint8_t  protocol; /* enum at_port_protocol */
+} at_taken_port;
+
+typedef struct {
+    uint64_t       revision;
+    const char    *id;
+    uint8_t        status;
+    const char    *os, *arch;
+    at_resources   total, used;
+    const char   **volumes;
+    uint32_t       nvolumes;
+    at_taken_port *ports; /* that tasks have */
+    uint32_t       nports;
 } at_node_info;
 
 typedef struct {
@@ -321,7 +357,7 @@ typedef struct {
     at_task_status status;
     const char    *group, *node, *image;
     at_resources   resources;
-    uint8_t        stopping; /* its supervisor wants it stopped */
+    uint8_t        stopping; /* its manager wants it stopped */
 } at_task_info;
 
 typedef struct {
@@ -416,12 +452,12 @@ typedef struct {
     int32_t       exit_code;
     const char   *message;
     uint64_t      epoch, seq, ended;
-    uint8_t       stop, health;
+    uint8_t       stop, health, unseen;
 } at_saved_task;
 
-/* Text for a supervisor, which the masters keep without knowing what it means. */
+/* Text for a manager, which the masters keep without knowing what it means. */
 typedef struct {
-    const char    *name; /* the supervisor's ID */
+    const char    *name; /* the manager's ID */
     const uint8_t *data;
     uint32_t       len; /* 0 = there is none */
 } at_document;
@@ -445,6 +481,20 @@ typedef struct {
     uint32_t       len;
 } at_log_lines;
 
+/* ---- managers ---- */
+
+typedef struct {
+    const char  *id;
+    uint8_t      connected;
+    uint32_t     ntasks; /* that have not ended */
+    at_resources used;   /* by those */
+} at_manager_info;
+
+typedef struct {
+    at_manager_info *managers;
+    uint32_t         nmanagers;
+} at_manager_list;
+
 /* ---- upgrading ---- */
 
 typedef struct {
@@ -458,9 +508,8 @@ enum at_server_state {
     AT_SERVER_DONE,  /* it has the right program */
     AT_SERVER_WAITS, /* for its turn */
     AT_SERVER_BUSY,
-    AT_SERVER_AWAY,    /* not connected */
-    AT_SERVER_TOO_OLD, /* to be upgraded like this */
-    AT_SERVER_OTHER    /* it has a program that we have no replacement for */
+    AT_SERVER_AWAY, /* not connected */
+    AT_SERVER_OTHER /* it has a program that we have no replacement for */
 };
 
 typedef struct {
@@ -525,6 +574,7 @@ AT_DECLARE_MESSAGE(log_lines)
 AT_DECLARE_MESSAGE(program)
 AT_DECLARE_MESSAGE(piece)
 AT_DECLARE_MESSAGE(server_list)
+AT_DECLARE_MESSAGE(manager_list)
 AT_DECLARE_MESSAGE(login)
 
 #endif

@@ -47,12 +47,12 @@ static at_task sample_task(void) {
 }
 
 static void test_round_trips(void) {
-    at_hello hello = { AT_ROLE_SUPERVISOR, "prod", "services", 0x1122334455667788ull, 1, 0, { 0 } }, hello2;
+    at_hello hello = { AT_ROLE_MANAGER, "prod", "services", 0x1122334455667788ull, 1, 0, { 0 } }, hello2;
     ROUND_TRIP(hello, &hello, &hello2);
-    CHECK(hello2.role == AT_ROLE_SUPERVISOR && hello2.epoch == hello.epoch && hello2.standby);
+    CHECK(hello2.role == AT_ROLE_MANAGER && hello2.epoch == hello.epoch && hello2.standby);
     CHECK(!strcmp(hello2.cluster, "prod") && !strcmp(hello2.id, "services"));
 
-    at_welcome welcome = { 7 }, welcome2;
+    at_welcome welcome = { 7, 3 }, welcome2;
     ROUND_TRIP(welcome, &welcome, &welcome2);
 
     at_reject reject = { AT_REJECT_NOT_LEADER, "10.0.0.2:7400", NULL }, reject2;
@@ -105,10 +105,15 @@ static void test_round_trips(void) {
     ROUND_TRIP(claim_result, &result, &result2);
     CHECK(result2.code == AT_CLAIM_NO_FIT && result2.index == 1 && result2.revision == 1001);
 
-    at_resources used = { 500, 1 << 20 };
-    at_node_info node = { 7, "node-1", AT_NODE_DOWN, "linux", "x86_64", total, used, volumes, 1 }, node2;
+    at_resources  used    = { 500, 1 << 20 };
+    at_taken_port taken[] = {
+        { 53, AT_UDP },
+        { 80, AT_TCP }
+    };
+    at_node_info node = { 7, "node-1", AT_NODE_DOWN, "linux", "x86_64", total, used, volumes, 1, taken, 2 }, node2;
     ROUND_TRIP(node_info, &node, &node2);
     CHECK(node2.status == AT_NODE_DOWN && node2.used.cpu_milli == 500);
+    CHECK(node2.nports == 2 && node2.ports[0].protocol == AT_UDP && node2.ports[1].port == 80);
     at_task_info info = { 8, statuses[1], "web", "node-1", "nginx", used, 1 }, info2;
     ROUND_TRIP(task_info, &info, &info2);
     CHECK(!strcmp(info2.status.message, "out of memory") && !strcmp(info2.node, "node-1") && info2.stopping);
@@ -189,10 +194,9 @@ static void test_invalid(void) {
     b.data[0]++;
     CHECK(at_decode_hello(&arena, b.data, b.len, &out) == AT_ERR_INVALID);
 
-    /* The language before this one can still be spoken; the one before that not. */
-    size_t len    = b.len;
+    /* The oldest language can still be spoken; the one before that not. */
     hello.version = AT_PROTOCOL_OLDEST;
-    CHECK(at_encode_hello(&b, &hello) == AT_OK && b.len < len);
+    CHECK(at_encode_hello(&b, &hello) == AT_OK);
     CHECK(at_decode_hello(&arena, b.data, b.len, &out) == AT_OK && out.version == AT_PROTOCOL_OLDEST);
     b.data[5]--;
     CHECK(at_decode_hello(&arena, b.data, b.len, &out) == AT_ERR_VERSION && out.version == AT_PROTOCOL_OLDEST - 1);
@@ -227,12 +231,12 @@ static void test_fence(void) {
     at_fence *f = at_fence_create();
     uint64_t  e = 0;
     CHECK(f);
-    CHECK(at_fence_admit(f, AT_ROLE_SUPERVISOR, "web", 0, &e) == AT_OK && e == 1);
-    CHECK(at_fence_admit(f, AT_ROLE_SUPERVISOR, "web", 1, &e) == AT_OK && e == 1); /* resume */
-    CHECK(at_fence_admit(f, AT_ROLE_SUPERVISOR, "web", 0, &e) == AT_OK && e == 2); /* takeover */
-    CHECK(at_fence_admit(f, AT_ROLE_SUPERVISOR, "web", 1, &e) == AT_ERR_FENCED);
-    CHECK(!at_fence_current(f, AT_ROLE_SUPERVISOR, "web", 1));
-    CHECK(at_fence_current(f, AT_ROLE_SUPERVISOR, "web", 2));
+    CHECK(at_fence_admit(f, AT_ROLE_MANAGER, "web", 0, &e) == AT_OK && e == 1);
+    CHECK(at_fence_admit(f, AT_ROLE_MANAGER, "web", 1, &e) == AT_OK && e == 1); /* resume */
+    CHECK(at_fence_admit(f, AT_ROLE_MANAGER, "web", 0, &e) == AT_OK && e == 2); /* takeover */
+    CHECK(at_fence_admit(f, AT_ROLE_MANAGER, "web", 1, &e) == AT_ERR_FENCED);
+    CHECK(!at_fence_current(f, AT_ROLE_MANAGER, "web", 1));
+    CHECK(at_fence_current(f, AT_ROLE_MANAGER, "web", 2));
     /* Identities are independent. */
     CHECK(at_fence_admit(f, AT_ROLE_WORKER, "web", 0, &e) == AT_OK && e == 1);
     CHECK(!at_fence_current(f, AT_ROLE_WORKER, "other", 1));
@@ -246,7 +250,7 @@ static void test_fence(void) {
         snprintf(id, sizeof id, "node-%d", i);
         CHECK(at_fence_admit(f, AT_ROLE_WORKER, id, 0, &e) == AT_OK && e == 1);
     }
-    CHECK(at_fence_current(f, AT_ROLE_SUPERVISOR, "web", 2));
+    CHECK(at_fence_current(f, AT_ROLE_MANAGER, "web", 2));
     at_fence_free(f);
 }
 
@@ -281,7 +285,24 @@ static void test_masters(void) {
     at_buf_free(&b);
 }
 
+static void test_managers(void) {
+    at_arena        owner   = { 0 };
+    at_buf          b       = { 0 };
+    at_manager_info items[] = {
+        { "batch",    1, 3, { 500, 1ull << 40 } },
+        { "services", 0, 0, { 0, 0 }            }
+    };
+    at_manager_list list = { items, 2 }, list2;
+    CHECK(at_encode_manager_list(&b, &list) == AT_OK && at_decode_manager_list(&owner, b.data, b.len, &list2) == AT_OK);
+    CHECK(list2.nmanagers == 2 && list2.managers[0].connected && list2.managers[0].ntasks == 3 && list2.managers[0].used.memory == 1ull << 40);
+    CHECK(strcmp(list2.managers[1].id, "services") == 0 && !list2.managers[1].connected);
+    CHECK(at_decode_manager_list(&owner, b.data, b.len - 1, &list2) != AT_OK);
+    at_arena_free(&owner);
+    at_buf_free(&b);
+}
+
 int main(void) {
+    test_managers();
     test_masters();
     test_round_trips();
     test_invalid();

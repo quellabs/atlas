@@ -17,7 +17,7 @@ static struct {
 
 /* ---- certificates ---- */
 
-static const char *const dirs[] = { "tls-ca", "tls-ca2", "tls-master", "tls-worker", "tls-worker2", "tls-supervisor", "tls-admin", "tls-stranger", "tls-old" };
+static const char *const dirs[] = { "tls-ca", "tls-ca2", "tls-master", "tls-worker", "tls-worker2", "tls-manager", "tls-admin", "tls-stranger", "tls-old" };
 
 static void clean_up(void) {
     static const char *const files[] = { "ca.pem", "ca-key.pem", "cert.pem", "key.pem" };
@@ -57,7 +57,7 @@ static void test_certificates(void) {
     CHECK(issue("tls-ca", "master", "m1", "tls-master", 10));
     CHECK(issue("tls-ca", "worker", "node-1", "tls-worker", 10));
     CHECK(issue("tls-ca", "worker", "node-2", "tls-worker2", 10));
-    CHECK(issue("tls-ca", "supervisor", "services", "tls-supervisor", 10));
+    CHECK(issue("tls-ca", "manager", "services", "tls-manager", 10));
     CHECK(issue("tls-ca", "admin", "floris", "tls-admin", 10));
     CHECK(issue("tls-ca2", "worker", "node-1", "tls-stranger", 10));
     CHECK(issue("tls-ca", "worker", "node-1", "tls-old", -1));
@@ -177,14 +177,14 @@ static int connects(const char *server_dir, const char *client_dir, uint8_t role
 
 static void test_roles(void) {
     CHECK(connects("tls-master", "tls-worker", AT_ROLE_WORKER, "node-1"));
-    CHECK(connects("tls-master", "tls-supervisor", AT_ROLE_SUPERVISOR, "services"));
+    CHECK(connects("tls-master", "tls-manager", AT_ROLE_MANAGER, "services"));
     CHECK(connects("tls-master", "tls-admin", AT_ROLE_ADMIN, "cli-1234"));
 
     /* A certificate is good for one role and ID only. */
     CHECK(!connects("tls-master", "tls-worker", AT_ROLE_WORKER, "node-2") && seen.fatal == AT_REJECT_DENIED);
-    CHECK(!connects("tls-master", "tls-worker", AT_ROLE_SUPERVISOR, "node-1") && seen.fatal == AT_REJECT_DENIED);
+    CHECK(!connects("tls-master", "tls-worker", AT_ROLE_MANAGER, "node-1") && seen.fatal == AT_REJECT_DENIED);
     CHECK(!connects("tls-master", "tls-worker", AT_ROLE_ADMIN, "node-1") && seen.fatal == AT_REJECT_DENIED);
-    CHECK(!connects("tls-master", "tls-supervisor", AT_ROLE_ADMIN, "services") && seen.fatal == AT_REJECT_DENIED);
+    CHECK(!connects("tls-master", "tls-manager", AT_ROLE_ADMIN, "services") && seen.fatal == AT_REJECT_DENIED);
     CHECK(!connects("tls-master", "tls-master", AT_ROLE_ADMIN, "m1") && seen.fatal == AT_REJECT_DENIED);
 
     /* Only a master can be connected to. Here the impostor's own mbedTLS already
@@ -225,7 +225,7 @@ static void test_signatures(void) {
     char   path[1024];
     size_t size = sizeof path;
     CHECK(uv_exepath(path, &size) == 0 && at_program_read(&p, path));
-    CHECK(p.info.protocol == AT_PROTOCOL_VERSION && p.info.oldest == AT_PROTOCOL_OLDEST && p.info.size > 10000);
+    CHECK(p.info.protocol == AT_PROTOCOL_VERSION && p.info.oldest == AT_PROTOCOL_OLDEST && p.info.state == AT_STATE_VERSION && p.info.state_oldest == AT_STATE_OLDEST && p.info.size > 10000);
     CHECK(!at_program_read(&p, "tls-ca/ca.pem") && !at_program_read(&p, "tls-nowhere"));
     at_net_destroy(ours);
     at_net_destroy(none);

@@ -71,7 +71,7 @@ static char         os[AT_ID_MAX + 1], arch[AT_ID_MAX + 1];
 /**
  * Finds a task.
  *
- * @param owner  the supervisor that owns the task
+ * @param owner  the manager that owns the task
  * @param id     the task's ID
  * @return       the task, or NULL
  */
@@ -87,7 +87,7 @@ static task *find_task(const char *owner, const char *id) {
 /**
  * Adds a task, without starting anything.
  *
- * @param owner  the supervisor that owns the task
+ * @param owner  the manager that owns the task
  * @param id     the task's ID
  * @return       the new task
  */
@@ -396,15 +396,9 @@ static void pull(task *t, const at_login *login) {
  */
 static void ask_login(task *t) {
     static uint64_t last;
-    if (at_client_version(client) < 8) {
-        t->login_id = 0;
-        pull(t, NULL);
-        return;
-    }
-
-    at_task_ref ref = { t->owner, t->id };
-    at_buf      b   = { 0 };
-    t->login_id     = ++last;
+    at_task_ref     ref = { t->owner, t->id };
+    at_buf          b   = { 0 };
+    t->login_id         = ++last;
     if (at_encode_task_ref(&b, &ref) == AT_OK) {
         at_client_send(client, AT_MSG_LOGIN_GET, t->login_id, &b);
     }

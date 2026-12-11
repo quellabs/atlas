@@ -31,7 +31,7 @@
 
 /* What every Atlas program contains, for others to find in its file. */
 #define MARKER_START "atlas-program release="
-#define MARKER       MARKER_START ATLAS_RELEASE " platform=" OS "-" ARCH " protocol=" TEXT(AT_PROTOCOL_VERSION) " oldest=" TEXT(AT_PROTOCOL_OLDEST) " "
+#define MARKER       MARKER_START ATLAS_RELEASE " platform=" OS "-" ARCH " protocol=" TEXT(AT_PROTOCOL_VERSION) " oldest=" TEXT(AT_PROTOCOL_OLDEST) " state=" TEXT(AT_STATE_VERSION) " state-oldest=" TEXT(AT_STATE_OLDEST) " "
 
 #define MARKER_MAX 256
 
@@ -46,14 +46,16 @@
  * @return      nonzero if it is one
  */
 static int read_marker(at_program_file *p, const char *text) {
-    unsigned protocol, oldest;
-    if (sscanf(text, "atlas-program release=%63[^ ] platform=%63[^ ] protocol=%5u oldest=%5u ", p->release, p->platform, &protocol, &oldest) != 4) {
+    unsigned protocol, oldest, state, state_oldest;
+    if (sscanf(text, "atlas-program release=%63[^ ] platform=%63[^ ] protocol=%5u oldest=%5u state=%5u state-oldest=%5u ", p->release, p->platform, &protocol, &oldest, &state, &state_oldest) != 6) {
         return 0;
     }
-    p->info.release  = p->release;
-    p->info.platform = p->platform;
-    p->info.protocol = (uint16_t)protocol;
-    p->info.oldest   = (uint16_t)oldest;
+    p->info.release      = p->release;
+    p->info.platform     = p->platform;
+    p->info.protocol     = (uint16_t)protocol;
+    p->info.oldest       = (uint16_t)oldest;
+    p->info.state        = (uint16_t)state;
+    p->info.state_oldest = (uint16_t)state_oldest;
     return at_id_valid(p->release) && at_id_valid(p->platform);
 }
 

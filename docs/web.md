@@ -27,8 +27,12 @@ to set it; whoever opens it first does not get to choose.
 
 `atlas password` scrambles the password on your computer (PBKDF2, with HMAC-SHA-256, 200,000 times),
 and only the result goes to the masters. They keep it in their journal and give it to the
-supervisors. Nobody can read the password back from that, but a short one can be found by trying
+supervisor whose page it is. Nobody can read the password back from that, but a short one can be found by trying
 many, so it has to be at least ten characters.
+
+Each supervisor has its own. `atlas password` is about the one called `services`, which is the usual
+name; for another one it is `atlas password NAME`. It is that supervisor's
+[secret](state.md#documents), so no other supervisor gets it.
 
 Run the command again to change it. That logs everyone out. After a few wrong guesses one has to
 wait, longer and longer, up to a minute. You also have to log in again after the supervisor has
@@ -70,10 +74,10 @@ If two people change something at the same moment, the second is told to look ag
 ## How it works
 
 The page is a part of the supervisor (`src/web`), not of the masters: those know nothing of
-services. Another scheduler can have a page of its own, or none.
+services. Another manager can have a page of its own, or none.
 
-The supervisor has no more rights for it than any scheduler has: it can replace *its own* document,
-read the output of *its own* tasks, and gets the scrambled password. A change goes to the masters,
+The supervisor has no more rights for it than any manager has: it can replace *its own* document,
+read the output of *its own* tasks, and gets the scrambled password of its own page. A change goes to the masters,
 and the page says that it was saved once it comes back from there.
 
 Other websites that are open in the same browser cannot use it: a request that changes something

@@ -2,6 +2,7 @@
 
 #include "atlas/msg.h"
 #include "atlas/tls.h"
+#include "cli/config.h"
 #include "cli/files.h"
 #include "cli/settings.h"
 #include "core/util.h"
@@ -18,7 +19,8 @@ typedef struct {
     const char *host;                     /* a master: where others reach it, as it was given */
     char        address[AT_ADDR_MAX + 1]; /* the same, with a port */
     const char *ca, *cluster;
-    at_settings from; /* with the masters, for the others */
+    at_settings from;    /* with the masters, for the others */
+    char      **program; /* a manager of your own: what to start, or NULL */
 } job;
 
 /**
@@ -30,6 +32,27 @@ typedef struct {
  */
 static int is(const job *j, const char *part) {
     return strcmp(j->part, part) == 0;
+}
+
+/**
+ * Checks whether it is for a manager, the supervisor or another.
+ *
+ * @param j  the job
+ * @return   nonzero if it is
+ */
+static int is_manager(const job *j) {
+    return is(j, "supervisor") || is(j, "manager");
+}
+
+/**
+ * Returns what the part is called on the server: a manager of your own has a
+ * name, as there may be several.
+ *
+ * @param j  the job
+ * @return   the name
+ */
+static const char *name_there(const job *j) {
+    return is(j, "manager") ? j->name : j->part;
 }
 
 /* ---- what is asked ---- */
@@ -99,9 +122,13 @@ static void read_args(job *j, const char *part, int argc, char **argv) {
     memset(j, 0, sizeof *j);
     j->part = part;
     j->ca   = "ca";
-    snprintf(j->help, sizeof j->help, "atlas %s --help", part);
+    snprintf(j->help, sizeof j->help, "atlas %s --help", at_part_command(part));
 
     for (int i = 1; i < argc; i++) {
+        if (is(j, "manager") && strcmp(argv[i], "--") == 0) {
+            j->program = argv + i + 1;
+            break;
+        }
         if (argv[i][0] == '-') {
             read_option(j, argv[i], argv[i + 1]);
             i++;
@@ -115,8 +142,13 @@ static void read_args(job *j, const char *part, int argc, char **argv) {
     }
 
     if (!j->name || !at_id_valid(j->name)) {
-        at_misuse(j->help, "it needs a name, of small letters, digits, dots and dashes, such as: atlas %s --create-config %s", part, is(j, "worker") ? "node-1" : is(j, "master") ? "m1 10.0.0.1"
-                                                                                                                                                                                  : "services");
+        at_misuse(j->help, "it needs a name, of small letters, digits, dots and dashes, such as: atlas %s --create-config %s", at_part_command(part), is(j, "worker") ? "node-1" : is(j, "master") ? "m1 10.0.0.1"
+                                                                                                                                                                               : is(j, "manager")  ? "batch"
+                                                                                                                                                                                                   : "services");
+    }
+    int taken = strcmp(j->name, "supervisor") == 0 || strcmp(j->name, "master") == 0 || strcmp(j->name, "worker") == 0;
+    if (is(j, "manager") && taken) {
+        at_misuse(j->help, "a manager of your own cannot be called %s, as a part of Atlas is", j->name);
     }
     if (is(j, "master")) {
         find_address(j);
@@ -145,7 +177,7 @@ static void make_certificate(const job *j) {
         exit(1);
     }
 
-    if (!at_cert_issue(j->ca, j->part, j->name, j->name, AT_CERT_DAYS, error, sizeof error)) {
+    if (!at_cert_issue(j->ca, is_manager(j) ? "manager" : j->part, j->name, j->name, AT_CERT_DAYS, error, sizeof error)) {
         fprintf(stderr, "%s\n", error);
         exit(1);
     }
@@ -192,7 +224,7 @@ static void write_settings(const job *j) {
     yyjson_mut_doc *doc  = yyjson_mut_doc_new(NULL);
     yyjson_mut_val *root = yyjson_mut_obj(doc);
     yyjson_mut_doc_set_root(doc, root);
-    yyjson_mut_obj_add_str(doc, root, is(j, "supervisor") ? "id" : "name", j->name);
+    yyjson_mut_obj_add_str(doc, root, is_manager(j) ? "id" : "name", j->name);
     yyjson_mut_obj_add_str(doc, root, "tls", ".");
     if (j->cluster) {
         yyjson_mut_obj_add_str(doc, root, "cluster", j->cluster);
@@ -209,8 +241,15 @@ static void write_settings(const job *j) {
     if (is(j, "worker")) {
         yyjson_mut_obj_add_obj(doc, root, "volumes"); /* to be filled in */
     }
-    if (is(j, "supervisor")) {
+    if (is_manager(j)) {
         yyjson_mut_obj_add_bool(doc, root, "standby", 1);
+    }
+
+    if (is(j, "manager")) {
+        yyjson_mut_val *list = yyjson_mut_obj_add_arr(doc, root, "program"); /* may be filled in later */
+        for (char **arg = j->program; arg && *arg; arg++) {
+            yyjson_mut_arr_add_str(doc, list, *arg);
+        }
     }
 
     char *text = yyjson_mut_write(doc, YYJSON_WRITE_PRETTY_TWO_SPACES | YYJSON_WRITE_NEWLINE_AT_END, NULL);
@@ -228,10 +267,13 @@ static void write_settings(const job *j) {
  * @param j  the job
  */
 static void write_unit(const job *j) {
-    char name[64], text[1024];
-    snprintf(name, sizeof name, "atlas-%s.service", j->part);
+    char        name[AT_ID_MAX + 32], text[2048];
+    const char *there   = name_there(j);
+    const char *command = at_part_command(j->part);
+    snprintf(name, sizeof name, "atlas-%s.service", there);
 
-    /* systemd should never give up: a master may be away for long. */
+    /* systemd should never give up: a master may be away for long. But a
+     * manager of your own may be done. */
     snprintf(text, sizeof text,
              "# Starts atlas %s whenever this server starts. Put the program in\n"
              "# /usr/local/bin and this folder in /etc/atlas/%s, and then:\n"
@@ -244,12 +286,12 @@ static void write_unit(const job *j) {
              "\n"
              "[Service]\n"
              "ExecStart=/usr/local/bin/atlas %s /etc/atlas/%s\n"
-             "Restart=always\n"
+             "Restart=%s\n"
              "RestartSec=2\n"
              "\n"
              "[Install]\n"
              "WantedBy=multi-user.target\n",
-             j->part, j->part, j->part, name, j->part, j->part, j->part);
+             command, there, there, name, there, command, there, is(j, "manager") ? "on-failure" : "always");
     write_file(j, name, text, AT_PUBLIC);
 }
 
@@ -261,12 +303,15 @@ static void write_unit(const job *j) {
 static void explain(const job *j) {
     printf("Made the folder %s. Nothing has been started yet.\n\n", j->name);
     printf("Copy it to %s, with the atlas program, and start it there:\n", is(j, "master") ? j->host : "the server");
-    printf("  atlas %s %s\n", j->part, j->name);
+    printf("  atlas %s %s\n", at_part_command(j->part), j->name);
 
     if (is(j, "master")) {
         printf("\nIs it the first master of a new cluster? Then add --init to that.\n");
         printf("If not, let it in afterwards, from here:\n");
         printf("  atlas masters add %s %s\n", j->name, j->address);
+    } else if (is(j, "manager") && !(j->program && *j->program)) {
+        printf("\nFirst say which program it is, in its config.json: \"program\": [\"python\", \"batch.py\"]\n");
+        printf("It is started in that folder, so it can be put there too.\n");
     } else if (is(j, "supervisor") && strcmp(j->name, "services") != 0) {
         printf("\nIts name is not \"services\", so deploy to it by name:\n");
         printf("  atlas deploy FILE %s\n", j->name);
@@ -276,7 +321,7 @@ static void explain(const job *j) {
 /**
  * Makes a folder with all that a part needs to run on some server.
  *
- * @param part  the part: "master", "worker" or "supervisor"
+ * @param part  the part: "master", "worker", "supervisor" or "manager"
  * @param argc  number of arguments, at least 1
  * @param argv  "--create-config", and the arguments, with NULL at the end
  * @return      the exit status

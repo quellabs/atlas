@@ -39,6 +39,10 @@ static const at_peer *busy_peer; /* NULL once that session has ended */
 static uint64_t       busy_since;
 static char           stopped[512]; /* why no other follows, or "" */
 
+/* The managers that go without. They may be programs of someone else. */
+static char   (*skipped)[AT_ID_MAX + 1];
+static size_t nskipped;
+
 /* ---- packages ---- */
 
 /**
@@ -70,6 +74,15 @@ static package **find_package(const char *platform) {
 }
 
 /**
+ * Forgets which managers go without.
+ */
+static void forget_skipped(void) {
+    free(skipped);
+    skipped  = NULL;
+    nskipped = 0;
+}
+
+/**
  * Starts using a package, in place of the one for the same platform.
  *
  * @param p  the package, which is taken over
@@ -77,6 +90,7 @@ static package **find_package(const char *platform) {
 static void use_package(package *p) {
     package **old = find_package(p->info.platform);
     stopped[0]    = '\0';
+    forget_skipped();
     if (old) {
         free_package(*old);
         *old = p;
@@ -153,12 +167,30 @@ static void stop_loading(void) {
  */
 void at_rollout_stop(void) {
     stop_loading();
+    forget_skipped();
     while (npackages) {
         free_package(packages[--npackages]);
     }
 }
 
 /* ---- getting a program from an admin ---- */
+
+/**
+ * Checks whether all servers that are connected speak a language.
+ *
+ * @param oldest  the language, or a newer one
+ * @return        nonzero if they do
+ */
+static int all_speak(int oldest) {
+    size_t             n   = 0;
+    at_rollout_server *all = host.servers(&n);
+    int                ok  = 1;
+    for (size_t i = 0; i < n; i++) {
+        ok = ok && (!all[i].peer || at_peer_version(all[i].peer) >= oldest);
+    }
+    free(all);
+    return ok;
+}
 
 /**
  * Checks whether a program is one that the cluster can have.
@@ -174,11 +206,14 @@ static const char *refuse(const at_program *p) {
     if (!at_program_signed(p, host.net)) {
         return "that program is not signed by this cluster's CA";
     }
-    if (p->oldest > AT_PROTOCOL_VERSION) {
-        return "that version is too far ahead; upgrade to one in between first";
+    if (p->oldest > AT_PROTOCOL_VERSION || p->protocol < AT_PROTOCOL_OLDEST) {
+        return "that version cannot work together with this one";
     }
-    if (p->protocol < host.level()) {
-        return "that version is too old: the cluster cannot go back to it";
+    if (!all_speak(p->oldest)) {
+        return "that version cannot work together with that of some servers, which have to be upgraded to this one first";
+    }
+    if (p->state < host.version() || p->state_oldest > host.version()) {
+        return "that version cannot read what the masters have saved";
     }
     if (old && p->made < (*old)->info.made) {
         return "a newer program has been sent since";
@@ -287,6 +322,21 @@ static int is_busy(int role, const char *id) {
 }
 
 /**
+ * Checks whether a server goes without the upgrade.
+ *
+ * @param s  the server
+ * @return   nonzero if it does
+ */
+static int is_skipped(const at_rollout_server *s) {
+    for (size_t i = 0; s->role == AT_ROLE_MANAGER && i < nskipped; i++) {
+        if (strcmp(skipped[i], s->id) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/**
  * Tells how far a server is.
  *
  * @param s  the server
@@ -297,14 +347,11 @@ static int state_of(const at_rollout_server *s, const at_program *p) {
     if (!p) {
         return is_busy(s->role, s->id) ? AT_SERVER_BUSY : AT_SERVER_AWAY;
     }
-    if (s->peer && at_peer_version(s->peer) < 6) {
-        return AT_SERVER_TOO_OLD;
-    }
     package *const *wanted = find_package(p->platform);
     if (same(p, wanted ? &(*wanted)->info : at_install_self())) {
         return s->ready ? AT_SERVER_DONE : AT_SERVER_BUSY;
     }
-    if (!wanted || p->made > (*wanted)->info.made) {
+    if (!wanted || p->made > (*wanted)->info.made || is_skipped(s)) {
         return AT_SERVER_OTHER;
     }
     return is_busy(s->role, s->id) ? AT_SERVER_BUSY : AT_SERVER_WAITS;
@@ -356,9 +403,24 @@ static void send_servers(at_peer *to, const at_frame *f) {
  * @param why  what is wrong with it
  */
 static void stop_upgrading(const char *why) {
-    static const char *const roles[] = { [AT_ROLE_WORKER] = "worker", [AT_ROLE_SUPERVISOR] = "supervisor", [AT_ROLE_ADMIN] = "admin", [AT_ROLE_MASTER] = "master" };
+    static const char *const roles[] = { [AT_ROLE_WORKER] = "worker", [AT_ROLE_MANAGER] = "manager", [AT_ROLE_ADMIN] = "admin", [AT_ROLE_MASTER] = "master" };
     snprintf(stopped, sizeof stopped, "%s %s: %s", roles[busy_role], busy_id, why);
     at_log("the upgrade has stopped: %s", stopped);
+    busy = 0;
+}
+
+/**
+ * Gives up on a server that has not come back. A manager may be a program
+ * that does not know about upgrades, which must not keep the others from it.
+ */
+static void give_up(void) {
+    if (busy_role != AT_ROLE_MANAGER) {
+        stop_upgrading("it has not come back as the new program");
+        return;
+    }
+    at_log("manager %s has not come back as the new program; the upgrade goes on without it", busy_id);
+    skipped = at_xrealloc(skipped, (nskipped + 1) * sizeof *skipped);
+    snprintf(skipped[nskipped++], sizeof *skipped, "%s", busy_id);
     busy = 0;
 }
 
@@ -471,10 +533,10 @@ static void watch_busy(const at_rollout_server *s) {
     if (p && state_of(s, p) == AT_SERVER_DONE) {
         busy = 0;
     } else if (uv_now(at_net_loop(host.net)) - busy_since > RETURN_MS) {
-        stop_upgrading("it has not come back as the new program");
+        give_up();
     } else if (p && s->peer != busy_peer && s->ready && state_of(s, p) == AT_SERVER_BUSY) {
         /* It was disconnected for another reason; or the spare of a
-         * supervisor has taken over; or else it will say that the program
+         * manager has taken over; or else it will say that the program
          * did not work. */
         order(s);
     }
@@ -562,6 +624,7 @@ void at_rollout_tick(int leading) {
     if (!leading) {
         busy = 0;
         stop_loading();
+        forget_skipped();
         return;
     }
     if (!npackages || loading || stopped[0]) {
@@ -580,4 +643,22 @@ void at_rollout_tick(int leading) {
         upgrade_next(all, n);
     }
     free(all);
+}
+
+/**
+ * Tells whether no upgrade is going on, nor has stopped halfway. Then nobody
+ * needs the program from before any more. Servers that are away do not count.
+ *
+ * @return  nonzero if so
+ */
+int at_rollout_settled(void) {
+    size_t             n   = 0;
+    at_rollout_server *all = host.servers(&n);
+    int                ok  = !busy && !loading && !stopped[0];
+    for (size_t i = 0; i < n; i++) {
+        int state = state_of(&all[i], program_of(&all[i]));
+        ok        = ok && state != AT_SERVER_BUSY && state != AT_SERVER_WAITS;
+    }
+    free(all);
+    return ok;
 }

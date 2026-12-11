@@ -1,9 +1,10 @@
-/* atlas supervisor: keeps services running. It is told what should run, by a
+/* atlas manager supervisor: keeps services running. It is told what should run, by a
  * file or through the cluster, compares that with what does run, and starts and stops tasks to match. */
 #include "atlas/session.h"
 #include "atlas/state.h"
 #include "cli/programs.h"
 #include "core/util.h"
+#include "manager/common.h"
 #include "services/plan.h"
 #include "upgrade/install.h"
 #include "upgrade/keeper.h"
@@ -16,7 +17,6 @@
 #include <string.h>
 #include <uv.h>
 
-#define TICK_MS   1000
 #define ENDED_MAX 5 /* tasks of a service that have ended, for the web page */
 
 static at_net     *net;
@@ -126,7 +126,8 @@ static int load(void) {
 }
 
 /**
- * Handles the description of the services that was deployed to the cluster.
+ * Handles the description of the services that was deployed to the cluster, or
+ * the password of the web page, which is our secret.
  *
  * @param f  the master's message
  */
@@ -136,7 +137,7 @@ static void got_document(const at_frame *f) {
     if (at_decode_document(&arena, f->data, f->len, &m) != AT_OK) {
         at_die("bad message from the master");
     }
-    if (strcmp(m.name, AT_PASSWORD_DOCUMENT) == 0) {
+    if (f->type == AT_MSG_SECRET) {
         at_web_password(&m);
     } else if (!path) { /* otherwise the file counts */
         char *fresh = at_xcalloc(1, m.len + 1);
@@ -325,6 +326,20 @@ static void on_ended(const at_view_task *t) {
 }
 
 /**
+ * Tells the master that we know how one of our tasks has ended, so that it may
+ * forget that.
+ *
+ * @param ref  the task
+ */
+static void say_seen(const at_task_ref *ref) {
+    at_buf b = { 0 };
+    if (at_encode_task_ref(&b, ref) == AT_OK) {
+        at_client_send(client, AT_MSG_TASK_SEEN, 0, &b);
+    }
+    at_buf_free(&b);
+}
+
+/**
  * Handles what the master says about a task. We remember only tasks that are
  * ours and have not ended.
  *
@@ -342,6 +357,9 @@ static void got_task(const at_frame *f) {
     int ours   = strcmp(t->info.status.task.owner, id) == 0;
     if (ours && ended && !is_new) {
         on_ended(t);
+    }
+    if (ours && ended) {
+        say_seen(&t->info.status.task);
     }
 
     if (!ours || ended) {
@@ -431,7 +449,7 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
         if (!described) {
             at_log("no services have been deployed yet: atlas deploy FILE");
         }
-    } else if (f->type == AT_MSG_DOCUMENT) {
+    } else if (f->type == AT_MSG_DOCUMENT || f->type == AT_MSG_SECRET) {
         got_document(f);
     } else if (f->type == AT_MSG_CLAIM_RESULT) {
         if (at_decode_claim_result(&arena, f->data, f->len, &result) != AT_OK) {
@@ -457,9 +475,7 @@ static void on_down(at_client *c, int reason, void *ctx) {
     synced      = 0;
     claimed.seq = 0;
     at_web_disconnected();
-    if (reason != AT_CLOSE_SHUTDOWN) {
-        at_log("lost the master (%s); reconnecting", at_close_reason_name(reason));
-    }
+    at_manager_lost(reason);
 }
 
 /**
@@ -508,7 +524,7 @@ static void on_signal(uv_signal_t *s, int sig) {
 
 /* ---- starting up ---- */
 
-#define HELP "atlas supervisor --help"
+#define HELP "atlas manager supervisor --help"
 
 static const char *const options[] = { "--master", "--cluster", "--tls", "--id", "--services", "--web", NULL };
 
@@ -516,8 +532,8 @@ static const char *const options[] = { "--master", "--cluster", "--tls", "--id",
  * Explains the options and exits.
  */
 static void usage(void) {
-    printf("usage: atlas supervisor [FOLDER] [options]\n"
-           "       atlas supervisor --create-config services [--ca FOLDER] [--master ADDR]... [--cluster NAME]\n"
+    printf("usage: atlas manager supervisor [FOLDER] [options]\n"
+           "       atlas manager supervisor --create-config services [--ca FOLDER] [--master ADDR]... [--cluster NAME]\n"
            "The first starts a supervisor, with the settings in FOLDER: it keeps the services running\n"
            "that were deployed with atlas deploy. The second makes such a folder, to copy to a server.\n"
            "\n"
@@ -573,17 +589,8 @@ static void parse_args(int argc, char **argv, const char **masters, at_client_op
         }
     }
 
-    /* Tasks that were run by hand are not ours to manage. */
-    if (strcmp(id, AT_ADMIN_OWNER) == 0) {
-        at_misuse(HELP, "the ID %s is for tasks that people run", id);
-    }
-
-    if (!o->nmasters) {
-        masters[o->nmasters++] = "127.0.0.1:7400";
-    }
-    o->masters = masters;
     o->standby = standby;
-    o->id      = id;
+    at_manager_options(HELP, o, masters, id);
 }
 
 /**
@@ -594,31 +601,15 @@ static void parse_args(int argc, char **argv, const char **masters, at_client_op
 static void run(const at_client_options *o) {
     static const at_client_handlers handlers = { on_ready, on_message, on_down, on_fatal };
     net                                      = at_open_net(tls_dir);
-    client                                   = at_client_start(net, o, &handlers, NULL);
-    if (!client) {
-        at_die("a master's address, the cluster's name or the ID is not valid; or a master is on another machine, which takes --tls");
-    }
-
+    client                                   = at_manager_connect(net, o, &handlers);
     if (!no_web) {
         at_web_start(&(at_web_host){ net, client, o->cluster, id, web_addr, tls_dir, path != NULL, &whole, &services, &synced, description, restart });
     }
 
-    uv_loop_t  *loop = at_net_loop(net);
-    uv_timer_t  tick;
-    uv_signal_t signals[2];
-    uv_timer_init(loop, &tick);
-    uv_timer_start(&tick, on_tick, TICK_MS, TICK_MS);
-    for (int i = 0; i < 2; i++) {
-        uv_signal_init(loop, &signals[i]);
-        uv_signal_start(&signals[i], on_signal, i ? SIGTERM : SIGINT);
-    }
-    at_net_run(net);
+    at_manager_loop(net, on_tick, on_signal);
 
     at_log("stopping; the services keep running");
     at_web_stop();
-    uv_close((uv_handle_t *)&tick, NULL);
-    uv_close((uv_handle_t *)&signals[0], NULL);
-    uv_close((uv_handle_t *)&signals[1], NULL);
     at_client_stop(client);
     at_net_destroy(net);
     at_client_free(client);
@@ -633,7 +624,7 @@ static void run(const at_client_options *o) {
  */
 int at_supervisor_main(int argc, char **argv) {
     const char      **masters = at_xcalloc((size_t)argc + 1, sizeof *masters);
-    at_client_options o       = { .cluster = "atlas", .role = AT_ROLE_SUPERVISOR, .max_backoff_ms = 5000 };
+    at_client_options o       = { .cluster = "atlas" };
     parse_args(argc, argv, masters, &o);
     if (!load()) {
         at_die("cannot read the services from %s", path);
