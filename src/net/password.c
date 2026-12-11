@@ -109,3 +109,25 @@ int at_password_check(const char *hash, const char *password) {
     }
     return !differs;
 }
+
+/**
+ * Names the document with the password of a supervisor's web page.
+ *
+ * @param id   the supervisor's ID
+ * @param out  set to the name, which is not a valid one if the ID is too long
+ */
+void at_password_name(const char *id, char out[AT_PASSWORD_NAME]) {
+    int usual = strcmp(id, AT_SERVICES) == 0;
+    snprintf(out, AT_PASSWORD_NAME, "%s%s%s", AT_PASSWORD_DOCUMENT, usual ? "" : ".", usual ? "" : id);
+}
+
+/**
+ * Checks whether a document has the password of a web page.
+ *
+ * @param name  the document's name
+ * @return      nonzero if it has
+ */
+int at_password_is_name(const char *name) {
+    size_t n = strlen(AT_PASSWORD_DOCUMENT);
+    return strncmp(name, AT_PASSWORD_DOCUMENT, n) == 0 && (name[n] == '\0' || name[n] == '.');
+}

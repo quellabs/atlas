@@ -152,7 +152,9 @@ static void log_in(at_http_request *r, yyjson_val *body) {
  * @param r  the request
  */
 static void ask_password(at_http_request *r) {
-    answer_json(r, 401, at_lock_is_set() ? "{\"password\":true}" : *host.connected ? "{\"password\":false}"
+    char json[AT_ID_MAX + 64];
+    snprintf(json, sizeof json, "{\"password\":false,\"id\":\"%s\"}", host.id);
+    answer_json(r, 401, at_lock_is_set() ? "{\"password\":true}" : *host.connected ? json
                                                                                    : "{\"connected\":false}");
 }
 

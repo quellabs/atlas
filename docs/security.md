@@ -12,7 +12,7 @@ which gives everyone a certificate with two things in it:
 |---|---|
 | `worker` | Connect as the node in its certificate, and report on that node's tasks |
 | `supervisor` | Connect with the ID in its certificate, claim resources, stop its own tasks and read their output, and replace its own document |
-| `admin` | Run tasks, stop any task, deploy services, read the output of any task, set the password of the web page and the logins for registries, and add and remove masters |
+| `admin` | Run tasks, stop any task, deploy services, read the output of any task, set the passwords of the web pages and the logins for registries, and add and remove masters |
 | `master` | Be connected to, and take part in Raft |
 
 Replacing the Atlas program on the servers takes the CA's key, which none of these have: see

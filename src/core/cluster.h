@@ -80,7 +80,7 @@ void at_cluster_node_lost(at_cluster *c, const char *id);
 
 void at_cluster_task_status(at_cluster *c, const char *node, const at_task_status *s);
 
-at_cluster_task *at_cluster_task_stop(at_cluster *c, const at_task_ref *ref);
+at_cluster_task *at_cluster_task_stop(at_cluster *c, uint64_t epoch, const at_task_ref *ref);
 
 void at_cluster_claim(at_cluster *c, const char *owner, uint64_t epoch, const at_claim *claim,
                       at_claim_result *result);

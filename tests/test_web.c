@@ -27,6 +27,21 @@ static void test_password(void) {
     CHECK(at_password_check("pbkdf2-sha256 1000 000102030405060708090a0b0c0d0e0f 08ee985160e6ba139d01348ccec56c28519d9810f62042500465109026a72e27", "known password"));
 }
 
+static void test_password_name(void) {
+    char name[AT_PASSWORD_NAME], id[AT_ID_MAX + 1];
+    at_password_name("services", name);
+    CHECK(!strcmp(name, AT_PASSWORD_DOCUMENT) && at_password_is_name(name));
+    at_password_name("other", name);
+    CHECK(!strcmp(name, "atlas.password.other") && at_password_is_name(name) && at_id_valid(name));
+    CHECK(!at_password_is_name("atlas.passwords") && !at_password_is_name("atlas.logins") && !at_password_is_name("services"));
+
+    /* One for a long ID is not valid, rather than that of another. */
+    memset(id, 'a', AT_ID_MAX);
+    id[AT_ID_MAX] = '\0';
+    at_password_name(id, name);
+    CHECK(!at_id_valid(name) && strlen(name) > AT_ID_MAX);
+}
+
 static void test_lock(void) {
     char hash[AT_PASSWORD_HASH], token[AT_TOKEN_LEN + 1], other[AT_TOKEN_LEN + 1];
     CHECK(!at_lock_is_set() && at_lock_open("a", "", 0, token) == AT_LOCK_NONE);
@@ -338,6 +353,7 @@ static void test_late(void) {
 int main(void) {
     const at_http_handlers h = { on_request, on_gone };
     test_password();
+    test_password_name();
     test_lock();
     test_guessing();
     test_edit();

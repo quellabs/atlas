@@ -114,7 +114,7 @@ static const char *state_text(const at_server_info *s, int stopped) {
     case AT_SERVER_TOO_OLD:
         return "too old for this: replace its program by hand, once";
     default:
-        return "has another program; to replace it, upgrade with one for its kind of machine";
+        return "has another program; if it is Atlas, upgrade with one for its kind of machine, or by hand";
     }
 }
 

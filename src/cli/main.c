@@ -12,6 +12,7 @@
 #include "cli/upgrade.h"
 #include "core/util.h"
 #include "core/view.h"
+#include "net/password.h"
 #include "services/edit.h"
 #include "upgrade/install.h"
 #include "upgrade/keeper.h"
@@ -1023,7 +1024,7 @@ static void print_usage(FILE *out) {
             "                             run these services and no others, and wait until they\n"
             "                             do; ID is their supervisor's, default services; with\n"
             "                             --replace even if they were changed on the web page\n"
-            "  password                   set the password of the web page\n"
+            "  password [ID]              set the password of the web page; ID as for services\n"
             "  status [ID]                how the services are doing\n"
             "  logs [--lines N] NAME      what a service or task has written; default 100 lines\n"
             "  services [ID]              print what was deployed\n"
@@ -1394,9 +1395,14 @@ static int parse_act(int argc, char **argv) {
     if (strcmp(name, "upgrade") == 0) {
         command = UPGRADE;
         at_upgrade_args(argc, argv);
-    } else if (strcmp(name, "password") == 0 && argc == 0) {
+    } else if (strcmp(name, "password") == 0 && argc <= 1) {
+        static char of[AT_PASSWORD_NAME];
+        at_password_name(argc ? argv[1] : AT_SERVICES, of);
+        if (!at_id_valid(of)) {
+            at_misuse("atlas --help", "\"%s\" is not valid, or too long to be the ID of a supervisor with a web page", argv[argc]);
+        }
         command       = PASSWORD;
-        document.name = AT_PASSWORD_DOCUMENT;
+        document.name = of;
         document.data = (const uint8_t *)at_ask_password();
         document.len  = (uint32_t)strlen((const char *)document.data);
     } else if (strcmp(name, "run") == 0) {

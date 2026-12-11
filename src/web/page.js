@@ -53,6 +53,7 @@ async function call(url, body) {
   const text = await response.text();
   if (response.status === 401) {
     const why = JSON.parse(text);
+    $("set-password").textContent = "atlas password" + (why.id && why.id !== "services" ? " " + why.id : "");
     show(why.password ? "login" : why.connected === false ? "" : "no-password");
     throw new Error(why.connected === false ? "The supervisor has no connection to the masters yet." : "");
   }

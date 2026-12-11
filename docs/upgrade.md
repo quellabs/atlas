@@ -34,7 +34,9 @@ A new program has a minute to show that it works: a master must lead or find the
 or supervisor must connect. If it does not, or ends before that, **the old program is put back**.
 Nothing has to be reachable for that. The upgrade stops there, so at most one server has tried it.
 
-The upgrade also stops if a server does not come back within three minutes.
+The upgrade also stops if a master or worker does not come back within three minutes. It goes on
+without a supervisor that does not: that may be someone's own program, which knows nothing of
+upgrades, and must not keep the cluster from them.
 
 To go on, or to go back to the old version, run `atlas upgrade` again with the program that all
 servers are to have.
@@ -129,6 +131,14 @@ nothing can be changed on it, and no password reaches it.
 
 It adds [logins for registries](security.md#logins-for-registries). The masters accept one only once
 all of them speak it. Workers that do not yet speak it run everything but private images.
+
+## Language 9
+
+A claim that is rejected because of a port says so; older programs are told that there was no room.
+When a supervisor stops a task its epoch is saved too, once all masters speak this language.
+
+Each supervisor now has a web password of its own. The one that was set counts for `services`. For
+one with another name, set it again: `atlas password NAME`.
 
 ## What it does not do yet
 

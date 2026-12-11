@@ -25,7 +25,7 @@ Nothing changes it directly:
 | `TASK_STATUS` | A worker says what became of a task |
 | `CLAIM` | A supervisor wants to start tasks |
 | `TASK_STOP` | A supervisor wants to stop one |
-| `DOCUMENT` | An admin, or a supervisor itself, stores its text. The scrambled password of the web page is one too, and so are the encrypted logins for registries |
+| `DOCUMENT` | An admin, or a supervisor itself, stores its text. The scrambled password of a web page is one too, and so are the encrypted logins for registries |
 
 A claim is decided when its record is *applied*, not when it arrives. So all masters
 decide on it, against the same state, and come to the same answer.
@@ -80,7 +80,7 @@ A claim lists placements ("this task on that node") and, if wanted, conditions (
 of my tasks in group `web` are on that node"). It is all or nothing.
 
 It is rejected if a node is unknown or not connected, if it does not have a volume that a
-task mounts, if resources or a port are taken,
+task mounts, if there is no room or a port is taken (which are told apart),
 if a task ID is in use, if a condition does not hold, or if the supervisor has been
 fenced.
 
@@ -107,7 +107,8 @@ twice. So everyone who connects has an ID and an **epoch**, a number that goes u
 - One that **stands by** does not ask for a new epoch while another with its ID is connected:
   it is told to come back later. If it is replaced itself, it stands by again.
 - The epoch is checked again when a claim is applied, so a claim that was still under
-  way when its sender was replaced does not count.
+  way when its sender was replaced does not count. Stopping a task goes the same way. Storing a
+  document does not: that is a person's wish, made on the web page, and not the supervisor's.
 
 This goes for workers as well: two workers with the same node name cannot both run.
 

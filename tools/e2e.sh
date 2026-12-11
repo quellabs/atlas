@@ -449,7 +449,7 @@ change() { # service, whether it is new, JSON, base
 paged='{"image":"'$image'","memory":"16m","args":["sh","-c","echo hello-page; trap exit TERM; while :; do sleep 0.2; done"]}'
 check "there is a web page" within 5 "<title>Atlas" web $page/
 check "without https too" within 1 "Location: https://127.0.0.1:17781/" curl -si http://127.0.0.1:17781/
-check "it is of no use without a password" within 1 '"password":false.* 401' web $page/api/state
+check "it is of no use without a password" within 1 '"password":false,"id":"services".* 401' web $page/api/state
 check "which can be set" within 1 "password is set" password "the first password"
 check "not a short one" within 1 "at least 10" password "short"
 check "then it has to be given" within 2 '"password":true.* 401' web $page/api/state

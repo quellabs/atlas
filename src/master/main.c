@@ -9,6 +9,7 @@
 #include "core/util.h"
 #include "master/logins.h"
 #include "master/replica.h"
+#include "net/password.h"
 #include "net/seal.h"
 #include "upgrade/install.h"
 #include "upgrade/keeper.h"
@@ -28,7 +29,7 @@ enum record {
     R_NODE_LOST,   /* id */
     R_TASK_STATUS, /* id = node; data = task_status */
     R_CLAIM,       /* id = owner; num = epoch; data = claim */
-    R_TASK_STOP,   /* data = task_ref */
+    R_TASK_STOP,   /* num = epoch, or 0 if not fenced: an admin, or before level 9; data = task_ref */
     R_DOCUMENT,    /* id = name; num = nonce; data = the document */
     R_SAVED,       /* this and higher: a part of a snapshot, plus its at_saved_kind */
     R_LEVEL = 100  /* num = the language of the records after it */
@@ -248,15 +249,37 @@ static void send_snapshot(at_peer *p) {
  * @param type        the message type
  * @param request_id  the request ID
  * @param name        the document's name; one that does not exist is sent as empty
+ * @param as          the name that the peer knows it by
  */
-static void send_document(at_peer *p, uint16_t type, uint64_t request_id, const char *name) {
+static void send_document(at_peer *p, uint16_t type, uint64_t request_id, const char *name, const char *as) {
     const at_stored_document *d = at_cluster_document(cluster, name);
-    at_document               m = { name, d ? d->data : NULL, d ? (uint32_t)d->len : 0 };
+    at_document               m = { as, d ? d->data : NULL, d ? (uint32_t)d->len : 0 };
     at_buf                    b = { 0 };
     if (at_encode_document(&b, &m) == AT_OK) {
         at_peer_send(p, type, request_id, &b);
     }
     at_buf_free(&b);
+}
+
+/**
+ * Sends a supervisor one of the documents that are for it, if there is one:
+ * its own, or the password of its web page.
+ *
+ * @param l     the supervisor's link
+ * @param name  only the one with this name; or NULL for both
+ */
+static void send_own_documents(const link *l, const char *name) {
+    const char *id = at_peer_id(l->peer);
+    char        password[AT_PASSWORD_NAME];
+    if ((!name || strcmp(name, id) == 0) && at_cluster_document(cluster, id)) {
+        send_document(l->peer, AT_MSG_DOCUMENT, 0, id, id);
+    }
+
+    /* Before version 7 they had no web page. */
+    at_password_name(id, password);
+    if ((!name || strcmp(name, password) == 0) && at_peer_version(l->peer) >= 7 && at_cluster_document(cluster, password)) {
+        send_document(l->peer, AT_MSG_DOCUMENT, 0, password, AT_PASSWORD_DOCUMENT);
+    }
 }
 
 /* ---- logins for registries ---- */
@@ -427,25 +450,40 @@ static void apply_status(const at_record *r) {
 }
 
 /**
+ * Tells whoever made a claim what became of it.
+ *
+ * @param to      their link
+ * @param result  what became of it
+ */
+static void send_result(const link *to, const at_claim_result *result) {
+    at_claim_result m = *result;
+    at_buf          b = { 0 };
+    if (m.code == AT_CLAIM_PORT_TAKEN && at_peer_version(to->peer) < 9) {
+        m.code = AT_CLAIM_NO_FIT;
+    }
+    if (at_encode_claim_result(&b, &m) == AT_OK) {
+        at_peer_send(to->peer, AT_MSG_CLAIM_RESULT, m.seq, &b);
+    }
+    at_buf_free(&b);
+}
+
+/**
  * Applies R_CLAIM: decides on it, tells the supervisor, and starts the tasks.
  *
  * @param r  the record
  */
 static void apply_claim(const at_record *r) {
     at_arena        arena = { 0 };
-    at_buf          b     = { 0 };
     at_claim        claim;
     at_claim_result result;
     if (at_decode_claim(&arena, r->data, r->len, &claim) == AT_OK) {
         at_cluster_claim(cluster, r->id, r->num, &claim, &result);
-        if (at_encode_claim_result(&b, &result) == AT_OK) {
-            /* Every admin shares an owner; they tell results apart by seq. */
-            for (link *l = links; l; l = l->next) {
-                int theirs = r->num == 0 ? l->role == AT_ROLE_ADMIN
-                                         : l->role == AT_ROLE_SUPERVISOR && at_peer_epoch(l->peer) == r->num && strcmp(at_peer_id(l->peer), r->id) == 0;
-                if (theirs) {
-                    at_peer_send(l->peer, AT_MSG_CLAIM_RESULT, claim.seq, &b);
-                }
+        /* Every admin shares an owner; they tell results apart by seq. */
+        for (const link *l = links; l; l = l->next) {
+            int theirs = r->num == 0 ? l->role == AT_ROLE_ADMIN
+                                     : l->role == AT_ROLE_SUPERVISOR && at_peer_epoch(l->peer) == r->num && strcmp(at_peer_id(l->peer), r->id) == 0;
+            if (theirs) {
+                send_result(l, &result);
             }
         }
         for (uint32_t i = 0; result.code == AT_CLAIM_ACCEPTED && i < claim.nplacements; i++) {
@@ -455,7 +493,6 @@ static void apply_claim(const at_record *r) {
             }
         }
     }
-    at_buf_free(&b);
     at_arena_free(&arena);
 }
 
@@ -468,7 +505,7 @@ static void apply_stop(const at_record *r) {
     at_arena    arena = { 0 };
     at_task_ref m;
     if (at_decode_task_ref(&arena, r->data, r->len, &m) == AT_OK) {
-        const at_cluster_task *t = at_cluster_task_stop(cluster, &m);
+        const at_cluster_task *t = at_cluster_task_stop(cluster, r->num, &m);
         if (t) {
             send_stop(t);
         }
@@ -477,18 +514,8 @@ static void apply_stop(const at_record *r) {
 }
 
 /**
- * Checks whether a supervisor has a web page, which needs the password.
- *
- * @param l  the supervisor's link
- * @return   nonzero if it has
- */
-static int has_page(const link *l) {
-    return at_peer_version(l->peer) >= 7;
-}
-
-/**
  * Applies R_DOCUMENT: stores it, and tells whoever sent it and the
- * supervisor it is for. The password is for all of those.
+ * supervisor it is for.
  *
  * @param r  the record
  */
@@ -503,11 +530,9 @@ static void apply_document(const at_record *r) {
         }
     }
 
-    int password = strcmp(r->id, AT_PASSWORD_DOCUMENT) == 0;
     for (const link *l = links; l; l = l->next) {
-        int theirs = password ? has_page(l) : strcmp(at_peer_id(l->peer), r->id) == 0;
-        if (l->role == AT_ROLE_SUPERVISOR && l->watching && theirs) {
-            send_document(l->peer, AT_MSG_DOCUMENT, 0, r->id);
+        if (l->role == AT_ROLE_SUPERVISOR && l->watching) {
+            send_own_documents(l, r->id);
         }
     }
 }
@@ -850,12 +875,12 @@ static int about_document(const link *l, const at_frame *f, at_arena *arena) {
     if (at_decode_document(arena, f->data, f->len, &m) != AT_OK) {
         return 0;
     }
-    int password = strcmp(m.name, AT_PASSWORD_DOCUMENT) == 0;
+    int password = at_password_is_name(m.name);
     if (strcmp(m.name, AT_LOGINS_DOCUMENT) == 0 || (l->role != AT_ROLE_ADMIN && strcmp(m.name, at_peer_id(l->peer)) != 0)) {
         return 0;
     }
     if (f->type == AT_MSG_DOCUMENT_GET) { /* nobody needs to see the password */
-        send_document(l->peer, AT_MSG_DOCUMENT_GET, f->request_id, password ? "-" : m.name);
+        send_document(l->peer, AT_MSG_DOCUMENT_GET, f->request_id, password ? "-" : m.name, password ? "-" : m.name);
     } else if (m.len) {
         at_log("storing %s %s", password ? "the password of" : "a new document for", password ? "the web page" : m.name);
         commit(R_DOCUMENT, m.name, l->nonce, m.data, m.len);
@@ -1193,7 +1218,7 @@ static void on_hello(at_peer *p, uint64_t epoch, void *ctx) {
         send_to_leader(p);
     } else if (l->role == AT_ROLE_ADMIN) {
         at_peer_accept(p, 1);
-    } else if (l->role == AT_ROLE_SUPERVISOR && (strcmp(id, AT_ADMIN_OWNER) == 0 || strcmp(id, AT_PASSWORD_DOCUMENT) == 0 || strcmp(id, AT_LOGINS_DOCUMENT) == 0)) {
+    } else if (l->role == AT_ROLE_SUPERVISOR && (strcmp(id, AT_ADMIN_OWNER) == 0 || at_password_is_name(id) || strcmp(id, AT_LOGINS_DOCUMENT) == 0)) {
         at_peer_reject(p, AT_REJECT_DENIED, NULL, "this supervisor ID is reserved");
     } else if (epoch && at_fence_current(cluster->fence, l->role, id, epoch)) {
         at_peer_accept(p, epoch); /* a reconnect changes nothing */
@@ -1290,11 +1315,8 @@ static int from_supervisor(link *l, const at_frame *f, at_arena *arena) {
     const char *owner = admin ? AT_ADMIN_OWNER : at_peer_id(l->peer);
     if (f->type == AT_MSG_WATCH) {
         l->watching = 1;
-        if (!admin && at_cluster_document(cluster, owner)) {
-            send_document(l->peer, AT_MSG_DOCUMENT, 0, owner);
-        }
-        if (!admin && has_page(l) && at_cluster_document(cluster, AT_PASSWORD_DOCUMENT)) {
-            send_document(l->peer, AT_MSG_DOCUMENT, 0, AT_PASSWORD_DOCUMENT);
+        if (!admin) {
+            send_own_documents(l, NULL);
         }
         send_snapshot(l->peer);
         return 1;
@@ -1315,7 +1337,9 @@ static int from_supervisor(link *l, const at_frame *f, at_arena *arena) {
         if (!admin && strcmp(m.owner, owner) != 0) {
             return 0;
         }
-        commit(R_TASK_STOP, "", 0, f->data, f->len);
+
+        /* Masters from before level 9 would not look at the epoch. */
+        commit(R_TASK_STOP, "", admin || cluster->level < 9 ? 0 : at_peer_epoch(l->peer), f->data, f->len);
         return 1;
     }
     if (f->type == AT_MSG_DOCUMENT_SET) {

@@ -128,6 +128,13 @@ static void test_fencing(void) {
     CHECK(claim_as("web", 2, 1, &p, 1).code == AT_CLAIM_ACCEPTED);
     /* The admin is not fenced, and its IDs are its own. */
     CHECK(claim_as("cli", 0, 1, &p, 1).code == AT_CLAIM_ACCEPTED);
+
+    /* A stop from before someone took over does not count. */
+    at_task_ref a = { "web", "a" };
+    CHECK(!at_cluster_task_stop(c, 1, &a) && !at_cluster_find_task(c, "web", "a")->stop);
+    CHECK(at_cluster_task_stop(c, 2, &a) && at_cluster_find_task(c, "web", "a")->stop);
+    at_task_ref cli = { "cli", "a" };
+    CHECK(at_cluster_task_stop(c, 0, &cli));
 }
 
 static void test_ports(void) {
@@ -138,9 +145,9 @@ static void test_ports(void) {
     p.task.nports  = 1;
     CHECK(claim_as("web", 1, 1, &p, 1).code == AT_CLAIM_ACCEPTED);
     p.task.id = "b";
-    CHECK(claim_as("web", 1, 2, &p, 1).code == AT_CLAIM_NO_FIT);
+    CHECK(claim_as("web", 1, 2, &p, 1).code == AT_CLAIM_PORT_TAKEN);
     p.task.ports = &local; /* taken, also for this machine only */
-    CHECK(claim_as("web", 1, 2, &p, 1).code == AT_CLAIM_NO_FIT);
+    CHECK(claim_as("web", 1, 2, &p, 1).code == AT_CLAIM_PORT_TAKEN);
     p.task.ports = &dns; /* same number, other protocol */
     CHECK(claim_as("web", 1, 3, &p, 1).code == AT_CLAIM_ACCEPTED);
     p             = place("n2", "d", 1, 1); /* other node */
@@ -158,7 +165,7 @@ static void test_ports(void) {
     p.task.id     = "f";
     p.task.ports  = twice;
     p.task.nports = 2;
-    CHECK(claim_as("web", 1, 6, &p, 1).code == AT_CLAIM_NO_FIT);
+    CHECK(claim_as("web", 1, 6, &p, 1).code == AT_CLAIM_PORT_TAKEN);
 }
 
 static void test_volumes(void) {
@@ -209,11 +216,11 @@ static void test_status(void) {
     CHECK(state("a") == AT_TASK_RUNNING);
     at_task_ref stop   = { "web", "a" };
     int         events = task_events;
-    CHECK(at_cluster_task_stop(c, &stop)->stop == 1 && task_events == events + 1);
-    CHECK(at_cluster_task_stop(c, &stop) && task_events == events + 1); /* told once */
+    CHECK(at_cluster_task_stop(c, 0, &stop)->stop == 1 && task_events == events + 1);
+    CHECK(at_cluster_task_stop(c, 0, &stop) && task_events == events + 1); /* told once */
     status("n1", "a", AT_TASK_EXITED);
     CHECK(at_cluster_find_task(c, "web", "a")->exit_code == 3);
-    CHECK(at_cluster_task_stop(c, &stop) == NULL);
+    CHECK(at_cluster_task_stop(c, 0, &stop) == NULL);
 }
 
 static void test_node_loss(void) {
@@ -412,7 +419,7 @@ static void test_snapshot(void) {
     at_cluster_node_down(c, "n2");
     at_cluster_node_lost(c, "n2");
     at_task_ref stop = { "web", "stopping" };
-    CHECK(at_cluster_task_stop(c, &stop));
+    CHECK(at_cluster_task_stop(c, 0, &stop));
     at_cluster_set_document(c, "web", (const uint8_t *)"a longer one", 12);
     at_cluster_set_document(c, "db", (const uint8_t *)"x", 1);
     at_cluster_set_document(c, "web", (const uint8_t *)"{}", 2);
@@ -443,7 +450,7 @@ static void test_snapshot(void) {
     CHECK(claim_as("web", 1, 7, &p, 1).code == AT_CLAIM_ACCEPTED); /* a repeat */
     CHECK(claim_as("web", 2, 11, &p, 1).code == AT_CLAIM_FENCED);
     p.task.id = "ports2";
-    CHECK(claim_as("web", 1, 12, &p, 1).code == AT_CLAIM_NO_FIT); /* port taken */
+    CHECK(claim_as("web", 1, 12, &p, 1).code == AT_CLAIM_PORT_TAKEN);
 
     /* What is not valid is refused. */
     CHECK(!at_cluster_load(c, 99, "", 0, NULL, 0));

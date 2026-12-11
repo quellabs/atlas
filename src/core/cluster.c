@@ -265,13 +265,19 @@ void at_cluster_task_status(at_cluster *c, const char *node, const at_task_statu
 }
 
 /**
- * Notes that a task is to be stopped.
+ * Notes that a task is to be stopped, unless it is a supervisor that asks for
+ * it and another one has taken over from that.
  *
- * @param c    the cluster
- * @param ref  which task
- * @return      the task, or NULL if there is nothing to stop
+ * @param c      the cluster
+ * @param epoch  the epoch of the owner, or 0 if it is not fenced
+ * @param ref    which task
+ * @return       the task, or NULL if there is nothing to stop
  */
-at_cluster_task *at_cluster_task_stop(at_cluster *c, const at_task_ref *ref) {
+at_cluster_task *at_cluster_task_stop(at_cluster *c, uint64_t epoch, const at_task_ref *ref) {
+    if (epoch && !at_fence_current(c->fence, AT_ROLE_SUPERVISOR, ref->owner, epoch)) {
+        return NULL;
+    }
+
     at_cluster_task *t = at_cluster_find_task(c, ref->owner, ref->id);
     if (!t || at_task_final(t->state)) {
         return NULL;
@@ -460,21 +466,29 @@ void at_cluster_set_document(at_cluster *c, const char *name, const uint8_t *dat
 /* ---- claims ---- */
 
 /**
- * Checks whether a node has room for a task, and its ports free.
+ * Checks whether a node has room for a task.
  *
- * @param c  the cluster
  * @param n  the node
  * @param t  the task
  * @return   nonzero if it fits
  */
-static int fits(const at_cluster *c, const at_node *n, const at_task *t) {
+static int fits(const at_node *n, const at_task *t) {
     uint64_t cpu = n->total.cpu_milli, memory = n->total.memory;
     if (n->used_cpu > cpu || t->resources.cpu_milli > cpu - n->used_cpu) {
         return 0;
     }
-    if (n->used_memory > memory || t->resources.memory > memory - n->used_memory) {
-        return 0;
-    }
+    return n->used_memory <= memory && t->resources.memory <= memory - n->used_memory;
+}
+
+/**
+ * Checks whether a node has the ports free that a task needs.
+ *
+ * @param c  the cluster
+ * @param n  the node
+ * @param t  the task
+ * @return   nonzero if it has
+ */
+static int has_ports(const at_cluster *c, const at_node *n, const at_task *t) {
     for (uint32_t i = 0; i < t->nports; i++) {
         const at_port *p = &t->ports[i];
         for (uint32_t k = 0; k < i; k++) {
@@ -583,8 +597,11 @@ static int place(at_cluster *c, const char *owner, uint64_t epoch, uint64_t seq,
     if (!has_volumes(n, &p->task)) {
         return AT_CLAIM_NO_VOLUME;
     }
-    if (!fits(c, n, &p->task)) {
+    if (!fits(n, &p->task)) {
         return AT_CLAIM_NO_FIT;
+    }
+    if (!has_ports(c, n, &p->task)) {
+        return AT_CLAIM_PORT_TAKEN;
     }
 
     at_task_start    start = { owner, p->task };
@@ -645,13 +662,14 @@ void at_cluster_claim(at_cluster *c, const char *owner, uint64_t epoch, const at
                       at_claim_result *result) {
     static const char *const messages[AT_CLAIM_CODES] = {
         "",
-        "not enough resources, or a port is taken",
+        "not enough resources",
         "no such node, or it is not connected",
         "the task ID is in use",
         "a condition did not hold",
         "over quota",
         "a newer instance has taken over",
         "the node does not have a volume that the task needs",
+        "a port is taken",
     };
     memset(result, 0, sizeof *result);
     result->seq      = claim->seq;

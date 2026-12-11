@@ -12,7 +12,7 @@
  * understand: see docs/upgrade.md. Raise the first whenever an encoding
  * changes, and keep the second one lower, so that a running cluster can be
  * upgraded. Both sides of a connection speak the older one's language. */
-#define AT_PROTOCOL_VERSION 8
+#define AT_PROTOCOL_VERSION 9
 #define AT_PROTOCOL_OLDEST  5
 
 #define AT_ID_MAX             63 /* [a-z0-9][a-z0-9._-]* */
@@ -75,8 +75,8 @@ enum at_msg_type {
     AT_MSG_SYNCED = 0x0305,
     /* An at_document, for the supervisor that it is named after: what it should
      * do. Sent after WATCH, if there is one, and whenever it changes. Since
-     * version 7 every supervisor also gets the one with the password, and may
-     * send DOCUMENT_SET for its own, and LOGS for its own tasks. */
+     * version 7 a supervisor also gets the one with the password of its web
+     * page, under the name AT_PASSWORD_DOCUMENT, and may send DOCUMENT_SET for its own, and LOGS for its own tasks. */
     AT_MSG_DOCUMENT = 0x0306,
     /* Admins */
     AT_MSG_MASTERS       = 0x0400, /* admin -> master (empty), and an at_master_list back */
@@ -115,7 +115,11 @@ enum at_role {
 
 #define AT_ADMIN_OWNER "cli"
 
-/* The document with the password of the web page; not a supervisor's ID. */
+/* The supervisor that comes with Atlas, unless it is given another ID. */
+#define AT_SERVICES "services"
+
+/* The document with the password of the web page of the supervisor AT_SERVICES;
+ * that of another one has its ID added. Not a supervisor's ID. */
 #define AT_PASSWORD_DOCUMENT "atlas.password"
 
 /* The one with the logins for registries, encrypted. */
@@ -280,13 +284,14 @@ typedef struct {
 
 enum at_claim_code {
     AT_CLAIM_ACCEPTED = 0,
-    AT_CLAIM_NO_FIT,       /* not enough resources, or a port is taken */
+    AT_CLAIM_NO_FIT,       /* not enough resources; before version 9, also that a port is taken */
     AT_CLAIM_UNKNOWN_NODE, /* no such node, or it is lost */
     AT_CLAIM_DUPLICATE,    /* the task ID is in use */
     AT_CLAIM_CONDITION,    /* a condition did not hold */
     AT_CLAIM_QUOTA,
     AT_CLAIM_FENCED,
-    AT_CLAIM_NO_VOLUME, /* the node does not have a volume that the task needs */
+    AT_CLAIM_NO_VOLUME,  /* the node does not have a volume that the task needs */
+    AT_CLAIM_PORT_TAKEN, /* a port of the node is; since version 9 */
     AT_CLAIM_CODES
 };
 
