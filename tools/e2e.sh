@@ -138,7 +138,7 @@ check "a task ID cannot be reused" within 1 "claim rejected: the task ID" atlas 
 
 atlas run --name web --node e2e-2 --port 18080:80 $image sh -c 'mkdir /www; echo hello-atlas >/www/index.html; exec httpd -f -p 80 -h /www' >/dev/null
 check "a published port works" within 5 hello-atlas curl -s http://127.0.0.1:18080/
-check "a taken port is rejected" within 1 "claim rejected: not enough resources, or a port" atlas run --node e2e-2 --port 18080:81 $image true
+check "a taken port is rejected" within 1 "claim rejected: a port is taken" atlas run --node e2e-2 --port 18080:81 $image true
 check "stopping a task works" within 1 "cli/web on e2e-2: exited" atlas stop cli/web
 check "ended containers are cleaned up" absent 20 "T-(web|code)" containers -a
 
