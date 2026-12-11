@@ -26,14 +26,16 @@ applications claim resources from Google's Omega. Atlas need not copy either,
 but these rules keep what matters about them.
 
 1. **The cluster is one pool of resources.** People do not have to think about
-   machines. An application sees the whole cluster and may choose among them,
-   as may a person who wants to. Otherwise a machine only matters where it sets
-   a real limit, such as a local volume or a port.
+   machines. An application sees the whole cluster: which machines there are,
+   and what each has and has left of CPU, memory, ports and volumes. It may
+   choose among them, as may a person who wants to. Otherwise a machine only
+   matters where it sets a real limit, such as a local volume or a port.
 
 2. **The master guards resources; applications decide what runs, and where.**
    The master holds the state of the cluster and checks every claim against it.
-   It does not know what an application does, has no code for one in particular,
-   and prefers none over another. It may enforce limits that an admin sets.
+   It does not know what an application does, and has no code for one in
+   particular. It never gets a scheduler, not even a default one, that decides
+   which application gets resources. It may enforce limits that an admin sets.
    Workers run tasks, and decide nothing about the cluster either. Do not mix
    these roles for convenience.
 
@@ -56,8 +58,10 @@ but these rules keep what matters about them.
    what should run with what does.
 
 7. **A failure does not stop the work.** Containers keep running when any part
-   of Atlas, or their application, is gone. An instance that has been replaced
-   cannot change anything any more: its epoch is out of date.
+   of Atlas, or their application, is gone. An application that has crashed or
+   is away is not one that was removed: only a person who removes it on purpose
+   may end its tasks with it. An instance that has been replaced cannot change
+   anything any more: its epoch is out of date.
 
 8. **Keep it small.** One executable, with no database or coordination service
    next to it. Add an idea only when Atlas itself needs it, not because
