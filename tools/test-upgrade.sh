@@ -2,7 +2,7 @@
 # Upgrades a running cluster. On Linux, with Docker.
 # Usage: tools/test-upgrade.sh NEW NEXT   (programs, built with another
 # -DATLAS_RELEASE; about 5 minutes). NEXT may speak a newer language, as from
-# the same source with -DCMAKE_C_FLAGS=-DAT_PROTOCOL_VERSION=15.
+# the same source with -DCMAKE_C_FLAGS=-DAT_PROTOCOL_VERSION=16.
 # Touches only containers labelled atlas.cluster=atlas-upgrade.
 set -u
 new=$(realpath "$1") next=$(realpath "$2")
@@ -41,7 +41,7 @@ within() { # seconds, pattern, command...
 }
 start() { # m1, m2, m3, w1, w2 or services: each is a server of its own, with its own program
     case $1 in
-    m1) args="master --init --name m1 --listen 127.0.0.1:17801" ;;
+    m1) args="master --new-cluster --name m1 --listen 127.0.0.1:17801" ;;
     m?) args="master --name $1 --listen 127.0.0.1:1780${1#m}" ;;
     w?) args="worker --name $1 --keep 600" ;;
     *) args="manager supervisor" ;;

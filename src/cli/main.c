@@ -13,6 +13,7 @@
 #include "cli/upgrade.h"
 #include "core/util.h"
 #include "core/view.h"
+#include "net/instance.h"
 #include "services/edit.h"
 #include "upgrade/install.h"
 #include "upgrade/keeper.h"
@@ -1683,7 +1684,7 @@ static void run(void) {
     char id[32];
     net = at_open_net(tls_dir);
     snprintf(id, sizeof id, "cli-%016llx", (unsigned long long)at_random64());
-    at_client_options o = { masters, nmasters, cluster ? cluster : "atlas", id, AT_ROLE_ADMIN, 0, MAX_BACKOFF_MS, 0 };
+    at_client_options o = { masters, nmasters, cluster ? cluster : "atlas", id, AT_ROLE_ADMIN, 0, MAX_BACKOFF_MS, 0, NULL };
     client              = at_client_start(net, &o, &handlers, NULL);
     if (!client) {
         at_die("a master's address or the cluster name is not valid; or a master is on another machine, which takes --tls");
@@ -1699,6 +1700,47 @@ static void run(void) {
     at_client_stop(client);
     at_net_destroy(net);
     at_client_free(client);
+}
+
+/**
+ * Checks whether a part is asked to leave its cluster. What follows "--" is
+ * the program that a manager runs, and has its own options.
+ *
+ * @param argc  number of arguments
+ * @param argv  the arguments
+ * @return      nonzero if so
+ */
+static int asks_to_leave(int argc, char **argv) {
+    for (int i = 1; i < argc && strcmp(argv[i], "--") != 0; i++) {
+        if (strcmp(argv[i], "--leave") == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/**
+ * Makes a part forget which instance of its cluster it belongs to, so that it
+ * can join another. See docs/recovery.md.
+ *
+ * @param part  the part, whose settings have been read
+ * @return      the exit status
+ */
+static int leave(const char *part) {
+    const char *path = at_config_instance_file(part);
+    char        why[512];
+    if (!path) {
+        printf("Without a folder with settings, a manager keeps no instance: there is nothing to leave.\n");
+        return 0;
+    }
+
+    if (!at_instance_leave(path, why, sizeof why)) {
+        at_die("%s", why);
+    }
+    printf("%s no longer says which instance of the cluster this belongs to. The next master it\n"
+           "connects to may lead it.\n",
+           path);
+    return 0;
 }
 
 /**
@@ -1726,7 +1768,11 @@ static int run_manager(int argc, char **argv) {
     free(config);
     if (folder) {
         argv = at_config_args("manager", &argc, argv);
-    } else if (!at_id_valid(argv[1])) {
+    }
+    if (asks_to_leave(argc, argv)) {
+        return leave("manager");
+    }
+    if (!folder && !at_id_valid(argv[1])) {
         at_misuse(help, "\"%s\" is not a folder with settings, nor a name for a manager, of small letters, digits, dots and dashes", argv[1]);
     }
 
@@ -1773,6 +1819,9 @@ static int run_part(int argc, char **argv) {
             }
             if (parts[i].run != at_dev_main) {
                 argv = at_config_args(parts[i].name, &argc, argv);
+                if (asks_to_leave(argc, argv)) {
+                    return leave(parts[i].name);
+                }
                 at_install_start();
                 at_keeper_child();
             }

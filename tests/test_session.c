@@ -1,7 +1,9 @@
 #include "atlas/session.h"
 #include "atlas/state.h"
 #include "check.h"
+#include "net/instance.h"
 
+#include <stdio.h>
 #include <string.h>
 #include <uv.h>
 
@@ -136,11 +138,12 @@ static void on_fatal(at_client *c, int code, const char *message, void *ctx) {
 
 static const at_client_handlers client_handlers = { on_ready, on_message, on_down, on_fatal };
 
-static int standby; /* of clients that start now */
+static int         standby;       /* of clients that start now */
+static const char *instance_file; /* of clients that start now */
 
 static void start(cli *x, const char *cluster, uint64_t epoch) {
     static const char *const masters[] = { ADDR };
-    at_client_options        o         = { masters, 1, cluster, "web", AT_ROLE_MANAGER, epoch, 0, standby };
+    at_client_options        o         = { masters, 1, cluster, "web", AT_ROLE_MANAGER, epoch, 0, standby, instance_file };
     x->client                          = at_client_start(net, &o, &client_handlers, x);
     CHECK(x->client);
 }
@@ -361,7 +364,7 @@ static void raw_open(at_conn *c, void *ctx) {
         at_send(c, AT_MSG_HELLO, 0, "junk", 4);
     }
     if (raw_mode == 4) { /* another version */
-        at_hello h = { AT_ROLE_WORKER, "test", "n", 0, 0, 0, { 0 } };
+        at_hello h = { AT_ROLE_WORKER, "test", "n", 0, 0, 0, { 0 }, 0, 0, 0 };
         CHECK(at_encode_hello(&buf, &h) == AT_OK);
         buf.data[5]++;
         at_send(c, AT_MSG_HELLO, 0, buf.data, buf.len);
@@ -409,7 +412,7 @@ static void old_frame(at_conn *c, const at_frame *f, void *ctx) {
     at_buf     buf   = { 0 };
     at_hello   hello;
     at_reject  no  = { AT_REJECT_VERSION, NULL, "too new" };
-    at_welcome yes = { 7, AT_STATE_VERSION };
+    at_welcome yes = { 7, AT_STATE_VERSION, 0, 0, NULL, 0, NULL, 0 };
     CHECK(f->type == AT_MSG_HELLO && at_decode_hello(&arena, f->data, f->len, &hello) == AT_OK);
     old_hellos++;
     if (hello.version > AT_PROTOCOL_OLDEST) {
@@ -425,7 +428,7 @@ static void old_frame(at_conn *c, const at_frame *f, void *ctx) {
 static void test_old_master(void) {
     static const char *const masters[] = { "127.0.0.1:17412" };
     at_handlers              h         = { NULL, old_frame, NULL };
-    at_client_options        o         = { masters, 1, "test", "web", AT_ROLE_WORKER, 0, 0, 0 };
+    at_client_options        o         = { masters, 1, "test", "web", AT_ROLE_WORKER, 0, 0, 0, NULL };
     setup();
     CHECK(at_listen(net, masters[0], &h, NULL) == AT_OK);
     a.client = at_client_start(net, &o, &client_handlers, &a);
@@ -437,7 +440,7 @@ static void test_old_master(void) {
 static void test_options(void) {
     setup();
     const char *const good[] = { ADDR }, *const bad[] = { "localhost:1" };
-    at_client_options o = { bad, 1, "test", "web", AT_ROLE_WORKER, 0, 0, 0 };
+    at_client_options o = { bad, 1, "test", "web", AT_ROLE_WORKER, 0, 0, 0, NULL };
     CHECK(!at_client_start(net, &o, &client_handlers, &a));
     o.masters = good;
     o.id      = "Web";
@@ -447,6 +450,54 @@ static void test_options(void) {
     CHECK(!at_client_start(net, &o, &client_handlers, &a));
     CHECK(!at_server_start(net, "nope", "test", &server_handlers, NULL));
     finish(10);
+}
+
+static void check_kept(uint64_t instance, uint32_t nmasters) {
+    at_instance kept;
+    char        why[256];
+    CHECK(at_instance_load(&kept, "session-instance.json", why, sizeof why) && kept.instance == instance && kept.nmasters == nmasters);
+    CHECK(!strcmp(kept.masters[0], ADDR) && (nmasters < 2 || !strcmp(kept.masters[1], ADDR2)));
+    at_instance_free(&kept);
+}
+
+/* The master now leads another instance, as one made with --new-cluster
+ * again, and tells of other masters. */
+static void step_other_instance(uv_timer_t *t) {
+    (void)t;
+    check_kept(0xa1, 2);
+    at_peer_reject(m.accepted, AT_REJECT_NOT_LEADER, NULL, NULL);
+    at_server_set_instance(server, 0xb2, 0, NULL);
+    at_server_set_masters(server, &(at_master){ "m9", "127.0.0.1:17499", 1, 0 }, 1);
+}
+
+/* The masters change while the client is connected. */
+static void step_new_list(uv_timer_t *t) {
+    at_master both[] = {
+        { "m1", ADDR,  1, 0 },
+        { "m2", ADDR2, 1, 0 }
+    };
+    CHECK(a.ready == 1);
+    check_kept(0xa1, 1);
+    at_server_set_masters(server, both, 2);
+    uv_timer_start(t, step_other_instance, 300, 0);
+}
+
+static void test_instances(void) {
+    remove("session-instance.json");
+    setup();
+    at_server_set_instance(server, 0xa1, 0, NULL);
+    at_server_set_masters(server, &(at_master){ "m1", ADDR, 1, 0 }, 1);
+    instance_file = "session-instance.json";
+    start(&a, "test", 0);
+    instance_file = NULL;
+    uv_timer_start(&step_timer, step_new_list, 300, 0);
+    finish(3000);
+
+    /* It keeps trying, as the right master may come back, but is not led,
+     * and nothing that the other one said is kept. */
+    CHECK(before_a.ready == 1 && before_a.down == 1 && before_a.fatal == 0 && m.hellos >= 3);
+    check_kept(0xa1, 2);
+    remove("session-instance.json");
 }
 
 int main(void) {
@@ -464,6 +515,7 @@ int main(void) {
     test_gone_before_accept();
     test_bad_handshakes();
     test_old_master();
+    test_instances();
     puts("test_session ok");
     return 0;
 }

@@ -7,6 +7,10 @@
 #include <string.h>
 #include <uv.h>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 static const char *log_name; /* what to put before each line, or NULL */
 
 /**
@@ -411,4 +415,93 @@ int at_from_hex(uint8_t *out, size_t n, const char *hex) {
         out[i] = (uint8_t)byte;
     }
     return 1;
+}
+
+/**
+ * Writes a new file, and waits until it is on disk.
+ *
+ * @param path  the file
+ * @param text  what to write
+ * @param len   its length
+ * @param mode  who can read it
+ * @return      nonzero on success
+ */
+static int write_durably(const char *path, const char *text, size_t len, int mode) {
+    uv_fs_t req;
+    uv_file file = uv_fs_open(NULL, &req, path, UV_FS_O_WRONLY | UV_FS_O_CREAT | UV_FS_O_TRUNC, mode, NULL);
+    uv_fs_req_cleanup(&req);
+    if (file < 0) {
+        return 0;
+    }
+
+    uv_buf_t all = uv_buf_init((char *)(uintptr_t)text, (unsigned)len);
+    int      ok  = uv_fs_write(NULL, &req, file, &all, 1, 0, NULL) == (int)len;
+    uv_fs_req_cleanup(&req);
+    ok = ok && uv_fs_fsync(NULL, &req, file, NULL) == 0;
+    uv_fs_req_cleanup(&req);
+    ok = uv_fs_close(NULL, &req, file, NULL) == 0 && ok;
+    uv_fs_req_cleanup(&req);
+    return ok;
+}
+
+#ifdef _WIN32
+/**
+ * Renames a file over another, and waits until that is on disk. Windows
+ * cannot flush a directory; this flag does the same for the rename.
+ *
+ * @param from  the file
+ * @param to    its new name
+ * @return      nonzero on success
+ */
+static int rename_durably(const char *from, const char *to) {
+    wchar_t wide_from[1024], wide_to[1024];
+    int     ok = MultiByteToWideChar(CP_UTF8, 0, from, -1, wide_from, 1024) && MultiByteToWideChar(CP_UTF8, 0, to, -1, wide_to, 1024);
+    return ok && MoveFileExW(wide_from, wide_to, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+}
+#else
+/**
+ * Renames a file over another, and waits until that is on disk: the rename is
+ * a change of the directory, which is flushed too.
+ *
+ * @param from  the file
+ * @param to    its new name
+ * @return      nonzero on success
+ */
+static int rename_durably(const char *from, const char *to) {
+    uv_fs_t req;
+    int     ok = uv_fs_rename(NULL, &req, from, to, NULL) == 0;
+    uv_fs_req_cleanup(&req);
+
+    char        dir[1024];
+    const char *slash = strrchr(to, '/');
+    snprintf(dir, sizeof dir, "%.*s", slash ? (int)(slash - to) + (slash == to) : 1, slash ? to : ".");
+    uv_file file = ok ? uv_fs_open(NULL, &req, dir, UV_FS_O_RDONLY, 0, NULL) : -1;
+    uv_fs_req_cleanup(&req);
+    if (file >= 0) {
+        ok = uv_fs_fsync(NULL, &req, file, NULL) == 0;
+        uv_fs_req_cleanup(&req);
+        uv_fs_close(NULL, &req, file, NULL);
+        uv_fs_req_cleanup(&req);
+    }
+    return ok && file >= 0;
+}
+#endif
+
+/**
+ * Writes a file, in place of the one that was there, and waits until it is on
+ * disk. Whoever reads it meanwhile sees either the old one or the new one, also
+ * after a power cut.
+ *
+ * @param path  the file
+ * @param text  what to write
+ * @param len   its length
+ * @param mode  who can read it
+ * @return      nonzero on success
+ */
+int at_replace_file(const char *path, const char *text, size_t len, int mode) {
+    char fresh[2048];
+    if (snprintf(fresh, sizeof fresh, "%s.new", path) >= (int)sizeof fresh) {
+        return 0;
+    }
+    return write_durably(fresh, text, len, mode) && rename_durably(fresh, path);
 }

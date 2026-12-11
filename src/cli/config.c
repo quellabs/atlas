@@ -309,6 +309,8 @@ void at_config_free(at_config *c) {
 
 /* ---- using it ---- */
 
+static const char *settings_folder; /* of the part that runs, or NULL */
+
 /**
  * Takes the folder with settings, which is the first argument of a part, and
  * replaces it by the options in there. Exits if those are not valid.
@@ -331,6 +333,7 @@ char **at_config_args(const char *part, int *argc, char **argv) {
         at_misuse(help, "there is no %s. To make such a folder, on your own computer: atlas %s --create-config NAME", path, at_part_command(part));
     }
 
+    settings_folder = argv[1];
     add(&c, argv[0]);
     at_config_load(&c, part, path);
     for (int i = 2; i < *argc; i++) {
@@ -339,4 +342,24 @@ char **at_config_args(const char *part, int *argc, char **argv) {
     free(path);
     *argc = c.n;
     return c.args;
+}
+
+/**
+ * Tells where the part that runs keeps which instance of the cluster it
+ * belongs to: in its folder with settings. A worker without one keeps it in
+ * the current directory; a manager without one keeps nothing. See
+ * docs/recovery.md.
+ *
+ * @param part  the part
+ * @return      the file, which stays; or NULL
+ */
+const char *at_config_instance_file(const char *part) {
+    static char *path;
+    if (!path && settings_folder) {
+        path = at_path_join(settings_folder, "cluster.json");
+    }
+    if (path) {
+        return path;
+    }
+    return strcmp(part, "worker") == 0 ? "cluster.json" : NULL;
 }

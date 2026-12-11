@@ -111,6 +111,15 @@ it reports everything, and the master answers what it wants done:
 The last is deliberate. A master with an old journal does not know what was started since, and would
 otherwise kill it.
 
+## Which cluster it belongs to
+
+The worker keeps in `cluster.json`, in its folder, which instance of the cluster it belongs to, and
+only lets a master of that one lead it, or of one that follows it after a recovery. It also keeps
+there where the masters of that instance are, so it finds them when they have changed since its
+settings were made. A master that was
+started with `--new-cluster` again leads a new cluster, which it refuses. `atlas worker FOLDER --leave`, while
+the worker is stopped, makes it forget. See [recovery.md](recovery.md).
+
 ## When the masters have lost everything
 
 If a node is new to the cluster and has tasks already, the masters must have lost all that they knew.

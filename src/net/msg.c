@@ -530,6 +530,31 @@ static void x_hello(codec *x, at_hello *m) {
     x_hash(x, m->program.hash);
     x_u64(x, &m->program.made);
     x_u16(x, &m->program.state);
+    x_u64(x, &m->instance);
+    x_u64(x, &m->generation);
+    x_u64(x, &m->from);
+}
+
+static void x_bytes(codec *x, const uint8_t **data, uint32_t *len);
+static void x_master(codec *x, at_master *m);
+
+/**
+ * Encodes or decodes a recovery statement.
+ *
+ * @param x  the codec
+ * @param m  the statement
+ */
+static void x_recovery(codec *x, at_recovery *m) {
+    x_id(x, &m->cluster);
+    x_u64(x, &m->generation);
+    x_u64(x, &m->instance);
+    x_u64(x, &m->previous);
+    x_hash(x, m->blocks);
+    x_u64(x, &m->made);
+    x_bytes(x, &m->signature, &m->signature_len);
+    if (!x->err && (!m->generation || !m->instance || !m->previous || m->signature_len > AT_MAX_SIGNATURE)) {
+        fail(x, AT_ERR_INVALID);
+    }
 }
 
 /**
@@ -541,7 +566,11 @@ static void x_hello(codec *x, at_hello *m) {
 static void x_welcome(codec *x, at_welcome *m) {
     x_u64(x, &m->epoch);
     x_u16(x, &m->state);
-    if (!x->err && !m->epoch) {
+    x_u64(x, &m->instance);
+    x_u64(x, &m->generation);
+    X_LIST(x, m, chain, nchain, AT_MAX_CHAIN, x_recovery);
+    X_LIST(x, m, masters, nmasters, AT_MAX_MASTERS, x_master);
+    if (!x->err && (!m->epoch || m->nchain != m->generation)) {
         fail(x, AT_ERR_INVALID);
     }
 }
@@ -1051,6 +1080,7 @@ DEFINE_MESSAGE(document)
 DEFINE_MESSAGE(log_request)
 DEFINE_MESSAGE(log_lines)
 DEFINE_MESSAGE(program)
+DEFINE_MESSAGE(recovery)
 DEFINE_MESSAGE(piece)
 DEFINE_MESSAGE(server_list)
 DEFINE_MESSAGE(manager_list)

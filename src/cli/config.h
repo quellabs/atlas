@@ -27,6 +27,7 @@ void at_config_free(at_config *c);
 
 const char *at_part_command(const char *part);
 
-char **at_config_args(const char *part, int *argc, char **argv);
+char      **at_config_args(const char *part, int *argc, char **argv);
+const char *at_config_instance_file(const char *part);
 
 #endif

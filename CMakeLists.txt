@@ -55,6 +55,7 @@ add_library(atlas_net STATIC
   src/core/view.c
   src/net/cert.c
   src/net/frame.c
+  src/net/instance.c
   src/net/msg.c
   src/net/password.c
   src/net/program.c
@@ -67,7 +68,7 @@ add_library(atlas_net STATIC
 )
 target_compile_definitions(atlas_net PRIVATE ATLAS_RELEASE="${ATLAS_RELEASE}")
 target_include_directories(atlas_net PUBLIC include PRIVATE src)
-target_link_libraries(atlas_net PUBLIC uv_a PRIVATE mbedtls mbedx509)
+target_link_libraries(atlas_net PUBLIC uv_a PRIVATE mbedtls mbedx509 yyjson)
 target_compile_options(atlas_net PRIVATE -Wall -Wextra -Wshadow -Wconversion)
 
 add_executable(netload tools/netload.c)
@@ -132,7 +133,7 @@ target_link_libraries(atlas PRIVATE atlas_net llhttp_static yyjson)
 target_compile_options(atlas PRIVATE -Wall -Wextra -Wshadow)
 
 enable_testing()
-foreach(name test_cluster test_config test_frame test_journal test_logins test_manager test_msg test_names test_label test_raft test_services test_session test_settings test_tls test_transport test_web)
+foreach(name test_cluster test_config test_frame test_instance test_journal test_logins test_manager test_msg test_names test_label test_raft test_services test_session test_settings test_tls test_transport test_web)
   add_executable(${name} tests/${name}.c)
   target_include_directories(${name} PRIVATE src)
   target_link_libraries(${name} PRIVATE atlas_net)

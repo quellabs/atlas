@@ -20,7 +20,7 @@ cd "$dir" # certificates are in directories here, by their role or name
 export ATLAS_TLS=admin
 
 start_master() {
-    (cd "$dir" && exec "$bin/atlas" master --init --listen 127.0.0.1:$port --tls master --cluster $cluster --lost-after $patience --compact 4k 2>>master.log) &
+    (cd "$dir" && exec "$bin/atlas" master --new-cluster --listen 127.0.0.1:$port --tls master --cluster $cluster --lost-after $patience --compact 4k 2>>master.log) &
     master=$!
 }
 # The second node has volumes. Docker for Windows wants Windows paths.
@@ -768,7 +768,7 @@ restart_master $other
 check "with a new certificate it does" within 20 "^m$other .* up +yes" atlas masters
 atlas stop cli/v >/dev/null
 
-# One loses its disk. Not the first: that has --init.
+# One loses its disk. Not the first: that has --new-cluster.
 lost=2; [ "$(leader)" = 2 ] && lost=3
 kill_master $lost
 rm "$dir/m$lost.journal"
@@ -801,7 +801,12 @@ kill -9 $worker1; wait $worker1 2>/dev/null # this one has to learn it from the 
 rm -f "$dir"/*.journal "$dir"/*.journal.key
 check "a task ends with no master there" absent 25 T-late containers
 start_m1
+check "a worker refuses a master of another instance" within 10 "refusing the master" cat "$dir/worker2.log"
+kill $worker2; wait $worker2 2>/dev/null
+# These workers have no folder: both keep cluster.json here.
+check "until it leaves its cluster" within 1 "no longer says" "$bin/atlas" worker --leave
 start_worker 1
+start_worker 2
 check "a new master waits for all machines" within 10 "waiting 15 seconds for all its machines" cat "$dir/master.log"
 check "a new master finds the nodes" within 30 "e2e-1 +up" atlas nodes
 check "both" within 30 "e2e-2 +up" atlas nodes

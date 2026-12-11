@@ -1,6 +1,7 @@
 #include "atlas/session.h"
 
 #include "core/util.h"
+#include "net/instance.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -53,6 +54,10 @@ struct at_server {
     at_server_handlers h;
     void              *ctx;
     at_peer           *peers;
+    at_instance        instance; /* what WELCOME tells */
+    at_buf             encoded;  /* the masters, as sent when they change */
+    at_arena           arena;    /* owns list */
+    at_master_list     list;     /* the masters, for WELCOME */
 };
 
 /**
@@ -232,7 +237,56 @@ at_server *at_server_start(at_net *net, const char *addr, const char *cluster,
  * @param s  the server
  */
 void at_server_free(at_server *s) {
+    if (s) {
+        at_instance_free(&s->instance);
+        at_buf_free(&s->encoded);
+        at_arena_free(&s->arena);
+    }
     free(s);
+}
+
+/**
+ * Sets the masters of the cluster, which peers are told when they are
+ * accepted. If they changed, those that are accepted already are told now.
+ *
+ * @param s     the server
+ * @param list  the masters, which are copied
+ * @param n     how many
+ */
+void at_server_set_masters(at_server *s, const at_master *list, uint32_t n) {
+    at_master_list m = { 0, (at_master *)(uintptr_t)list, n };
+    at_buf         b = { 0 };
+    if (at_encode_master_list(&b, &m) != AT_OK || (b.len == s->encoded.len && memcmp(b.data, s->encoded.data, b.len) == 0)) {
+        at_buf_free(&b);
+        return;
+    }
+
+    at_buf_free(&s->encoded);
+    at_arena_free(&s->arena);
+    s->encoded = b;
+    if (at_decode_master_list(&s->arena, b.data, b.len, &s->list) != AT_OK) {
+        at_die("cannot decode the list of masters");
+    }
+    for (at_peer *p = s->peers; p; p = p->next) {
+        if (p->state == P_READY) {
+            at_send(p->conn, AT_MSG_NEW_LIST, 0, b.data, b.len);
+        }
+    }
+}
+
+/**
+ * Sets the instance of the cluster that peers are told when they are
+ * accepted.
+ *
+ * @param s           the server
+ * @param instance    the instance
+ * @param generation  how many recoveries it has had
+ * @param chain       one statement for each, which are copied
+ */
+void at_server_set_instance(at_server *s, uint64_t instance, uint64_t generation, const at_recovery *chain) {
+    at_welcome w = { 1, 0, instance, generation, (at_recovery *)(uintptr_t)chain, (uint32_t)generation, NULL, 0 };
+    at_instance_take(&s->instance, &w);
+    s->instance.from = 0;
 }
 
 /**
@@ -292,9 +346,11 @@ int at_peer_accept(at_peer *p, uint64_t epoch) {
         at_close(older->conn);
     }
 
-    at_welcome m = { epoch, AT_STATE_VERSION };
-    at_buf     b = { 0 };
-    int        r = at_encode_welcome(&b, &m);
+    const at_instance    *in   = &p->server->instance;
+    const at_master_list *list = &p->server->list;
+    at_welcome            m    = { epoch, AT_STATE_VERSION, in->instance, in->generation, in->chain, in->nchain, list->masters, list->nmasters };
+    at_buf                b    = { 0 };
+    int                   r    = at_encode_welcome(&b, &m);
     if (r == AT_OK) {
         r = at_send(p->conn, AT_MSG_WELCOME, 0, b.data, b.len);
     }
@@ -460,6 +516,12 @@ struct at_client {
     int                standby, waiting;
     int                fatal; /* reject code, reported once the connection has closed */
     char               message[256];
+    char               (*configured)[ADDR_MAX + 1]; /* the masters in the options */
+    size_t             nconfigured;
+    int                unsaved;       /* the instance is not on disk yet */
+    char              *instance_file; /* or NULL */
+    at_instance        instance;      /* of the cluster, that we belong to */
+    char               refused[256];  /* why the last master was not ours, or "" */
 };
 
 /**
@@ -494,7 +556,7 @@ static void cli_open(at_conn *conn, void *ctx) {
         return;
     }
     at_set_deadline(conn, HANDSHAKE_MS);
-    at_hello m      = { c->role, c->cluster, c->id, c->epoch, c->standby != 0, (uint16_t)c->version, self };
+    at_hello m      = { c->role, c->cluster, c->id, c->epoch, c->standby != 0, (uint16_t)c->version, self, c->instance.instance, c->instance.generation, c->instance.from };
     m.program.state = AT_STATE_VERSION;
     at_buf b        = { 0 };
     if (at_encode_hello(&b, &m) != AT_OK || at_send(conn, AT_MSG_HELLO, 0, b.data, b.len) != AT_OK) {
@@ -504,7 +566,113 @@ static void cli_open(at_conn *conn, void *ctx) {
 }
 
 /**
- * Handles WELCOME and REJECT.
+ * Sets the masters to try: those that the cluster told us of, and also those
+ * in our options, which may be new ones.
+ *
+ * @param c  the client
+ */
+static void use_masters(at_client *c) {
+    size_t n = 0;
+    for (uint32_t i = 0; i < c->instance.nmasters; i++) {
+        if (at_addr_allowed(c->net, c->instance.masters[i])) {
+            strcpy(c->masters[n++], c->instance.masters[i]);
+        }
+    }
+    for (size_t i = 0; i < c->nconfigured; i++) {
+        size_t k = 0;
+        while (k < n && strcmp(c->masters[k], c->configured[i]) != 0) {
+            k++;
+        }
+        if (k == n) {
+            strcpy(c->masters[n++], c->configured[i]);
+        }
+    }
+    c->nmasters = n;
+    c->next     = 0;
+}
+
+/**
+ * Takes the cluster's list of masters in place of the one we had, and keeps
+ * it on disk with the instance, if that has to be written. Only if we keep an
+ * instance: others, such as a master's link to another master, have to stay
+ * with the address they were given.
+ *
+ * @param c     the client
+ * @param list  the masters
+ * @param n     how many
+ */
+static void learn_masters(at_client *c, const at_master *list, uint32_t n) {
+    if (!c->instance_file) {
+        return;
+    }
+    if (at_instance_set_masters(&c->instance, list, n)) {
+        use_masters(c);
+        c->unsaved = 1;
+    }
+    if (c->unsaved) {
+        c->unsaved = !at_instance_save(&c->instance, c->instance_file);
+        if (c->unsaved) {
+            at_log("cannot write %s", c->instance_file);
+        }
+    }
+}
+
+/**
+ * Decides whether the master that welcomed us leads our instance of the
+ * cluster, or one that follows it; then we join that one, and keep it on disk
+ * before we go on. Logs why not, once.
+ *
+ * @param c  the client
+ * @param w  the master's WELCOME
+ * @return   nonzero if it may lead us
+ */
+static int accept_instance(at_client *c, const at_welcome *w) {
+    char why[256] = "";
+    int  answer   = c->instance_file ? at_instance_check(at_net_tls(c->net), c->cluster, &c->instance, w, why, sizeof why) : AT_INSTANCE_SAME;
+    if (answer == AT_INSTANCE_REFUSED) {
+        if (strcmp(why, c->refused) != 0) {
+            at_log("refusing the master at %s: %s. To move this one to another cluster: --leave", c->addr, why);
+        }
+        snprintf(c->refused, sizeof c->refused, "%s", why);
+        return 0;
+    }
+    c->refused[0] = 0;
+
+    /* Only now may it tell us anything, also where the masters are. */
+    if (answer == AT_INSTANCE_NEW) {
+        at_instance_take(&c->instance, w);
+        c->unsaved = 1;
+    }
+    learn_masters(c, w->masters, w->nmasters);
+    return !c->unsaved;
+}
+
+/**
+ * Handles REJECT: what to do next.
+ *
+ * @param c  the client
+ * @param m  why the master refused
+ */
+static void handle_reject(at_client *c, const at_reject *m) {
+    if (c->standby && (m->code == AT_REJECT_BUSY || m->code == AT_REJECT_FENCED)) {
+        c->epoch = 0;
+        if (!c->waiting) {
+            at_log("standing by: another instance is connected");
+        }
+        c->waiting = 1;
+        snprintf(c->other, sizeof c->other, "%s", m->code == AT_REJECT_BUSY ? m->leader : "");
+    } else if (m->code == AT_REJECT_VERSION && c->version > AT_PROTOCOL_OLDEST) {
+        c->older = 1;
+    } else if (m->code != AT_REJECT_NOT_LEADER) {
+        c->fatal = m->code;
+        strncpy(c->message, m->message, sizeof c->message - 1);
+    } else if (strlen(m->leader) <= ADDR_MAX && at_addr_valid(m->leader)) {
+        strcpy(c->redirect, m->leader);
+    }
+}
+
+/**
+ * Handles WELCOME, a new list of masters, and REJECT.
  *
  * @param c  the client
  * @param f  the frame
@@ -515,7 +683,7 @@ static int handle_session_frame(at_client *c, const at_frame *f) {
     int      ok    = 0;
     if (f->type == AT_MSG_WELCOME && !c->ready) {
         at_welcome m;
-        ok = at_decode_welcome(&arena, f->data, f->len, &m) == AT_OK;
+        ok = at_decode_welcome(&arena, f->data, f->len, &m) == AT_OK && accept_instance(c, &m);
         if (ok) {
             c->epoch     = m.epoch;
             c->state     = m.state;
@@ -526,24 +694,16 @@ static int handle_session_frame(at_client *c, const at_frame *f) {
             at_set_deadline(c->conn, 0);
             c->h.on_ready(c, c->ctx);
         }
+    } else if (f->type == AT_MSG_NEW_LIST && c->ready) {
+        at_master_list m;
+        ok = at_decode_master_list(&arena, f->data, f->len, &m) == AT_OK;
+        if (ok) {
+            learn_masters(c, m.masters, m.nmasters);
+        }
     } else if (f->type == AT_MSG_REJECT) {
         at_reject m;
         if (at_decode_reject(&arena, f->data, f->len, &m) == AT_OK) {
-            if (c->standby && (m.code == AT_REJECT_BUSY || m.code == AT_REJECT_FENCED)) {
-                c->epoch = 0;
-                if (!c->waiting) {
-                    at_log("standing by: another instance is connected");
-                }
-                c->waiting = 1;
-                snprintf(c->other, sizeof c->other, "%s", m.code == AT_REJECT_BUSY ? m.leader : "");
-            } else if (m.code == AT_REJECT_VERSION && c->version > AT_PROTOCOL_OLDEST) {
-                c->older = 1;
-            } else if (m.code != AT_REJECT_NOT_LEADER) {
-                c->fatal = m.code;
-                strncpy(c->message, m.message, sizeof c->message - 1);
-            } else if (strlen(m.leader) <= ADDR_MAX && at_addr_valid(m.leader)) {
-                strcpy(c->redirect, m.leader);
-            }
+            handle_reject(c, &m);
         }
     }
     at_arena_free(&arena);
@@ -643,6 +803,25 @@ static void on_dial_timer(uv_timer_t *timer) {
 }
 
 /**
+ * Reads the instance of the cluster that we belong to, if we keep one. Exits
+ * if the file is not valid: without it, we cannot tell which master may lead
+ * us.
+ *
+ * @param c     the client
+ * @param path  the file, or NULL
+ */
+static void load_instance(at_client *c, const char *path) {
+    char why[512];
+    if (!path) {
+        return;
+    }
+    c->instance_file = strcpy(at_xcalloc(1, strlen(path) + 1), path);
+    if (!at_instance_load(&c->instance, path, why, sizeof why)) {
+        at_die("%s", why);
+    }
+}
+
+/**
  * Connects to a master, and keeps reconnecting.
  *
  * @param net  the network
@@ -669,15 +848,12 @@ at_client *at_client_start(at_net *net, const at_client_options *o,
     if (!c) {
         return NULL;
     }
-    c->masters = calloc(o->nmasters, sizeof *c->masters);
-    if (!c->masters) {
-        free(c);
-        return NULL;
-    }
+    c->masters    = at_xcalloc(o->nmasters + AT_MAX_MASTERS, sizeof *c->masters);
+    c->configured = at_xcalloc(o->nmasters, sizeof *c->configured);
     for (size_t i = 0; i < o->nmasters; i++) {
-        strcpy(c->masters[i], o->masters[i]);
+        strcpy(c->configured[i], o->masters[i]);
     }
-    c->nmasters = o->nmasters;
+    c->nconfigured = o->nmasters;
     strcpy(c->cluster, o->cluster);
     strcpy(c->id, o->id);
     c->role    = o->role;
@@ -692,6 +868,8 @@ at_client *at_client_start(at_net *net, const at_client_options *o,
         c->backoff.max_ms = o->max_backoff_ms;
     }
     c->first_backoff = c->backoff;
+    load_instance(c, o->instance_file);
+    use_masters(c);
     uv_timer_init(at_net_loop(net), &c->timer);
     c->timer.data = c;
     uv_timer_start(&c->timer, on_dial_timer, 0, 0);
@@ -745,6 +923,9 @@ void at_client_free(at_client *c) {
         return;
     }
     free(c->masters);
+    free(c->configured);
+    free(c->instance_file);
+    at_instance_free(&c->instance);
     free(c);
 }
 

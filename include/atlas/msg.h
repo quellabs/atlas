@@ -12,9 +12,9 @@
  * understand. The two sides of a connection speak the older one's. See
  * docs/upgrade.md for when to raise these. A build may set them, for tests. */
 #ifndef AT_PROTOCOL_VERSION
-#define AT_PROTOCOL_VERSION 14
+#define AT_PROTOCOL_VERSION 15
 #endif
-#define AT_PROTOCOL_OLDEST 14
+#define AT_PROTOCOL_OLDEST 15
 
 /* The same for what the masters save, which they all have to agree on. It has
  * nothing to do with the language. */
@@ -41,6 +41,7 @@
 #define AT_MAX_PLACEMENTS     256
 #define AT_MAX_CONDITIONS     256
 #define AT_MAX_REPORTED_TASKS 4096
+#define AT_MAX_CHAIN          256 /* recoveries of one cluster */
 #define AT_MAX_MASTERS        9
 #define AT_MAX_BLOCKS         4096 /* of certificates, with those that were undone */
 #define AT_MAX_MANAGERS       4096 /* in a list */
@@ -63,6 +64,7 @@ enum at_msg_type {
     AT_MSG_HELLO     = 0x0100, /* peer -> master */
     AT_MSG_WELCOME   = 0x0101, /* master -> peer */
     AT_MSG_REJECT    = 0x0102, /* master -> peer */
+    AT_MSG_NEW_LIST  = 0x0103, /* master -> peer: an at_master_list, when the masters have changed */
     AT_MSG_APP_FIRST = 0x0200,
     /* Workers */
     AT_MSG_NODE_REPORT = 0x0200, /* worker -> master, after every connect */
@@ -171,11 +173,44 @@ typedef struct {
     uint8_t     standby; /* do not take over while another instance is connected */
     uint16_t    version; /* the language to speak; 0 = AT_PROTOCOL_VERSION */
     at_program  program; /* what is running */
+    /* The instance of the cluster that the peer belongs to, or 0; and the one
+     * it came from, until its tasks have been taken over, or 0. */
+    uint64_t instance, generation, from;
 } at_hello;
 
+enum at_master_status {
+    AT_MASTER_DOWN,
+    AT_MASTER_UP,
+    AT_MASTER_LEADER
+};
+
 typedef struct {
-    uint64_t epoch;
-    uint16_t state; /* as that of a program */
+    const char *id, *addr;
+    uint8_t     voter;  /* 0 = still catching up */
+    uint8_t     status; /* enum at_master_status; not used in Raft's log */
+} at_master;
+
+/* A cluster goes on as a new instance: signed with the CA's key. See
+ * docs/recovery.md. */
+typedef struct {
+    const char    *cluster;
+    uint64_t       generation; /* 1 or higher */
+    uint64_t       instance, previous;
+    uint8_t        blocks[AT_HASH]; /* the hash of the block history it starts from */
+    uint64_t       made;            /* in seconds; only for people */
+    const uint8_t *signature;
+    uint32_t       signature_len;
+} at_recovery;
+
+typedef struct {
+    uint64_t     epoch;
+    uint16_t     state;      /* as that of a program */
+    uint64_t     instance;   /* of the cluster; 0 = it keeps none, as a master that is not a cluster's */
+    uint64_t     generation; /* how many recoveries it has had */
+    at_recovery *chain;      /* one statement for each of those, in order */
+    uint32_t     nchain;
+    at_master   *masters; /* of the cluster, which the peer should keep trying */
+    uint32_t     nmasters;
 } at_welcome;
 
 enum at_reject_code {
@@ -373,18 +408,6 @@ typedef struct {
 } at_synced;
 
 /* ---- masters ---- */
-
-enum at_master_status {
-    AT_MASTER_DOWN,
-    AT_MASTER_UP,
-    AT_MASTER_LEADER
-};
-
-typedef struct {
-    const char *id, *addr;
-    uint8_t     voter;  /* 0 = still catching up */
-    uint8_t     status; /* enum at_master_status; not used in Raft's log */
-} at_master;
 
 typedef struct {
     uint64_t   cluster; /* a random number that identifies it */
@@ -598,6 +621,7 @@ AT_DECLARE_MESSAGE(document)
 AT_DECLARE_MESSAGE(log_request)
 AT_DECLARE_MESSAGE(log_lines)
 AT_DECLARE_MESSAGE(program)
+AT_DECLARE_MESSAGE(recovery)
 AT_DECLARE_MESSAGE(piece)
 AT_DECLARE_MESSAGE(server_list)
 AT_DECLARE_MESSAGE(manager_list)

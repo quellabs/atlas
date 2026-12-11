@@ -120,25 +120,25 @@ atlas master --create-config m1 10.0.0.1
 and on 10.0.0.1, in the directory to which the folder `m1` was copied:
 
 ```
-atlas master m1 --init
+atlas master m1 --new-cluster
 ```
 
 The address is where the others and the workers can reach it. Every other master starts without
-`--init`, and waits until it is added:
+`--new-cluster`, and waits until it is added:
 
 ```
 atlas masters add m2 10.0.0.2:7400
 atlas masters
 ```
 
-`--init` counts only while there is no journal. A master that has neither a journal nor `--init` waits:
+`--new-cluster` counts only while there is no journal. A master that has neither a journal nor `--new-cluster` waits:
 creating a new, empty cluster by accident is worse. While it waits it takes no part in anything, so
 it does no harm if it should have had a journal.
 
 A master that is gone for good is removed with `atlas masters remove m2`, and can then be added
 again, with an empty journal.
 
-Use `--init` only the first time. A first master that has lost its journal, and is started with it
+Use `--new-cluster` only the first time. A first master that has lost its journal, and is started with it
 again, starts a cluster of its own instead of waiting to be added back.
 
 **If most masters are lost for good**, the cluster cannot make changes any more, and there is no

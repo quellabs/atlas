@@ -43,13 +43,13 @@ next to it, for other kinds of work: see [your own managers](#your-own-managers)
 On a single server, this is everything:
 
 ```
-atlas master --init
+atlas master --new-cluster
 atlas worker --volume app-data=/srv/app/storage
 atlas manager supervisor
 ```
 
 Each keeps running, so use three terminals, or let Linux
-[start them at boot](#5-after-a-restart-of-the-server). `--init` is only for the first time: it
+[start them at boot](#5-after-a-restart-of-the-server). `--new-cluster` is only for the first time: it
 creates a new, empty cluster. `--volume` offers a directory of this server to containers.
 
 For a second server you only start another worker there, pointing to the master. Once there is more
@@ -261,10 +261,10 @@ This starts nothing. It makes the folder `m1`, with everything the server needs:
 Copy that folder and the `atlas` program to the server 10.0.0.1, and start it there:
 
 ```
-atlas master m1 --init
+atlas master m1 --new-cluster
 ```
 
-`--init` starts a new cluster, so only the very first master gets it, and only the first time.
+`--new-cluster` starts a new cluster, so only the very first master gets it, and only the first time.
 
 On your own computer, connect to the cluster:
 
@@ -338,7 +338,7 @@ sudo systemctl enable --now /etc/atlas/worker/atlas-worker.service
 ```
 
 For a master or supervisor, replace `worker`. For the very first master, run
-`sudo atlas master /etc/atlas/master --init` once before the last line, and press Ctrl+C when it is
+`sudo atlas master /etc/atlas/master --new-cluster` once before the last line, and press Ctrl+C when it is
 running. On a system without systemd, let something else keep `atlas worker /etc/atlas/worker` running.
 
 | To | Do |
@@ -595,17 +595,25 @@ This is for when they never come back. If they are only away, wait.
    journal:
 
    ```
-   atlas master m1 --init
+   atlas master m1 --new-cluster
    ```
 
    This takes the folder `m1` that you made for it. If you do not have it any more, make it again from
    the `ca` folder; without that there is no way back.
-3. Wait until `atlas nodes` shows all machines. That takes about a minute: the master waits for them, so
+3. The workers refuse it, as it is a new cluster. On each machine, stop the worker, and start it again
+   after:
+
+   ```
+   atlas worker /etc/atlas/worker --leave
+   ```
+
+   Do the same for every manager that has a folder with settings.
+4. Wait until `atlas nodes` shows all machines. That takes about a minute: the master waits for them, so
    that nothing is started twice. A machine that comes later is no problem for services, but a job
    that ran on it may have been started again.
-4. Repeat what the old masters knew: `atlas deploy`, `atlas password`, the logins for registries, the
+5. Repeat what the old masters knew: `atlas deploy`, `atlas password`, the logins for registries, the
    secrets of your own managers. **Block certificates again that were blocked**: until then they work.
-5. Add the other masters again, with empty journals.
+6. Add the other masters again, with empty journals.
 
 Containers keep running all this time. [docs/worker.md](docs/worker.md#when-the-masters-have-lost-everything)
 says how it works.

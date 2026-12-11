@@ -13,7 +13,6 @@ char *at_path_resolve(const char *path);
 int   at_path_exists(const char *path);
 
 void at_make_folder(const char *path, int mode);
-int  at_replace_file(const char *path, const char *text, size_t len, int mode);
 void at_copy_file(const char *from, const char *to, size_t max, int mode);
 void at_copy_certificates(const char *from, const char *to);
 

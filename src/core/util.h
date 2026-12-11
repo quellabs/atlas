@@ -36,6 +36,7 @@ void     at_mounts_free(at_mount *mounts, uint32_t n);
 void at_image_registry(const char *image, char out[AT_REGISTRY_MAX + 1]);
 
 char *at_read_file(const char *path, size_t max, size_t *len);
+int   at_replace_file(const char *path, const char *text, size_t len, int mode);
 
 void at_to_hex(char *out, const uint8_t *data, size_t n);
 int  at_from_hex(uint8_t *out, size_t n, const char *hex);

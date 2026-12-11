@@ -31,7 +31,7 @@ check "a folder for a master" "Made the folder m1" in_box atlas master --create-
 check "its key is private" "^600" in_box stat -c '%a' m1/key.pem
 check "systemd accepts its file" "^fine" in_box sh -c 'cp -r m1 /etc/atlas/master; systemd-analyze verify /etc/atlas/master/atlas-master.service && echo fine'
 
-in_box timeout 4 atlas master /etc/atlas/master --init >/dev/null
+in_box timeout 4 atlas master /etc/atlas/master --new-cluster >/dev/null
 check "the first master starts" "^active" start master
 check "one can connect" "^connected" in_box atlas connect 127.0.0.1:7400 --tls alice
 

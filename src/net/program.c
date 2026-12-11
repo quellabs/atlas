@@ -125,18 +125,32 @@ int at_program_read(at_program_file *p, const char *path) {
  * @return      nonzero on success
  */
 static int hash_to_sign(const at_program *p, uint8_t hash[AT_HASH]) {
-    at_buf     b = { 0 }, all = { 0 };
+    at_buf     b        = { 0 };
     at_program plain    = *p;
-    size_t     n        = 0;
     plain.signature     = NULL;
     plain.signature_len = 0;
 
-    int ok = at_encode_program(&b, &plain) == AT_OK;
-    at_buf_add(&all, PURPOSE, sizeof PURPOSE - 1);
-    at_buf_add(&all, b.data, b.len);
-    ok = ok && psa_crypto_init() == PSA_SUCCESS && psa_hash_compute(PSA_ALG_SHA_256, all.data, all.len, hash, AT_HASH, &n) == PSA_SUCCESS;
-    at_buf_free(&all);
+    int ok = at_encode_program(&b, &plain) == AT_OK && at_ca_hash(PURPOSE, &b, hash);
     at_buf_free(&b);
+    return ok;
+}
+
+/**
+ * Computes the hash that the CA signs: of what something is for, so that
+ * nothing it signs can pass for something else, and then of the thing.
+ *
+ * @param purpose  what it is for
+ * @param b        the thing, encoded
+ * @param hash     set to the hash
+ * @return         nonzero on success
+ */
+int at_ca_hash(const char *purpose, const at_buf *b, uint8_t hash[AT_HASH]) {
+    at_buf all = { 0 };
+    size_t n   = 0;
+    at_buf_add(&all, purpose, strlen(purpose));
+    at_buf_add(&all, b->data, b->len);
+    int ok = psa_crypto_init() == PSA_SUCCESS && psa_hash_compute(PSA_ALG_SHA_256, all.data, all.len, hash, AT_HASH, &n) == PSA_SUCCESS;
+    at_buf_free(&all);
     return ok;
 }
 
@@ -149,19 +163,33 @@ static int hash_to_sign(const at_program *p, uint8_t hash[AT_HASH]) {
  * @return           nonzero on success
  */
 int at_program_sign(at_program *p, const char *ca_dir, uint8_t signature[AT_MAX_SIGNATURE]) {
+    uint8_t hash[AT_HASH];
+    size_t  len = 0;
+    int     ok  = hash_to_sign(p, hash) && at_ca_sign(ca_dir, hash, signature, &len);
+
+    p->signature     = signature;
+    p->signature_len = (uint32_t)len;
+    return ok;
+}
+
+/**
+ * Signs a hash with the CA's key.
+ *
+ * @param ca_dir     the CA's directory
+ * @param hash       what to sign
+ * @param signature  set to the signature
+ * @param len        set to its length
+ * @return           nonzero on success
+ */
+int at_ca_sign(const char *ca_dir, const uint8_t hash[AT_HASH], uint8_t signature[AT_MAX_SIGNATURE], size_t *len) {
     char               path[1024];
-    uint8_t            hash[AT_HASH];
-    size_t             len = 0;
     mbedtls_pk_context key;
     mbedtls_pk_init(&key);
     snprintf(path, sizeof path, "%s/ca-key.pem", ca_dir);
 
-    int ok = hash_to_sign(p, hash) && mbedtls_pk_parse_keyfile(&key, path, NULL) == 0;
-    ok     = ok && mbedtls_pk_sign(&key, MBEDTLS_MD_SHA256, hash, sizeof hash, signature, AT_MAX_SIGNATURE, &len) == 0;
+    int ok = mbedtls_pk_parse_keyfile(&key, path, NULL) == 0;
+    ok     = ok && mbedtls_pk_sign(&key, MBEDTLS_MD_SHA256, hash, AT_HASH, signature, AT_MAX_SIGNATURE, len) == 0;
     mbedtls_pk_free(&key);
-
-    p->signature     = signature;
-    p->signature_len = (uint32_t)len;
     return ok;
 }
 

@@ -117,8 +117,8 @@ refuses it. That also catches a master whose folder was made with `--new-cluster
 atlas worker FOLDER --leave
 ```
 
-Run it while the worker is stopped, and start it again after. This removes the instance, the chain and
-`from` from `cluster.json`: everything the worker knows of its cluster's history. It keeps the blocks. They are signed, so they count wherever the CA is the same,
+Run it while the worker is stopped, and start it again after. This removes the instance, the chain,
+`from` and the masters from `cluster.json`: everything the worker knows of its cluster. It keeps the blocks. They are signed, so they count wherever the CA is the same,
 and a master of another CA drops them. Its containers keep running, but no master takes them over
 without an admin's word any more: see
 [workers that cannot show where they come from](#workers-that-cannot-show-where-they-come-from). So only

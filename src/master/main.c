@@ -68,6 +68,7 @@ typedef struct link {
 
 static at_net     *net;
 static at_replica *replica;
+static at_server  *server; /* where workers, managers and people connect */
 static at_cluster *cluster;
 static link       *links;
 static uint64_t    last_nonce;
@@ -956,6 +957,8 @@ static void start_leading(void) {
     }
 }
 
+static void tell_masters(void);
+
 /**
  * Called when we have become the leader, or are it no longer.
  *
@@ -969,6 +972,10 @@ static void on_lead(int leading, void *ctx) {
     waited         = 0;
     possible_since = 0; /* we do not know what happens while we do not lead */
     if (leading) {
+        /* Workers and managers check which instance of the cluster we lead.
+         * Until the first recovery, that is the number Raft gave it. */
+        at_server_set_instance(server, at_replica_members(replica)->cluster, 0, NULL);
+        tell_masters();
         start_leading();
         send_keys();
         return;
@@ -1220,6 +1227,19 @@ static void answer_change(link *l, const char *error) {
 }
 
 /**
+ * Tells the server who the masters are, so that workers and managers can find
+ * them again.
+ */
+static void tell_masters(void) {
+    const at_raft_members *list = at_replica_members(replica);
+    at_master              all[AT_MAX_MASTERS];
+    for (size_t i = 0; i < list->n; i++) {
+        all[i] = (at_master){ list->members[i].id, list->members[i].addr, (uint8_t)(list->members[i].voter != 0), AT_MASTER_DOWN };
+    }
+    at_server_set_masters(server, all, (uint32_t)list->n);
+}
+
+/**
  * Called when a list of masters has been committed.
  *
  * @param index  the number of its entry
@@ -1227,6 +1247,7 @@ static void answer_change(link *l, const char *error) {
  */
 static void on_masters(uint64_t index, void *ctx) {
     (void)ctx;
+    tell_masters();
     for (link *l = links; l; l = l->next) {
         if (l->change == index) {
             answer_change(l, NULL);
@@ -2142,7 +2163,7 @@ static void usage(void) {
            "The first starts a master, with the settings in FOLDER. The second makes such a folder,\n"
            "to copy to a server, which others reach at ADDRESS.\n"
            "\n"
-           "  --init              start a new cluster, if there is no journal yet; without this\n"
+           "  --new-cluster       start a new cluster, if there is no journal yet; without this\n"
            "                      it waits to be added to one, with atlas masters add\n"
            "  --name ID           this master's ID, as in its certificate; default m1\n"
            "  --listen ADDR       default 127.0.0.1:7400\n"
@@ -2195,8 +2216,8 @@ static void parse_args(int argc, char **argv) {
         if (strcmp(argv[i], "--help") == 0) {
             usage();
         }
-        if (strcmp(argv[i], "--init") == 0) {
-            options.init = 1;
+        if (strcmp(argv[i], "--new-cluster") == 0) {
+            options.new_cluster = 1;
         } else if (i + 1 < argc && set_option(argv[i], argv[i + 1])) {
             i++;
         } else {
@@ -2220,8 +2241,8 @@ static void check_addresses(void) {
     }
 
     /* Everyone would be sent to their own machine. */
-    if (options.init && (strncmp(options.address, "0.0.0.0:", 8) == 0 || strncmp(options.address, "[::]:", 5) == 0)) {
-        at_die("with --init and --listen %s, give the address where others can reach this master: --address ADDR", listen_addr);
+    if (options.new_cluster && (strncmp(options.address, "0.0.0.0:", 8) == 0 || strncmp(options.address, "[::]:", 5) == 0)) {
+        at_die("with --new-cluster and --listen %s, give the address where others can reach this master: --address ADDR", listen_addr);
     }
 }
 
@@ -2268,7 +2289,7 @@ int at_master_main(int argc, char **argv) {
 
     /* Listening comes first: it keeps a second master off the same journal. No
      * connection is handled until the loop runs. */
-    at_server *server = at_server_start(net, listen_addr, options.cluster, &handlers, NULL);
+    server = at_server_start(net, listen_addr, options.cluster, &handlers, NULL);
     if (!server) {
         at_die("cannot listen on %s as cluster %s", listen_addr, options.cluster);
     }

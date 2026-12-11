@@ -81,39 +81,6 @@ void at_make_folder(const char *path, int mode) {
 }
 
 /**
- * Writes a file, in place of the one that was there.
- *
- * @param path  the file
- * @param text  what to write
- * @param len   its length
- * @param mode  who can read it
- * @return      nonzero on success
- */
-int at_replace_file(const char *path, const char *text, size_t len, int mode) {
-    char    fresh[2048];
-    uv_fs_t req;
-    if (snprintf(fresh, sizeof fresh, "%s.new", path) >= (int)sizeof fresh) {
-        return 0;
-    }
-    uv_file file = uv_fs_open(NULL, &req, fresh, UV_FS_O_WRONLY | UV_FS_O_CREAT | UV_FS_O_TRUNC, mode, NULL);
-    uv_fs_req_cleanup(&req);
-    if (file < 0) {
-        return 0;
-    }
-
-    uv_buf_t all = uv_buf_init((char *)(uintptr_t)text, (unsigned)len);
-    int      ok  = uv_fs_write(NULL, &req, file, &all, 1, 0, NULL) == (int)len;
-    uv_fs_req_cleanup(&req);
-    ok = uv_fs_close(NULL, &req, file, NULL) == 0 && ok;
-    uv_fs_req_cleanup(&req);
-
-    /* Whoever reads it meanwhile sees either the old one or the new one. */
-    ok = ok && uv_fs_rename(NULL, &req, fresh, path, NULL) == 0;
-    uv_fs_req_cleanup(&req);
-    return ok;
-}
-
-/**
  * Copies a file. Exits if it cannot.
  *
  * @param from  the file

@@ -356,7 +356,7 @@ static void explain(const job *j) {
     printf("  atlas %s %s\n", at_part_command(j->part), j->name);
 
     if (is(j, "master")) {
-        printf("\nIs it the first master of a new cluster? Then add --init to that.\n");
+        printf("\nIs it the first master of a new cluster? Then add --new-cluster to that.\n");
         printf("If not, let it in afterwards, from here:\n");
         printf("  atlas masters add %s %s\n", j->name, j->address);
     } else if (is(j, "names")) {

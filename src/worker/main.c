@@ -8,6 +8,7 @@
 #include "worker/label.h"
 #include "atlas/session.h"
 #include "atlas/state.h"
+#include "cli/config.h"
 #include "cli/programs.h"
 #include "core/util.h"
 #include "upgrade/install.h"
@@ -1295,7 +1296,7 @@ static void on_adopt(int status, const char *body, size_t len, void *ctx) {
            (unsigned)(total.cpu_milli % 1000), (unsigned long long)(total.memory >> 20), adopted);
 
     static const at_client_handlers handlers = { on_ready, on_message, on_down, on_fatal };
-    at_client_options               o        = { masters, nmasters, cluster, node, AT_ROLE_WORKER, 0, MAX_BACKOFF_MS, 0 };
+    at_client_options               o        = { masters, nmasters, cluster, node, AT_ROLE_WORKER, 0, MAX_BACKOFF_MS, 0, at_config_instance_file("worker") };
     client                                   = at_client_start(net, &o, &handlers, NULL);
     if (!client) {
         at_die("a master address, the cluster name or the node name is not valid; or a master is on another machine, which takes --tls");
@@ -1424,7 +1425,9 @@ static void usage(void) {
            "                    uses to reach the master\n"
            "  --dns IP          where containers look up names; may be repeated. See\n"
            "                    atlas manager names --help\n"
-           "  --keep SECS       keep exited containers, and their logs; default 600\n");
+           "  --keep SECS       keep exited containers, and their logs; default 600\n"
+           "  --leave           forget which instance of the cluster this worker belongs to, so\n"
+           "                    that it can join another; see docs/recovery.md. Then stops\n");
     exit(0);
 }
 

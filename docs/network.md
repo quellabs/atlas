@@ -46,8 +46,8 @@ With certificates, TLS comes between TCP and the frames. See
 
 ```
    peer                              master
-    | ---- HELLO  role, ID, epoch ----> |
-    | <--- WELCOME  epoch ------------- |
+    | ---- HELLO  role, ID, epoch, instance of the cluster ----> |
+    | <--- WELCOME  epoch, instance of the cluster, chain, masters |
     |  or  REJECT   reason ------------ |
 ```
 
@@ -66,6 +66,16 @@ Reasons for REJECT:
 | Wrong cluster, denied | Stops |
 
 The roles are worker, manager, admin (the `atlas` command) and master.
+
+A worker, and a manager started with a folder, keep in `cluster.json` which instance of the cluster
+they belong to. After WELCOME they check that the master leads that one, or one that follows it after
+a [recovery](recovery.md#accepting-a-master). If not, they close the connection, log why once, and try
+the other masters, as after a lost connection.
+
+Only a master that passed that check is believed about the masters of the cluster. Its list replaces
+the one in `cluster.json`, and the part tries those masters from then on, with the ones in its own
+settings. When the masters change, the leader sends `NEW_LIST` to everyone it has accepted. See
+[setup.md](setup.md#finding-the-masters).
 
 ## Messages
 

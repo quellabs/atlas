@@ -35,10 +35,10 @@ typedef struct {
 
 typedef struct {
     const char *cluster;
-    const char *id;      /* our own */
-    const char *address; /* for init: where others can reach us */
-    const char *path;    /* of the journal */
-    int         init;    /* without a journal: start a new cluster, instead of waiting to be added to one */
+    const char *id;          /* our own */
+    const char *address;     /* for a new cluster: where others can reach us */
+    const char *path;        /* of the journal */
+    int         new_cluster; /* without a journal: start a new cluster, instead of waiting to be added to one */
     size_t      compact_size;
 } at_replica_options;
 

@@ -1,5 +1,6 @@
 #include "manager/common.h"
 
+#include "cli/config.h"
 #include "core/util.h"
 
 #include <signal.h>
@@ -60,6 +61,7 @@ void at_manager_options(const char *help, at_client_options *o, const char **mas
     o->id             = id;
     o->role           = AT_ROLE_MANAGER;
     o->max_backoff_ms = 5000;
+    o->instance_file  = at_config_instance_file("manager");
 }
 
 /**
