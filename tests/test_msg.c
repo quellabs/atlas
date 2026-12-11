@@ -52,7 +52,7 @@ static void test_round_trips(void) {
     CHECK(hello2.role == AT_ROLE_MANAGER && hello2.epoch == hello.epoch && hello2.standby);
     CHECK(!strcmp(hello2.cluster, "prod") && !strcmp(hello2.id, "services"));
 
-    at_welcome welcome = { 7 }, welcome2;
+    at_welcome welcome = { 7, 3 }, welcome2;
     ROUND_TRIP(welcome, &welcome, &welcome2);
 
     at_reject reject = { AT_REJECT_NOT_LEADER, "10.0.0.2:7400", NULL }, reject2;
@@ -105,17 +105,15 @@ static void test_round_trips(void) {
     ROUND_TRIP(claim_result, &result, &result2);
     CHECK(result2.code == AT_CLAIM_NO_FIT && result2.index == 1 && result2.revision == 1001);
 
-    at_resources used = { 500, 1 << 20 };
-    at_node_info node = { 7, "node-1", AT_NODE_DOWN, "linux", "x86_64", total, used, volumes, 1 }, node2;
-    ROUND_TRIP(node_info, &node, &node2);
-    CHECK(node2.status == AT_NODE_DOWN && node2.used.cpu_milli == 500);
+    at_resources  used    = { 500, 1 << 20 };
     at_taken_port taken[] = {
         { 53, AT_UDP },
         { 80, AT_TCP }
     };
-    at_node_ports ports = { "node-1", taken, 2 }, ports2;
-    ROUND_TRIP(node_ports, &ports, &ports2);
-    CHECK(ports2.nports == 2 && ports2.ports[0].protocol == AT_UDP && ports2.ports[1].port == 80);
+    at_node_info node = { 7, "node-1", AT_NODE_DOWN, "linux", "x86_64", total, used, volumes, 1, taken, 2 }, node2;
+    ROUND_TRIP(node_info, &node, &node2);
+    CHECK(node2.status == AT_NODE_DOWN && node2.used.cpu_milli == 500);
+    CHECK(node2.nports == 2 && node2.ports[0].protocol == AT_UDP && node2.ports[1].port == 80);
     at_task_info info = { 8, statuses[1], "web", "node-1", "nginx", used, 1 }, info2;
     ROUND_TRIP(task_info, &info, &info2);
     CHECK(!strcmp(info2.status.message, "out of memory") && !strcmp(info2.node, "node-1") && info2.stopping);
@@ -196,10 +194,9 @@ static void test_invalid(void) {
     b.data[0]++;
     CHECK(at_decode_hello(&arena, b.data, b.len, &out) == AT_ERR_INVALID);
 
-    /* The language before this one can still be spoken; the one before that not. */
-    size_t len    = b.len;
+    /* The oldest language can still be spoken; the one before that not. */
     hello.version = AT_PROTOCOL_OLDEST;
-    CHECK(at_encode_hello(&b, &hello) == AT_OK && b.len < len);
+    CHECK(at_encode_hello(&b, &hello) == AT_OK);
     CHECK(at_decode_hello(&arena, b.data, b.len, &out) == AT_OK && out.version == AT_PROTOCOL_OLDEST);
     b.data[5]--;
     CHECK(at_decode_hello(&arena, b.data, b.len, &out) == AT_ERR_VERSION && out.version == AT_PROTOCOL_OLDEST - 1);

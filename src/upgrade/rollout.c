@@ -176,6 +176,23 @@ void at_rollout_stop(void) {
 /* ---- getting a program from an admin ---- */
 
 /**
+ * Checks whether all servers that are connected speak a language.
+ *
+ * @param oldest  the language, or a newer one
+ * @return        nonzero if they do
+ */
+static int all_speak(int oldest) {
+    size_t             n   = 0;
+    at_rollout_server *all = host.servers(&n);
+    int                ok  = 1;
+    for (size_t i = 0; i < n; i++) {
+        ok = ok && (!all[i].peer || at_peer_version(all[i].peer) >= oldest);
+    }
+    free(all);
+    return ok;
+}
+
+/**
  * Checks whether a program is one that the cluster can have.
  *
  * @param p  the program
@@ -189,11 +206,14 @@ static const char *refuse(const at_program *p) {
     if (!at_program_signed(p, host.net)) {
         return "that program is not signed by this cluster's CA";
     }
-    if (p->oldest > AT_PROTOCOL_VERSION) {
-        return "that version is too far ahead; upgrade to one in between first";
+    if (p->oldest > AT_PROTOCOL_VERSION || p->protocol < AT_PROTOCOL_OLDEST) {
+        return "that version cannot work together with this one";
     }
-    if (p->protocol < host.level()) {
-        return "that version is too old: the cluster cannot go back to it";
+    if (!all_speak(p->oldest)) {
+        return "that version cannot work together with that of some servers, which have to be upgraded to this one first";
+    }
+    if (p->state < host.version() || p->state_oldest > host.version()) {
+        return "that version cannot read what the masters have saved";
     }
     if (old && p->made < (*old)->info.made) {
         return "a newer program has been sent since";
@@ -326,9 +346,6 @@ static int is_skipped(const at_rollout_server *s) {
 static int state_of(const at_rollout_server *s, const at_program *p) {
     if (!p) {
         return is_busy(s->role, s->id) ? AT_SERVER_BUSY : AT_SERVER_AWAY;
-    }
-    if (s->peer && at_peer_version(s->peer) < 6) {
-        return AT_SERVER_TOO_OLD;
     }
     package *const *wanted = find_package(p->platform);
     if (same(p, wanted ? &(*wanted)->info : at_install_self())) {
@@ -626,4 +643,22 @@ void at_rollout_tick(int leading) {
         upgrade_next(all, n);
     }
     free(all);
+}
+
+/**
+ * Tells whether no upgrade is going on, nor has stopped halfway. Then nobody
+ * needs the program from before any more. Servers that are away do not count.
+ *
+ * @return  nonzero if so
+ */
+int at_rollout_settled(void) {
+    size_t             n   = 0;
+    at_rollout_server *all = host.servers(&n);
+    int                ok  = !busy && !loading && !stopped[0];
+    for (size_t i = 0; i < n; i++) {
+        int state = state_of(&all[i], program_of(&all[i]));
+        ok        = ok && state != AT_SERVER_BUSY && state != AT_SERVER_WAITS;
+    }
+    free(all);
+    return ok;
 }

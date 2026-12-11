@@ -69,29 +69,6 @@ at_view_node *at_view_got_node(at_view *v, const at_frame *f) {
 }
 
 /**
- * Remembers which ports of a node the master says are taken.
- *
- * @param v  the view
- * @param f  the master's message
- * @return   0 if the message is not valid
- */
-int at_view_got_ports(const at_view *v, const at_frame *f) {
-    at_arena      arena = { 0 };
-    at_node_ports m;
-    int           ok = at_decode_node_ports(&arena, f->data, f->len, &m) == AT_OK;
-    at_view_node *n  = ok ? at_view_find_node(v, m.node) : NULL;
-    if (!n) { /* one that is new comes with NODE, which is followed by its ports */
-        at_arena_free(&arena);
-        return ok;
-    }
-
-    at_arena_free(&n->ports_arena);
-    n->ports_arena = arena;
-    n->taken       = m;
-    return 1;
-}
-
-/**
  * Names a port.
  *
  * @param p    the port
@@ -190,8 +167,8 @@ int at_view_has_room(const at_view_node *n, const at_task *t) {
  */
 int at_view_fits(const at_view_node *n, const at_task *t) {
     for (uint32_t i = 0; i < t->nports; i++) {
-        for (uint32_t k = 0; k < n->taken.nports; k++) {
-            const at_taken_port *p = &n->taken.ports[k];
+        for (uint32_t k = 0; k < n->info.nports; k++) {
+            const at_taken_port *p = &n->info.ports[k];
             if (p->port == t->ports[i].host && p->protocol == t->ports[i].protocol) {
                 return 0;
             }
@@ -224,7 +201,6 @@ void at_view_remove_task(at_view *v, at_view_task *t) {
 void at_view_clear(at_view *v) {
     for (size_t i = 0; i < v->nnodes; i++) {
         at_arena_free(&v->nodes[i]->arena);
-        at_arena_free(&v->nodes[i]->ports_arena);
         free(v->nodes[i]);
     }
     for (size_t i = 0; i < v->ntasks; i++) {

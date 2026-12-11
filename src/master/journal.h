@@ -24,6 +24,7 @@ typedef struct {
 
 at_journal *at_journal_open(struct uv_loop_s *loop, const char *path, const at_journal_options *o);
 uint64_t    at_journal_append(at_journal *j, const at_record *r);
+void        at_journal_compact(at_journal *j);
 uint64_t    at_journal_replace(at_journal *j);
 void        at_journal_save(at_journal *j, const at_record *r);
 void        at_journal_close(at_journal *j);

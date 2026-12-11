@@ -19,8 +19,8 @@ typedef struct {
     at_net *net;
     /* Lists all servers; the list is to be freed. */
     at_rollout_server *(*servers)(size_t *n);
-    /* Tells the language of what the masters save. */
-    int (*level)(void);
+    /* Tells the version of what the masters save, or 0. */
+    int (*version)(void);
     /* Stops this master, to be started again as the new program. */
     void (*restart)(void);
 } at_rollout_host;
@@ -30,5 +30,6 @@ void at_rollout_stop(void);
 int  at_rollout_message(at_peer *p, const at_frame *f);
 void at_rollout_closed(const at_peer *p);
 void at_rollout_tick(int leading);
+int  at_rollout_settled(void);
 
 #endif

@@ -9,11 +9,19 @@
 #include "atlas/net.h"
 
 /* The language that programs speak, and the oldest one that they still
- * understand: see docs/upgrade.md. Raise the first whenever an encoding
- * changes, and keep the second one lower, so that a running cluster can be
- * upgraded. Both sides of a connection speak the older one's language. */
-#define AT_PROTOCOL_VERSION 9
-#define AT_PROTOCOL_OLDEST  5
+ * understand. The two sides of a connection speak the older one's. See
+ * docs/upgrade.md for when to raise these. A build may set them, for tests. */
+#ifndef AT_PROTOCOL_VERSION
+#define AT_PROTOCOL_VERSION 10
+#endif
+#define AT_PROTOCOL_OLDEST 10
+
+/* The same for what the masters save, which they all have to agree on. It has
+ * nothing to do with the language. */
+#ifndef AT_STATE_VERSION
+#define AT_STATE_VERSION 1
+#endif
+#define AT_STATE_OLDEST 1
 
 #define AT_ID_MAX             63 /* [a-z0-9][a-z0-9._-]* */
 #define AT_TEXT_MAX           1024
@@ -59,7 +67,7 @@ enum at_msg_type {
     AT_MSG_TASK_STOP   = 0x0202, /* manager -> master -> worker */
     AT_MSG_TASK_STATUS = 0x0203, /* worker -> master */
     AT_MSG_TASK_FORGET = 0x0204, /* master -> worker: its end is recorded; an at_task_ref */
-    /* Logins for registries, since version 8. A worker asks for the one that a
+    /* Logins for registries. A worker asks for the one that a
      * task's image takes, with any request ID; the answer has the same. */
     AT_MSG_LOGIN_GET     = 0x0205, /* worker -> master: an at_task_ref */
     AT_MSG_LOGIN         = 0x0206, /* and back: an at_login; without a username if there is none */
@@ -75,19 +83,15 @@ enum at_msg_type {
     AT_MSG_TASK   = 0x0304, /* an at_task_info */
     AT_MSG_SYNCED = 0x0305,
     /* An at_document, for the manager that it is named after: what it should
-     * do. Sent after WATCH, if there is one, and whenever it changes. Since
-     * version 7 a manager may send DOCUMENT_SET for its own, and LOGS for
-     * its own tasks. */
+     * do. Sent after WATCH, if there is one, and whenever it changes. A
+     * manager may send DOCUMENT_SET for its own, and LOGS for its own tasks. */
     AT_MSG_DOCUMENT = 0x0306,
     /* An at_task_ref: the manager knows how its task has ended, so the
-     * master may forget that. Until then the master keeps it. Since version 9 */
+     * master may forget that. Until then the master keeps it. */
     AT_MSG_TASK_SEEN = 0x0307, /* manager -> master */
     /* An at_document, for the manager that it is named after: what nobody
-     * else may know. Sent when DOCUMENT is. Since version 9 */
+     * else may know. Sent when DOCUMENT is. */
     AT_MSG_SECRET = 0x0308, /* master -> manager */
-    /* An at_node_ports, for who watches: after each NODE when everything is
-     * sent, and before it when the node has changed. Since version 9 */
-    AT_MSG_NODE_PORTS = 0x0309,
     /* Admins */
     AT_MSG_MASTERS       = 0x0400, /* admin -> master (empty), and an at_master_list back */
     AT_MSG_MASTER_CHANGE = 0x0401, /* admin -> master */
@@ -99,12 +103,12 @@ enum at_msg_type {
     AT_MSG_LOGS          = 0x0406, /* admin -> master -> worker: an at_log_request */
     AT_MSG_LOG           = 0x0407, /* worker -> master -> admin: an at_log_lines, with the request ID of AT_MSG_LOGS */
     AT_MSG_LOGIN_SET     = 0x0408, /* admin -> master: an at_login, or one without a username to remove it;
-                                * and an at_master_result back. Since version 8 */
+                                * and an at_master_result back */
     AT_MSG_SECRET_SET    = 0x0409, /* admin -> master: an at_document, see SECRET; and an at_master_result back */
     /* Masters */
     AT_MSG_RAFT = 0x0500, /* an at_raft_message */
-    AT_MSG_KEY  = 0x0501, /* the leader -> the others: the key of the logins. Since version 8 */
-    /* Upgrading, since version 6: see docs/upgrade.md. A program is fetched
+    AT_MSG_KEY  = 0x0501, /* the leader -> the others: the key of the logins */
+    /* Upgrading: see docs/upgrade.md. A program is fetched
      * piece by piece, by whoever is told of it. */
     AT_MSG_UPGRADE        = 0x0600, /* admin -> master, and master -> server: an at_program */
     AT_MSG_UPGRADE_RESULT = 0x0601, /* back, an at_master_result: the master has it; or why not */
@@ -138,7 +142,9 @@ typedef struct {
     const char    *platform; /* "linux-amd64" */
     uint8_t        hash[AT_HASH];
     uint64_t       made;             /* when it was signed, in seconds; 0 if it was not */
+    uint16_t       state;            /* the newest version of what masters save that it knows */
     uint16_t       protocol, oldest; /* the languages it speaks; these and the rest not in HELLO */
+    uint16_t       state_oldest;
     uint32_t       size;
     const uint8_t *signature; /* of all of the above, by the CA */
     uint32_t       signature_len;
@@ -151,11 +157,12 @@ typedef struct {
     uint64_t    epoch;   /* 0 = new instance, take over; else resume this epoch */
     uint8_t     standby; /* do not take over while another instance is connected */
     uint16_t    version; /* the language to speak; 0 = AT_PROTOCOL_VERSION */
-    at_program  program; /* what is running; since version 6 */
+    at_program  program; /* what is running */
 } at_hello;
 
 typedef struct {
     uint64_t epoch;
+    uint16_t state; /* as that of a program */
 } at_welcome;
 
 enum at_reject_code {
@@ -291,15 +298,15 @@ typedef struct {
 
 enum at_claim_code {
     AT_CLAIM_ACCEPTED = 0,
-    AT_CLAIM_NO_FIT,       /* not enough resources; before version 9, also that a port is taken */
+    AT_CLAIM_NO_FIT,       /* not enough resources */
     AT_CLAIM_UNKNOWN_NODE, /* no such node, or it is lost */
     AT_CLAIM_DUPLICATE,    /* the task ID is in use */
     AT_CLAIM_CONDITION,    /* a condition did not hold */
     AT_CLAIM_QUOTA,
     AT_CLAIM_FENCED,
     AT_CLAIM_NO_VOLUME,  /* the node does not have a volume that the task needs */
-    AT_CLAIM_PORT_TAKEN, /* a port of the node is; since version 9 */
-    AT_CLAIM_UNSEEN,     /* see TASK_SEEN: too many tasks wait for that; since version 9 */
+    AT_CLAIM_PORT_TAKEN, /* a port of the node is */
+    AT_CLAIM_UNSEEN,     /* see TASK_SEEN: too many tasks wait for that */
     AT_CLAIM_CODES
 };
 
@@ -320,25 +327,21 @@ enum at_node_status {
 };
 
 typedef struct {
-    uint64_t     revision;
-    const char  *id;
-    uint8_t      status;
-    const char  *os, *arch;
-    at_resources total, used;
-    const char **volumes;
-    uint32_t     nvolumes;
-} at_node_info;
-
-typedef struct {
     uint16_t port;
     uint8_t  protocol; /* enum at_port_protocol */
 } at_taken_port;
 
 typedef struct {
-    const char    *node;
-    at_taken_port *ports;
+    uint64_t       revision;
+    const char    *id;
+    uint8_t        status;
+    const char    *os, *arch;
+    at_resources   total, used;
+    const char   **volumes;
+    uint32_t       nvolumes;
+    at_taken_port *ports; /* that tasks have */
     uint32_t       nports;
-} at_node_ports;
+} at_node_info;
 
 typedef struct {
     uint64_t       revision;
@@ -440,7 +443,7 @@ typedef struct {
     int32_t       exit_code;
     const char   *message;
     uint64_t      epoch, seq, ended;
-    uint8_t       stop, health;
+    uint8_t       stop, health, unseen;
 } at_saved_task;
 
 /* Text for a manager, which the masters keep without knowing what it means. */
@@ -482,9 +485,8 @@ enum at_server_state {
     AT_SERVER_DONE,  /* it has the right program */
     AT_SERVER_WAITS, /* for its turn */
     AT_SERVER_BUSY,
-    AT_SERVER_AWAY,    /* not connected */
-    AT_SERVER_TOO_OLD, /* to be upgraded like this */
-    AT_SERVER_OTHER    /* it has a program that we have no replacement for */
+    AT_SERVER_AWAY, /* not connected */
+    AT_SERVER_OTHER /* it has a program that we have no replacement for */
 };
 
 typedef struct {
@@ -536,7 +538,6 @@ AT_DECLARE_MESSAGE(task_status)
 AT_DECLARE_MESSAGE(claim)
 AT_DECLARE_MESSAGE(claim_result)
 AT_DECLARE_MESSAGE(node_info)
-AT_DECLARE_MESSAGE(node_ports)
 AT_DECLARE_MESSAGE(task_info)
 AT_DECLARE_MESSAGE(synced)
 AT_DECLARE_MESSAGE(saved_task)

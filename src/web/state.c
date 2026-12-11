@@ -110,11 +110,10 @@ static size_t count_tasks(const at_view *v, const char *node) {
  * @param s     the state
  * @param doc   the JSON
  * @param list  where to add it
- * @param v     the machine
+ * @param n     the machine
  */
-static void add_machine(const at_web_state *s, yyjson_mut_doc *doc, yyjson_mut_val *list, const at_view_node *v) {
-    const at_node_info *n = &v->info;
-    yyjson_mut_val     *o = yyjson_mut_arr_add_obj(doc, list);
+static void add_machine(const at_web_state *s, yyjson_mut_doc *doc, yyjson_mut_val *list, const at_node_info *n) {
+    yyjson_mut_val *o = yyjson_mut_arr_add_obj(doc, list);
     yyjson_mut_obj_add_str(doc, o, "name", n->id);
     yyjson_mut_obj_add_str(doc, o, "status", n->status == AT_NODE_UP ? "up" : n->status == AT_NODE_DOWN ? "down"
                                                                                                         : "lost");
@@ -130,9 +129,9 @@ static void add_machine(const at_web_state *s, yyjson_mut_doc *doc, yyjson_mut_v
     }
 
     yyjson_mut_val *ports = yyjson_mut_obj_add_arr(doc, o, "ports");
-    for (uint32_t i = 0; i < v->taken.nports; i++) {
+    for (uint32_t i = 0; i < n->nports; i++) {
         char name[AT_PORT_NAME];
-        at_view_port_name(&v->taken.ports[i], name);
+        at_view_port_name(&n->ports[i], name);
         yyjson_mut_arr_add_strcpy(doc, ports, name);
     }
 }
@@ -177,7 +176,7 @@ char *at_web_state_json(const at_web_state *s, size_t *len) {
     }
     yyjson_mut_val *machines = yyjson_mut_obj_add_arr(doc, root, "machines");
     for (size_t i = 0; i < s->view->nnodes; i++) {
-        add_machine(s, doc, machines, s->view->nodes[i]);
+        add_machine(s, doc, machines, &s->view->nodes[i]->info);
     }
 
     /* Containers that run and are not of a service: started by hand, by

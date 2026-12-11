@@ -333,7 +333,7 @@ static void on_ended(const at_view_task *t) {
  */
 static void say_seen(const at_task_ref *ref) {
     at_buf b = { 0 };
-    if (at_client_version(client) >= 9 && at_encode_task_ref(&b, ref) == AT_OK) {
+    if (at_encode_task_ref(&b, ref) == AT_OK) {
         at_client_send(client, AT_MSG_TASK_SEEN, 0, &b);
     }
     at_buf_free(&b);
@@ -437,10 +437,6 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
     at_claim_result result;
     if (f->type == AT_MSG_NODE) {
         if (!at_view_got_node(&view, f) || !at_view_got_node(&whole, f)) {
-            at_die("bad message from the master");
-        }
-    } else if (f->type == AT_MSG_NODE_PORTS) {
-        if (!at_view_got_ports(&view, f) || !at_view_got_ports(&whole, f)) {
             at_die("bad message from the master");
         }
     } else if (f->type == AT_MSG_TASK) {

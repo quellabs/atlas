@@ -7,6 +7,12 @@ something changes, change it everywhere and remove the old way: no aliases, no
 old names that still work, no code or documentation for moving from an older
 version, and no tests for that. Do not weigh it in a plan either.
 
+The one exception is a rolling upgrade, so that a cluster never has to be stopped for a new version:
+a program also understands the previous version of the protocol and of what the masters save. Those two
+have separate versions, and must keep them: being able to talk with an older program does not mean
+that it can read what is saved. How that works, and when an old version is dropped, is in
+`docs/upgrade.md`.
+
 ## Proposing a plan
 
 Before proposing how something should work:

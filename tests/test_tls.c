@@ -225,7 +225,7 @@ static void test_signatures(void) {
     char   path[1024];
     size_t size = sizeof path;
     CHECK(uv_exepath(path, &size) == 0 && at_program_read(&p, path));
-    CHECK(p.info.protocol == AT_PROTOCOL_VERSION && p.info.oldest == AT_PROTOCOL_OLDEST && p.info.size > 10000);
+    CHECK(p.info.protocol == AT_PROTOCOL_VERSION && p.info.oldest == AT_PROTOCOL_OLDEST && p.info.state == AT_STATE_VERSION && p.info.state_oldest == AT_STATE_OLDEST && p.info.size > 10000);
     CHECK(!at_program_read(&p, "tls-ca/ca.pem") && !at_program_read(&p, "tls-nowhere"));
     at_net_destroy(ours);
     at_net_destroy(none);

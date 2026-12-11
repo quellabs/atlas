@@ -41,7 +41,7 @@ static void prepare(const char *ca) {
         at_die("there is no file %s", path);
     }
     if (!at_program_read(&program, path)) {
-        at_die("%s is not an Atlas program, or it is too old to be sent like this", path);
+        at_die("%s is not an Atlas program", path);
     }
     if (!at_path_exists(key)) {
         fprintf(stderr, "There is no %s. Servers only accept a program that is signed with that key.\n", key);
@@ -111,8 +111,6 @@ static const char *state_text(const at_server_info *s, int stopped) {
         return "is being upgraded";
     case AT_SERVER_AWAY:
         return "not connected; it is upgraded once it is back";
-    case AT_SERVER_TOO_OLD:
-        return "too old for this: replace its program by hand, once";
     default:
         return "has another program; if it is Atlas, upgrade with one for its kind of machine, or by hand";
     }
@@ -253,11 +251,6 @@ void at_upgrade_tick(at_client *c) {
  * @return   an exit status, or AT_UPGRADE_GOES_ON
  */
 int at_upgrade_connected(at_client *c) {
-    if (at_client_version(c) < 6) {
-        fprintf(stderr, "The leading master is too old for this: replace the program on all servers by hand, once.\n");
-        return 1;
-    }
-
     quiet = 0;
     if (!path) {
         at_upgrade_tick(c);

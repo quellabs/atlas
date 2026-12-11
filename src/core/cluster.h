@@ -17,10 +17,6 @@
 #define AT_KEEP_ENDED     1000
 #define AT_KEEP_UNSEEN    1000
 
-/* What the masters save is in one language, its level: see docs/upgrade.md.
- * This was the first one; a cluster that has none saved has this. */
-#define AT_FIRST_LEVEL 5
-
 typedef struct {
     char         id[AT_ID_MAX + 1];
     char         os[AT_ID_MAX + 1], arch[AT_ID_MAX + 1];
@@ -68,7 +64,7 @@ typedef struct {
     size_t              ndocuments;
     uint64_t            revision; /* raised by the caller for every change it applies */
     uint64_t            ended;    /* the last number given to a confirmed end */
-    int                 level;    /* the language of what the masters save */
+    int                 version;  /* of what the masters save, an AT_STATE_VERSION; 0 until they agreed on one */
     at_cluster_events   events;
 } at_cluster;
 
@@ -94,7 +90,8 @@ void at_cluster_claim(at_cluster *c, const char *owner, uint64_t epoch, const at
 
 const at_stored_document *at_cluster_document(const at_cluster *c, const char *name);
 const at_stored_document *at_cluster_secret(const at_cluster *c, const char *name);
-void                      at_cluster_set_level(at_cluster *c, uint64_t level);
+void                      at_cluster_check_version(uint64_t version);
+void                      at_cluster_set_version(at_cluster *c, uint64_t version);
 void                      at_cluster_set_document(at_cluster *c, const char *name, const uint8_t *data, size_t len);
 void                      at_cluster_set_secret(at_cluster *c, const char *name, const uint8_t *data, size_t len);
 
@@ -107,9 +104,8 @@ enum at_saved_kind {
     AT_SAVED_ENDED,
     AT_SAVED_REVISION,
     AT_SAVED_DOCUMENT,
-    AT_SAVED_LEVEL,  /* comes first; num = the level */
-    AT_SAVED_UNSEEN, /* data = an at_task_ref, of a task that comes before it */
-    AT_SAVED_SECRET
+    AT_SAVED_SECRET,
+    AT_SAVED_VERSION /* comes first; num = the version of all this */
 };
 
 typedef void (*at_save_cb)(int kind, const char *id, uint64_t num, const uint8_t *data, size_t len, void *ctx);

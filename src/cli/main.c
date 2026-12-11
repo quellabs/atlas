@@ -179,11 +179,11 @@ static void got_task(const at_frame *f) {
  *
  * @param n  the node
  */
-static void print_ports(const at_view_node *n) {
+static void print_ports(const at_node_info *n) {
     int width = 0;
-    for (uint32_t i = 0; i < n->taken.nports; i++) {
+    for (uint32_t i = 0; i < n->nports; i++) {
         char name[AT_PORT_NAME];
-        at_view_port_name(&n->taken.ports[i], name);
+        at_view_port_name(&n->ports[i], name);
         width += printf("%s%s", i ? "," : "", name);
     }
     printf("%*s", width < 18 ? 18 - width : 0, "");
@@ -202,7 +202,7 @@ static void print_nodes(void) {
         snprintf(memory, sizeof memory, "%llu / %llu", (unsigned long long)(n->used.memory >> 20),
                  (unsigned long long)(n->total.memory >> 20));
         printf("%-20s %-6s %-14s %15s %21s  ", n->id, node_status_name(n->status), platform, cpu, memory);
-        print_ports(view.nodes[i]);
+        print_ports(n);
         for (uint32_t k = 0; k < n->nvolumes; k++) {
             printf(" %s", n->volumes[k]);
         }
@@ -589,12 +589,6 @@ static void start_deploy(void) {
         send_document(replace ? AT_MSG_DOCUMENT_SET : AT_MSG_DOCUMENT_GET);
         return;
     }
-    if (at_client_version(client) < 8) {
-        fprintf(stderr, "The cluster has to be upgraded before it can log in to registries; see atlas upgrade.\n");
-        finish(1);
-        return;
-    }
-
     at_buf b = { 0 };
     if (at_encode_login(&b, &settings.logins[logins_done]) == AT_OK) {
         at_client_send(client, AT_MSG_LOGIN_SET, 1, &b);
@@ -630,11 +624,6 @@ static void got_login(const at_frame *f) {
  * Sends the password: the secret of the supervisor whose page it is for.
  */
 static void send_password(void) {
-    if (at_client_version(client) < 9) {
-        fprintf(stderr, "The masters have to be upgraded before they can store a password; see atlas upgrade.\n");
-        finish(1);
-        return;
-    }
     send_document(AT_MSG_SECRET_SET);
 }
 
@@ -941,11 +930,6 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
         break;
     case AT_MSG_NODE:
         if (!at_view_got_node(&view, f)) {
-            at_die("bad message from the master");
-        }
-        break;
-    case AT_MSG_NODE_PORTS:
-        if (!at_view_got_ports(&view, f)) {
             at_die("bad message from the master");
         }
         break;

@@ -546,7 +546,7 @@ static void test_snapshot(void) {
     at_cluster_set_document(c, "web", (const uint8_t *)"{}", 2);
     at_cluster_set_secret(c, "web", (const uint8_t *)"hush", 4);
     c->revision = 99;
-    at_cluster_set_level(c, AT_PROTOCOL_VERSION);
+    at_cluster_set_version(c, AT_STATE_VERSION);
 
     /* Loading and saving it again gives the same. */
     at_cluster_save(c, on_part, &before);
@@ -567,7 +567,7 @@ static void test_snapshot(void) {
     CHECK(d && d->len == 4 && !memcmp(d->data, "hush", 4) && !at_cluster_secret(c, "db"));
     CHECK(at_cluster_node(c, "n1")->nvolumes == 2 && !strcmp(at_cluster_node(c, "n1")->volumes[1], "data"));
     const at_cluster_task *t = at_cluster_find_task(c, "web", "stopping");
-    CHECK(t && t->stop && c->revision == 99 && c->level == AT_PROTOCOL_VERSION && before.parts[0].kind == AT_SAVED_LEVEL);
+    CHECK(t && t->stop && c->revision == 99 && c->version == AT_STATE_VERSION && before.parts[0].kind == AT_SAVED_VERSION);
     CHECK(at_cluster_node(c, "n1")->used_cpu == 600 && at_cluster_node(c, "n1")->used_memory == 2 * GB);
     CHECK(at_cluster_node(c, "n2")->used_cpu == 0 && at_cluster_node(c, "n2")->status == AT_NODE_LOST);
     CHECK(at_cluster_find_task(c, "web", "ended")->ended && !at_cluster_find_task(c, "web", "lost")->ended);
@@ -578,7 +578,7 @@ static void test_snapshot(void) {
     CHECK(claim_as("web", 1, 12, &p, 1).code == AT_CLAIM_PORT_TAKEN);
 
     /* What is not valid is refused. */
-    CHECK(!at_cluster_load(c, 99, "", 0, NULL, 0) && !at_cluster_load(c, AT_SAVED_UNSEEN, "", 0, NULL, 0));
+    CHECK(!at_cluster_load(c, 99, "", 0, NULL, 0) && !at_cluster_load(c, AT_SAVED_TASK, "", 0, NULL, 0));
     CHECK(!at_cluster_load(c, AT_SAVED_NODE, "", 0, NULL, 0) && !at_cluster_load(c, AT_SAVED_EPOCH, "x", 1, NULL, 0));
     for (size_t i = 0; i < before.n; i++) {
         const part *q = &before.parts[i];

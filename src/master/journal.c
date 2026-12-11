@@ -13,7 +13,7 @@
  *   u32 crc of the rest | u8 id length | id | data
  * The first record holds the version. */
 #define RECORD_VERSION 1
-#define FILE_VERSION   5 /* of the file; what is in the records has a level of its own: see cluster.h */
+#define FILE_VERSION   6 /* of the file only: what is in the records has AT_STATE_VERSION */
 #define MAX_PAYLOAD    (AT_FRAME_MAX_PAYLOAD + 1024u)
 
 typedef struct {
@@ -445,6 +445,15 @@ uint64_t at_journal_replace(at_journal *j) {
  */
 void at_journal_save(at_journal *j, const at_record *r) {
     encode(&j->writing, r);
+}
+
+/**
+ * Has the file replaced by a smaller one soon. If that fails, the old one stays.
+ *
+ * @param j  the journal
+ */
+void at_journal_compact(at_journal *j) {
+    j->limit = 0;
 }
 
 /* ---- opening ---- */

@@ -17,7 +17,7 @@ function does is in the code, above the function.
 | [worker.md](worker.md) | How containers are run, and what happens when a worker or Docker fails |
 | [services.md](services.md) | How services are kept running and updated |
 | [web.md](web.md) | The web page of the supervisor, its password, and how it goes with `services.json` |
-| [upgrade.md](upgrade.md) | How Atlas itself is upgraded, and how old and new versions work together |
+| [upgrade.md](upgrade.md) | How Atlas itself is upgraded |
 
 ## A cluster in five minutes
 

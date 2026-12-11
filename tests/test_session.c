@@ -409,7 +409,7 @@ static void old_frame(at_conn *c, const at_frame *f, void *ctx) {
     at_buf     buf   = { 0 };
     at_hello   hello;
     at_reject  no  = { AT_REJECT_VERSION, NULL, "too new" };
-    at_welcome yes = { 7 };
+    at_welcome yes = { 7, AT_STATE_VERSION };
     CHECK(f->type == AT_MSG_HELLO && at_decode_hello(&arena, f->data, f->len, &hello) == AT_OK);
     old_hellos++;
     if (hello.version > AT_PROTOCOL_OLDEST) {

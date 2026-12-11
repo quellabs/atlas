@@ -21,6 +21,13 @@
 #include <string.h>
 #include <uv.h>
 
+/* How long after an upgrade the masters start saving things that the program
+ * from before cannot read. Until then that one can be put back. */
+#ifndef GO_BACK_MS
+#define GO_BACK_MS (10 * 60 * 1000)
+#endif
+
+/* Their numbers are saved, so they never change. */
 enum record {
     R_ADMIT = 2,   /* id; num = requested epoch; data = role, nonce */
     R_NODE_UP,     /* id; data = node_report */
@@ -28,13 +35,12 @@ enum record {
     R_NODE_LOST,   /* id */
     R_TASK_STATUS, /* id = node; data = task_status */
     R_CLAIM,       /* id = owner; num = epoch; data = claim */
-    R_TASK_STOP,   /* num = epoch, or 0 if not fenced: an admin, or before level 9; data = task_ref */
+    R_TASK_STOP,   /* num = epoch, or 0 if not fenced: an admin; data = task_ref */
+    R_TASK_SEEN,   /* num = epoch; data = task_ref */
     R_DOCUMENT,    /* id = name; num = nonce; data = the document */
-    R_SAVED,       /* this and higher: a part of a snapshot, plus its at_saved_kind */
-    R_LEVEL = 100, /* num = the language of the records after it */
-    R_CLAIM_KEPT,  /* a claim, of which the ends of the tasks are kept until they are seen; since level 9 */
-    R_TASK_SEEN,   /* num = epoch; data = task_ref; since level 9 */
-    R_SECRET       /* as R_DOCUMENT; since level 9 */
+    R_SECRET,      /* as R_DOCUMENT */
+    R_VERSION,     /* num = the AT_STATE_VERSION of the records after it */
+    R_SAVED = 100  /* this and higher: a part of a snapshot, plus its at_saved_kind */
 };
 
 /* A connected peer. */
@@ -149,11 +155,24 @@ static void send_stop(const at_cluster_task *t) {
  * @return   nonzero on success
  */
 static int encode_node(at_buf *b, const at_node *n) {
-    at_node_info m = {
-        cluster->revision, n->id, n->status, n->os, n->arch, n->total, { (uint32_t)n->used_cpu, n->used_memory },
-              n->volumes, n->nvolumes
-    };
-    return at_encode_node_info(b, &m) == AT_OK;
+    at_taken_port *ports;
+    size_t         count = at_cluster_taken_ports(cluster, n, &ports);
+    at_node_info   m     = { 0 };
+    m.revision           = cluster->revision;
+    m.id                 = n->id;
+    m.status             = n->status;
+    m.os                 = n->os;
+    m.arch               = n->arch;
+    m.total              = n->total;
+    m.used               = (at_resources){ (uint32_t)n->used_cpu, n->used_memory };
+    m.volumes            = n->volumes;
+    m.nvolumes           = n->nvolumes;
+    m.ports              = ports;
+    m.nports             = (uint32_t)(count < AT_MAX_TAKEN ? count : AT_MAX_TAKEN);
+
+    int ok = at_encode_node_info(b, &m) == AT_OK;
+    free(ports);
+    return ok;
 }
 
 /**
@@ -191,28 +210,6 @@ static void tell_watchers(uint16_t type, const at_buf *b) {
 }
 
 /**
- * Sends a watcher which ports of a node are taken, if it understands that.
- *
- * @param p  the peer
- * @param n  the node
- */
-static void send_ports(at_peer *p, const at_node *n) {
-    if (at_peer_version(p) < 9) {
-        return;
-    }
-
-    at_taken_port *ports;
-    size_t         count = at_cluster_taken_ports(cluster, n, &ports);
-    at_node_ports  m     = { n->id, ports, (uint32_t)(count < AT_MAX_TAKEN ? count : AT_MAX_TAKEN) };
-    at_buf         b     = { 0 };
-    if (at_encode_node_ports(&b, &m) == AT_OK) {
-        at_peer_send(p, AT_MSG_NODE_PORTS, 0, &b);
-    }
-    at_buf_free(&b);
-    free(ports);
-}
-
-/**
  * Tells watchers about a node that has changed.
  *
  * @param n    the node
@@ -220,12 +217,6 @@ static void send_ports(at_peer *p, const at_node *n) {
  */
 static void on_node_changed(const at_node *n, void *ctx) {
     (void)ctx;
-    for (const link *l = links; l; l = l->next) {
-        if (l->watching && at_cluster_node(cluster, n->id)) {
-            send_ports(l->peer, n);
-        }
-    }
-
     at_buf b = { 0 };
     if (encode_node(&b, n)) {
         tell_watchers(AT_MSG_NODE, &b);
@@ -258,7 +249,6 @@ static void send_snapshot(at_peer *p) {
     for (size_t i = 0; i < cluster->nnodes; i++) {
         if (encode_node(&b, cluster->nodes[i])) {
             at_peer_send(p, AT_MSG_NODE, 0, &b);
-            send_ports(p, cluster->nodes[i]);
         }
     }
     for (size_t i = 0; i < cluster->ntasks; i++) {
@@ -310,7 +300,7 @@ static void send_own_document(const link *l) {
  */
 static void send_secret(const link *l) {
     const at_stored_document *d = at_cluster_secret(cluster, at_peer_id(l->peer));
-    if (d && at_peer_version(l->peer) >= 9) {
+    if (d) {
         send_document(l->peer, AT_MSG_SECRET, 0, d->name, d);
     }
 }
@@ -329,16 +319,6 @@ static const link *find_watcher(const char *id) {
 /* ---- logins for registries ---- */
 
 /**
- * Checks whether a peer knows about logins.
- *
- * @param l  the peer's link
- * @return   nonzero if it does
- */
-static int knows_logins(const link *l) {
-    return is_accepted(l) && at_peer_version(l->peer) >= 8;
-}
-
-/**
  * Gives the key of the logins to another master. This happens before it gets
  * the logins themselves, so a master that has those can read them.
  *
@@ -346,7 +326,7 @@ static int knows_logins(const link *l) {
  */
 static void send_key(const link *l) {
     at_buf b = { 0 };
-    if (at_logins_key() && l->role == AT_ROLE_MASTER && knows_logins(l)) {
+    if (at_logins_key() && l->role == AT_ROLE_MASTER && is_accepted(l)) {
         at_buf_add(&b, at_logins_key(), AT_SEAL_KEY);
         at_peer_send(l->peer, AT_MSG_KEY, 0, &b);
     }
@@ -500,19 +480,15 @@ static void apply_status(const at_record *r) {
  * @param result  what became of it
  */
 static void send_result(const link *to, const at_claim_result *result) {
-    at_claim_result m = *result;
-    at_buf          b = { 0 };
-    if (m.code == AT_CLAIM_PORT_TAKEN && at_peer_version(to->peer) < 9) {
-        m.code = AT_CLAIM_NO_FIT;
-    }
-    if (at_encode_claim_result(&b, &m) == AT_OK) {
-        at_peer_send(to->peer, AT_MSG_CLAIM_RESULT, m.seq, &b);
+    at_buf b = { 0 };
+    if (at_encode_claim_result(&b, result) == AT_OK) {
+        at_peer_send(to->peer, AT_MSG_CLAIM_RESULT, result->seq, &b);
     }
     at_buf_free(&b);
 }
 
 /**
- * Applies R_CLAIM and R_CLAIM_KEPT: decides on it, tells the manager, and starts the tasks.
+ * Applies R_CLAIM: decides on it, tells the manager, and starts the tasks.
  *
  * @param r  the record
  */
@@ -521,7 +497,8 @@ static void apply_claim(const at_record *r) {
     at_claim        claim;
     at_claim_result result;
     if (at_decode_claim(&arena, r->data, r->len, &claim) == AT_OK) {
-        at_cluster_claim(cluster, r->id, r->num, &claim, r->type == R_CLAIM_KEPT, &result);
+        /* An admin never says that it has seen how a task ended. */
+        at_cluster_claim(cluster, r->id, r->num, &claim, strcmp(r->id, AT_ADMIN_OWNER) != 0, &result);
         /* Every admin shares an owner; they tell results apart by seq. */
         for (const link *l = links; l; l = l->next) {
             int theirs = r->num == 0 ? l->role == AT_ROLE_ADMIN
@@ -700,6 +677,36 @@ static void on_restore(const uint8_t *data, size_t len, void *ctx) {
 }
 
 /**
+ * Applies R_VERSION. The version never goes down: an old record may come late.
+ * What is in an older version is not kept: a later program
+ * may not be able to read it.
+ *
+ * @param r  the record
+ */
+static void apply_version(const at_record *r) {
+    if (r->num <= (uint64_t)cluster->version) {
+        return;
+    }
+    at_cluster_set_version(cluster, r->num);
+    if (replica) {
+        at_replica_compact(replica);
+    }
+}
+
+/**
+ * Checks whether we can read the records after an old one.
+ *
+ * @param r    the record
+ * @param ctx  not used
+ */
+static void on_check(const at_record *r, void *ctx) {
+    (void)ctx;
+    if (r->type == R_VERSION) {
+        at_cluster_check_version(r->num);
+    }
+}
+
+/**
  * Applies a record that has been committed. Also runs for old records, after
  * a start.
  *
@@ -730,7 +737,6 @@ static void on_commit(const at_record *r, void *ctx) {
         apply_status(r);
         break;
     case R_CLAIM:
-    case R_CLAIM_KEPT:
         apply_claim(r);
         break;
     case R_TASK_STOP:
@@ -745,8 +751,8 @@ static void on_commit(const at_record *r, void *ctx) {
     case R_SECRET:
         apply_secret(r);
         break;
-    case R_LEVEL:
-        at_cluster_set_level(cluster, r->num);
+    case R_VERSION:
+        apply_version(r);
         break;
     default:
         at_die("unknown journal record %d", r->type);
@@ -769,6 +775,10 @@ static void commit(int type, const char *id, uint64_t num, const void *data, siz
 }
 
 /* ---- leading ---- */
+
+/* Since when, while we lead, a newer version of what we save has been possible;
+ * or 0. Only the leader looks at its clock: the others go by the record. */
+static uint64_t possible_since;
 
 /**
  * Sends a peer to the leader.
@@ -801,6 +811,7 @@ static void start_leading(void) {
  */
 static void on_lead(int leading, void *ctx) {
     (void)ctx;
+    possible_since = 0; /* we do not know what happens while we do not lead */
     if (leading) {
         start_leading();
         send_keys();
@@ -816,43 +827,62 @@ static void on_lead(int leading, void *ctx) {
 /* ---- upgrading ---- */
 
 /**
- * Tells the oldest language that a master must speak.
+ * Tells the version of what the masters save.
  *
- * @return  that of the records
+ * @return  the version, or 0 if they have not agreed on one yet
  */
-static int get_level(void) {
-    return cluster->level;
+static int get_version(void) {
+    return cluster->version;
 }
 
 /**
  * The same, for the replica.
  *
  * @param ctx  not used
- * @return     the language
+ * @return     the version
  */
-static int on_level(void *ctx) {
+static int on_version(void *ctx) {
     (void)ctx;
-    return get_level();
+    return get_version();
 }
 
 /**
- * Lets all masters save things in a newer language, once each of them knows
- * it.
+ * Tells the newest version of what they save that all masters know.
+ *
+ * @return  the version, or 0 if one of them is not connected
  */
-static void raise_level(void) {
-    const at_raft_members *list  = at_replica_members(replica);
-    int                    level = AT_PROTOCOL_VERSION;
+static int common_version(void) {
+    const at_raft_members *list    = at_replica_members(replica);
+    int                    version = AT_STATE_VERSION;
     for (size_t i = 0; i < list->n; i++) {
         const link *l = find_peer(AT_ROLE_MASTER, list->members[i].id);
-        if (l && at_peer_version(l->peer) < level) {
-            level = at_peer_version(l->peer);
-        } else if (!l && strcmp(list->members[i].id, options.id) != 0) {
-            return; /* who knows */
+        if (strcmp(list->members[i].id, options.id) == 0) {
+            continue;
         }
+        int theirs = l ? at_peer_program(l->peer)->state : 0;
+        version    = theirs < version ? theirs : version;
     }
-    if (level > cluster->level) {
-        at_log("all masters have been upgraded; from now on they save what only they understand");
-        commit(R_LEVEL, "", (uint64_t)level, NULL, 0);
+    return version;
+}
+
+/**
+ * Lets all masters save in a newer version, if each of them knows it and
+ * nobody needs to go back to the program from before: the upgrade has ended
+ * well, some time ago. A new cluster has nothing to go back to.
+ *
+ * @param now  the time
+ */
+static void raise_version(uint64_t now) {
+    int version = common_version();
+    if (version <= cluster->version || !at_rollout_settled()) {
+        possible_since = 0;
+        return;
+    }
+    possible_since = possible_since ? possible_since : now;
+    if (!cluster->version || now - possible_since >= GO_BACK_MS) {
+        at_log("saving in version %d from now on", version);
+        commit(R_VERSION, "", (uint64_t)version, NULL, 0);
+        possible_since = 0;
     }
 }
 
@@ -1009,12 +1039,8 @@ static int set_secret(const link *l, const at_frame *f, at_arena *arena) {
     if (at_decode_document(arena, f->data, f->len, &m) != AT_OK || is_reserved(m.name) || !m.len) {
         return 0;
     }
-    if (cluster->level < 9) {
-        answer_secret(l, "all masters have to be upgraded first; if they are, try again in a moment");
-    } else {
-        at_log("storing a new secret for %s", m.name);
-        commit(R_SECRET, m.name, l->nonce, m.data, m.len);
-    }
+    at_log("storing a new secret for %s", m.name);
+    commit(R_SECRET, m.name, l->nonce, m.data, m.len);
     return 1;
 }
 
@@ -1051,7 +1077,7 @@ static void store_login(link *l) {
  */
 static int check_login(link *l) {
     for (const link *w = links; w; w = w->next) {
-        if (w->role == AT_ROLE_WORKER && w->reported && knows_logins(w)) {
+        if (w->role == AT_ROLE_WORKER && w->reported && is_accepted(w)) {
             snprintf(l->login_node, sizeof l->login_node, "%s", at_peer_id(w->peer));
             at_peer_send(w->peer, AT_MSG_LOGIN_CHECK, l->nonce, &l->login);
             return 1;
@@ -1091,10 +1117,7 @@ static int set_login(link *l, const at_frame *f, at_arena *arena) {
     l->login_request = f->request_id;
     at_buf_add(&l->login, f->data, f->len);
 
-    /* An older master has no key, and could not use it as the leader. */
-    if (cluster->level < 8) {
-        answer_login(l, 0, "all masters have to be upgraded first; if they are, try again in a moment");
-    } else if (has_login(&m)) {
+    if (has_login(&m)) {
         answer_login(l, 1, "");
     } else if (!*m.username || !check_login(l)) {
         store_login(l);
@@ -1340,8 +1363,8 @@ static void on_hello(at_peer *p, uint64_t epoch, void *ctx) {
     at_peer_set_data(p, l);
 
     const char *id = at_peer_id(p);
-    if (l->role == AT_ROLE_MASTER && at_peer_version(p) < cluster->level) {
-        at_peer_reject(p, AT_REJECT_VERSION, NULL, "that master is too old for this cluster; it has to be upgraded");
+    if (l->role == AT_ROLE_MASTER && at_peer_program(p)->state < cluster->version) {
+        at_peer_reject(p, AT_REJECT_VERSION, NULL, "that master cannot read what the others save");
     } else if (l->role == AT_ROLE_MASTER) {
         at_peer_accept(p, 1);
         if (at_replica_leading(replica)) {
@@ -1450,12 +1473,9 @@ static int got_claim(const link *l, const at_frame *f, at_arena *arena) {
     }
     if (l->role == AT_ROLE_ADMIN) {
         commit(R_CLAIM, AT_ADMIN_OWNER, 0, f->data, f->len);
-        return 1;
+    } else {
+        commit(R_CLAIM, at_peer_id(l->peer), at_peer_epoch(l->peer), f->data, f->len);
     }
-
-    /* Before version 9 a manager would never say that it has seen an end. */
-    int keep = cluster->level >= 9 && at_peer_version(l->peer) >= 9;
-    commit(keep ? R_CLAIM_KEPT : R_CLAIM, at_peer_id(l->peer), at_peer_epoch(l->peer), f->data, f->len);
     return 1;
 }
 
@@ -1483,8 +1503,7 @@ static int about_task(const link *l, const at_frame *f, at_arena *arena) {
     if (seen && t && t->unseen) {
         commit(R_TASK_SEEN, "", at_peer_epoch(l->peer), f->data, f->len);
     } else if (!seen) {
-        /* Masters from before level 9 would not look at the epoch. */
-        commit(R_TASK_STOP, "", admin || cluster->level < 9 ? 0 : at_peer_epoch(l->peer), f->data, f->len);
+        commit(R_TASK_STOP, "", admin ? 0 : at_peer_epoch(l->peer), f->data, f->len);
     }
     return 1;
 }
@@ -1587,7 +1606,7 @@ static void on_second(uv_timer_t *timer) {
     }
     if (leading) {
         find_lost(uv_now(timer->loop));
-        raise_level();
+        raise_version(uv_now(timer->loop));
     }
     at_rollout_tick(leading);
 }
@@ -1734,7 +1753,7 @@ static void run(void) {
  */
 int at_master_main(int argc, char **argv) {
     static const at_server_handlers  handlers = { on_hello, on_message, on_close };
-    static const at_replica_handlers changes  = { on_commit, on_save, on_restore, on_lead, on_masters, send_to_master, on_master_message, on_level };
+    static const at_replica_handlers changes  = { on_commit, on_check, on_save, on_restore, on_lead, on_masters, send_to_master, on_master_message, on_version };
     parse_args(argc, argv);
     net        = at_open_net(tls_dir);
     last_nonce = at_random64(); /* other masters see our nonces too */
@@ -1749,7 +1768,7 @@ int at_master_main(int argc, char **argv) {
         at_die("cannot listen on %s as cluster %s", listen_addr, options.cluster);
     }
     replica = at_replica_start(net, &options, &changes, NULL);
-    at_rollout_start(&(at_rollout_host){ net, list_servers, get_level, restart });
+    at_rollout_start(&(at_rollout_host){ net, list_servers, get_version, restart });
     run();
 
     at_rollout_stop();

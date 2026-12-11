@@ -95,8 +95,7 @@ masters, so two clusters cannot get mixed up, even if they have the same name.
 voted, and no longer know it. When a leader greets it as a master with a vote while it knows nothing,
 it refuses and says so. It has to be removed and added again.
 
-**A master that is too old is refused**, once the others have been upgraded and save what it would
-not understand. See [upgrade.md](upgrade.md#versions-that-understand-each-other).
+**A master that cannot read what the others save is refused.** See [upgrade.md](upgrade.md#versions).
 
 ## What others notice
 

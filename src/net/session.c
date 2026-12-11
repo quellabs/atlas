@@ -127,7 +127,7 @@ static void handle_hello(at_peer *p, const at_frame *f) {
     at_hello   m;
     int        r = f->type == AT_MSG_HELLO ? at_decode_hello(&arena, f->data, f->len, &m) : AT_ERR_INVALID;
     if (r == AT_ERR_VERSION) {
-        at_peer_reject(p, AT_REJECT_VERSION, NULL, m.version < AT_PROTOCOL_OLDEST ? "this Atlas is too old for that master; it has to be upgraded" : "that master is too old for this Atlas; it has to be upgraded");
+        at_peer_reject(p, AT_REJECT_VERSION, NULL, "this Atlas and that master have versions that cannot work together");
     } else if (r != AT_OK) {
         p->state = P_DONE;
         at_close(p->conn);
@@ -292,7 +292,7 @@ int at_peer_accept(at_peer *p, uint64_t epoch) {
         at_close(older->conn);
     }
 
-    at_welcome m = { epoch };
+    at_welcome m = { epoch, AT_STATE_VERSION };
     at_buf     b = { 0 };
     int        r = at_encode_welcome(&b, &m);
     if (r == AT_OK) {
@@ -442,6 +442,7 @@ struct at_client {
     char               addr[ADDR_MAX + 1];     /* of the master last tried */
     int                version;                /* of the language to speak */
     int                older;                  /* try that same master again, in an older one */
+    int                state;                  /* what the master's WELCOME said about that */
     int                redirects;
     int                ready, stopped;
     int                standby, waiting;
@@ -471,8 +472,9 @@ static void cli_open(at_conn *conn, void *ctx) {
         return;
     }
     at_set_deadline(conn, HANDSHAKE_MS);
-    at_hello m = { c->role, c->cluster, c->id, c->epoch, c->standby != 0, (uint16_t)c->version, self };
-    at_buf   b = { 0 };
+    at_hello m      = { c->role, c->cluster, c->id, c->epoch, c->standby != 0, (uint16_t)c->version, self };
+    m.program.state = AT_STATE_VERSION;
+    at_buf b        = { 0 };
     if (at_encode_hello(&b, &m) != AT_OK || at_send(conn, AT_MSG_HELLO, 0, b.data, b.len) != AT_OK) {
         at_close(conn);
     }
@@ -494,6 +496,7 @@ static int handle_session_frame(at_client *c, const at_frame *f) {
         ok = at_decode_welcome(&arena, f->data, f->len, &m) == AT_OK;
         if (ok) {
             c->epoch     = m.epoch;
+            c->state     = m.state;
             c->ready     = 1;
             c->redirects = 0;
             c->waiting   = 0;
@@ -559,6 +562,7 @@ static void dial_later(at_client *c) {
         return;
     }
 
+    /* Each connection starts in the newest: another master may know it. */
     c->version = AT_PROTOCOL_VERSION;
     if (!c->redirect[0] || c->redirects++ >= MAX_REDIRECTS) {
         uint32_t r = 0;
@@ -736,6 +740,16 @@ uint64_t at_client_epoch(const at_client *c) {
  */
 int at_client_version(const at_client *c) {
     return c->version;
+}
+
+/**
+ * Tells what the master knows of what masters save.
+ *
+ * @param c  the client, which must be connected
+ * @return   the newest version of that
+ */
+int at_client_state(const at_client *c) {
+    return c->state;
 }
 
 /**

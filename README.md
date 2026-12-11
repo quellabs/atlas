@@ -495,10 +495,6 @@ back to the old one within a minute, and the upgrade stops there.
 A server that is switched off is upgraded when it is back. `atlas upgrade` without a file shows
 which version every server has. If the `ca` folder is somewhere else, add `--ca FOLDER`.
 
-Versions from before 0.6 cannot be upgraded this way yet. Replace those by hand, one server after
-the other: put the new program in place of the old one, and restart what runs there. Containers keep
-running.
-
 [docs/upgrade.md](docs/upgrade.md) has the details.
 
 ## When something fails

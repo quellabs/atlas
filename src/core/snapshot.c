@@ -10,7 +10,7 @@
  */
 static void save_node(const at_node *n, at_save_cb save, void *ctx) {
     at_resources none = { 0, 0 }; /* what is used follows from the tasks */
-    at_node_info m    = { 0, n->id, n->status, n->os, n->arch, n->total, none, n->volumes, n->nvolumes };
+    at_node_info m    = { 0, n->id, n->status, n->os, n->arch, n->total, none, n->volumes, n->nvolumes, NULL, 0 };
     at_buf       b    = { 0 };
     if (at_encode_node_info(&b, &m) != AT_OK) {
         at_die("cannot save node %s", n->id);
@@ -27,29 +27,12 @@ static void save_node(const at_node *n, at_save_cb save, void *ctx) {
  * @param ctx   passed to save
  */
 static void save_task(const at_cluster_task *t, at_save_cb save, void *ctx) {
-    at_saved_task m = { t->spec, t->node->id, t->state, t->exit_code, t->message, t->epoch, t->seq, t->ended, (uint8_t)t->stop, t->health };
+    at_saved_task m = { t->spec, t->node->id, t->state, t->exit_code, t->message, t->epoch, t->seq, t->ended, (uint8_t)t->stop, t->health, (uint8_t)t->unseen };
     at_buf        b = { 0 };
     if (at_encode_saved_task(&b, &m) != AT_OK) {
         at_die("cannot save task %s/%s", t->spec.owner, t->spec.task.id);
     }
     save(AT_SAVED_TASK, "", 0, b.data, b.len, ctx);
-    at_buf_free(&b);
-}
-
-/**
- * Saves that the owner of a task has yet to see its end.
- *
- * @param t     the task
- * @param save  called with what to save
- * @param ctx   passed to save
- */
-static void save_unseen(const at_cluster_task *t, at_save_cb save, void *ctx) {
-    at_task_ref m = { t->spec.owner, t->spec.task.id };
-    at_buf      b = { 0 };
-    if (at_encode_task_ref(&b, &m) != AT_OK) {
-        at_die("cannot save task %s/%s", m.owner, m.id);
-    }
-    save(AT_SAVED_UNSEEN, "", 0, b.data, b.len, ctx);
     at_buf_free(&b);
 }
 
@@ -64,8 +47,8 @@ void at_cluster_save(const at_cluster *c, at_save_cb save, void *ctx) {
     int         role;
     const char *id;
     uint64_t    epoch;
-    if (c->level != AT_FIRST_LEVEL) { /* which old masters do not know of */
-        save(AT_SAVED_LEVEL, "", (uint64_t)c->level, NULL, 0, ctx);
+    if (c->version) {
+        save(AT_SAVED_VERSION, "", (uint64_t)c->version, NULL, 0, ctx);
     }
     for (size_t i = 0; at_fence_get(c->fence, i, &role, &id, &epoch); i++) {
         uint8_t byte = (uint8_t)role;
@@ -76,9 +59,6 @@ void at_cluster_save(const at_cluster *c, at_save_cb save, void *ctx) {
     }
     for (size_t i = 0; i < c->ntasks; i++) {
         save_task(c->tasks[i], save, ctx);
-        if (c->tasks[i]->unseen) { /* which needs language 9, as has been seen to */
-            save_unseen(c->tasks[i], save, ctx);
-        }
     }
     for (size_t i = 0; i < c->ndocuments; i++) {
         const at_stored_document *d = &c->documents[i];
@@ -137,31 +117,10 @@ static int load_task(at_cluster *c, const uint8_t *data, size_t len) {
     t->ended           = m.ended;
     t->stop            = m.stop;
     t->health          = m.health;
+    t->unseen          = m.unseen;
     at_cluster_load_state(t, m.state, m.message);
     at_arena_free(&arena);
     return 1;
-}
-
-/**
- * Loads that the owner of a task has yet to see its end.
- *
- * @param c     the cluster
- * @param data  which task
- * @param len   its length
- * @return      nonzero if it is valid
- */
-static int load_unseen(const at_cluster *c, const uint8_t *data, size_t len) {
-    at_arena         arena = { 0 };
-    at_task_ref      m;
-    at_cluster_task *t = NULL;
-    if (at_decode_task_ref(&arena, data, len, &m) == AT_OK) {
-        t = at_cluster_find_task(c, m.owner, m.id);
-    }
-    if (t) {
-        t->unseen = 1;
-    }
-    at_arena_free(&arena);
-    return t != NULL;
 }
 
 /**
@@ -184,11 +143,6 @@ int at_cluster_load(at_cluster *c, int kind, const char *id, uint64_t num, const
         return load_node(c, data, len);
     case AT_SAVED_TASK:
         return load_task(c, data, len);
-    case AT_SAVED_UNSEEN:
-        return load_unseen(c, data, len);
-    case AT_SAVED_LEVEL:
-        at_cluster_set_level(c, num);
-        return 1;
     case AT_SAVED_ENDED:
         c->ended = num;
         return 1;
@@ -197,6 +151,9 @@ int at_cluster_load(at_cluster *c, int kind, const char *id, uint64_t num, const
         return 1;
     case AT_SAVED_SECRET:
         at_cluster_set_secret(c, id, data, len);
+        return 1;
+    case AT_SAVED_VERSION:
+        at_cluster_set_version(c, num);
         return 1;
     case AT_SAVED_REVISION:
         c->revision = num;

@@ -6,9 +6,8 @@
 #include "atlas/msg.h"
 
 typedef struct {
-    at_arena      arena, ports_arena;
-    at_node_info  info;
-    at_node_ports taken; /* ports; none if the master is too old to say so */
+    at_arena     arena;
+    at_node_info info;
 } at_view_node;
 
 typedef struct {
@@ -29,7 +28,6 @@ typedef struct {
 } at_view;
 
 at_view_node *at_view_got_node(at_view *v, const at_frame *f);
-int           at_view_got_ports(const at_view *v, const at_frame *f);
 at_view_task *at_view_got_task(at_view *v, const at_frame *f);
 
 at_view_node *at_view_find_node(const at_view *v, const char *id);
