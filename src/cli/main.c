@@ -916,6 +916,16 @@ static void ask_blocks(void) {
 }
 
 /**
+ * Waits until the time up to which certificates are blocked is over, so that
+ * one that is made next is a new one. That takes a second at most.
+ */
+static void outwait_block(void) {
+    for (int i = 0; i < 30 && (uint64_t)time(NULL) <= block.until; i++) {
+        uv_sleep(50);
+    }
+}
+
+/**
  * Handles the answer to whether certificates could be blocked.
  *
  * @param f  the message
@@ -924,6 +934,9 @@ static void got_blocked(const at_frame *f) {
     at_arena         arena = { 0 };
     at_master_result r     = read_result(f, &arena);
     if (r.ok) {
+        if (block.blocked) {
+            outwait_block();
+        }
         printf("%s\n", r.message);
     } else {
         fprintf(stderr, "cannot %s %s: %s\n", block.blocked ? "block" : "unblock", block.id, r.message);

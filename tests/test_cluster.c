@@ -446,7 +446,7 @@ static void test_blocks(void) {
     block("n1", 1, 50);
     CHECK(at_cluster_is_blocked(c, "n1", 100));
     block("n1", 0, 0);
-    CHECK(!at_cluster_is_blocked(c, "n1", 1));
+    CHECK(!at_cluster_is_blocked(c, "n1", 1) && at_cluster_find_block(c, "n1")->until == 100);
     block("n1", 1, 60);
     CHECK(at_cluster_is_blocked(c, "n1", 100) && !at_cluster_is_blocked(c, "n1", 101) && c->nblocks == 4);
 

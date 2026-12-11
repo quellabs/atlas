@@ -69,6 +69,7 @@ static at_replica *replica;
 static at_cluster *cluster;
 static link       *links;
 static uint64_t    last_nonce;
+static uint64_t    blocking; /* the nonce of who blocks a certificate, until that is committed */
 static uint64_t    lost_ms = 60000;
 static int         stopping;
 
@@ -700,6 +701,9 @@ static void apply_block(const at_record *r) {
     }
     at_cluster_block(cluster, &m);
     size_t n = disconnect_blocked();
+    if (r->num == blocking) {
+        blocking = 0;
+    }
     if (replica && at_replica_leading(replica)) {
         at_log("%s %s the certificates for %s", m.by, m.blocked ? "blocked" : "unblocked", m.id);
     }
@@ -931,6 +935,7 @@ static void start_leading(void) {
  */
 static void on_lead(int leading, void *ctx) {
     (void)ctx;
+    blocking       = 0;
     possible_since = 0; /* we do not know what happens while we do not lead */
     if (leading) {
         start_leading();
@@ -1503,27 +1508,35 @@ static int pass_logs(const char *node, const at_frame *f, at_arena *arena) {
 }
 
 /**
- * Checks whether the cluster can do without a master.
+ * Checks whether the cluster can do without a master. One whose certificate
+ * has just been blocked has been heard lately, but is not connected any more.
  *
- * @param id  its ID
- * @return    NULL, also if there is no such master; or why not
+ * @param id        its ID
+ * @param removing  nonzero if it will not count as a master any more either
+ * @return          NULL, also if there is no such master; or why not
  */
-static const char *need_master(const char *id) {
+static const char *need_master(const char *id, int removing) {
     const at_raft_members *list   = at_replica_members(replica);
     size_t                 voters = 0, others = 0;
     int                    found = 0;
     for (size_t i = 0; i < list->n; i++) {
-        const at_raft_member *m    = &list->members[i];
-        int                   same = strcmp(m->id, id) == 0;
-        found |= same;
-        voters += m->voter != 0;
-        others += m->voter && !same && at_replica_heard(replica, m->id);
+        const at_raft_member *m = &list->members[i];
+        if (strcmp(m->id, id) == 0) {
+            found = 1;
+            voters += m->voter && !removing;
+        } else if (m->voter) {
+            voters++;
+            others += strcmp(m->id, options.id) == 0 || (at_replica_heard(replica, m->id) && find_peer(AT_ROLE_MASTER, m->id));
+        }
     }
 
-    if (found && others < voters / 2 + 1) {
-        return "that is a master, and without it there are too few";
+    if (found && blocking) {
+        return "another certificate is being blocked; try again";
     }
-    return found && strcmp(id, options.id) == 0 ? "that is the master that leads; stop it first, so that another takes over" : NULL;
+    if (found && others < voters / 2 + 1) {
+        return "too few of the other masters can be reached";
+    }
+    return found && !removing && strcmp(id, options.id) == 0 ? "that is the master that leads; stop it first, so that another takes over" : NULL;
 }
 
 /**
@@ -1545,7 +1558,8 @@ static const char *complete_block(const link *l, at_block *m) {
         return "this cluster has no certificates";
     }
     if (!m->blocked) {
-        return last && last->blocked ? NULL : "it is not blocked";
+        m->until = 0; /* that counts for blocking only */
+        return NULL;
     }
     if (m->until > now + CLOCK_MAX || m->until < now - CLOCK_MAX) {
         return "your clock and that of the leading master differ by more than an hour";
@@ -1561,7 +1575,7 @@ static const char *complete_block(const link *l, at_block *m) {
             return "that would block the certificate that you use now; make a new one first";
         }
     }
-    return need_master(m->id);
+    return need_master(m->id, 0);
 }
 
 /**
@@ -1582,7 +1596,10 @@ static int got_block(const link *l, const at_frame *f, at_arena *arena) {
     const char *error = complete_block(l, &m);
     if (error) {
         send_outcome(l, AT_MSG_BLOCK, f->request_id, 0, error);
+    } else if (!m.blocked && !at_cluster_is_blocked(cluster, m.id, 0)) {
+        send_outcome(l, AT_MSG_BLOCK, f->request_id, 1, "it was not blocked"); /* or this is asked again, as the answer was lost */
     } else if (at_encode_block(&b, &m) == AT_OK) {
+        blocking = l->nonce;
         commit(R_BLOCK, "", l->nonce, b.data, b.len);
     }
     at_buf_free(&b);
@@ -1660,7 +1677,13 @@ static int from_admin(link *l, const at_frame *f, at_arena *arena) {
         return 0;
     }
     l->request        = f->request_id;
-    const char *error = at_id_valid(m.id) ? at_replica_change(replica, &m, &l->change) : "that ID is not valid";
+    const char *error = at_id_valid(m.id) ? NULL : "that ID is not valid";
+    if (!error && !m.add) {
+        error = need_master(m.id, 1);
+    }
+    if (!error) {
+        error = at_replica_change(replica, &m, &l->change);
+    }
     if (error) {
         answer_change(l, error);
     } else {

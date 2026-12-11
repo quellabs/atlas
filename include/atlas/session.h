@@ -85,6 +85,7 @@ typedef struct {
 at_client *at_client_start(at_net *net, const at_client_options *o,
                            const at_client_handlers *h, void *ctx);
 void       at_client_stop(at_client *c);
+int        at_client_gone(const at_client *c);
 void       at_client_free(at_client *c);
 
 int      at_client_send(at_client *c, uint16_t type, uint64_t request_id, const at_buf *payload);

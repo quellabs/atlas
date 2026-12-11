@@ -681,7 +681,9 @@ check "what they started runs" within 0 "cli/v .* running" atlas tasks
 check "it shows who did that" within 0 "^eve +blocked +20.* me +20" atlas cert blocked
 check "one can block oneself, except for what one uses" within 0 "me is blocked, except for" atlas cert block me
 check "and go on" within 0 "^me +blocked" atlas cert blocked
-check "only what is blocked can be unblocked" within 0 "it is not blocked" atlas cert unblock e2e-2
+check "then unblock oneself" within 0 "me is not blocked any more" atlas cert unblock me
+check "and block oneself again" within 0 "me is blocked, except for" atlas cert block me
+check "what is not blocked stays so" within 0 "it was not blocked" atlas cert unblock e2e-2
 
 # That of a worker.
 before=$(containers | sort)
@@ -696,7 +698,8 @@ start_worker 2; wait $worker2 2>/dev/null
 check "refuses it as well" [ "$(grep -c "this certificate has been blocked" "$dir/worker2.log")" = 2 ]
 restart_master $old
 check "and the first one is back" within 15 "^m$old .* up +yes" atlas masters
-cert issue ca worker e2e-2 e2e-2-new
+check "once more" within 0 "e2e-2 is blocked" atlas cert block e2e-2
+cert issue ca worker e2e-2 e2e-2-new # in no time, but it counts as a new one
 cp e2e-2-new/*.pem e2e-2/
 start_worker 2
 check "with a new certificate the worker connects" within 15 "e2e-2 +up" atlas nodes
@@ -710,10 +713,12 @@ check "a leader cannot be blocked" within 0 "that is the master that leads" atla
 other=$((lead % 3 + 1)); third_one=$((other % 3 + 1))
 kill_master $third_one
 check "a master is away" within 10 "^m$third_one .* down" atlas masters
-check "a master that cannot be missed is not blocked" within 0 "there are too few" atlas cert block m$other
+check "a master that cannot be missed is not blocked" within 0 "too few of the other masters" atlas cert block m$other
 restart_master $third_one
 check "it is back" within 15 "^m$third_one .* up +yes" atlas masters
 check "now it can be" within 0 "m$other is blocked" atlas cert block m$other
+check "but not another right after it" within 0 "too few of the other masters" atlas cert block m$third_one
+check "nor removed" within 0 "too few of the other masters" atlas masters remove m$third_one
 check "that master takes no part any more" within 10 "^m$other .* down" atlas masters
 check "the others do not talk to it" grep -q "the certificate of master m$other has been blocked" "$dir/m$lead.log" "$dir/m$third_one.log"
 check "nor it to them" within 10 "refused us: this certificate has been blocked" cat "$dir/m$other.log"

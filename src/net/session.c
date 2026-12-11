@@ -455,6 +455,8 @@ struct at_client {
     int                state;                  /* what the master's WELCOME said about that */
     int                redirects;
     int                ready, stopped;
+    int                dialed; /* there is a connection, or an attempt at one */
+    int                gone;   /* the timer has been closed */
     int                standby, waiting;
     int                fatal; /* reject code, reported once the connection has closed */
     char               message[256];
@@ -605,6 +607,7 @@ static void cli_close(at_conn *conn, int reason, void *ctx) {
     at_client *c         = ctx;
     int        was_ready = c->ready;
     c->conn              = NULL;
+    c->dialed            = 0;
     c->ready             = 0;
     if (c->stopped) {
         return;
@@ -633,7 +636,8 @@ static void on_dial_timer(uv_timer_t *timer) {
     at_client               *c        = timer->data;
     strcpy(c->addr, c->redirect[0] ? c->redirect : c->masters[c->next++ % c->nmasters]);
     c->redirect[0] = 0;
-    if (at_dial(c->net, c->addr, &handlers, c) != AT_OK) {
+    c->dialed      = at_dial(c->net, c->addr, &handlers, c) == AT_OK;
+    if (!c->dialed) {
         dial_later(c);
     }
 }
@@ -695,6 +699,16 @@ at_client *at_client_start(at_net *net, const at_client_options *o,
 }
 
 /**
+ * Called when the timer of a stopped client has been closed.
+ *
+ * @param timer  the timer
+ */
+static void on_client_closed(uv_handle_t *timer) {
+    at_client *c = timer->data;
+    c->gone      = 1;
+}
+
+/**
  * Disconnects. No callbacks follow. Call it before at_net_destroy.
  *
  * @param c  the client
@@ -704,14 +718,25 @@ void at_client_stop(at_client *c) {
         return;
     }
     c->stopped = 1;
-    uv_close((uv_handle_t *)&c->timer, NULL);
+    uv_close((uv_handle_t *)&c->timer, on_client_closed);
     if (c->conn) {
         at_close(c->conn);
     }
 }
 
 /**
- * Frees a client. Call it after at_net_destroy.
+ * Checks whether a stopped client can be freed before at_net_destroy. Not in
+ * one of its own callbacks.
+ *
+ * @param c  the client
+ * @return   nonzero if so
+ */
+int at_client_gone(const at_client *c) {
+    return c->gone && !c->dialed;
+}
+
+/**
+ * Frees a client. Call it after at_net_destroy, or once at_client_gone.
  *
  * @param c  the client, or NULL
  */

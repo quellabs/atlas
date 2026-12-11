@@ -557,7 +557,7 @@ static void connect_to(at_replica *r, const at_raft_member *m) {
 static void disconnect(at_replica *r, link **at) {
     link *l      = *at;
     *at          = l->next;
-    l->next      = r->old_links; /* to be freed after the network */
+    l->next      = r->old_links; /* to be freed once its connection is closed */
     r->old_links = l;
     l->ready     = 0;
     if (l->client) {
@@ -680,6 +680,24 @@ static void on_stored(uint64_t number, void *ctx) {
 }
 
 /**
+ * Frees the links that were disconnected, as far as that is done.
+ *
+ * @param r  the replica
+ */
+static void free_old_links(at_replica *r) {
+    for (link **at = &r->old_links; *at;) {
+        link *l = *at;
+        if (l->client && !at_client_gone(l->client)) {
+            at = &l->next;
+            continue;
+        }
+        *at = l->next;
+        at_client_free(l->client);
+        free(l);
+    }
+}
+
+/**
  * Called ten times a second.
  *
  * @param timer  the timer
@@ -689,6 +707,7 @@ static void on_tick(uv_timer_t *timer) {
     at_raft_tick(r->raft);
     if (++r->ticks % RETRY_TICKS == 0) {
         update_links(r);
+        free_old_links(r);
     }
     settle(r);
 }
