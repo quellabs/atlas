@@ -1,6 +1,7 @@
 #include "check.h"
 #include "core/cluster.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #define GB (1ull << 30)
@@ -139,12 +140,61 @@ static void test_fencing(void) {
     CHECK(at_cluster_task_stop(c, 0, &cli));
 }
 
+static size_t taken(const char *node);
+
+static at_placement place_http(const char *node, const char *id) {
+    static at_port http = { 80, 8080, AT_TCP, 0 };
+    at_placement   p    = place(node, id, 1, 1);
+    p.task.ports        = &http;
+    p.task.nports       = 1;
+    return p;
+}
+
+/* Ports are free again once their task has ended, however that came about. */
+static void test_freeing_ports(void) {
+    setup();
+    at_placement p = place_http("n1", "a");
+    CHECK(claim_as("web", 1, 1, &p, 1).code == AT_CLAIM_ACCEPTED);
+    p.node    = "n2";
+    p.task.id = "b";
+    CHECK(claim_as("web", 1, 2, &p, 1).code == AT_CLAIM_ACCEPTED);
+
+    /* Not yet when it has only been asked to stop. */
+    at_task_ref a = { "web", "a" };
+    status("n1", "a", AT_TASK_RUNNING);
+    CHECK(at_cluster_task_stop(c, 0, &a) && taken("n1") == 1);
+    status("n1", "a", AT_TASK_EXITED);
+    CHECK(taken("n1") == 0);
+
+    /* The container was removed. */
+    p.node    = "n1";
+    p.task.id = "c";
+    CHECK(claim_as("web", 1, 3, &p, 1).code == AT_CLAIM_ACCEPTED);
+    status("n1", "c", AT_TASK_RUNNING);
+    up("n1", NULL, 0);
+    CHECK(state("c") == AT_TASK_LOST && taken("n1") == 0);
+
+    /* The node is away, and then gone. */
+    at_cluster_node_down(c, "n2");
+    CHECK(taken("n2") == 1);
+    at_cluster_node_lost(c, "n2");
+    CHECK(taken("n2") == 0);
+}
+
+/* How many ports of a node are taken. They are in order, TCP first. */
+static size_t taken(const char *node) {
+    at_taken_port *ports;
+    size_t         n = at_cluster_taken_ports(c, at_cluster_node(c, node), &ports);
+    CHECK(n == 0 || ports[0].port == 80);
+    CHECK(n < 2 || (ports[0].protocol == AT_TCP && ports[1].port == 80 && ports[1].protocol == AT_UDP));
+    free(ports);
+    return n;
+}
+
 static void test_ports(void) {
     setup();
-    at_port      http = { 80, 8080, AT_TCP, 0 }, dns = { 80, 53, AT_UDP, 0 }, local = { 80, 8080, AT_TCP, 1 };
-    at_placement p = place("n1", "a", 1, 1);
-    p.task.ports   = &http;
-    p.task.nports  = 1;
+    at_port      dns = { 80, 53, AT_UDP, 0 }, local = { 80, 8080, AT_TCP, 1 };
+    at_placement p = place_http("n1", "a");
     CHECK(claim_as("web", 1, 1, &p, 1).code == AT_CLAIM_ACCEPTED);
     p.task.id = "b";
     CHECK(claim_as("web", 1, 2, &p, 1).code == AT_CLAIM_PORT_TAKEN);
@@ -152,11 +202,11 @@ static void test_ports(void) {
     CHECK(claim_as("web", 1, 2, &p, 1).code == AT_CLAIM_PORT_TAKEN);
     p.task.ports = &dns; /* same number, other protocol */
     CHECK(claim_as("web", 1, 3, &p, 1).code == AT_CLAIM_ACCEPTED);
-    p             = place("n2", "d", 1, 1); /* other node */
-    p.task.ports  = &http;
-    p.task.nports = 1;
+    p = place_http("n2", "d"); /* other node */
     CHECK(claim_as("web", 1, 4, &p, 1).code == AT_CLAIM_ACCEPTED);
+    CHECK(taken("n1") == 2 && taken("n2") == 1);
     status("n1", "a", AT_TASK_FAILED); /* frees the port */
+    CHECK(taken("n1") == 1 && taken("n2") == 1);
     p.node    = "n1";
     p.task.id = "e";
     CHECK(claim_as("web", 1, 5, &p, 1).code == AT_CLAIM_ACCEPTED);
@@ -544,6 +594,7 @@ int main(void) {
     test_retry();
     test_fencing();
     test_ports();
+    test_freeing_ports();
     test_volumes();
     test_conditions();
     test_status();

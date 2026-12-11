@@ -644,6 +644,31 @@ static void x_node_info(codec *x, at_node_info *m) {
 }
 
 /**
+ * Encodes or decodes a port that is taken.
+ *
+ * @param x  the codec
+ * @param p  the port
+ */
+static void x_taken_port(codec *x, at_taken_port *p) {
+    x_u16(x, &p->port);
+    x_enum(x, &p->protocol, AT_TCP, AT_UDP);
+    if (!x->err && !p->port) {
+        fail(x, AT_ERR_INVALID);
+    }
+}
+
+/**
+ * Encodes or decodes NODE_PORTS.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
+static void x_node_ports(codec *x, at_node_ports *m) {
+    x_id(x, &m->node);
+    X_LIST(x, m, ports, nports, AT_MAX_TAKEN, x_taken_port);
+}
+
+/**
  * Encodes or decodes TASK.
  *
  * @param x  the codec
@@ -958,6 +983,7 @@ DEFINE_MESSAGE(task_status)
 DEFINE_MESSAGE(claim)
 DEFINE_MESSAGE(claim_result)
 DEFINE_MESSAGE(node_info)
+DEFINE_MESSAGE(node_ports)
 DEFINE_MESSAGE(task_info)
 DEFINE_MESSAGE(synced)
 DEFINE_MESSAGE(saved_task)

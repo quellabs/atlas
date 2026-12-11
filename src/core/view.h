@@ -6,8 +6,9 @@
 #include "atlas/msg.h"
 
 typedef struct {
-    at_arena     arena;
-    at_node_info info;
+    at_arena      arena, ports_arena;
+    at_node_info  info;
+    at_node_ports taken; /* ports; none if the master is too old to say so */
 } at_view_node;
 
 typedef struct {
@@ -28,6 +29,7 @@ typedef struct {
 } at_view;
 
 at_view_node *at_view_got_node(at_view *v, const at_frame *f);
+int           at_view_got_ports(const at_view *v, const at_frame *f);
 at_view_task *at_view_got_task(at_view *v, const at_frame *f);
 
 at_view_node *at_view_find_node(const at_view *v, const char *id);
@@ -35,7 +37,12 @@ at_view_task *at_view_find_task(const at_view *v, const char *owner, const char 
 
 int at_view_has_volume(const at_view_node *n, const char *name);
 int at_view_has_volumes(const at_view_node *n, const at_task *t);
+int at_view_has_room(const at_view_node *n, const at_task *t);
 int at_view_fits(const at_view_node *n, const at_task *t);
+
+/* Room for the name of a port, such as 53/udp. */
+#define AT_PORT_NAME 12
+void at_view_port_name(const at_taken_port *p, char out[AT_PORT_NAME]);
 
 void at_view_remove_task(at_view *v, at_view_task *t);
 void at_view_clear(at_view *v);

@@ -439,6 +439,10 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
         if (!at_view_got_node(&view, f) || !at_view_got_node(&whole, f)) {
             at_die("bad message from the master");
         }
+    } else if (f->type == AT_MSG_NODE_PORTS) {
+        if (!at_view_got_ports(&view, f) || !at_view_got_ports(&whole, f)) {
+            at_die("bad message from the master");
+        }
     } else if (f->type == AT_MSG_TASK) {
         got_any_task(f);
         got_task(f);

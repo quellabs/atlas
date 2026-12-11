@@ -39,6 +39,16 @@ static void node(const char *id, uint8_t status, uint64_t used_mb) {
     at_buf_free(&b);
 }
 
+/* Says that at most one port of a node is taken. */
+static void taken(const char *id, at_taken_port port, uint32_t n) {
+    at_node_ports m = { id, &port, n };
+    at_buf        b = { 0 };
+    CHECK(at_encode_node_ports(&b, &m) == AT_OK);
+    at_frame f = { AT_MSG_NODE_PORTS, 0, 0, b.data, b.len };
+    CHECK(at_view_got_ports(&view, &f));
+    at_buf_free(&b);
+}
+
 /* Adds or changes a copy of the service; hash NULL means the current one. */
 static at_view_task *copy(const char *hash, const char *name, const char *on, uint8_t task_state) {
     char id[AT_ID_MAX + 1];
@@ -464,6 +474,19 @@ static void test_status(void) {
     /* Why there is no place. */
     reset(WEB(", \"mounts\": [\"none:/a\"]"));
     CHECK(status_is(AT_STATUS_STUCK, 0, "waiting: no connected node has the volume none"));
+    reset(WEB(", \"ports\": [\"80:1\"]"));
+    at_taken_port http = { 80, AT_TCP }, udp = { 80, AT_UDP };
+    CHECK(placed_on("n1"));
+    taken("n1", http, 1);
+    CHECK(placed_on("n2"));
+    taken("n2", udp, 1);
+    CHECK(placed_on("n2"));
+    taken("n2", http, 1);
+    node("n2", AT_NODE_UP, 100); /* that changes nothing about the ports */
+    CHECK(placed_on("") && status_is(AT_STATUS_STUCK, 0, "waiting: its ports are taken on every node that has room"));
+    taken("n1", http, 0);
+    taken("none", http, 1);
+    CHECK(placed_on("n1"));
     reset(WEB(", \"memory\": \"2g\""));
     CHECK(status_is(AT_STATUS_STUCK, 0, "waiting: no node has room for 0.10 CPU and 2048 MiB"));
     node("n1", AT_NODE_DOWN, 0);

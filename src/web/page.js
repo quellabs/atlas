@@ -214,7 +214,8 @@ function drawMachine(m) {
     make("div", {},
       make("div", { class: "name" }, m.name),
       make("div", { class: "about" }, away ? (m.status === "down" ? "not connected" : "lost; its containers are replaced elsewhere") : `${m.containers} container${m.containers === 1 ? "" : "s"}`),
-      m.volumes.length ? make("div", { class: "about" }, "Volumes: " + m.volumes.join(", ")) : null),
+      m.volumes.length ? make("div", { class: "about" }, "Volumes: " + m.volumes.join(", ")) : null,
+      m.ports.length ? make("div", { class: "about" }, "Ports in use: " + m.ports.join(", ")) : null),
     use("CPUs", m.cpu_used, m.cpu, cores),
     use("memory", m.memory_used, m.memory, size));
 }

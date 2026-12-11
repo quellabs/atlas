@@ -89,7 +89,7 @@ It makes one claim at a time, so that each one can see what the one before it to
 
 ## Where copies go
 
-Only to nodes that have all the volumes the service mounts, and room for it. Of those, to the
+Only to nodes that have all the volumes the service mounts, its ports free, and room for it. Of those, to the
 one with the fewest copies of that service, and if that is a tie, the most free
 memory. Two copies that need the same port cannot share a node. A node that turned out to have
 no room is left alone for 10 seconds.

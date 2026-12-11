@@ -138,8 +138,13 @@ check "a task ID cannot be reused" within 1 "claim rejected: the task ID" atlas 
 
 atlas run --name web --node e2e-2 --port 18080:80 $image sh -c 'mkdir /www; echo hello-atlas >/www/index.html; exec httpd -f -p 80 -h /www' >/dev/null
 check "a published port works" within 5 hello-atlas curl -s http://127.0.0.1:18080/
+check "a node shows its taken ports" within 1 "e2e-2 .* 18080 .*e2e-data" atlas nodes
 check "a taken port is rejected" within 1 "claim rejected: a port is taken" atlas run --node e2e-2 --port 18080:81 $image true
+check "and avoided if there is a choice" within 1 "on e2e-1: claimed" atlas run --port 18080:81 $image true
 check "stopping a task works" within 1 "cli/web on e2e-2: exited" atlas stop cli/web
+check "and frees its port" absent 1 "e2e-2 .* 18080 " atlas nodes
+check "which another task can then have" within 1 "on e2e-2: running" atlas run --name again --node e2e-2 --port 18080:80 $image sleep 600
+atlas stop cli/again >/dev/null
 check "ended containers are cleaned up" absent 20 "T-(web|code)" containers -a
 
 check "a node shows its volumes" within 1 "e2e-2 .* e2e-data e2e-gone" atlas nodes
@@ -156,7 +161,7 @@ check "and another one finds that" wait_for 0 --mount e2e-data:/data $image grep
 check "it is on the node" grep -q kept "$dir/data/file"
 check "a read-only mount cannot be changed" wait_for 1 --mount e2e-data:/data:ro $image sh -c 'echo changed >/data/file'
 check "and is not" grep -q kept "$dir/data/file"
-check "without the volume there is no place" within 1 "volumes it needs" atlas run --mount e2e-none:/data $image true
+check "without the volume there is no place" within 1 "no connected node has room .* volumes" atlas run --mount e2e-none:/data $image true
 check "the master checks that too" within 1 "claim rejected: .* volume" atlas run --node e2e-1 --mount e2e-data:/data $image true
 check "a volume that is not there fails with a reason" within 1 "failed \(.*(exist|no such)" atlas run --memory 16m --mount e2e-gone:/data $image true
 check "and is not created" [ ! -e "$dir/gone" ]

@@ -191,6 +191,28 @@ static void tell_watchers(uint16_t type, const at_buf *b) {
 }
 
 /**
+ * Sends a watcher which ports of a node are taken, if it understands that.
+ *
+ * @param p  the peer
+ * @param n  the node
+ */
+static void send_ports(at_peer *p, const at_node *n) {
+    if (at_peer_version(p) < 9) {
+        return;
+    }
+
+    at_taken_port *ports;
+    size_t         count = at_cluster_taken_ports(cluster, n, &ports);
+    at_node_ports  m     = { n->id, ports, (uint32_t)(count < AT_MAX_TAKEN ? count : AT_MAX_TAKEN) };
+    at_buf         b     = { 0 };
+    if (at_encode_node_ports(&b, &m) == AT_OK) {
+        at_peer_send(p, AT_MSG_NODE_PORTS, 0, &b);
+    }
+    at_buf_free(&b);
+    free(ports);
+}
+
+/**
  * Tells watchers about a node that has changed.
  *
  * @param n    the node
@@ -198,6 +220,12 @@ static void tell_watchers(uint16_t type, const at_buf *b) {
  */
 static void on_node_changed(const at_node *n, void *ctx) {
     (void)ctx;
+    for (const link *l = links; l; l = l->next) {
+        if (l->watching && at_cluster_node(cluster, n->id)) {
+            send_ports(l->peer, n);
+        }
+    }
+
     at_buf b = { 0 };
     if (encode_node(&b, n)) {
         tell_watchers(AT_MSG_NODE, &b);
@@ -230,6 +258,7 @@ static void send_snapshot(at_peer *p) {
     for (size_t i = 0; i < cluster->nnodes; i++) {
         if (encode_node(&b, cluster->nodes[i])) {
             at_peer_send(p, AT_MSG_NODE, 0, &b);
+            send_ports(p, cluster->nodes[i]);
         }
     }
     for (size_t i = 0; i < cluster->ntasks; i++) {

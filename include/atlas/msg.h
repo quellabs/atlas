@@ -21,8 +21,9 @@
 #define AT_MAX_ARGS           256
 #define AT_MAX_ENV            256
 #define AT_MAX_PORTS          64
-#define AT_MAX_MOUNTS         64 /* of a task */
-#define AT_MAX_VOLUMES        64 /* of a node */
+#define AT_MAX_MOUNTS         64    /* of a task */
+#define AT_MAX_VOLUMES        64    /* of a node */
+#define AT_MAX_TAKEN          65535 /* ports of a node */
 #define AT_PATH_MAX           1024
 #define AT_DEFAULT_STOP_MS    10000
 #define AT_MAX_STOP_MS        (60u * 60u * 1000u)
@@ -84,6 +85,9 @@ enum at_msg_type {
     /* An at_document, for the supervisor that it is named after: what nobody
      * else may know. Sent when DOCUMENT is. Since version 9 */
     AT_MSG_SECRET = 0x0308, /* master -> supervisor */
+    /* An at_node_ports, for who watches: after each NODE when everything is
+     * sent, and before it when the node has changed. Since version 9 */
+    AT_MSG_NODE_PORTS = 0x0309,
     /* Admins */
     AT_MSG_MASTERS       = 0x0400, /* admin -> master (empty), and an at_master_list back */
     AT_MSG_MASTER_CHANGE = 0x0401, /* admin -> master */
@@ -326,6 +330,17 @@ typedef struct {
 } at_node_info;
 
 typedef struct {
+    uint16_t port;
+    uint8_t  protocol; /* enum at_port_protocol */
+} at_taken_port;
+
+typedef struct {
+    const char    *node;
+    at_taken_port *ports;
+    uint32_t       nports;
+} at_node_ports;
+
+typedef struct {
     uint64_t       revision;
     at_task_status status;
     const char    *group, *node, *image;
@@ -521,6 +536,7 @@ AT_DECLARE_MESSAGE(task_status)
 AT_DECLARE_MESSAGE(claim)
 AT_DECLARE_MESSAGE(claim_result)
 AT_DECLARE_MESSAGE(node_info)
+AT_DECLARE_MESSAGE(node_ports)
 AT_DECLARE_MESSAGE(task_info)
 AT_DECLARE_MESSAGE(synced)
 AT_DECLARE_MESSAGE(saved_task)

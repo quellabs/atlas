@@ -147,7 +147,8 @@ static void release(at_cluster_task *t) {
 
 /**
  * Moves a task to another state, and frees its resources if it has ended.
- * Does nothing if it cannot move there.
+ * Does nothing if it cannot move there. The node is told of first: whoever
+ * hears of the end of a task then already knows what that has freed.
  *
  * @param c          the cluster
  * @param t          the task
@@ -164,11 +165,9 @@ static void set_state(at_cluster *c, at_cluster_task *t, uint8_t state, int32_t 
     snprintf(t->message, sizeof t->message, "%s", message);
     if (at_task_final(state)) {
         release(t);
-    }
-    task_changed(c, t);
-    if (at_task_final(state)) {
         node_changed(c, t->node);
     }
+    task_changed(c, t);
 }
 
 /**
@@ -556,6 +555,47 @@ static int fits(const at_node *n, const at_task *t) {
         return 0;
     }
     return n->used_memory <= memory && t->resources.memory <= memory - n->used_memory;
+}
+
+/**
+ * Compares two ports, for sorting.
+ *
+ * @param a  one
+ * @param b  the other
+ * @return   their order, as for qsort
+ */
+static int compare_ports(const void *a, const void *b) {
+    const at_taken_port *p = a, *q = b;
+    return p->port != q->port ? (p->port > q->port) - (p->port < q->port) : p->protocol - q->protocol;
+}
+
+/**
+ * Lists the ports of a node that tasks have.
+ *
+ * @param c    the cluster
+ * @param n    the node
+ * @param out  set to the ports, in order; to be freed
+ * @return     how many
+ */
+size_t at_cluster_taken_ports(const at_cluster *c, const at_node *n, at_taken_port **out) {
+    size_t count = 0;
+    *out         = NULL;
+    for (size_t i = 0; i < c->ntasks; i++) {
+        const at_cluster_task *t = c->tasks[i];
+        if (t->node != n || at_task_final(t->state)) {
+            continue;
+        }
+        for (uint32_t k = 0; k < t->spec.task.nports; k++) {
+            const at_port *p = &t->spec.task.ports[k];
+            *out             = at_xrealloc(*out, (count + 1) * sizeof **out);
+            (*out)[count++]  = (at_taken_port){ p->host, p->protocol };
+        }
+    }
+
+    if (count) {
+        qsort(*out, count, sizeof **out, compare_ports);
+    }
+    return count;
 }
 
 /**

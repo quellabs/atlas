@@ -2,6 +2,7 @@
 
 #include "core/util.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -68,6 +69,39 @@ at_view_node *at_view_got_node(at_view *v, const at_frame *f) {
 }
 
 /**
+ * Remembers which ports of a node the master says are taken.
+ *
+ * @param v  the view
+ * @param f  the master's message
+ * @return   0 if the message is not valid
+ */
+int at_view_got_ports(const at_view *v, const at_frame *f) {
+    at_arena      arena = { 0 };
+    at_node_ports m;
+    int           ok = at_decode_node_ports(&arena, f->data, f->len, &m) == AT_OK;
+    at_view_node *n  = ok ? at_view_find_node(v, m.node) : NULL;
+    if (!n) { /* one that is new comes with NODE, which is followed by its ports */
+        at_arena_free(&arena);
+        return ok;
+    }
+
+    at_arena_free(&n->ports_arena);
+    n->ports_arena = arena;
+    n->taken       = m;
+    return 1;
+}
+
+/**
+ * Names a port.
+ *
+ * @param p    the port
+ * @param out  set to the name, such as 80 or 53/udp
+ */
+void at_view_port_name(const at_taken_port *p, char out[AT_PORT_NAME]) {
+    snprintf(out, AT_PORT_NAME, "%u%s", (unsigned)p->port, p->protocol == AT_UDP ? "/udp" : "");
+}
+
+/**
  * Remembers what the master says about a task.
  *
  * @param v  the view
@@ -131,19 +165,39 @@ int at_view_has_volumes(const at_view_node *n, const at_task *t) {
 }
 
 /**
- * Checks whether a node can run a task: it is connected, has enough free
+ * Checks whether a node has room for a task: it is connected, has enough free
  * resources and has the volumes. Its ports may still be taken.
+ *
+ * @param n  the node
+ * @param t  the task
+ * @return   nonzero if it has
+ */
+int at_view_has_room(const at_view_node *n, const at_task *t) {
+    const at_resources *total = &n->info.total, *used = &n->info.used, *r = &t->resources;
+    if (!at_view_has_volumes(n, t) || used->cpu_milli > total->cpu_milli || used->memory > total->memory) {
+        return 0;
+    }
+    return r->cpu_milli <= total->cpu_milli - used->cpu_milli && r->memory <= total->memory - used->memory;
+}
+
+/**
+ * Checks whether a node can run a task: it has room for it, and its ports are
+ * free.
  *
  * @param n  the node
  * @param t  the task
  * @return   nonzero if it can
  */
 int at_view_fits(const at_view_node *n, const at_task *t) {
-    const at_resources *total = &n->info.total, *used = &n->info.used, *r = &t->resources;
-    if (!at_view_has_volumes(n, t) || used->cpu_milli > total->cpu_milli || used->memory > total->memory) {
-        return 0;
+    for (uint32_t i = 0; i < t->nports; i++) {
+        for (uint32_t k = 0; k < n->taken.nports; k++) {
+            const at_taken_port *p = &n->taken.ports[k];
+            if (p->port == t->ports[i].host && p->protocol == t->ports[i].protocol) {
+                return 0;
+            }
+        }
     }
-    return r->cpu_milli <= total->cpu_milli - used->cpu_milli && r->memory <= total->memory - used->memory;
+    return at_view_has_room(n, t);
 }
 
 /**
@@ -170,6 +224,7 @@ void at_view_remove_task(at_view *v, at_view_task *t) {
 void at_view_clear(at_view *v) {
     for (size_t i = 0; i < v->nnodes; i++) {
         at_arena_free(&v->nodes[i]->arena);
+        at_arena_free(&v->nodes[i]->ports_arena);
         free(v->nodes[i]);
     }
     for (size_t i = 0; i < v->ntasks; i++) {

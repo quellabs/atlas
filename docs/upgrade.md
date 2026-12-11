@@ -135,6 +135,8 @@ all of them speak it. Workers that do not yet speak it run everything but privat
 ## Language 9
 
 A claim that is rejected because of a port says so; older programs are told that there was no room.
+Whoever watches the cluster also sees which ports of each node are taken (`atlas nodes` shows them),
+so that it need not find out by claiming them.
 When a supervisor stops a task its epoch is saved too, once all masters speak this language. From
 then on they also keep how its tasks ended until it [has seen that](state.md#tasks), unless it is too
 old to say so.

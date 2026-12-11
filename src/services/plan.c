@@ -271,7 +271,7 @@ void at_plan_why_waiting(const at_view *v, const at_service *s, char *out, size_
     for (size_t i = 0; i < v->nnodes; i++) {
         up += v->nodes[i]->info.status == AT_NODE_UP;
         with_volumes += at_view_has_volumes(v->nodes[i], &s->task) != 0;
-        with_room += at_view_fits(v->nodes[i], &s->task) != 0;
+        with_room += at_view_has_room(v->nodes[i], &s->task) != 0;
     }
 
     const char         *volume = missing_volume(v, s);

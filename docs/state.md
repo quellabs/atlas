@@ -94,6 +94,12 @@ task mounts, if there is no room or a port is taken (which are told apart),
 if a task ID is in use, if a condition does not hold, or if the supervisor has been
 fenced.
 
+Everyone who watches sees what each node has left, its ports included, and so can choose a place
+where the claim will do. The check is still the master's: someone else may have been first.
+
+**Atlas knows only the ports that it gave out itself.** If another program on the machine has a port,
+a claim for it is accepted, and the task then fails when Docker starts it.
+
 A supervisor that does not hear whether its claim was accepted can send it again: a
 claim that was accepted before is accepted again, and nothing happens. Until the supervisor has said
 that it has seen the task end, that is: after that the masters may have forgotten the task, and

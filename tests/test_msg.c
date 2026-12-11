@@ -109,6 +109,13 @@ static void test_round_trips(void) {
     at_node_info node = { 7, "node-1", AT_NODE_DOWN, "linux", "x86_64", total, used, volumes, 1 }, node2;
     ROUND_TRIP(node_info, &node, &node2);
     CHECK(node2.status == AT_NODE_DOWN && node2.used.cpu_milli == 500);
+    at_taken_port taken[] = {
+        { 53, AT_UDP },
+        { 80, AT_TCP }
+    };
+    at_node_ports ports = { "node-1", taken, 2 }, ports2;
+    ROUND_TRIP(node_ports, &ports, &ports2);
+    CHECK(ports2.nports == 2 && ports2.ports[0].protocol == AT_UDP && ports2.ports[1].port == 80);
     at_task_info info = { 8, statuses[1], "web", "node-1", "nginx", used, 1 }, info2;
     ROUND_TRIP(task_info, &info, &info2);
     CHECK(!strcmp(info2.status.message, "out of memory") && !strcmp(info2.node, "node-1") && info2.stopping);

@@ -175,10 +175,25 @@ static void got_task(const at_frame *f) {
 /* ---- commands, once we know the whole state ---- */
 
 /**
+ * Prints which ports of a node are taken, as a column.
+ *
+ * @param n  the node
+ */
+static void print_ports(const at_view_node *n) {
+    int width = 0;
+    for (uint32_t i = 0; i < n->taken.nports; i++) {
+        char name[AT_PORT_NAME];
+        at_view_port_name(&n->taken.ports[i], name);
+        width += printf("%s%s", i ? "," : "", name);
+    }
+    printf("%*s", width < 18 ? 18 - width : 0, "");
+}
+
+/**
  * Prints the nodes.
  */
 static void print_nodes(void) {
-    printf("%-20s %-6s %-14s %15s %21s  %s\n", "NODE", "STATUS", "PLATFORM", "CPU USED", "MEMORY USED (MiB)", "VOLUMES");
+    printf("%-20s %-6s %-14s %15s %21s  %-18s %s\n", "NODE", "STATUS", "PLATFORM", "CPU USED", "MEMORY USED (MiB)", "PORTS USED", "VOLUMES");
     for (size_t i = 0; i < view.nnodes; i++) {
         const at_node_info *n = &view.nodes[i]->info;
         char                platform[2 * AT_ID_MAX + 2], cpu[32], memory[48];
@@ -186,7 +201,8 @@ static void print_nodes(void) {
         snprintf(cpu, sizeof cpu, "%.2f / %.2f", n->used.cpu_milli / 1000.0, n->total.cpu_milli / 1000.0);
         snprintf(memory, sizeof memory, "%llu / %llu", (unsigned long long)(n->used.memory >> 20),
                  (unsigned long long)(n->total.memory >> 20));
-        printf("%-20s %-6s %-14s %15s %21s ", n->id, node_status_name(n->status), platform, cpu, memory);
+        printf("%-20s %-6s %-14s %15s %21s  ", n->id, node_status_name(n->status), platform, cpu, memory);
+        print_ports(view.nodes[i]);
         for (uint32_t k = 0; k < n->nvolumes; k++) {
             printf(" %s", n->volumes[k]);
         }
@@ -263,7 +279,7 @@ static void send_claim(void) {
     static char chosen[AT_ID_MAX + 1];
     const char *node = on_node || seq ? on_node : choose_node();
     if (!node) {
-        fprintf(stderr, "no connected node has room for this task, and the volumes it needs\n");
+        fprintf(stderr, "no connected node has room for this task, and the volumes and free ports it needs\n");
         finish(1);
         return;
     }
@@ -925,6 +941,11 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
         break;
     case AT_MSG_NODE:
         if (!at_view_got_node(&view, f)) {
+            at_die("bad message from the master");
+        }
+        break;
+    case AT_MSG_NODE_PORTS:
+        if (!at_view_got_ports(&view, f)) {
             at_die("bad message from the master");
         }
         break;
