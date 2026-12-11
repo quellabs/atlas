@@ -1,0 +1,186 @@
+# Setting up a cluster
+
+A cluster grows one part at a time. Each part has its own folder, with its own identity and settings,
+and finds the cluster by itself. There is no list of all machines anywhere: the masters know which
+machines, masters and managers there are.
+
+## Identities
+
+| What | Made with | Where it stays |
+|---|---|---|
+| The CA of the cluster | `atlas init prod alice` | The folder `ca`, on the admin's own computer. Never copied to a server |
+| An admin | The same command | The folder `alice`, on that admin's computer |
+| A part | `atlas master --create-config m1`, and so on | A folder that is copied to the server where it runs |
+
+The CA signs every identity. Its key is needed to make identities, to [recover](recovery.md), and to
+[upgrade](upgrade.md), and for nothing else: no part needs it to connect. Commands find it in `ca`, or
+where `--ca FOLDER` says, also `atlas init`: one computer can keep the CAs of several clusters.
+
+`atlas init prod alice` makes what is missing, and never replaces anything. The first time, that is the
+CA of the cluster `prod` and the identity of the admin `alice`. Later, on the computer that has the CA,
+`atlas init prod bob` makes only an identity for another admin; it refuses if `ca` is of another
+cluster. `atlas cert` has only what concerns identities in a running cluster: `block`, `unblock` and
+`blocked`.
+
+The name of the cluster is in the CA's certificate, so every identity that the CA makes is of that
+cluster, without saying it again.
+
+Each part has its own key, made on the admin's computer with its folder. So the admin's computer has
+every part's key until those folders are deleted. That is the price of not needing a way to ask for a
+certificate from a server.
+
+Making a folder for a master is the admin's decision that it may join: it takes the CA's key. So a
+master joins by itself, without being approved again. Someone who steals a master's key can join, and
+read the whole state; but with that key they could already command the workers.
+
+## Setting it up
+
+On the admin's computer:
+
+```
+atlas init prod alice
+atlas connect 10.0.0.1:7400 --tls alice
+atlas master --create-config m1 --new-cluster
+atlas master --create-config m2
+atlas worker --create-config node-1
+atlas manager supervisor --create-config services
+```
+
+`atlas connect` remembers where the masters are, for every `atlas` command on this computer, and for
+every folder made after it. It works before any master runs: then it says that nobody answers there
+yet.
+
+`--new-cluster` makes `m1` the master that starts the cluster. Copy each folder and the `atlas` program to
+its server, and start it there, in any order:
+
+```
+atlas master m1
+atlas master m2
+atlas worker node-1
+atlas manager supervisor services
+```
+
+`m1` starts the cluster; the others keep trying until it is there.
+
+### A master's address
+
+The other masters, the workers and the managers reach a master at its address. Nobody has to type it
+twice:
+
+- **The master that starts the cluster** has the address that `atlas connect` remembers: the admin
+  connects to where it will be. If `atlas connect` remembers none, or several, `--create-config
+  --new-cluster` needs `--address`.
+- **A master that joins** has the address from which it reaches the cluster, with the port that it
+  listens on, as a worker has. `--address`, when its folder is made, says otherwise, as behind NAT.
+
+A wrong address does no harm to the others. A new master gets a vote only once the leader has reached
+it at that address, and it has caught up; until then it does not count for a majority.
+`atlas masters` shows that it has no vote.
+
+`m1` is not the leader for good. The masters choose one, and another when it fails; `atlas masters`
+shows which. After the start, `m1` is a master like the others.
+
+## Masters
+
+A master keeps in its `cluster.json`, like the other parts, which instance of the cluster it belongs
+to, and the masters it last heard of.
+
+| The master has | It |
+|---|---|
+| A journal | Takes part, as it always has |
+| No journal, and no instance in `cluster.json`, and `new_cluster` in its settings | Starts the cluster, once |
+| No journal, and no instance in `cluster.json` | Asks the leader to join |
+| No journal, but an instance in `cluster.json` | Has lost its journal: asks the leader to join again |
+
+So `new_cluster` counts only the first time. A master that loses its journal later never starts a second
+cluster: it knows that it belongs to one.
+
+Asking means: the master connects to the masters it knows, is sent on to the leader, and gives its ID,
+the address where the other masters reach it, and the instance in its `cluster.json`, if any. The
+leader decides:
+
+| The master that asks | The leader |
+|---|---|
+| Has no instance | Adds it: a new master |
+| Has this instance, and is a member | Has lost its journal: removes it, and adds it again |
+| Has this instance, and is not a member | Was removed: refuses it, see [removing](#removing) |
+| Has another instance | Refuses it, as a worker would refuse such a master |
+
+Adding is what Raft always does: the new master gets the journal, and a vote once it has caught up.
+One change at a time; the others wait, and the masters that asked keep asking.
+
+The leader keeps who asked in memory only. When another master starts leading, every connection
+breaks, and each master that has not been added asks the new leader. Nothing is done twice: Raft
+refuses a master that is a member already, and a change while another is under way. If a leader is
+lost before a change is committed, the next one either has it and commits it, or the master asks
+again.
+
+Until it is in a committed list of members, a new master has no vote and does not count for a
+majority. One of another cluster cannot join: Raft keeps clusters apart by their number.
+
+## Workers and managers
+
+A worker joins by connecting: the master adds its machine. A manager joins by connecting too, and gets
+an epoch. Their certificate says what they are, as it does now.
+
+## Finding the masters
+
+The addresses in a part's folder are only where it starts to look. Once a master has passed the
+[check of the instance](recovery.md#accepting-a-master), the part keeps the list of masters that the
+cluster has in its `cluster.json`, and uses that from then on, with the addresses in its folder as
+well. A master sends the list with `WELCOME`, and again whenever it changes.
+
+A new list replaces the old one; addresses of masters that are gone are dropped. A master that is
+refused never gets to send a list. The masters' own list is the one that counts: `cluster.json` only
+remembers it.
+
+The `atlas` command keeps its list in the same way, with what `atlas connect` remembered.
+
+## Removing
+
+| To | Do | What happens |
+|---|---|---|
+| Remove a master | `atlas masters remove m3` | Raft takes it out. It is refused if it asks again |
+| Forget a lost machine | `atlas nodes remove node-1` | See below |
+| Keep an identity out | `atlas cert block ID` | Its certificate is refused. Nothing else changes |
+
+A master that was removed is refused because its `cluster.json` says that it belonged to this
+instance. To let it join again, delete its journal and `cluster.json`: then it is new.
+
+Blocking and removing are separate. A master that is blocked but not removed is still a member: it
+counts as unreachable, so fewer other masters may fail. `atlas masters` warns about it.
+
+`atlas nodes remove` works only while the worker is not connected. Its tasks become lost, with the
+reason "the node was removed", never ended well. Who owns them does not change: each manager hears it
+as with a lost machine, and the supervisor replaces its copies. If the same worker comes back, it is a
+new machine, and it stops the containers of tasks that were lost, so nothing runs twice.
+
+A worker that is removed still knows its instance. If the masters later lose everything, it would
+report its containers to a [recovery](recovery.md). So remove machines that are gone, and also block
+the certificate of one that may come back: blocks last through a recovery.
+
+## After a recovery
+
+Start the new master at an address that the parts know, if you can: then nothing more is needed. At a
+new address, run `atlas connect` with it, and put it in the `masters` of each part's folder. The
+instance is checked as always: a new address lets no master skip that.
+
+The other masters join the new instance again after deleting their journals and their
+`cluster.json`, as new masters.
+
+## What is kept
+
+| Where | What |
+|---|---|
+| The admin's computer | `ca`, the admin's folder, and the settings of `atlas connect` |
+| A master | Its folder, its journal (the members, their addresses, the state), and `cluster.json` |
+| A worker | Its folder, and `cluster.json`: see [recovery.md](recovery.md#what-workers-and-managers-keep) |
+| A manager with a folder | The same, without `from` |
+
+## Left out on purpose
+
+- **Asking for a certificate from a server.** The folders are made on the admin's computer.
+- **Approving each master.** Making its folder is the approval.
+- **A fixed leader.** The masters choose one, as Raft does.
+- **Moving a master to another address.** Remove it, and let it join again as a new one.
+- **Finding masters through DNS, multicast or the like.** One address that works is enough.
