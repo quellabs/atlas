@@ -145,11 +145,8 @@ its services.
 
 It has to be stopped first: a manager that runs would start everything again. If an instance of it is still running
 somewhere, cut off from the cluster, it is refused when it returns. A new one may connect as if it
-had never been there before. To prevent that too, its certificate would have to be revoked, which
-Atlas cannot do yet.
-
-Soon after the masters have been upgraded, removing has to wait until
-[ten minutes](upgrade.md#versions) have passed, if the version before could not do it.
+had never been there before. To prevent that too, [block its certificate](security.md#blocking-certificates):
+`atlas cert block batch`.
 
 ## On a server
 

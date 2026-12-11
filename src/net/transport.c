@@ -397,6 +397,16 @@ const char *at_conn_peer_id(const at_conn *c) {
 }
 
 /**
+ * Tells when the peer's certificate was made.
+ *
+ * @param c  the connection
+ * @return   the time, in seconds since 1970, or 0 without TLS
+ */
+uint64_t at_conn_peer_made(const at_conn *c) {
+    return c->tls ? at_tls_peer_made(c->tls) : 0;
+}
+
+/**
  * Called when bytes have arrived, or the connection has ended.
  *
  * @param stream  the connection's handle

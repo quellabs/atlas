@@ -12,20 +12,16 @@
  * understand. The two sides of a connection speak the older one's. See
  * docs/upgrade.md for when to raise these. A build may set them, for tests. */
 #ifndef AT_PROTOCOL_VERSION
-#define AT_PROTOCOL_VERSION 11
+#define AT_PROTOCOL_VERSION 12
 #endif
-#define AT_PROTOCOL_OLDEST 10
+#define AT_PROTOCOL_OLDEST 12
 
 /* The same for what the masters save, which they all have to agree on. It has
  * nothing to do with the language. */
 #ifndef AT_STATE_VERSION
-#define AT_STATE_VERSION 2
+#define AT_STATE_VERSION 3
 #endif
-#define AT_STATE_OLDEST 1
-
-/* What they know from which version on: listing and removing managers. */
-#define AT_PROTOCOL_MANAGERS 11
-#define AT_STATE_REMOVING    2
+#define AT_STATE_OLDEST 3
 
 #define AT_ID_MAX             63 /* [a-z0-9][a-z0-9._-]* */
 #define AT_TEXT_MAX           1024
@@ -46,6 +42,7 @@
 #define AT_MAX_CONDITIONS     256
 #define AT_MAX_REPORTED_TASKS 4096
 #define AT_MAX_MASTERS        9
+#define AT_MAX_BLOCKS         4096 /* of certificates, with those that were undone */
 #define AT_MAX_MANAGERS       4096 /* in a list */
 #define AT_MAX_ENTRIES        1024 /* of Raft's log, in a message */
 #define AT_ADDR_MAX           63
@@ -114,6 +111,9 @@ enum at_msg_type {
     AT_MSG_MANAGERS       = 0x040a, /* admin -> master (empty), and an at_manager_list back */
     AT_MSG_MANAGER_REMOVE = 0x040b, /* admin -> master: an at_document without data; and an at_master_result
                                 * back: how many tasks are being stopped, or why it was refused */
+    AT_MSG_BLOCK          = 0x040c, /* admin -> master: an at_block, without who and when; and an
+                                * at_master_result back */
+    AT_MSG_BLOCKS         = 0x040d, /* admin -> master (empty), and an at_block_list back */
     /* Masters */
     AT_MSG_RAFT = 0x0500, /* an at_raft_message */
     AT_MSG_KEY  = 0x0501, /* the leader -> the others: the key of the logins */
@@ -481,6 +481,24 @@ typedef struct {
     uint32_t       len;
 } at_log_lines;
 
+/* ---- blocked certificates ---- */
+
+/* Blocks the certificates for an ID, or undoes that. Times are in seconds
+ * since 1970. */
+typedef struct {
+    const char *id;
+    uint8_t     blocked; /* 0: not any more */
+    uint64_t    until;   /* those made up to then */
+    const char *by;      /* the admin who did this, as in their certificate */
+    uint64_t    by_made; /* when that certificate was made */
+    uint64_t    at;      /* when they did it */
+} at_block;
+
+typedef struct {
+    at_block *blocks; /* in order; for each ID the last one counts */
+    uint32_t  nblocks;
+} at_block_list;
+
 /* ---- managers ---- */
 
 typedef struct {
@@ -575,6 +593,8 @@ AT_DECLARE_MESSAGE(program)
 AT_DECLARE_MESSAGE(piece)
 AT_DECLARE_MESSAGE(server_list)
 AT_DECLARE_MESSAGE(manager_list)
+AT_DECLARE_MESSAGE(block)
+AT_DECLARE_MESSAGE(block_list)
 AT_DECLARE_MESSAGE(login)
 
 #endif

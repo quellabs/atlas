@@ -887,6 +887,31 @@ static void x_piece(codec *x, at_piece *m) {
 }
 
 /**
+ * Encodes or decodes a block of certificates.
+ *
+ * @param x  the codec
+ * @param m  the block
+ */
+static void x_block(codec *x, at_block *m) {
+    x_id(x, &m->id);
+    x_enum(x, &m->blocked, 0, 1);
+    x_u64(x, &m->until);
+    x_str(x, &m->by, AT_ID_MAX);
+    x_u64(x, &m->by_made);
+    x_u64(x, &m->at);
+}
+
+/**
+ * Encodes or decodes a list of blocks.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
+static void x_block_list(codec *x, at_block_list *m) {
+    X_LIST(x, m, blocks, nblocks, AT_MAX_BLOCKS, x_block);
+}
+
+/**
  * Encodes or decodes a manager in a list.
  *
  * @param x  the codec
@@ -1013,4 +1038,6 @@ DEFINE_MESSAGE(program)
 DEFINE_MESSAGE(piece)
 DEFINE_MESSAGE(server_list)
 DEFINE_MESSAGE(manager_list)
+DEFINE_MESSAGE(block)
+DEFINE_MESSAGE(block_list)
 DEFINE_MESSAGE(login)

@@ -667,6 +667,69 @@ check "one can wait for it without that leader" [ $code = 5 ]
 restart_master $old
 check "which returns" within 15 "^m$old .* up +yes" atlas masters
 
+# A certificate is blocked: that of a person, while they are connected.
+cert issue ca admin eve eve
+(export ATLAS_TLS=eve; exec "$bin/atlas" --cluster $cluster run --name v --memory 16m --wait $image sleep 600) >"$dir/eve.log" 2>&1 &
+eve=$!
+check "an admin is connected" within 8 "cli/v on .*: running" cat "$dir/eve.log"
+check "their certificate is blocked" within 0 "eve is blocked.* 1 disconnected" atlas cert block eve
+wait $eve; code=$?
+check "which disconnects them" [ $code = 1 ]
+check "with the reason" grep -q "this certificate has been blocked" "$dir/eve.log"
+check "and keeps them out" within 0 "this certificate has been blocked" sh -c "ATLAS_TLS=eve '$bin/atlas' --cluster $cluster nodes"
+check "what they started runs" within 0 "cli/v .* running" atlas tasks
+check "it shows who did that" within 0 "^eve +blocked +20.* me +20" atlas cert blocked
+check "one can block oneself, except for what one uses" within 0 "me is blocked, except for" atlas cert block me
+check "and go on" within 0 "^me +blocked" atlas cert blocked
+check "then unblock oneself" within 0 "me is not blocked any more" atlas cert unblock me
+check "and block oneself again" within 0 "me is blocked, except for" atlas cert block me
+check "what is not blocked stays so" within 0 "it was not blocked" atlas cert unblock e2e-2
+
+# That of a worker.
+before=$(containers | sort)
+check "a worker is blocked" within 0 "e2e-2 is blocked.* 1 disconnected" atlas cert block e2e-2
+wait $worker2 2>/dev/null
+check "it stops" within 1 "refused this worker: this certificate has been blocked" cat "$dir/worker2.log"
+check "its containers do not" [ "$(containers | sort)" = "$before" ]
+old=$(leader)
+kill_master $old
+check "another leader" within 15 "^m[^$old] .* leader" atlas masters
+start_worker 2; wait $worker2 2>/dev/null
+check "refuses it as well" [ "$(grep -c "this certificate has been blocked" "$dir/worker2.log")" = 2 ]
+restart_master $old
+check "and the first one is back" within 15 "^m$old .* up +yes" atlas masters
+check "once more" within 0 "e2e-2 is blocked" atlas cert block e2e-2
+cert issue ca worker e2e-2 e2e-2-new # in no time, but it counts as a new one
+cp e2e-2-new/*.pem e2e-2/
+start_worker 2
+check "with a new certificate the worker connects" within 15 "e2e-2 +up" atlas nodes
+check "it is unblocked" within 0 "e2e-2 is not blocked any more" atlas cert unblock e2e-2
+check "and not in the list" absent 0 "^e2e-2" atlas cert blocked
+check "but everything that was done is" within 0 "^e2e-2 +unblocked .* me " atlas cert blocked --all
+
+# That of a master.
+lead=$(leader)
+check "a leader cannot be blocked" within 0 "that is the master that leads" atlas cert block m$lead
+other=$((lead % 3 + 1)); third_one=$((other % 3 + 1))
+kill_master $third_one
+check "a master is away" within 10 "^m$third_one .* down" atlas masters
+check "a master that cannot be missed is not blocked" within 0 "too few of the other masters" atlas cert block m$other
+restart_master $third_one
+check "it is back" within 15 "^m$third_one .* up +yes" atlas masters
+check "now it can be" within 0 "m$other is blocked" atlas cert block m$other
+check "but not another right after it" within 0 "too few of the other masters" atlas cert block m$third_one
+check "nor removed" within 0 "too few of the other masters" atlas masters remove m$third_one
+check "that master takes no part any more" within 10 "^m$other .* down" atlas masters
+check "the others do not talk to it" grep -q "the certificate of master m$other has been blocked" "$dir/m$lead.log" "$dir/m$third_one.log"
+check "nor it to them" within 10 "refused us: this certificate has been blocked" cat "$dir/m$other.log"
+kill_master $other
+folder=m$other; [ $other = 1 ] && folder=master
+cert issue ca master m$other m$other-new
+cp m$other-new/*.pem $folder/
+restart_master $other
+check "with a new certificate it does" within 20 "^m$other .* up +yes" atlas masters
+atlas stop cli/v >/dev/null
+
 # One loses its disk. Not the first: that has --init.
 lost=2; [ "$(leader)" = 2 ] && lost=3
 kill_master $lost

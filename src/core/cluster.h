@@ -49,6 +49,13 @@ typedef struct {
     size_t   len;
 } at_stored_document;
 
+/* See at_block. */
+typedef struct {
+    char     id[AT_ID_MAX + 1], by[AT_ID_MAX + 1];
+    int      blocked;
+    uint64_t until, by_made, at;
+} at_stored_block;
+
 typedef struct {
     void  (*node_changed)(const at_node *n, void *ctx);
     void  (*task_changed)(const at_cluster_task *t, void *ctx);
@@ -62,6 +69,8 @@ typedef struct {
     size_t              nnodes, ntasks, tasks_cap;
     at_stored_document *documents;
     size_t              ndocuments;
+    at_stored_block    *blocks; /* all that was done, in order; also what was undone */
+    size_t              nblocks;
     uint64_t            revision; /* raised by the caller for every change it applies */
     uint64_t            ended;    /* the last number given to a confirmed end */
     int                 version;  /* of what the masters save, an AT_STATE_VERSION; 0 until they agreed on one */
@@ -95,6 +104,12 @@ void                      at_cluster_set_version(at_cluster *c, uint64_t version
 void                      at_cluster_set_document(at_cluster *c, const char *name, const uint8_t *data, size_t len);
 void                      at_cluster_set_secret(at_cluster *c, const char *name, const uint8_t *data, size_t len);
 
+void                   at_cluster_block(at_cluster *c, const at_block *b);
+const at_stored_block *at_cluster_find_block(const at_cluster *c, const char *id);
+size_t                 at_cluster_count_blocks(const at_cluster *c);
+int                    at_cluster_is_blocked(const at_cluster *c, const char *id, uint64_t made);
+at_block               at_cluster_show_block(const at_stored_block *b);
+
 int    at_cluster_manager(const at_cluster *c, const char *id, at_manager_info *info);
 size_t at_cluster_remove_manager(at_cluster *c, const char *id);
 
@@ -108,7 +123,8 @@ enum at_saved_kind {
     AT_SAVED_REVISION,
     AT_SAVED_DOCUMENT,
     AT_SAVED_SECRET,
-    AT_SAVED_VERSION /* comes first; num = the version of all this */
+    AT_SAVED_VERSION, /* comes first; num = the version of all this */
+    AT_SAVED_BLOCK
 };
 
 typedef void (*at_save_cb)(int kind, const char *id, uint64_t num, const uint8_t *data, size_t len, void *ctx);

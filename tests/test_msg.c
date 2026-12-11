@@ -297,6 +297,15 @@ static void test_managers(void) {
     CHECK(list2.nmanagers == 2 && list2.managers[0].connected && list2.managers[0].ntasks == 3 && list2.managers[0].used.memory == 1ull << 40);
     CHECK(strcmp(list2.managers[1].id, "services") == 0 && !list2.managers[1].connected);
     CHECK(at_decode_manager_list(&owner, b.data, b.len - 1, &list2) != AT_OK);
+
+    at_block blocks[] = {
+        { "n1", 1, 1ull << 33, "alice", 2, 3 },
+        { "n1", 0, 0,          "bob",   0, 0 }
+    };
+    at_block_list all = { blocks, 2 }, all2;
+    CHECK(at_encode_block_list(&b, &all) == AT_OK && at_decode_block_list(&owner, b.data, b.len, &all2) == AT_OK && all2.nblocks == 2);
+    CHECK(all2.blocks[0].blocked && all2.blocks[0].until == 1ull << 33 && strcmp(all2.blocks[0].by, "alice") == 0 && all2.blocks[0].by_made == 2 && all2.blocks[0].at == 3);
+    CHECK(!all2.blocks[1].blocked && strcmp(all2.blocks[1].id, "n1") == 0);
     at_arena_free(&owner);
     at_buf_free(&b);
 }

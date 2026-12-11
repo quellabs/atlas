@@ -12,7 +12,7 @@ which gives everyone a certificate with two things in it:
 |---|---|
 | `worker` | Connect as the node in its certificate, and report on that node's tasks |
 | `manager` | Connect with the ID in its certificate, claim resources, stop its own tasks and read their output, and replace its own document |
-| `admin` | Run tasks, stop any task, deploy services, read the output of any task, set the passwords of the web pages and the logins for registries, and add and remove masters |
+| `admin` | Run tasks, stop any task, deploy services, read the output of any task, set the passwords of the web pages and the logins for registries, add and remove masters, and block certificates |
 | `master` | Be connected to, and take part in Raft |
 
 Replacing the Atlas program on the servers takes the CA's key, which none of these have: see
@@ -87,11 +87,52 @@ A CA is valid for 20 years and a certificate for 5, unless you say otherwise.
 Programs warn when they start with one that expires within 30 days. Existing files
 are never replaced.
 
+## Blocking certificates
+
+When one has been lost or stolen:
+
+```
+atlas cert block node-1       # every certificate made for node-1 until now
+atlas cert blocked            # which are blocked; with --all everything that was ever done
+atlas cert unblock node-1     # it was a mistake
+```
+
+A new certificate for the same ID works at once, so make that one after the block. Blocking a worker
+shuts out the real one as well. Its containers keep running, but after a minute its node counts as
+lost, and managers start its tasks elsewhere: give it its new certificate quickly.
+
+Any admin may block any certificate. Someone who blocks their own ID keeps the certificate that they
+are using. If *that* is the stolen one, make a new one first, and block the old one with it.
+
+What was done with a certificate before that is not undone. A blocked manager's tasks go on, for
+instance, until somebody stops them.
+
+**How it works.** A block is a [record](state.md#how-the-state-changes), so it counts once most masters have
+it, and survives like everything else. It holds the ID and a time: what was made up to then is
+blocked. That time never goes back, not even when it is unblocked and blocked again.
+
+Every master checks the certificate of whoever connects, before anything else, and that of every master
+that it connects to. When a block is committed, each of them also ends the connections that it has already.
+A master that is cut off does not know of it, but cannot do harm: it only sends people on to the
+leader, and one that cannot reach most masters is not the leader.
+
+**A master** can be blocked when there are enough without it, and it does not lead. It then gets no
+more records or keys, and its vote does not count. If it will not come back, also remove it:
+`atlas masters remove`.
+
+**Who did what** is on record: for each block, the ID in the admin's certificate, when that
+certificate was made, and the time. That cannot be forged by the admin, as the master fills it in. Of
+the last 4096 only those that still count are sure to be kept.
+
+Clocks matter a bit: the time of a block is that of the admin's computer, which may differ an hour
+from the leader's. It should not differ from that of the computer that makes certificates, which
+usually is the same one.
+
 ## What it does not do yet
 
-- **Certificates cannot be revoked.** Someone with a stolen worker certificate can
-  pose as that node until the CA is replaced. They cannot run tasks, but they can
-  receive tasks meant for that node, *including the environment variables in them*.
+- **Only the masters know which certificates are [blocked](#blocking-certificates).** Workers and
+  people do not. So whoever has a stolen certificate of a *master*, and can also change where the
+  network leads to, can pose as a master to them. Only a new CA helps against that.
 - **On Windows, key files are not protected** beyond what their directory is. On
   Linux only their owner can read them.
 - **Secrets are stored as they are.** Environment variables, in tasks and in what was

@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <uv.h>
 
 #ifdef _WIN32
@@ -34,6 +35,7 @@
 static at_net    *net;
 static at_client *client;
 static at_view    view;
+static at_block   block; /* what to block, or not any more */
 
 static enum {
     NODES,
@@ -44,6 +46,8 @@ static enum {
     CHANGE_MASTERS,
     MANAGERS,
     REMOVE_MANAGER,
+    BLOCK,
+    BLOCKED,
     DEPLOY,
     SERVICES,
     STATUS,
@@ -849,10 +853,7 @@ static void upgrade(int result) {
  */
 static void ask_managers(void) {
     at_buf empty = { 0 };
-    if (at_client_version(client) < AT_PROTOCOL_MANAGERS) {
-        fprintf(stderr, "the masters have an older Atlas, which cannot do that; see atlas upgrade\n");
-        finish(1);
-    } else if (command == MANAGERS) {
+    if (command == MANAGERS) {
         at_client_send(client, AT_MSG_MANAGERS, 1, &empty);
     } else {
         send_document(AT_MSG_MANAGER_REMOVE);
@@ -897,6 +898,110 @@ static void got_removed(const at_frame *f) {
     at_arena_free(&arena);
 }
 
+/* ---- blocked certificates ---- */
+
+/**
+ * Asks to block certificates, or which ones are.
+ */
+static void ask_blocks(void) {
+    at_buf b = { 0 };
+    if (command == BLOCKED) {
+        at_client_send(client, AT_MSG_BLOCKS, 1, &b);
+    } else if (at_encode_block(&b, &block) == AT_OK) {
+        at_client_send(client, AT_MSG_BLOCK, 1, &b);
+    } else {
+        at_misuse("atlas --help", "\"%s\" is not an ID", block.id);
+    }
+    at_buf_free(&b);
+}
+
+/**
+ * Waits until the time up to which certificates are blocked is over, so that
+ * one that is made next is a new one. That takes a second at most.
+ */
+static void outwait_block(void) {
+    for (int i = 0; i < 30 && (uint64_t)time(NULL) <= block.until; i++) {
+        uv_sleep(50);
+    }
+}
+
+/**
+ * Handles the answer to whether certificates could be blocked.
+ *
+ * @param f  the message
+ */
+static void got_blocked(const at_frame *f) {
+    at_arena         arena = { 0 };
+    at_master_result r     = read_result(f, &arena);
+    if (r.ok) {
+        if (block.blocked) {
+            outwait_block();
+        }
+        printf("%s\n", r.message);
+    } else {
+        fprintf(stderr, "cannot %s %s: %s\n", block.blocked ? "block" : "unblock", block.id, r.message);
+    }
+    finish(!r.ok);
+    at_arena_free(&arena);
+}
+
+/**
+ * Writes a time.
+ *
+ * @param out      set to the text
+ * @param size     room in out
+ * @param seconds  the time, in seconds since 1970
+ */
+static void show_time(char *out, size_t size, uint64_t seconds) {
+    time_t           when = (time_t)seconds;
+    const struct tm *tm   = gmtime(&when);
+    if (!tm || !strftime(out, size, "%Y-%m-%d %H:%M:%S", tm)) {
+        snprintf(out, size, "?");
+    }
+}
+
+/**
+ * Prints what was done about a certificate.
+ *
+ * @param m  the block
+ */
+static void print_block(const at_block *m) {
+    char until[32] = "", at[32], made[32];
+    if (m->blocked) {
+        show_time(until, sizeof until, m->until);
+    }
+    show_time(at, sizeof at, m->at);
+    show_time(made, sizeof made, m->by_made);
+    printf("%-20s %-10s %-20s %-20s %-20s %s\n", m->id, m->blocked ? "blocked" : "unblocked", until, at, m->by, made);
+}
+
+/**
+ * Prints the blocked certificates; what was done before only if asked.
+ *
+ * @param f  the message with the list
+ */
+static void print_blocks(const at_frame *f) {
+    at_arena      arena = { 0 };
+    at_block_list list;
+    if (at_decode_block_list(&arena, f->data, f->len, &list) != AT_OK) {
+        at_die("bad message from the master");
+    }
+
+    printf("Times are in UTC.\n");
+    printf("%-20s %-10s %-20s %-20s %-20s %s\n", "ID", "", "IF MADE UNTIL", "DONE AT", "BY", "WITH A CERTIFICATE MADE AT");
+    for (uint32_t i = 0; i < list.nblocks; i++) {
+        int last = 1;
+        for (uint32_t k = i + 1; k < list.nblocks; k++) {
+            last = last && strcmp(list.blocks[k].id, list.blocks[i].id) != 0;
+        }
+        if (show_all || (last && list.blocks[i].blocked)) {
+            print_block(&list.blocks[i]);
+        }
+    }
+    at_arena_free(&arena);
+    finish(0);
+}
+
 /* ---- session ---- */
 
 /**
@@ -913,6 +1018,8 @@ static void on_ready(at_client *c, void *ctx) {
         upgrade(at_upgrade_connected(c));
     } else if (command == CHANGE_MASTERS) {
         send_change();
+    } else if (command == BLOCK || command == BLOCKED) {
+        ask_blocks();
     } else if (command == MANAGERS || command == REMOVE_MANAGER) {
         ask_managers();
     } else if (command == DEPLOY && !deployed) {
@@ -1019,6 +1126,12 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
         break;
     case AT_MSG_MANAGER:
         got_supervisor(f);
+        break;
+    case AT_MSG_BLOCK:
+        got_blocked(f);
+        break;
+    case AT_MSG_BLOCKS:
+        print_blocks(f);
         break;
     case AT_MSG_MANAGERS:
         print_managers(f);
@@ -1153,6 +1266,10 @@ static void print_usage(FILE *out) {
             "  managers                   list the managers, and what they use\n"
             "  managers remove ID         stop the tasks of a manager that is gone, and forget it\n"
             "  cert create|issue ...      make certificates\n"
+            "  cert block ID              one was lost or stolen: none that was made for ID until\n"
+            "                             now works any more; a new one does\n"
+            "  cert unblock ID\n"
+            "  cert blocked [--all]       which are; with --all everything that was done\n"
             "  upgrade FILE [--ca FOLDER] replace Atlas on all servers by the program FILE, one\n"
             "                             server at a time; FOLDER has the cluster's key, default ca\n"
             "  upgrade                    which Atlas every server has\n"
@@ -1473,6 +1590,9 @@ static int parse_look(int argc, char **argv) {
         show_all = argc;
     } else if (strcmp(name, "masters") == 0 && argc == 0) {
         command = MASTERS;
+    } else if (strcmp(name, "cert") == 0 && argc && strcmp(argv[1], "blocked") == 0 && (argc == 1 || (argc == 2 && strcmp(argv[2], "--all") == 0))) {
+        command  = BLOCKED;
+        show_all = argc == 2;
     } else if (strcmp(name, "managers") == 0 && argc == 0) {
         command = MANAGERS;
     } else if ((strcmp(name, "services") == 0 || strcmp(name, "status") == 0) && argc <= 1) {
@@ -1517,6 +1637,9 @@ static int parse_act(int argc, char **argv) {
     } else if (strcmp(name, "masters") == 0 && argc == 2 && strcmp(argv[1], "remove") == 0) {
         command = CHANGE_MASTERS;
         change  = (at_master_change){ 0, argv[2], "" };
+    } else if (strcmp(name, "cert") == 0 && argc == 2 && (strcmp(argv[1], "block") == 0 || strcmp(argv[1], "unblock") == 0)) {
+        command = BLOCK;
+        block   = (at_block){ .id = argv[2], .blocked = argv[1][0] == 'b', .until = (uint64_t)time(NULL), .by = "" };
     } else if (strcmp(name, "managers") == 0 && argc == 2 && strcmp(argv[1], "remove") == 0) {
         command       = REMOVE_MANAGER;
         document.name = argv[2];
@@ -1533,7 +1656,7 @@ static int parse_act(int argc, char **argv) {
  * @param argv  the name, and the arguments
  */
 static void parse_command(int argc, char **argv) {
-    static const char *const commands[] = { "nodes", "tasks", "masters", "managers", "services", "status", "logs", "run", "stop", "deploy", "connect", "password", "upgrade", "master", "worker", "manager", "dev" };
+    static const char *const commands[] = { "nodes", "tasks", "masters", "managers", "cert", "services", "status", "logs", "run", "stop", "deploy", "connect", "password", "upgrade", "master", "worker", "manager", "dev" };
     if (argc && strcmp(argv[1], "--help") == 0) {
         print_usage(stdout);
         exit(0);
@@ -1668,8 +1791,9 @@ int main(int argc, char **argv) {
         return at_keeper_run(part, argv);
     }
 
-    int i = parse_options(argc, argv);
-    if (strcmp(argv[i], "cert") == 0) {
+    int i      = parse_options(argc, argv);
+    int blocks = i + 1 < argc && (strcmp(argv[i + 1], "block") == 0 || strcmp(argv[i + 1], "unblock") == 0 || strcmp(argv[i + 1], "blocked") == 0);
+    if (strcmp(argv[i], "cert") == 0 && !blocks) { /* those are for the cluster */
         return at_cert_command(argc - i - 1, argv + i + 1);
     }
     if (strcmp(argv[i], "version") == 0) {

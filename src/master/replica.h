@@ -29,6 +29,8 @@ typedef struct {
     void (*message)(at_client *c, const at_frame *f, void *ctx);
     /* Tells which version of the state another master has to know. */
     int (*version)(void *ctx);
+    /* Tells whether the certificate at the other end has been blocked. */
+    int (*blocked)(const at_conn *c, void *ctx);
 } at_replica_handlers;
 
 typedef struct {
@@ -42,6 +44,7 @@ typedef struct {
 
 at_replica *at_replica_start(at_net *net, const at_replica_options *o, const at_replica_handlers *h, void *ctx);
 void        at_replica_compact(at_replica *r);
+void        at_replica_check_links(at_replica *r);
 void        at_replica_stop(at_replica *r);
 void        at_replica_free(at_replica *r);
 

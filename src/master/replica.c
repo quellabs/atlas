@@ -441,6 +441,19 @@ static void on_tell(const char *text, void *ctx) {
 /* ---- connecting to other masters ---- */
 
 /**
+ * Disconnects from a master whose certificate has been blocked. We try again
+ * later: perhaps it has another by then.
+ *
+ * @param l  the link
+ */
+static void refuse_link(link *l) {
+    at_log("the certificate of master %s has been blocked", l->id);
+    l->ready   = 0;
+    l->refused = 1;
+    at_client_stop(l->client);
+}
+
+/**
  * Called when connected to another master.
  *
  * @param c    the session
@@ -448,6 +461,10 @@ static void on_tell(const char *text, void *ctx) {
  */
 static void on_ready(at_client *c, void *ctx) {
     link *l = ctx;
+    if (l->replica->h.blocked(at_client_conn(c), l->replica->ctx)) {
+        refuse_link(l);
+        return;
+    }
     if (at_client_state(c) < l->replica->h.version(l->replica->ctx)) {
         at_log("master %s cannot read what the others save", l->id);
         l->refused = 1;
@@ -540,7 +557,7 @@ static void connect_to(at_replica *r, const at_raft_member *m) {
 static void disconnect(at_replica *r, link **at) {
     link *l      = *at;
     *at          = l->next;
-    l->next      = r->old_links; /* to be freed after the network */
+    l->next      = r->old_links; /* to be freed once its connection is closed */
     r->old_links = l;
     l->ready     = 0;
     if (l->client) {
@@ -663,6 +680,24 @@ static void on_stored(uint64_t number, void *ctx) {
 }
 
 /**
+ * Frees the links that were disconnected, as far as that is done.
+ *
+ * @param r  the replica
+ */
+static void free_old_links(at_replica *r) {
+    for (link **at = &r->old_links; *at;) {
+        link *l = *at;
+        if (l->client && !at_client_gone(l->client)) {
+            at = &l->next;
+            continue;
+        }
+        *at = l->next;
+        at_client_free(l->client);
+        free(l);
+    }
+}
+
+/**
  * Called ten times a second.
  *
  * @param timer  the timer
@@ -672,6 +707,7 @@ static void on_tick(uv_timer_t *timer) {
     at_raft_tick(r->raft);
     if (++r->ticks % RETRY_TICKS == 0) {
         update_links(r);
+        free_old_links(r);
     }
     settle(r);
 }
@@ -855,6 +891,19 @@ at_replica *at_replica_start(at_net *net, const at_replica_options *o, const at_
  */
 void at_replica_compact(at_replica *r) {
     at_journal_compact(r->journal);
+}
+
+/**
+ * Disconnects from the masters whose certificate has been blocked.
+ *
+ * @param r  the replica
+ */
+void at_replica_check_links(at_replica *r) {
+    for (link *l = r->links; l; l = l->next) {
+        if (l->ready && r->h.blocked(at_client_conn(l->client), r->ctx)) {
+            refuse_link(l);
+        }
+    }
 }
 
 /**
