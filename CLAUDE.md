@@ -13,8 +13,56 @@ Before proposing how something should work:
    sentence or two why the recommended one is better. If the simplest one for
    the user was rejected, say so and what it would cost.
 4. **Say what was left out on purpose**, and what the user loses by that.
+5. **Check it against the [architecture](#architecture).** If it conflicts with
+   a rule there, explain the trade-off and get agreement before building it.
 
 This is for designs and new features, not for small changes or fixes.
+
+## Architecture
+
+Atlas makes a group of machines look like one large computer, on which
+independent applications run. The idea comes from Apache Mesos, and the way
+applications claim resources from Google's Omega. Atlas need not copy either,
+but these rules keep what matters about them.
+
+1. **The cluster is one pool of resources.** People do not have to think about
+   machines. An application sees the whole cluster and may choose among them,
+   as may a person who wants to. Otherwise a machine only matters where it sets
+   a real limit, such as a local volume or a port.
+
+2. **The master guards resources; applications decide what runs, and where.**
+   The master holds the state of the cluster and checks every claim against it.
+   It does not know what an application does, has no code for one in particular,
+   and prefers none over another. It may enforce limits that an admin sets.
+   Workers run tasks, and decide nothing about the cluster either. Do not mix
+   these roles for convenience.
+
+3. **Applications claim, optimistically.** They all look at the same cluster and
+   decide for themselves; the first valid claim wins. After a conflict they look
+   again and retry. No resource offers, and nothing held back for one
+   application by default.
+
+4. **Every application is equal.** The one for services that comes with Atlas
+   has no privileges. Applications can be written in any language, against a
+   stable, documented protocol, and without knowing Atlas's internals. Atlas may
+   take TLS, finding the leader, epochs and reconnecting off their hands.
+
+5. **Where an application runs makes no difference.** On a laptop, on a server
+   or inside the cluster, it has the same protocol and the same rights.
+
+6. **Services are one kind of work among others.** Tasks that end, batch jobs
+   and things nobody has thought of yet count just as much. Do not assume that a
+   task should be restarted when it ends, or that every application compares
+   what should run with what does.
+
+7. **A failure does not stop the work.** Containers keep running when any part
+   of Atlas, or their application, is gone. An instance that has been replaced
+   cannot change anything any more: its epoch is out of date.
+
+8. **Keep it small.** One executable, with no database or coordination service
+   next to it. Add an idea only when Atlas itself needs it, not because
+   Kubernetes has it (Pods, Deployments, Operators) or because it may be useful
+   one day. Take the simplest one that fits.
 
 ## File formats
 
