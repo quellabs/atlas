@@ -43,7 +43,7 @@ start() { # m1, m2, m3, w1, w2 or services: each is a server of its own, with it
     m1) args="master --init --name m1 --listen 127.0.0.1:17801" ;;
     m?) args="master --name $1 --listen 127.0.0.1:1780${1#m}" ;;
     w?) args="worker --name $1 --keep 600" ;;
-    *) args=supervisor ;;
+    *) args="manager supervisor" ;;
     esac
     case $1 in m?) ;; *) args="$args --master 127.0.0.1:17801 --master 127.0.0.1:17802 --master 127.0.0.1:17803" ;; esac
     (cd $1 && exec ./atlas $args --cluster $cluster --tls . 2>>log) &

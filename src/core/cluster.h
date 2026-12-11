@@ -41,7 +41,7 @@ typedef struct {
     char          message[256];
     uint64_t      epoch, seq; /* the claim that created it */
     uint8_t       health;     /* enum at_health */
-    int           stop;       /* its supervisor wants it stopped */
+    int           stop;       /* its manager wants it stopped */
     uint64_t      ended;      /* its node confirmed the end; a later end has a higher number */
     int           unseen;     /* its owner is to say so when it knows of the end, and has not yet */
 } at_cluster_task;

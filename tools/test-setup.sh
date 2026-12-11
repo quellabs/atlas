@@ -36,7 +36,7 @@ check "the first master starts" "^active" start master
 check "one can connect" "^connected" in_box atlas connect 127.0.0.1:7400 --tls alice
 
 in_box sh -c 'atlas worker --create-config node-1; sed "s/{/{ \"docker\": \"\/docker.sock\",/" -i node-1/config.json; sed -i "s/\"volumes\": {.*}/\"volumes\": {}/" node-1/config.json; cp -r node-1 /etc/atlas/worker'
-in_box sh -c 'atlas supervisor --create-config services; cp -r services /etc/atlas/supervisor'
+in_box sh -c 'atlas manager supervisor --create-config services; cp -r services /etc/atlas/supervisor'
 check "a worker knows the masters" "127.0.0.1:7400" in_box cat node-1/config.json
 check "and starts" "^active" start worker
 check "so does a supervisor" "^active" start supervisor

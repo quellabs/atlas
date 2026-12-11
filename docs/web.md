@@ -74,9 +74,9 @@ If two people change something at the same moment, the second is told to look ag
 ## How it works
 
 The page is a part of the supervisor (`src/web`), not of the masters: those know nothing of
-services. Another scheduler can have a page of its own, or none.
+services. Another manager can have a page of its own, or none.
 
-The supervisor has no more rights for it than any scheduler has: it can replace *its own* document,
+The supervisor has no more rights for it than any manager has: it can replace *its own* document,
 read the output of *its own* tasks, and gets the scrambled password of its own page. A change goes to the masters,
 and the page says that it was saved once it comes back from there.
 

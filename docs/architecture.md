@@ -1,7 +1,7 @@
 # Architecture
 
 ```
-   atlas (CLI)     atlas supervisor    other schedulers
+   atlas (CLI)      supervisor        other managers
         \                |                /
          \  claims       |               /
           v              v              v
@@ -34,33 +34,33 @@ same state; one of them, the leader, does the talking.
 **atlas worker** runs on every node. It starts and stops containers as it is told
 to, and reports what became of them.
 
-**Schedulers** decide what runs where. `atlas supervisor` is one: it gets a
+**Managers** decide what runs where; Mesos calls them frameworks. `atlas manager supervisor` is one: it gets a
 description of services and keeps them running. The `atlas` command is one too,
 in a small way: `atlas run` picks a node. Others can be added without changing
 the master.
 
-## Small kernel, independent schedulers
+## Small kernel, independent managers
 
-Mesos, which inspired Atlas, has the master *offer* resources to schedulers, one
-at a time. A scheduler sees only what it is offered, and holds up the others
+Mesos, which inspired Atlas, has the master *offer* resources to managers, one
+at a time. A manager sees only what it is offered, and holds up the others
 while it thinks.
 
-Atlas does what Google's Omega did instead. Every scheduler sees the whole state
+Atlas does what Google's Omega did instead. Every manager sees the whole state
 of the cluster, decides for itself, and submits a **claim**: "task X on node 3".
 The master checks the claim against the state as it is *now*. If someone else got
-there first the claim is rejected, and the scheduler, which has seen the change
+there first the claim is rejected, and the manager, which has seen the change
 by then, tries again.
 
-- Schedulers do not wait for each other.
+- Managers do not wait for each other.
 - The rules that protect the cluster (no overcommitted nodes, no port used twice, no task
   on a node without its volumes)
-  are in one place, whatever mistakes a scheduler makes.
+  are in one place, whatever mistakes a manager makes.
 - The cost is that some claims are rejected. That is cheap, and rare as long as
   nodes have room.
 
 What a node has is part of that shared state: its resources, its platform, and the names of
-the [volumes](worker.md#volumes) it offers. A claim always names a node, but how a supervisor
-picks one is its own business. `atlas supervisor` goes by what a service needs, and has no way
+the [volumes](worker.md#volumes) it offers. A claim always names a node, but how a manager
+picks one is its own business. `atlas manager supervisor` goes by what a service needs, and has no way
 to name a node; a person may, with `atlas run --node`.
 
 ## Rules that the rest follows from
@@ -77,7 +77,7 @@ to name a node; a person may, with `atlas run --node`.
    bookkeeping of which ones were.
 
 3. **Containers outlive everything.** Stopping or crashing a worker, a master or
-   a supervisor stops no containers. They carry labels, by which a restarted worker
+   a manager stops no containers. They carry labels, by which a restarted worker
    recognizes them.
 
 4. **One holder per name.** Everyone who connects has an ID. If two try to use the
@@ -107,7 +107,7 @@ Linux is the main platform; Windows works too.
 
 | Directory | Contents |
 |---|---|
-| `include/atlas` | What supervisors written by others would need: messages, sessions |
+| `include/atlas` | What managers written by others would need: messages, sessions |
 | `src/net` | Frames, connections, TLS, sessions, message encoding |
 | `src/core` | The cluster state and its rules; shared helpers |
 | `src/raft` | Raft itself, without any input or output |

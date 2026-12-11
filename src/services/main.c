@@ -1,4 +1,4 @@
-/* atlas supervisor: keeps services running. It is told what should run, by a
+/* atlas manager supervisor: keeps services running. It is told what should run, by a
  * file or through the cluster, compares that with what does run, and starts and stops tasks to match. */
 #include "atlas/session.h"
 #include "atlas/state.h"
@@ -530,7 +530,7 @@ static void on_signal(uv_signal_t *s, int sig) {
 
 /* ---- starting up ---- */
 
-#define HELP "atlas supervisor --help"
+#define HELP "atlas manager supervisor --help"
 
 static const char *const options[] = { "--master", "--cluster", "--tls", "--id", "--services", "--web", NULL };
 
@@ -538,8 +538,8 @@ static const char *const options[] = { "--master", "--cluster", "--tls", "--id",
  * Explains the options and exits.
  */
 static void usage(void) {
-    printf("usage: atlas supervisor [FOLDER] [options]\n"
-           "       atlas supervisor --create-config services [--ca FOLDER] [--master ADDR]... [--cluster NAME]\n"
+    printf("usage: atlas manager supervisor [FOLDER] [options]\n"
+           "       atlas manager supervisor --create-config services [--ca FOLDER] [--master ADDR]... [--cluster NAME]\n"
            "The first starts a supervisor, with the settings in FOLDER: it keeps the services running\n"
            "that were deployed with atlas deploy. The second makes such a folder, to copy to a server.\n"
            "\n"
@@ -655,7 +655,7 @@ static void run(const at_client_options *o) {
  */
 int at_supervisor_main(int argc, char **argv) {
     const char      **masters = at_xcalloc((size_t)argc + 1, sizeof *masters);
-    at_client_options o       = { .cluster = "atlas", .role = AT_ROLE_SUPERVISOR, .max_backoff_ms = 5000 };
+    at_client_options o       = { .cluster = "atlas", .role = AT_ROLE_MANAGER, .max_backoff_ms = 5000 };
     parse_args(argc, argv, masters, &o);
     if (!load()) {
         at_die("cannot read the services from %s", path);

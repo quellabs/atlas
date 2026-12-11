@@ -22,6 +22,16 @@ typedef struct {
 } job;
 
 /**
+ * Returns the command that starts a part.
+ *
+ * @param part  the part
+ * @return      the command, without "atlas"
+ */
+static const char *command_of(const char *part) {
+    return strcmp(part, "supervisor") == 0 ? "manager supervisor" : part;
+}
+
+/**
  * Checks whether it is for a certain part.
  *
  * @param j     the job
@@ -99,7 +109,7 @@ static void read_args(job *j, const char *part, int argc, char **argv) {
     memset(j, 0, sizeof *j);
     j->part = part;
     j->ca   = "ca";
-    snprintf(j->help, sizeof j->help, "atlas %s --help", part);
+    snprintf(j->help, sizeof j->help, "atlas %s --help", command_of(part));
 
     for (int i = 1; i < argc; i++) {
         if (argv[i][0] == '-') {
@@ -115,8 +125,8 @@ static void read_args(job *j, const char *part, int argc, char **argv) {
     }
 
     if (!j->name || !at_id_valid(j->name)) {
-        at_misuse(j->help, "it needs a name, of small letters, digits, dots and dashes, such as: atlas %s --create-config %s", part, is(j, "worker") ? "node-1" : is(j, "master") ? "m1 10.0.0.1"
-                                                                                                                                                                                  : "services");
+        at_misuse(j->help, "it needs a name, of small letters, digits, dots and dashes, such as: atlas %s --create-config %s", command_of(part), is(j, "worker") ? "node-1" : is(j, "master") ? "m1 10.0.0.1"
+                                                                                                                                                                                              : "services");
     }
     if (is(j, "master")) {
         find_address(j);
@@ -145,7 +155,7 @@ static void make_certificate(const job *j) {
         exit(1);
     }
 
-    if (!at_cert_issue(j->ca, j->part, j->name, j->name, AT_CERT_DAYS, error, sizeof error)) {
+    if (!at_cert_issue(j->ca, is(j, "supervisor") ? "manager" : j->part, j->name, j->name, AT_CERT_DAYS, error, sizeof error)) {
         fprintf(stderr, "%s\n", error);
         exit(1);
     }
@@ -228,7 +238,8 @@ static void write_settings(const job *j) {
  * @param j  the job
  */
 static void write_unit(const job *j) {
-    char name[64], text[1024];
+    char        name[64], text[1024];
+    const char *command = command_of(j->part);
     snprintf(name, sizeof name, "atlas-%s.service", j->part);
 
     /* systemd should never give up: a master may be away for long. */
@@ -249,7 +260,7 @@ static void write_unit(const job *j) {
              "\n"
              "[Install]\n"
              "WantedBy=multi-user.target\n",
-             j->part, j->part, j->part, name, j->part, j->part, j->part);
+             command, j->part, j->part, name, j->part, command, j->part);
     write_file(j, name, text, AT_PUBLIC);
 }
 
@@ -261,7 +272,7 @@ static void write_unit(const job *j) {
 static void explain(const job *j) {
     printf("Made the folder %s. Nothing has been started yet.\n\n", j->name);
     printf("Copy it to %s, with the atlas program, and start it there:\n", is(j, "master") ? j->host : "the server");
-    printf("  atlas %s %s\n", j->part, j->name);
+    printf("  atlas %s %s\n", command_of(j->part), j->name);
 
     if (is(j, "master")) {
         printf("\nIs it the first master of a new cluster? Then add --init to that.\n");

@@ -71,7 +71,7 @@ static char         os[AT_ID_MAX + 1], arch[AT_ID_MAX + 1];
 /**
  * Finds a task.
  *
- * @param owner  the supervisor that owns the task
+ * @param owner  the manager that owns the task
  * @param id     the task's ID
  * @return       the task, or NULL
  */
@@ -87,7 +87,7 @@ static task *find_task(const char *owner, const char *id) {
 /**
  * Adds a task, without starting anything.
  *
- * @param owner  the supervisor that owns the task
+ * @param owner  the manager that owns the task
  * @param id     the task's ID
  * @return       the new task
  */

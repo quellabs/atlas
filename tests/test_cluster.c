@@ -37,7 +37,7 @@ static void setup(void) {
     up("n1", NULL, 0);
     up("n2", NULL, 0);
     uint64_t epoch;
-    CHECK(at_fence_admit(c->fence, AT_ROLE_SUPERVISOR, "web", 0, &epoch) == AT_OK && epoch == 1);
+    CHECK(at_fence_admit(c->fence, AT_ROLE_MANAGER, "web", 0, &epoch) == AT_OK && epoch == 1);
     node_events = task_events = 0;
 }
 
@@ -125,7 +125,7 @@ static void test_retry(void) {
 static void test_fencing(void) {
     setup();
     uint64_t epoch;
-    at_fence_admit(c->fence, AT_ROLE_SUPERVISOR, "web", 0, &epoch);
+    at_fence_admit(c->fence, AT_ROLE_MANAGER, "web", 0, &epoch);
     CHECK(epoch == 2 && claim1(1, "n1", "a", 1, 1) == AT_CLAIM_FENCED);
     at_placement p = place("n1", "a", 1, 1);
     CHECK(claim_as("web", 2, 1, &p, 1).code == AT_CLAIM_ACCEPTED);
@@ -452,7 +452,7 @@ static void test_seeing(void) {
     CHECK(!known("job") && known("t0") && c->ntasks == AT_KEEP_PER_GROUP + 5);
 
     /* One that was replaced has nothing to say; and it has to have ended. */
-    at_fence_admit(c->fence, AT_ROLE_SUPERVISOR, "web", 0, &epoch);
+    at_fence_admit(c->fence, AT_ROLE_MANAGER, "web", 0, &epoch);
     seen(1, "t20");
     CHECK(at_cluster_find_task(c, "web", "t20")->unseen && known("t0"));
     seen(2, "t20");

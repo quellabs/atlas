@@ -39,7 +39,7 @@ static const at_peer *busy_peer; /* NULL once that session has ended */
 static uint64_t       busy_since;
 static char           stopped[512]; /* why no other follows, or "" */
 
-/* The supervisors that go without. They may be programs of someone else. */
+/* The managers that go without. They may be programs of someone else. */
 static char   (*skipped)[AT_ID_MAX + 1];
 static size_t nskipped;
 
@@ -74,7 +74,7 @@ static package **find_package(const char *platform) {
 }
 
 /**
- * Forgets which supervisors go without.
+ * Forgets which managers go without.
  */
 static void forget_skipped(void) {
     free(skipped);
@@ -308,7 +308,7 @@ static int is_busy(int role, const char *id) {
  * @return   nonzero if it does
  */
 static int is_skipped(const at_rollout_server *s) {
-    for (size_t i = 0; s->role == AT_ROLE_SUPERVISOR && i < nskipped; i++) {
+    for (size_t i = 0; s->role == AT_ROLE_MANAGER && i < nskipped; i++) {
         if (strcmp(skipped[i], s->id) == 0) {
             return 1;
         }
@@ -386,22 +386,22 @@ static void send_servers(at_peer *to, const at_frame *f) {
  * @param why  what is wrong with it
  */
 static void stop_upgrading(const char *why) {
-    static const char *const roles[] = { [AT_ROLE_WORKER] = "worker", [AT_ROLE_SUPERVISOR] = "supervisor", [AT_ROLE_ADMIN] = "admin", [AT_ROLE_MASTER] = "master" };
+    static const char *const roles[] = { [AT_ROLE_WORKER] = "worker", [AT_ROLE_MANAGER] = "manager", [AT_ROLE_ADMIN] = "admin", [AT_ROLE_MASTER] = "master" };
     snprintf(stopped, sizeof stopped, "%s %s: %s", roles[busy_role], busy_id, why);
     at_log("the upgrade has stopped: %s", stopped);
     busy = 0;
 }
 
 /**
- * Gives up on a server that has not come back. A supervisor may be a program
+ * Gives up on a server that has not come back. A manager may be a program
  * that does not know about upgrades, which must not keep the others from it.
  */
 static void give_up(void) {
-    if (busy_role != AT_ROLE_SUPERVISOR) {
+    if (busy_role != AT_ROLE_MANAGER) {
         stop_upgrading("it has not come back as the new program");
         return;
     }
-    at_log("supervisor %s has not come back as the new program; the upgrade goes on without it", busy_id);
+    at_log("manager %s has not come back as the new program; the upgrade goes on without it", busy_id);
     skipped = at_xrealloc(skipped, (nskipped + 1) * sizeof *skipped);
     snprintf(skipped[nskipped++], sizeof *skipped, "%s", busy_id);
     busy = 0;
@@ -519,7 +519,7 @@ static void watch_busy(const at_rollout_server *s) {
         give_up();
     } else if (p && s->peer != busy_peer && s->ready && state_of(s, p) == AT_SERVER_BUSY) {
         /* It was disconnected for another reason; or the spare of a
-         * supervisor has taken over; or else it will say that the program
+         * manager has taken over; or else it will say that the program
          * did not work. */
         order(s);
     }

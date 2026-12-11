@@ -109,7 +109,7 @@ void at_status_of(const at_view *v, const char *owner, const at_service *s, int 
     } else if (c.running == s->count && !c.starting && !c.old) {
         set(out, AT_STATUS_WELL, s->count ? "running" : "switched off");
     } else if (!supervisor) {
-        set(out, AT_STATUS_STUCK, "waiting: no supervisor is connected");
+        set(out, AT_STATUS_STUCK, "waiting: the supervisor is not connected");
     } else if (c.ended && c.running < s->count) {
         describe_end(&c.ended->info.status, out);
     } else if (c.starting) {

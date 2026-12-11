@@ -38,7 +38,7 @@ A volume is a file or directory of the node that tasks may use, under a name:
 atlas worker --volume quelize-data=/srv/quelize/storage --volume quelize-config=/srv/quelize/config
 ```
 
-The worker reports the names, so every supervisor can see which node has what (`atlas nodes`
+The worker reports the names, so every manager can see which node has what (`atlas nodes`
 shows it too). The master refuses a claim for a node that lacks a volume. The paths stay with
 the worker: nobody else has to know them, and a task can get at nothing that was not offered.
 

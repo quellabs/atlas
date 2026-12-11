@@ -91,7 +91,7 @@ void at_upgrade_args(int argc, char **argv) {
  */
 static const char *role_name(int role) {
     return role == AT_ROLE_MASTER ? "master" : role == AT_ROLE_WORKER ? "worker"
-                                                                      : "supervisor";
+                                                                      : "manager";
 }
 
 /**

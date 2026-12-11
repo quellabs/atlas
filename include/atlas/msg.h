@@ -56,7 +56,7 @@ enum at_msg_type {
     /* Workers */
     AT_MSG_NODE_REPORT = 0x0200, /* worker -> master, after every connect */
     AT_MSG_TASK_START  = 0x0201, /* master -> worker */
-    AT_MSG_TASK_STOP   = 0x0202, /* supervisor -> master -> worker */
+    AT_MSG_TASK_STOP   = 0x0202, /* manager -> master -> worker */
     AT_MSG_TASK_STATUS = 0x0203, /* worker -> master */
     AT_MSG_TASK_FORGET = 0x0204, /* master -> worker: its end is recorded; an at_task_ref */
     /* Logins for registries, since version 8. A worker asks for the one that a
@@ -65,26 +65,26 @@ enum at_msg_type {
     AT_MSG_LOGIN         = 0x0206, /* and back: an at_login; without a username if there is none */
     AT_MSG_LOGIN_CHECK   = 0x0207, /* master -> worker: an at_login; does it work? */
     AT_MSG_LOGIN_CHECKED = 0x0208, /* and back: an at_master_result */
-    /* Supervisors */
-    AT_MSG_CLAIM        = 0x0300, /* supervisor -> master */
-    AT_MSG_CLAIM_RESULT = 0x0301, /* master -> supervisor */
+    /* Managers */
+    AT_MSG_CLAIM        = 0x0300, /* manager -> master */
+    AT_MSG_CLAIM_RESULT = 0x0301, /* master -> manager */
     /* After WATCH (empty) the master sends every node and task, then SYNCED,
      * then each change as it happens. */
     AT_MSG_WATCH  = 0x0302,
     AT_MSG_NODE   = 0x0303, /* an at_node_info */
     AT_MSG_TASK   = 0x0304, /* an at_task_info */
     AT_MSG_SYNCED = 0x0305,
-    /* An at_document, for the supervisor that it is named after: what it should
+    /* An at_document, for the manager that it is named after: what it should
      * do. Sent after WATCH, if there is one, and whenever it changes. Since
-     * version 7 a supervisor may send DOCUMENT_SET for its own, and LOGS for
+     * version 7 a manager may send DOCUMENT_SET for its own, and LOGS for
      * its own tasks. */
     AT_MSG_DOCUMENT = 0x0306,
-    /* An at_task_ref: the supervisor knows how its task has ended, so the
+    /* An at_task_ref: the manager knows how its task has ended, so the
      * master may forget that. Until then the master keeps it. Since version 9 */
-    AT_MSG_TASK_SEEN = 0x0307, /* supervisor -> master */
-    /* An at_document, for the supervisor that it is named after: what nobody
+    AT_MSG_TASK_SEEN = 0x0307, /* manager -> master */
+    /* An at_document, for the manager that it is named after: what nobody
      * else may know. Sent when DOCUMENT is. Since version 9 */
-    AT_MSG_SECRET = 0x0308, /* master -> supervisor */
+    AT_MSG_SECRET = 0x0308, /* master -> manager */
     /* An at_node_ports, for who watches: after each NODE when everything is
      * sent, and before it when the node has changed. Since version 9 */
     AT_MSG_NODE_PORTS = 0x0309,
@@ -94,8 +94,8 @@ enum at_msg_type {
     AT_MSG_MASTER_RESULT = 0x0402, /* master -> admin, once it is done or has failed */
     AT_MSG_DOCUMENT_SET  = 0x0403, /* admin -> master: an at_document; and back (empty), once it is stored */
     AT_MSG_DOCUMENT_GET  = 0x0404, /* admin -> master: an at_document without data; and the whole one back */
-    AT_MSG_SUPERVISOR    = 0x0405, /* admin -> master: an at_document without data; and an at_master_result
-                                * back: whether the supervisor with that name is connected */
+    AT_MSG_MANAGER       = 0x0405, /* admin -> master: an at_document without data; and an at_master_result
+                                * back: whether the manager with that name is connected */
     AT_MSG_LOGS          = 0x0406, /* admin -> master -> worker: an at_log_request */
     AT_MSG_LOG           = 0x0407, /* worker -> master -> admin: an at_log_lines, with the request ID of AT_MSG_LOGS */
     AT_MSG_LOGIN_SET     = 0x0408, /* admin -> master: an at_login, or one without a username to remove it;
@@ -118,10 +118,10 @@ enum at_msg_type {
 /* An admin is a person's tool: it is never fenced, its claims belong to the
  * owner AT_ADMIN_OWNER, and it may stop any task. */
 enum at_role {
-    AT_ROLE_WORKER     = 1,
-    AT_ROLE_SUPERVISOR = 2,
-    AT_ROLE_ADMIN      = 3,
-    AT_ROLE_MASTER     = 4
+    AT_ROLE_WORKER  = 1,
+    AT_ROLE_MANAGER = 2,
+    AT_ROLE_ADMIN   = 3,
+    AT_ROLE_MASTER  = 4
 };
 
 #define AT_ADMIN_OWNER "cli"
@@ -199,7 +199,7 @@ typedef struct {
     uint8_t     read_only;
 } at_mount;
 
-/* A task ID is unique within the supervisor that owns the task, and is never
+/* A task ID is unique within the manager that owns the task, and is never
  * reused: a restarted task is a new task. */
 typedef struct {
     const char *owner;
@@ -345,7 +345,7 @@ typedef struct {
     at_task_status status;
     const char    *group, *node, *image;
     at_resources   resources;
-    uint8_t        stopping; /* its supervisor wants it stopped */
+    uint8_t        stopping; /* its manager wants it stopped */
 } at_task_info;
 
 typedef struct {
@@ -443,9 +443,9 @@ typedef struct {
     uint8_t       stop, health;
 } at_saved_task;
 
-/* Text for a supervisor, which the masters keep without knowing what it means. */
+/* Text for a manager, which the masters keep without knowing what it means. */
 typedef struct {
-    const char    *name; /* the supervisor's ID */
+    const char    *name; /* the manager's ID */
     const uint8_t *data;
     uint32_t       len; /* 0 = there is none */
 } at_document;

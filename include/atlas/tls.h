@@ -2,7 +2,7 @@
  *
  * A cluster has its own certificate authority (CA). It gives everyone who may
  * connect a certificate, which says what they are (a role: master, worker,
- * supervisor or admin) and what they are called (an ID). Each of them keeps
+ * manager or admin) and what they are called (an ID). Each of them keeps
  * three files in a directory: ca.pem, cert.pem and key.pem. */
 #ifndef ATLAS_TLS_H
 #define ATLAS_TLS_H

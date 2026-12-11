@@ -20,7 +20,7 @@ void at_session_identify(const at_program *p);
 /* ---- master side ---- */
 
 typedef struct at_server at_server;
-typedef struct at_peer   at_peer; /* one connected worker or supervisor */
+typedef struct at_peer   at_peer; /* one connected worker or manager */
 
 /* All are required. */
 typedef struct {
@@ -54,7 +54,7 @@ void       *at_peer_data(const at_peer *p);
 
 const at_program *at_peer_program(const at_peer *p);
 
-/* ---- worker and supervisor side ---- */
+/* ---- worker and manager side ---- */
 
 typedef struct at_client at_client;
 

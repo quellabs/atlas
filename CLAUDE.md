@@ -1,5 +1,12 @@
 # CLAUDE.md
 
+## Backwards compatibility
+
+**Never try to be backwards compatible.** Atlas is software in progress. When
+something changes, change it everywhere and remove the old way: no aliases, no
+old names that still work, no code or documentation for moving from an older
+version, and no tests for that. Do not weigh it in a plan either.
+
 ## Proposing a plan
 
 Before proposing how something should work:
@@ -22,46 +29,50 @@ This is for designs and new features, not for small changes or fixes.
 
 Atlas makes a group of machines look like one large computer, on which
 independent applications run. The idea comes from Apache Mesos, and the way
-applications claim resources from Google's Omega. Atlas need not copy either,
-but these rules keep what matters about them.
+resources are claimed from Google's Omega. Atlas need not copy either, but
+these rules keep what matters about them.
+
+A **manager** is a program that decides what runs: it claims resources and
+starts tasks with them. Mesos calls this a framework. The one that comes with
+Atlas, for services, is the *supervisor*. The master is not a manager.
 
 1. **The cluster is one pool of resources.** People do not have to think about
-   machines. An application sees the whole cluster: which machines there are,
-   and what each has and has left of CPU, memory, ports and volumes. It may
-   choose among them, as may a person who wants to. Otherwise a machine only
-   matters where it sets a real limit, such as a local volume or a port.
+   machines. A manager sees the whole cluster: which machines there are, and
+   what each has and has left of CPU, memory, ports and volumes. It may choose
+   among them, as may a person who wants to. Otherwise a machine only matters
+   where it sets a real limit, such as a local volume or a port.
 
-2. **The master guards resources; applications decide what runs, and where.**
+2. **The master guards resources; managers decide what runs, and where.**
    The master holds the state of the cluster and checks every claim against it.
-   It does not know what an application does, and has no code for one in
-   particular. It never gets a scheduler, not even a default one, that decides
-   which application gets resources. It may enforce limits that an admin sets.
-   Workers run tasks, and decide nothing about the cluster either. Do not mix
-   these roles for convenience.
+   It does not know what a manager does, and has no code for one in particular.
+   It never gets a scheduler, not even a default one, that decides which manager
+   gets resources. It may enforce limits that an admin sets. Workers run tasks,
+   and decide nothing about the cluster either. Do not mix these roles for
+   convenience.
 
-3. **Applications claim, optimistically.** They all look at the same cluster and
+3. **Managers claim, optimistically.** They all look at the same cluster and
    decide for themselves; the first valid claim wins. After a conflict they look
-   again and retry. No resource offers, and nothing held back for one
-   application by default.
+   again and retry. No resource offers, and nothing held back for one manager by
+   default.
 
-4. **Every application is equal.** The one for services that comes with Atlas
-   has no privileges. Applications can be written in any language, against a
-   stable, documented protocol, and without knowing Atlas's internals. Atlas may
-   take TLS, finding the leader, epochs and reconnecting off their hands.
+4. **Every manager is equal.** The supervisor has no privileges. Managers
+   can be written in any language, against a stable, documented protocol, and
+   without knowing Atlas's internals. Atlas may take TLS, finding the leader,
+   epochs and reconnecting off their hands.
 
-5. **Where an application runs makes no difference.** On a laptop, on a server
-   or inside the cluster, it has the same protocol and the same rights.
+5. **Where a manager runs makes no difference.** On a laptop, on a server or
+   inside the cluster, it has the same protocol and the same rights.
 
 6. **Services are one kind of work among others.** Tasks that end, batch jobs
    and things nobody has thought of yet count just as much. Do not assume that a
-   task should be restarted when it ends, or that every application compares
-   what should run with what does.
+   task should be restarted when it ends, or that every manager compares what
+   should run with what does.
 
 7. **A failure does not stop the work.** Containers keep running when any part
-   of Atlas, or their application, is gone. An application that has crashed or
-   is away is not one that was removed: only a person who removes it on purpose
-   may end its tasks with it. An instance that has been replaced cannot change
-   anything any more: its epoch is out of date.
+   of Atlas, or their manager, is gone. A manager that has crashed or is away is
+   not one that was removed: only a person who removes it on purpose may end its
+   tasks with it. An instance that has been replaced cannot change anything any
+   more: its epoch is out of date.
 
 8. **Keep it small.** One executable, with no database or coordination service
    next to it. Add an idea only when Atlas itself needs it, not because

@@ -292,9 +292,9 @@ static void send_document(at_peer *p, uint16_t type, uint64_t request_id, const 
 }
 
 /**
- * Sends a supervisor its document, if there is one.
+ * Sends a manager its document, if there is one.
  *
- * @param l  the supervisor's link
+ * @param l  the manager's link
  */
 static void send_own_document(const link *l) {
     const at_stored_document *d = at_cluster_document(cluster, at_peer_id(l->peer));
@@ -304,9 +304,9 @@ static void send_own_document(const link *l) {
 }
 
 /**
- * Sends a supervisor its secret, if there is one.
+ * Sends a manager its secret, if there is one.
  *
- * @param l  the supervisor's link
+ * @param l  the manager's link
  */
 static void send_secret(const link *l) {
     const at_stored_document *d = at_cluster_secret(cluster, at_peer_id(l->peer));
@@ -316,13 +316,13 @@ static void send_secret(const link *l) {
 }
 
 /**
- * Finds a supervisor that wants to know of changes.
+ * Finds a manager that wants to know of changes.
  *
  * @param id  its ID
  * @return    its link, or NULL
  */
 static const link *find_watcher(const char *id) {
-    const link *l = find_peer(AT_ROLE_SUPERVISOR, id);
+    const link *l = find_peer(AT_ROLE_MANAGER, id);
     return l && l->watching ? l : NULL;
 }
 
@@ -441,7 +441,7 @@ static void apply_admit(const at_record *r) {
         } else if (result != AT_OK) {
             at_peer_reject(l->peer, AT_REJECT_DENIED, NULL, "cannot be admitted");
         } else if (at_peer_accept(l->peer, granted) == AT_OK) {
-            at_log("%s %s connected, epoch %llu", l->role == AT_ROLE_WORKER ? "worker" : "supervisor", r->id,
+            at_log("%s %s connected, epoch %llu", l->role == AT_ROLE_WORKER ? "worker" : "manager", r->id,
                    (unsigned long long)granted);
         }
         return;
@@ -512,7 +512,7 @@ static void send_result(const link *to, const at_claim_result *result) {
 }
 
 /**
- * Applies R_CLAIM and R_CLAIM_KEPT: decides on it, tells the supervisor, and starts the tasks.
+ * Applies R_CLAIM and R_CLAIM_KEPT: decides on it, tells the manager, and starts the tasks.
  *
  * @param r  the record
  */
@@ -525,7 +525,7 @@ static void apply_claim(const at_record *r) {
         /* Every admin shares an owner; they tell results apart by seq. */
         for (const link *l = links; l; l = l->next) {
             int theirs = r->num == 0 ? l->role == AT_ROLE_ADMIN
-                                     : l->role == AT_ROLE_SUPERVISOR && at_peer_epoch(l->peer) == r->num && strcmp(at_peer_id(l->peer), r->id) == 0;
+                                     : l->role == AT_ROLE_MANAGER && at_peer_epoch(l->peer) == r->num && strcmp(at_peer_id(l->peer), r->id) == 0;
             if (theirs) {
                 send_result(l, &result);
             }
@@ -541,7 +541,7 @@ static void apply_claim(const at_record *r) {
 }
 
 /**
- * Applies R_TASK_STOP: a supervisor wants a task stopped.
+ * Applies R_TASK_STOP: a manager wants a task stopped.
  *
  * @param r  the record
  */
@@ -558,7 +558,7 @@ static void apply_stop(const at_record *r) {
 }
 
 /**
- * Applies R_TASK_SEEN: a supervisor knows how a task has ended.
+ * Applies R_TASK_SEEN: a manager knows how a task has ended.
  *
  * @param r  the record
  */
@@ -573,7 +573,7 @@ static void apply_seen(const at_record *r) {
 
 /**
  * Applies R_DOCUMENT: stores it, and tells whoever sent it and the
- * supervisor it is for.
+ * manager it is for.
  *
  * @param r  the record
  */
@@ -610,7 +610,7 @@ static void answer_secret(const link *l, const char *error) {
 }
 
 /**
- * Applies R_SECRET: stores it, and tells whoever sent it and the supervisor it
+ * Applies R_SECRET: stores it, and tells whoever sent it and the manager it
  * is for.
  *
  * @param r  the record
@@ -881,8 +881,8 @@ static at_rollout_server *list_servers(size_t *n) {
         all[(*n)++]   = (at_rollout_server){ AT_ROLE_WORKER, cluster->nodes[i]->id, l ? l->peer : NULL, 0, l && l->reported };
     }
     for (const link *l = links; l; l = l->next) {
-        if (l->role == AT_ROLE_SUPERVISOR && is_accepted(l)) {
-            all[(*n)++] = (at_rollout_server){ AT_ROLE_SUPERVISOR, at_peer_id(l->peer), l->peer, 0, 1 };
+        if (l->role == AT_ROLE_MANAGER && is_accepted(l)) {
+            all[(*n)++] = (at_rollout_server){ AT_ROLE_MANAGER, at_peer_id(l->peer), l->peer, 0, 1 };
         }
     }
     return all;
@@ -972,7 +972,7 @@ static int is_reserved(const char *name) {
 }
 
 /**
- * Handles a message about a document. A supervisor may only replace its own.
+ * Handles a message about a document. A manager may only replace its own.
  *
  * @param l      the link of who sent it
  * @param f      the message
@@ -997,7 +997,7 @@ static int about_document(const link *l, const at_frame *f, at_arena *arena) {
 }
 
 /**
- * Handles an admin's secret for a supervisor. Nobody can ask for it.
+ * Handles an admin's secret for a manager. Nobody can ask for it.
  *
  * @param l      the admin's link
  * @param f      the message
@@ -1175,22 +1175,22 @@ static void stop_login_checks(const char *node) {
 }
 
 /**
- * Answers an admin's question whether a supervisor is connected.
+ * Answers an admin's question whether a manager is connected.
  *
  * @param l      the admin's link
  * @param f      the message
  * @param arena  owns what is decoded
  * @return       0 if the message is not acceptable
  */
-static int about_supervisor(const link *l, const at_frame *f, at_arena *arena) {
+static int about_manager(const link *l, const at_frame *f, at_arena *arena) {
     at_document m;
     if (at_decode_document(arena, f->data, f->len, &m) != AT_OK) {
         return 0;
     }
-    at_master_result answer = { find_peer(AT_ROLE_SUPERVISOR, m.name) != NULL, "" };
+    at_master_result answer = { find_peer(AT_ROLE_MANAGER, m.name) != NULL, "" };
     at_buf           b      = { 0 };
     if (at_encode_master_result(&b, &answer) == AT_OK) {
-        at_peer_send(l->peer, AT_MSG_SUPERVISOR, f->request_id, &b);
+        at_peer_send(l->peer, AT_MSG_MANAGER, f->request_id, &b);
     }
     at_buf_free(&b);
     return 1;
@@ -1213,7 +1213,7 @@ static void refuse_logs(const link *l, const char *why) {
 
 /**
  * Handles a request for the output of a task: passes it on to the task's
- * worker. A supervisor may only ask for that of its own.
+ * worker. A manager may only ask for that of its own.
  *
  * @param l      the link of who asks
  * @param f      the message
@@ -1299,8 +1299,8 @@ static int from_admin(link *l, const at_frame *f, at_arena *arena) {
     if (f->type == AT_MSG_SECRET_SET) {
         return set_secret(l, f, arena);
     }
-    if (f->type == AT_MSG_SUPERVISOR) {
-        return about_supervisor(l, f, arena);
+    if (f->type == AT_MSG_MANAGER) {
+        return about_manager(l, f, arena);
     }
     if (f->type == AT_MSG_LOGIN_SET) {
         return set_login(l, f, arena);
@@ -1351,8 +1351,8 @@ static void on_hello(at_peer *p, uint64_t epoch, void *ctx) {
         send_to_leader(p);
     } else if (l->role == AT_ROLE_ADMIN) {
         at_peer_accept(p, 1);
-    } else if (l->role == AT_ROLE_SUPERVISOR && (strcmp(id, AT_ADMIN_OWNER) == 0 || is_reserved(id))) {
-        at_peer_reject(p, AT_REJECT_DENIED, NULL, "this supervisor ID is reserved");
+    } else if (l->role == AT_ROLE_MANAGER && (strcmp(id, AT_ADMIN_OWNER) == 0 || is_reserved(id))) {
+        at_peer_reject(p, AT_REJECT_DENIED, NULL, "this manager ID is reserved");
     } else if (epoch && at_fence_current(cluster->fence, l->role, id, epoch)) {
         at_peer_accept(p, epoch); /* a reconnect changes nothing */
     } else if (!epoch && at_peer_standby(p) && find_peer(l->role, id)) {
@@ -1453,7 +1453,7 @@ static int got_claim(const link *l, const at_frame *f, at_arena *arena) {
         return 1;
     }
 
-    /* Before version 9 a supervisor would never say that it has seen an end. */
+    /* Before version 9 a manager would never say that it has seen an end. */
     int keep = cluster->level >= 9 && at_peer_version(l->peer) >= 9;
     commit(keep ? R_CLAIM_KEPT : R_CLAIM, at_peer_id(l->peer), at_peer_epoch(l->peer), f->data, f->len);
     return 1;
@@ -1461,7 +1461,7 @@ static int got_claim(const link *l, const at_frame *f, at_arena *arena) {
 
 /**
  * Handles the wish to stop a task, or the news that its end was seen. A
- * supervisor may only send that about its own; an admin has seen nothing.
+ * manager may only send that about its own; an admin has seen nothing.
  *
  * @param l      the link of who sent it
  * @param f      the message
@@ -1490,14 +1490,14 @@ static int about_task(const link *l, const at_frame *f, at_arena *arena) {
 }
 
 /**
- * Handles a message from a supervisor or an admin.
+ * Handles a message from a manager or an admin.
  *
  * @param l      the peer's link
  * @param f      the message
  * @param arena  owns what is decoded
  * @return       0 if the message is not acceptable
  */
-static int from_supervisor(link *l, const at_frame *f, at_arena *arena) {
+static int from_manager(link *l, const at_frame *f, at_arena *arena) {
     int admin = l->role == AT_ROLE_ADMIN;
     if (f->type == AT_MSG_WATCH) {
         l->watching = 1;
@@ -1547,7 +1547,7 @@ static void on_message(at_peer *p, const at_frame *f, void *ctx) {
     }
     int ok = at_rollout_message(p, f);
     if (ok < 0) {
-        ok = l->role == AT_ROLE_WORKER ? from_worker(l, f, &arena) : from_supervisor(l, f, &arena);
+        ok = l->role == AT_ROLE_WORKER ? from_worker(l, f, &arena) : from_manager(l, f, &arena);
     }
     if (!ok) {
         at_log("unacceptable message 0x%04x from %s", f->type, at_peer_id(p));

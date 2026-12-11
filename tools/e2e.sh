@@ -38,7 +38,7 @@ END
     eval "worker$1=$!"
 }
 start_services() {
-    (cd "$dir" && exec "$bin/atlas" supervisor --cluster $cluster --master $ATLAS_MASTER --tls services --no-web --services services.json 2>>services.log) &
+    (cd "$dir" && exec "$bin/atlas" manager supervisor --cluster $cluster --master $ATLAS_MASTER --tls services --no-web --services services.json 2>>services.log) &
     services=$!
 }
 # Describes a service that stops quickly when asked to.
@@ -92,7 +92,7 @@ cert issue ca master m2 m2
 cert issue ca master m3 m3
 "$bin/atlas" worker --create-config e2e-1 --master $ATLAS_MASTER --cluster $cluster
 "$bin/atlas" worker --create-config e2e-2 --master $ATLAS_MASTER --cluster $cluster
-cert issue ca supervisor services services
+cert issue ca manager services services
 cert issue ca admin me admin
 cert create ca2
 cert issue ca2 admin me stranger
@@ -357,7 +357,7 @@ start_worker() {
     eval "worker$1=$!"
 }
 start_services() {
-    (cd "$dir" && exec "$bin/atlas" supervisor --cluster $cluster --master $first --master $second --master $third --tls services --no-web --services services.json 2>>services.log) &
+    (cd "$dir" && exec "$bin/atlas" manager supervisor --cluster $cluster --master $first --master $second --master $third --tls services --no-web --services services.json 2>>services.log) &
     services=$!
 }
 service 2 $image one
@@ -420,7 +420,7 @@ check "three again" within 15 "^m$old .* up +yes" atlas masters
 # The services move into the cluster.
 kill -9 $services
 standby() { # number
-    "$bin/atlas" supervisor --cluster $cluster --master $first --master $second --master $third --tls services --web 127.0.0.1:1778$1 --standby 2>>"$dir/standby$1.log" &
+    "$bin/atlas" manager supervisor --cluster $cluster --master $first --master $second --master $third --tls services --web 127.0.0.1:1778$1 --standby 2>>"$dir/standby$1.log" &
     eval "s$1=$!"
 }
 standby 1
@@ -569,7 +569,7 @@ check "without waiting is possible too" [ "$(atlas deploy --no-wait services.jso
 check "what was deployed can be seen" within 1 "V.*deployed" atlas services
 kill -9 $s1
 docker kill $(containers | grep T-web | head -n 1) >/dev/null
-check "the status shows that no supervisor is there" within 1 "No supervisor is connected|^web +. of 2" atlas status
+check "the status shows that no supervisor is there" within 1 "The supervisor is not connected|^web +. of 2" atlas status
 check "the second takes over" within 40 "connected to the master" cat "$dir/standby2.log"
 check "and replaces a copy" within 25 "copies: 2" copies
 page=https://127.0.0.1:17782

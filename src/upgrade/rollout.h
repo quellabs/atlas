@@ -1,5 +1,5 @@
 /* Upgrading a cluster: the leader gives all servers a new program, one after
- * the other: first the other masters, then the workers and supervisors, and
+ * the other: first the other masters, then the workers and managers, and
  * at last itself. See docs/upgrade.md. */
 #ifndef ATLAS_ROLLOUT_H
 #define ATLAS_ROLLOUT_H

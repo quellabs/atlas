@@ -95,7 +95,7 @@ at_node *at_cluster_node(const at_cluster *c, const char *id) {
  * Finds a task.
  *
  * @param c      the cluster
- * @param owner  the supervisor that owns the task
+ * @param owner  the manager that owns the task
  * @param id     its ID
  * @return       the task, or NULL
  */
@@ -258,7 +258,7 @@ static void confirm_end(at_cluster *c, at_cluster_task *t) {
  */
 void at_cluster_task_seen(at_cluster *c, uint64_t epoch, const at_task_ref *ref) {
     at_cluster_task *t = at_cluster_find_task(c, ref->owner, ref->id);
-    if (!t || !t->unseen || !at_task_final(t->state) || !at_fence_current(c->fence, AT_ROLE_SUPERVISOR, ref->owner, epoch)) {
+    if (!t || !t->unseen || !at_task_final(t->state) || !at_fence_current(c->fence, AT_ROLE_MANAGER, ref->owner, epoch)) {
         return;
     }
     t->unseen = 0;
@@ -294,7 +294,7 @@ void at_cluster_task_status(at_cluster *c, const char *node, const at_task_statu
 }
 
 /**
- * Notes that a task is to be stopped, unless it is a supervisor that asks for
+ * Notes that a task is to be stopped, unless it is a manager that asks for
  * it and another one has taken over from that.
  *
  * @param c      the cluster
@@ -303,7 +303,7 @@ void at_cluster_task_status(at_cluster *c, const char *node, const at_task_statu
  * @return       the task, or NULL if there is nothing to stop
  */
 at_cluster_task *at_cluster_task_stop(at_cluster *c, uint64_t epoch, const at_task_ref *ref) {
-    if (epoch && !at_fence_current(c->fence, AT_ROLE_SUPERVISOR, ref->owner, epoch)) {
+    if (epoch && !at_fence_current(c->fence, AT_ROLE_MANAGER, ref->owner, epoch)) {
         return NULL;
     }
 
@@ -479,10 +479,10 @@ const at_stored_document *at_cluster_document(const at_cluster *c, const char *n
 }
 
 /**
- * Finds what only one supervisor may know.
+ * Finds what only one manager may know.
  *
  * @param c     the cluster
- * @param name  the supervisor's ID
+ * @param name  the manager's ID
  * @return      the secret, or NULL
  */
 const at_stored_document *at_cluster_secret(const at_cluster *c, const char *name) {
@@ -529,10 +529,10 @@ void at_cluster_set_document(at_cluster *c, const char *name, const uint8_t *dat
 }
 
 /**
- * Stores what only one supervisor may know.
+ * Stores what only one manager may know.
  *
  * @param c     the cluster
- * @param name  the supervisor's ID
+ * @param name  the manager's ID
  * @param data  the secret, which is copied
  * @param len   its length
  */
@@ -698,7 +698,7 @@ void at_cluster_load_state(at_cluster_task *t, uint8_t state, const char *messag
  * Adds one task of a claim to the cluster.
  *
  * @param c      the cluster
- * @param owner  the supervisor that owns the task
+ * @param owner  the manager that owns the task
  * @param epoch  the owner's epoch, or 0 if it is not fenced
  * @param seq    the claim's number
  * @param keep   whether to keep its end until the owner has seen it
@@ -735,7 +735,7 @@ static int place(at_cluster *c, const char *owner, uint64_t epoch, uint64_t seq,
  * Checks a condition of a claim.
  *
  * @param c      the cluster
- * @param owner  the supervisor that owns the task
+ * @param owner  the manager that owns the task
  * @param k      the condition
  * @return       nonzero if it holds
  */
@@ -753,7 +753,7 @@ static int holds(const at_cluster *c, const char *owner, const at_condition *k) 
  * Checks whether a claim is a repeat of one that was accepted.
  *
  * @param c      the cluster
- * @param owner  the supervisor that owns the task
+ * @param owner  the manager that owns the task
  * @param epoch  the owner's epoch, or 0 if it is not fenced
  * @param claim  the claim
  * @return       nonzero if it is
@@ -769,11 +769,11 @@ static int already_accepted(const at_cluster *c, const char *owner, uint64_t epo
 }
 
 /**
- * Checks whether a supervisor leaves too many tasks that have ended for us to
+ * Checks whether a manager leaves too many tasks that have ended for us to
  * keep.
  *
  * @param c      the cluster
- * @param owner  the supervisor
+ * @param owner  the manager
  * @return       nonzero if it does
  */
 static int leaves_too_many(const at_cluster *c, const char *owner) {
@@ -790,7 +790,7 @@ static int leaves_too_many(const at_cluster *c, const char *owner) {
  * again, without effect.
  *
  * @param c       the cluster
- * @param owner   the supervisor that owns the task
+ * @param owner   the manager that owns the task
  * @param epoch   the owner's epoch, or 0 if it is not fenced
  * @param claim   the claim
  * @param keep    whether to keep the ends of its tasks until the owner has seen them
@@ -816,7 +816,7 @@ void at_cluster_claim(at_cluster *c, const char *owner, uint64_t epoch, const at
 
     int    code  = AT_CLAIM_ACCEPTED;
     size_t first = c->ntasks;
-    if (epoch && !at_fence_current(c->fence, AT_ROLE_SUPERVISOR, owner, epoch)) {
+    if (epoch && !at_fence_current(c->fence, AT_ROLE_MANAGER, owner, epoch)) {
         code = AT_CLAIM_FENCED;
     } else if (!already_accepted(c, owner, epoch, claim)) {
         code = keep && leaves_too_many(c, owner) ? AT_CLAIM_UNSEEN : AT_CLAIM_ACCEPTED;

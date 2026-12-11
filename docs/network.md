@@ -65,7 +65,7 @@ Reasons for REJECT:
 | Wrong version | Tries again in the older version, if it knows one, or else stops |
 | Wrong cluster, denied | Stops |
 
-The roles are worker, supervisor, admin (the `atlas` command) and master.
+The roles are worker, manager, admin (the `atlas` command) and master.
 
 ## Messages
 
@@ -73,9 +73,9 @@ The roles are worker, supervisor, admin (the `atlas` command) and master.
 |---|---|---|
 | Worker | Master | `NODE_REPORT` after every connect: the node, and all its containers. `TASK_STATUS` when one changes. `LOGIN_GET`: the login for this task's image |
 | Master | Worker | `TASK_START`, `TASK_STOP`, and `TASK_FORGET`: the end of this task is on record. `LOGIN`. `LOGIN_CHECK`: does this login work? `LOGIN_CHECKED` comes back |
-| Supervisor | Master | `WATCH`, `CLAIM`, `TASK_STOP`, and `TASK_SEEN`: it knows how [its task ended](state.md#tasks); for itself only, `DOCUMENT_SET` and `LOGS` |
-| Master | Supervisor | After `WATCH`: a `NODE`, `NODE_PORTS` (which of its ports are taken) and a `TASK` for everything there is, then `SYNCED`, then every change as it happens. `CLAIM_RESULT`. `DOCUMENT`: what this supervisor should do. `SECRET`: what only it may know |
-| Admin | Master | What a supervisor sends, and `MASTERS`, `MASTER_CHANGE`, `DOCUMENT_SET`, `DOCUMENT_GET`, `SECRET_SET`, `LOGIN_SET`, `SUPERVISOR` (is it connected?) and `LOGS`, which the master passes on to a worker, and whose answer, `LOG`, comes back |
+| Manager | Master | `WATCH`, `CLAIM`, `TASK_STOP`, and `TASK_SEEN`: it knows how [its task ended](state.md#tasks); for itself only, `DOCUMENT_SET` and `LOGS` |
+| Master | Manager | After `WATCH`: a `NODE`, `NODE_PORTS` (which of its ports are taken) and a `TASK` for everything there is, then `SYNCED`, then every change as it happens. `CLAIM_RESULT`. `DOCUMENT`: what this manager should do. `SECRET`: what only it may know |
+| Admin | Master | What a manager sends, and `MASTERS`, `MASTER_CHANGE`, `DOCUMENT_SET`, `DOCUMENT_GET`, `SECRET_SET`, `LOGIN_SET`, `MANAGER` (is it connected?) and `LOGS`, which the master passes on to a worker, and whose answer, `LOG`, comes back |
 | Any | Master, or back | `UPGRADE`, `UPGRADE_RESULT`, `PIECE_GET` and `PIECE`: a new program, and fetching it. `SERVERS`: which server has which. See [upgrade.md](upgrade.md) |
 | Master | Master | `RAFT`. See [raft.md](raft.md). `KEY`: the key of the [logins](security.md#logins-for-registries) |
 

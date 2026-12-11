@@ -517,7 +517,7 @@ static void send_document(uint16_t type) {
 static void watch_services(void) {
     at_buf empty     = { 0 };
     supervisor_known = 0;
-    send_document(AT_MSG_SUPERVISOR);
+    send_document(AT_MSG_MANAGER);
     at_client_send(client, AT_MSG_WATCH, 0, &empty);
 }
 
@@ -544,7 +544,7 @@ static void got_supervisor(const at_frame *f) {
 static void on_progress(uv_timer_t *timer) {
     static unsigned ticks;
     if (++ticks % 4 == 0) {
-        send_document(AT_MSG_SUPERVISOR);
+        send_document(AT_MSG_MANAGER);
     }
     if (!synced || !supervisor_known) {
         return;
@@ -973,7 +973,7 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
             print_document(f);
         }
         break;
-    case AT_MSG_SUPERVISOR:
+    case AT_MSG_MANAGER:
         got_supervisor(f);
         break;
     case AT_MSG_LOGIN_SET:
@@ -1109,11 +1109,11 @@ static void print_usage(FILE *out) {
             "These keep running, on servers:\n"
             "  master FOLDER              keeps the state of the cluster\n"
             "  worker FOLDER              runs containers\n"
-            "  supervisor FOLDER          keeps the services running\n"
+            "  manager supervisor FOLDER  keeps the services running\n"
             "The FOLDER has its settings. These make one, to copy to the server:\n"
             "  master --create-config NAME ADDRESS\n"
             "  worker --create-config NAME\n"
-            "  supervisor --create-config services\n"
+            "  manager supervisor --create-config services\n"
             "For their options: atlas worker --help, and so on. All three, to try Atlas on this\n"
             "machine, without a FOLDER: atlas dev [WORKER OPTION]...\n"
             "\n"
@@ -1475,7 +1475,7 @@ static int parse_act(int argc, char **argv) {
  * @param argv  the name, and the arguments
  */
 static void parse_command(int argc, char **argv) {
-    static const char *const commands[] = { "nodes", "tasks", "masters", "services", "status", "logs", "run", "stop", "deploy", "connect", "password", "upgrade", "master", "worker", "supervisor", "dev" };
+    static const char *const commands[] = { "nodes", "tasks", "masters", "services", "status", "logs", "run", "stop", "deploy", "connect", "password", "upgrade", "master", "worker", "manager", "dev" };
     if (argc && strcmp(argv[1], "--help") == 0) {
         print_usage(stdout);
         exit(0);
@@ -1519,6 +1519,24 @@ static void run(void) {
 }
 
 /**
+ * Checks whether a command starts a manager. Exits if that is not one that
+ * comes with Atlas.
+ *
+ * @param argc  number of arguments
+ * @param argv  the arguments
+ * @return      nonzero if it does
+ */
+static int starts_manager(int argc, char **argv) {
+    if (argc < 2 || strcmp(argv[1], "manager") != 0) {
+        return 0;
+    }
+    if (argc < 3 || strcmp(argv[2], "supervisor") != 0) {
+        at_misuse("atlas manager supervisor --help", "which manager? Atlas comes with one: atlas manager supervisor");
+    }
+    return 1;
+}
+
+/**
  * Runs one of the parts that keep running, if that is what is asked.
  *
  * @param argc  number of arguments
@@ -1536,8 +1554,13 @@ static int run_part(int argc, char **argv) {
         { "dev",        at_dev_main        },
     };
 
+    int manager = starts_manager(argc, argv);
+    if (manager) { /* its name follows */
+        argc--;
+        argv++;
+    }
     for (size_t i = 0; argc > 1 && i < sizeof parts / sizeof *parts; i++) {
-        if (strcmp(argv[1], parts[i].name) == 0) {
+        if (strcmp(argv[1], parts[i].name) == 0 && manager == (parts[i].run == at_supervisor_main)) {
             at_log_as(parts[i].name);
             argc--;
             argv++;

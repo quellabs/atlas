@@ -29,6 +29,9 @@ Think of a small company:
 - **The supervisor sees to it.** It keeps comparing what you asked for with what is running, and
   asks the master to fix any difference.
 
+The supervisor is one *manager*: a program that decides what runs, and where. There can be others, for
+other kinds of work.
+
 You do not give these three any work directly. You start them once, leave them running, and use
 commands like `atlas deploy`.
 
@@ -39,7 +42,7 @@ On a single server, this is everything:
 ```
 atlas master --init
 atlas worker --volume app-data=/srv/app/storage
-atlas supervisor
+atlas manager supervisor
 ```
 
 Each keeps running, so use three terminals, or let Linux
@@ -86,7 +89,7 @@ pool. *What* should run is up to separate programs, which Mesos calls frameworks
 |---|---|
 | Master | `atlas master` |
 | Agent on every machine | `atlas worker` |
-| Framework, such as Marathon | `atlas supervisor`, or a scheduler of your own |
+| Framework, such as Marathon | `atlas manager supervisor`, or a manager of your own |
 | A machine says what it has, a framework what it needs | The same |
 | Tasks survive a restart of the agent | The same |
 
@@ -95,20 +98,20 @@ pool. *What* should run is up to separate programs, which Mesos calls frameworks
 Here Atlas leaves Mesos. In Mesos the master **offers** resources to one framework at a time. That
 framework sees only what it was offered, and while it makes up its mind the others cannot have it.
 
-Omega turned this around, and so does Atlas. Every scheduler sees the **whole cluster**, decides for
+Omega turned this around, and so does Atlas. Every manager sees the **whole cluster**, decides for
 itself, and hands in a **claim**: "task X on machine 3". The master checks the claim against the
-cluster as it is at that moment. If someone else was first, the claim is rejected and the scheduler
+cluster as it is at that moment. If someone else was first, the claim is rejected and the manager
 tries again.
 
 | | Mesos | Omega and Atlas |
 |---|---|---|
-| A scheduler sees | What it is offered | Everything |
+| A manager sees | What it is offered | Everything |
 | While one is deciding | Its offers are held back from others | Nobody waits |
 | Two want the same room | Cannot happen | The first claim wins, the other retries |
 
 This is *optimistic*: conflicts are allowed to happen, because they are rare and cheap. What differs
-from Omega is who does the checking. Omega's schedulers worked on a shared store; in Atlas the
-master decides on each claim, so its rules hold whatever mistake a scheduler makes: no machine
+from Omega is who does the checking. Omega's managers worked on a shared store; in Atlas the
+master decides on each claim, so its rules hold whatever mistake a manager makes: no machine
 overfull, no port used twice, no task without its volumes.
 
 ### From elsewhere
@@ -116,14 +119,14 @@ overfull, no port used twice, no task without its volumes.
 | Idea | Known from | In Atlas |
 |---|---|---|
 | Several masters that agree | Raft, by Ongaro and Ousterhout | Built in. Mesos needs ZooKeeper to choose its leader |
-| Say what you want, and let a program keep comparing that with what there is | Borg and Kubernetes | How `atlas supervisor` works |
-| A number that goes up with each new holder of a name, so that an old one is recognized | Google's Chubby | Every scheduler and worker has such an *epoch* |
+| Say what you want, and let a program keep comparing that with what there is | Borg and Kubernetes | How `atlas manager supervisor` works |
+| A number that goes up with each new holder of a name, so that an old one is recognized | Google's Chubby | Every manager and worker has such an *epoch* |
 | Containers | Docker | Docker does the actual running |
 
 ### What is left out on purpose
 
 Mesos and Omega were made for thousands of machines shared by many teams. Atlas has no quotas, no
-fair division between schedulers, and no priorities.
+fair division between managers, and no priorities.
 
 Papers: [Mesos](https://www.usenix.org/conference/nsdi11/mesos-platform-fine-grained-resource-sharing-data-center)
 (Hindman and others, 2011), *Omega: flexible, scalable schedulers for large compute clusters*
@@ -132,7 +135,7 @@ Papers: [Mesos](https://www.usenix.org/conference/nsdi11/mesos-platform-fine-gra
 ## How it fits together
 
 ```
-   atlas (you)     atlas supervisor    other schedulers
+   atlas (you)      supervisor        other managers
         \                |                /
          \  claims       |               /
           v              v              v
@@ -154,7 +157,7 @@ usually on different machines:
 |---|---|---|
 | `atlas master` | Knows the state of the cluster and decides on claims | 1, or 3 so that one may fail |
 | `atlas worker` | Starts and stops containers on its machine | One per machine |
-| `atlas supervisor` | Keeps your services running | 1, or 2 so that one may fail |
+| `atlas manager supervisor` | Keeps your services running | 1, or 2 so that one may fail |
 
 All other commands, such as `atlas run`, do something and are done. You can use them from anywhere.
 
@@ -308,14 +311,14 @@ other options; in the file they are written without the dashes.
 ### 4. The supervisor
 
 ```
-atlas supervisor --create-config services
+atlas manager supervisor --create-config services
 ```
 
 Copy the folder to two servers, and start it on both. One works, the other takes over if it
 disappears:
 
 ```
-atlas supervisor services
+atlas manager supervisor services
 ```
 
 ### 5. After a restart of the server
@@ -508,7 +511,7 @@ running.
 | Docker does not answer | The worker changes nothing and keeps trying |
 | The leading master | Another takes over within seconds, if most masters are left |
 | Most masters | Nothing can be started or replaced, but all that runs keeps running |
-| `atlas supervisor` | What runs keeps running; a spare one takes over |
+| `atlas manager supervisor` | What runs keeps running; a spare one takes over |
 
 Two things to know:
 

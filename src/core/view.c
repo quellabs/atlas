@@ -26,7 +26,7 @@ at_view_node *at_view_find_node(const at_view *v, const char *id) {
  * Finds a task.
  *
  * @param v      the view
- * @param owner  the supervisor that owns it
+ * @param owner  the manager that owns it
  * @param id     its ID
  * @return       the task, or NULL
  */

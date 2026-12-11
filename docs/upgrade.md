@@ -13,7 +13,7 @@ This gives every server in the cluster a new Atlas, one at a time, while contain
 2. The leader orders one server to upgrade. That fetches the program, checks the signature, and
    stops; the new program takes its place.
 3. Once that server is back and at work, the next one follows: first the other masters, then the
-   workers, then the supervisors, and the leader last.
+   workers, then the managers, and the leader last.
 
 Meanwhile the cluster works as always: services can be deployed, claims are decided and failed
 containers are replaced. When the leader itself goes, another master takes over, as after a crash.
@@ -31,11 +31,11 @@ atlas upgrade
 ## If the new program does not work
 
 A new program has a minute to show that it works: a master must lead or find the leader, a worker
-or supervisor must connect. If it does not, or ends before that, **the old program is put back**.
+or manager must connect. If it does not, or ends before that, **the old program is put back**.
 Nothing has to be reachable for that. The upgrade stops there, so at most one server has tried it.
 
 The upgrade also stops if a master or worker does not come back within three minutes. It goes on
-without a supervisor that does not: that may be someone's own program, which knows nothing of
+without a manager that does not: that may be someone's own program, which knows nothing of
 upgrades, and must not keep the cluster from them.
 
 To go on, or to go back to the old version, run `atlas upgrade` again with the program that all
@@ -137,7 +137,7 @@ all of them speak it. Workers that do not yet speak it run everything but privat
 A claim that is rejected because of a port says so; older programs are told that there was no room.
 Whoever watches the cluster also sees which ports of each node are taken (`atlas nodes` shows them),
 so that it need not find out by claiming them.
-When a supervisor stops a task its epoch is saved too, once all masters speak this language. From
+When a manager stops a task its epoch is saved too, once all masters speak this language. From
 then on they also keep how its tasks ended until it [has seen that](state.md#tasks), unless it is too
 old to say so.
 

@@ -47,9 +47,9 @@ static at_task sample_task(void) {
 }
 
 static void test_round_trips(void) {
-    at_hello hello = { AT_ROLE_SUPERVISOR, "prod", "services", 0x1122334455667788ull, 1, 0, { 0 } }, hello2;
+    at_hello hello = { AT_ROLE_MANAGER, "prod", "services", 0x1122334455667788ull, 1, 0, { 0 } }, hello2;
     ROUND_TRIP(hello, &hello, &hello2);
-    CHECK(hello2.role == AT_ROLE_SUPERVISOR && hello2.epoch == hello.epoch && hello2.standby);
+    CHECK(hello2.role == AT_ROLE_MANAGER && hello2.epoch == hello.epoch && hello2.standby);
     CHECK(!strcmp(hello2.cluster, "prod") && !strcmp(hello2.id, "services"));
 
     at_welcome welcome = { 7 }, welcome2;
@@ -234,12 +234,12 @@ static void test_fence(void) {
     at_fence *f = at_fence_create();
     uint64_t  e = 0;
     CHECK(f);
-    CHECK(at_fence_admit(f, AT_ROLE_SUPERVISOR, "web", 0, &e) == AT_OK && e == 1);
-    CHECK(at_fence_admit(f, AT_ROLE_SUPERVISOR, "web", 1, &e) == AT_OK && e == 1); /* resume */
-    CHECK(at_fence_admit(f, AT_ROLE_SUPERVISOR, "web", 0, &e) == AT_OK && e == 2); /* takeover */
-    CHECK(at_fence_admit(f, AT_ROLE_SUPERVISOR, "web", 1, &e) == AT_ERR_FENCED);
-    CHECK(!at_fence_current(f, AT_ROLE_SUPERVISOR, "web", 1));
-    CHECK(at_fence_current(f, AT_ROLE_SUPERVISOR, "web", 2));
+    CHECK(at_fence_admit(f, AT_ROLE_MANAGER, "web", 0, &e) == AT_OK && e == 1);
+    CHECK(at_fence_admit(f, AT_ROLE_MANAGER, "web", 1, &e) == AT_OK && e == 1); /* resume */
+    CHECK(at_fence_admit(f, AT_ROLE_MANAGER, "web", 0, &e) == AT_OK && e == 2); /* takeover */
+    CHECK(at_fence_admit(f, AT_ROLE_MANAGER, "web", 1, &e) == AT_ERR_FENCED);
+    CHECK(!at_fence_current(f, AT_ROLE_MANAGER, "web", 1));
+    CHECK(at_fence_current(f, AT_ROLE_MANAGER, "web", 2));
     /* Identities are independent. */
     CHECK(at_fence_admit(f, AT_ROLE_WORKER, "web", 0, &e) == AT_OK && e == 1);
     CHECK(!at_fence_current(f, AT_ROLE_WORKER, "other", 1));
@@ -253,7 +253,7 @@ static void test_fence(void) {
         snprintf(id, sizeof id, "node-%d", i);
         CHECK(at_fence_admit(f, AT_ROLE_WORKER, id, 0, &e) == AT_OK && e == 1);
     }
-    CHECK(at_fence_current(f, AT_ROLE_SUPERVISOR, "web", 2));
+    CHECK(at_fence_current(f, AT_ROLE_MANAGER, "web", 2));
     at_fence_free(f);
 }
 

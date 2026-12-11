@@ -20,7 +20,7 @@ static int usage(void) {
             "The first makes a certificate authority for a cluster. Keep CA_DIR to yourself:\n"
             "whoever has it can do anything in the cluster.\n"
             "The second makes a certificate, valid for DAYS (default %d). ROLE is master,\n"
-            "worker, supervisor or admin. ID is the worker's --name or the supervisor's --id, and\n"
+            "worker, manager or admin. ID is the worker's --name or the manager's --id, and\n"
             "for the others any name. DIR is what that program takes as --tls.\n",
             AT_CERT_DAYS);
     return 2;
