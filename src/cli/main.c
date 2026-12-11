@@ -12,7 +12,6 @@
 #include "cli/upgrade.h"
 #include "core/util.h"
 #include "core/view.h"
-#include "net/password.h"
 #include "services/edit.h"
 #include "upgrade/install.h"
 #include "upgrade/keeper.h"
@@ -486,9 +485,10 @@ static void got_master_result(const at_frame *f) {
  * @param type  the message type
  */
 static void send_document(uint16_t type) {
-    at_document m = { document.name, NULL, 0 };
-    at_buf      b = { 0 };
-    if (at_encode_document(&b, type == AT_MSG_DOCUMENT_SET ? &document : &m) != AT_OK) {
+    int         whole = type == AT_MSG_DOCUMENT_SET || type == AT_MSG_SECRET_SET;
+    at_document m     = { document.name, NULL, 0 };
+    at_buf      b     = { 0 };
+    if (at_encode_document(&b, whole ? &document : &m) != AT_OK) {
         at_die("the supervisor's ID is not valid");
     }
     at_client_send(client, type, 1, &b);
@@ -611,15 +611,39 @@ static void got_login(const at_frame *f) {
 }
 
 /**
- * Handles the news that the services, or the password, have been stored.
+ * Sends the password: the secret of the supervisor whose page it is for.
  */
-static void on_deployed(void) {
-    if (command == PASSWORD) {
-        printf("The password is set. The web page is on the server of the supervisor, at port 7480:\n");
-        printf(tls_dir ? "  https://SERVER:7480\n" : "  http://127.0.0.1:7480\n");
-        finish(0);
+static void send_password(void) {
+    if (at_client_version(client) < 9) {
+        fprintf(stderr, "The masters have to be upgraded before they can store a password; see atlas upgrade.\n");
+        finish(1);
         return;
     }
+    send_document(AT_MSG_SECRET_SET);
+}
+
+/**
+ * Handles whether the password has been stored.
+ *
+ * @param f  the message
+ */
+static void got_password(const at_frame *f) {
+    at_arena         arena = { 0 };
+    at_master_result r     = read_result(f, &arena);
+    if (r.ok) {
+        printf("The password is set. The web page is on the server of the supervisor, at port 7480:\n");
+        printf(tls_dir ? "  https://SERVER:7480\n" : "  http://127.0.0.1:7480\n");
+    } else {
+        fprintf(stderr, "The password has not been set: %s\n", r.message);
+    }
+    finish(!r.ok);
+    at_arena_free(&arena);
+}
+
+/**
+ * Handles the news that the services have been stored.
+ */
+static void on_deployed(void) {
     deployed = 1;
     printf("deployed %zu services\n", services.n);
     fflush(stdout);
@@ -829,7 +853,7 @@ static void on_ready(at_client *c, void *ctx) {
     } else if (command == DEPLOY && !deployed) {
         start_deploy();
     } else if (command == PASSWORD) {
-        send_document(AT_MSG_DOCUMENT_SET);
+        send_password();
     } else if (command == SERVICES) {
         send_document(AT_MSG_DOCUMENT_GET);
     } else if (command == DEPLOY || command == STATUS) {
@@ -915,6 +939,9 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
         break;
     case AT_MSG_DOCUMENT_SET:
         on_deployed();
+        break;
+    case AT_MSG_SECRET_SET:
+        got_password(f);
         break;
     case AT_MSG_DOCUMENT_GET:
         if (command == STATUS) {
@@ -1396,13 +1423,11 @@ static int parse_act(int argc, char **argv) {
         command = UPGRADE;
         at_upgrade_args(argc, argv);
     } else if (strcmp(name, "password") == 0 && argc <= 1) {
-        static char of[AT_PASSWORD_NAME];
-        at_password_name(argc ? argv[1] : AT_SERVICES, of);
-        if (!at_id_valid(of)) {
-            at_misuse("atlas --help", "\"%s\" is not valid, or too long to be the ID of a supervisor with a web page", argv[argc]);
-        }
         command       = PASSWORD;
-        document.name = of;
+        document.name = argc ? argv[1] : "services";
+        if (!at_id_valid(document.name)) {
+            at_misuse("atlas --help", "\"%s\" is not the ID of a supervisor", document.name);
+        }
         document.data = (const uint8_t *)at_ask_password();
         document.len  = (uint32_t)strlen((const char *)document.data);
     } else if (strcmp(name, "run") == 0) {

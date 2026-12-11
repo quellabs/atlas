@@ -81,7 +81,8 @@ void at_cluster_save(const at_cluster *c, at_save_cb save, void *ctx) {
         }
     }
     for (size_t i = 0; i < c->ndocuments; i++) {
-        save(AT_SAVED_DOCUMENT, c->documents[i].name, 0, c->documents[i].data, c->documents[i].len, ctx);
+        const at_stored_document *d = &c->documents[i];
+        save(d->secret ? AT_SAVED_SECRET : AT_SAVED_DOCUMENT, d->name, 0, d->data, d->len, ctx);
     }
     save(AT_SAVED_ENDED, "", c->ended, NULL, 0, ctx);
     save(AT_SAVED_REVISION, "", c->revision, NULL, 0, ctx);
@@ -193,6 +194,9 @@ int at_cluster_load(at_cluster *c, int kind, const char *id, uint64_t num, const
         return 1;
     case AT_SAVED_DOCUMENT:
         at_cluster_set_document(c, id, data, len);
+        return 1;
+    case AT_SAVED_SECRET:
+        at_cluster_set_secret(c, id, data, len);
         return 1;
     case AT_SAVED_REVISION:
         c->revision = num;

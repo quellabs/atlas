@@ -139,8 +139,9 @@ When a supervisor stops a task its epoch is saved too, once all masters speak th
 then on they also keep how its tasks ended until it [has seen that](state.md#tasks), unless it is too
 old to say so.
 
-Each supervisor now has a web password of its own. The one that was set counts for `services`. For
-one with another name, set it again: `atlas password NAME`.
+The password of the web page is now a secret of the supervisor whose page it is. **After upgrading,
+set it again**, with `atlas password`: until then the page lets nobody in. The old one is not taken
+over, as every supervisor has seen it.
 
 ## What it does not do yet
 

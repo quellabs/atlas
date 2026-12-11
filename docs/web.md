@@ -31,8 +31,8 @@ supervisor whose page it is. Nobody can read the password back from that, but a 
 many, so it has to be at least ten characters.
 
 Each supervisor has its own. `atlas password` is about the one called `services`, which is the usual
-name; for another one it is `atlas password NAME`. So a supervisor cannot get at the password of
-another one's page.
+name; for another one it is `atlas password NAME`. It is that supervisor's
+[secret](state.md#documents), so no other supervisor gets it.
 
 Run the command again to change it. That logs everyone out. After a few wrong guesses one has to
 wait, longer and longer, up to a minute. You also have to log in again after the supervisor has

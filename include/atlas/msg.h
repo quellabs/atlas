@@ -75,12 +75,15 @@ enum at_msg_type {
     AT_MSG_SYNCED = 0x0305,
     /* An at_document, for the supervisor that it is named after: what it should
      * do. Sent after WATCH, if there is one, and whenever it changes. Since
-     * version 7 a supervisor also gets the one with the password of its web
-     * page, under the name AT_PASSWORD_DOCUMENT, and may send DOCUMENT_SET for its own, and LOGS for its own tasks. */
+     * version 7 a supervisor may send DOCUMENT_SET for its own, and LOGS for
+     * its own tasks. */
     AT_MSG_DOCUMENT = 0x0306,
     /* An at_task_ref: the supervisor knows how its task has ended, so the
      * master may forget that. Until then the master keeps it. Since version 9 */
     AT_MSG_TASK_SEEN = 0x0307, /* supervisor -> master */
+    /* An at_document, for the supervisor that it is named after: what nobody
+     * else may know. Sent when DOCUMENT is. Since version 9 */
+    AT_MSG_SECRET = 0x0308, /* master -> supervisor */
     /* Admins */
     AT_MSG_MASTERS       = 0x0400, /* admin -> master (empty), and an at_master_list back */
     AT_MSG_MASTER_CHANGE = 0x0401, /* admin -> master */
@@ -93,6 +96,7 @@ enum at_msg_type {
     AT_MSG_LOG           = 0x0407, /* worker -> master -> admin: an at_log_lines, with the request ID of AT_MSG_LOGS */
     AT_MSG_LOGIN_SET     = 0x0408, /* admin -> master: an at_login, or one without a username to remove it;
                                 * and an at_master_result back. Since version 8 */
+    AT_MSG_SECRET_SET    = 0x0409, /* admin -> master: an at_document, see SECRET; and an at_master_result back */
     /* Masters */
     AT_MSG_RAFT = 0x0500, /* an at_raft_message */
     AT_MSG_KEY  = 0x0501, /* the leader -> the others: the key of the logins. Since version 8 */
@@ -118,12 +122,8 @@ enum at_role {
 
 #define AT_ADMIN_OWNER "cli"
 
-/* The supervisor that comes with Atlas, unless it is given another ID. */
-#define AT_SERVICES "services"
-
-/* The document with the password of the web page of the supervisor AT_SERVICES;
- * that of another one has its ID added. Not a supervisor's ID. */
-#define AT_PASSWORD_DOCUMENT "atlas.password"
+/* Documents whose name starts like this are the masters' own. */
+#define AT_RESERVED "atlas."
 
 /* The one with the logins for registries, encrypted. */
 #define AT_LOGINS_DOCUMENT "atlas.logins"

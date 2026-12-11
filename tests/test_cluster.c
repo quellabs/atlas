@@ -494,6 +494,7 @@ static void test_snapshot(void) {
     at_cluster_set_document(c, "web", (const uint8_t *)"a longer one", 12);
     at_cluster_set_document(c, "db", (const uint8_t *)"x", 1);
     at_cluster_set_document(c, "web", (const uint8_t *)"{}", 2);
+    at_cluster_set_secret(c, "web", (const uint8_t *)"hush", 4);
     c->revision = 99;
     at_cluster_set_level(c, AT_PROTOCOL_VERSION);
 
@@ -511,7 +512,9 @@ static void test_snapshot(void) {
 
     /* And everything still works. */
     const at_stored_document *d = at_cluster_document(c, "web");
-    CHECK(c->ndocuments == 2 && d && d->len == 2 && !memcmp(d->data, "{}", 2) && !at_cluster_document(c, "none"));
+    CHECK(c->ndocuments == 3 && d && d->len == 2 && !memcmp(d->data, "{}", 2) && !at_cluster_document(c, "none"));
+    d = at_cluster_secret(c, "web");
+    CHECK(d && d->len == 4 && !memcmp(d->data, "hush", 4) && !at_cluster_secret(c, "db"));
     CHECK(at_cluster_node(c, "n1")->nvolumes == 2 && !strcmp(at_cluster_node(c, "n1")->volumes[1], "data"));
     const at_cluster_task *t = at_cluster_find_task(c, "web", "stopping");
     CHECK(t && t->stop && c->revision == 99 && c->level == AT_PROTOCOL_VERSION && before.parts[0].kind == AT_SAVED_LEVEL);

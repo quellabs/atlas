@@ -26,7 +26,8 @@ Nothing changes it directly:
 | `CLAIM` | A supervisor wants to start tasks |
 | `TASK_STOP` | A supervisor wants to stop one |
 | `TASK_SEEN` | A supervisor knows how one has ended |
-| `DOCUMENT` | An admin, or a supervisor itself, stores its text. The scrambled password of a web page is one too, and so are the encrypted logins for registries |
+| `DOCUMENT` | An admin, or a supervisor itself, stores its text. The encrypted logins for registries are one too |
+| `SECRET` | An admin stores a supervisor's secret |
 
 A claim is decided when its record is *applied*, not when it arrives. So all masters
 decide on it, against the same state, and come to the same answer.
@@ -106,6 +107,12 @@ again replaces it, and the last one counts.
 
 The masters do not look inside. Only `atlas supervisor` knows what a service is, so a new kind
 of supervisor needs no change to the masters. See [deploying](services.md#deploying).
+
+A supervisor can also have a **secret**, which works the same, except that only an admin can store
+it, and nobody can ask for it: it goes to that supervisor alone. The masters keep it as it is, so it
+is in their journals. `atlas supervisor` has the scrambled password of its [web page](web.md) there.
+
+IDs and names that start with `atlas.` are reserved.
 
 ## Fencing
 

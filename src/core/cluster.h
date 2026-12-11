@@ -48,6 +48,7 @@ typedef struct {
 
 typedef struct {
     char     name[AT_ID_MAX + 1];
+    int      secret;
     uint8_t *data;
     size_t   len;
 } at_stored_document;
@@ -91,8 +92,10 @@ void at_cluster_claim(at_cluster *c, const char *owner, uint64_t epoch, const at
                       at_claim_result *result);
 
 const at_stored_document *at_cluster_document(const at_cluster *c, const char *name);
+const at_stored_document *at_cluster_secret(const at_cluster *c, const char *name);
 void                      at_cluster_set_level(at_cluster *c, uint64_t level);
 void                      at_cluster_set_document(at_cluster *c, const char *name, const uint8_t *data, size_t len);
+void                      at_cluster_set_secret(at_cluster *c, const char *name, const uint8_t *data, size_t len);
 
 /* ---- saving and loading the whole state (snapshot.c) ---- */
 
@@ -103,8 +106,9 @@ enum at_saved_kind {
     AT_SAVED_ENDED,
     AT_SAVED_REVISION,
     AT_SAVED_DOCUMENT,
-    AT_SAVED_LEVEL, /* comes first; num = the level */
-    AT_SAVED_UNSEEN /* data = an at_task_ref, of a task that comes before it */
+    AT_SAVED_LEVEL,  /* comes first; num = the level */
+    AT_SAVED_UNSEEN, /* data = an at_task_ref, of a task that comes before it */
+    AT_SAVED_SECRET
 };
 
 typedef void (*at_save_cb)(int kind, const char *id, uint64_t num, const uint8_t *data, size_t len, void *ctx);

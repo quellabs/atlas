@@ -126,7 +126,8 @@ static int load(void) {
 }
 
 /**
- * Handles the description of the services that was deployed to the cluster.
+ * Handles the description of the services that was deployed to the cluster, or
+ * the password of the web page, which is our secret.
  *
  * @param f  the master's message
  */
@@ -136,7 +137,7 @@ static void got_document(const at_frame *f) {
     if (at_decode_document(&arena, f->data, f->len, &m) != AT_OK) {
         at_die("bad message from the master");
     }
-    if (strcmp(m.name, AT_PASSWORD_DOCUMENT) == 0) {
+    if (f->type == AT_MSG_SECRET) {
         at_web_password(&m);
     } else if (!path) { /* otherwise the file counts */
         char *fresh = at_xcalloc(1, m.len + 1);
@@ -448,7 +449,7 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
         if (!described) {
             at_log("no services have been deployed yet: atlas deploy FILE");
         }
-    } else if (f->type == AT_MSG_DOCUMENT) {
+    } else if (f->type == AT_MSG_DOCUMENT || f->type == AT_MSG_SECRET) {
         got_document(f);
     } else if (f->type == AT_MSG_CLAIM_RESULT) {
         if (at_decode_claim_result(&arena, f->data, f->len, &result) != AT_OK) {

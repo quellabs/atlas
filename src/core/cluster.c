@@ -452,15 +452,16 @@ void at_cluster_node_lost(at_cluster *c, const char *id) {
 /* ---- documents ---- */
 
 /**
- * Finds a document.
+ * Finds a document or a secret.
  *
- * @param c     the cluster
- * @param name  its name
- * @return      the document, or NULL
+ * @param c       the cluster
+ * @param name    its name
+ * @param secret  which of the two
+ * @return        the document, or NULL
  */
-const at_stored_document *at_cluster_document(const at_cluster *c, const char *name) {
+static const at_stored_document *find_document(const at_cluster *c, const char *name, int secret) {
     for (size_t i = 0; i < c->ndocuments; i++) {
-        if (strcmp(c->documents[i].name, name) == 0) {
+        if (c->documents[i].secret == secret && strcmp(c->documents[i].name, name) == 0) {
             return &c->documents[i];
         }
     }
@@ -468,19 +469,42 @@ const at_stored_document *at_cluster_document(const at_cluster *c, const char *n
 }
 
 /**
- * Stores a document, in place of any with the same name.
+ * Finds a document.
  *
  * @param c     the cluster
  * @param name  its name
- * @param data  what is in it, which is copied
- * @param len   its length
+ * @return      the document, or NULL
  */
-void at_cluster_set_document(at_cluster *c, const char *name, const uint8_t *data, size_t len) {
-    const at_stored_document *old = at_cluster_document(c, name);
+const at_stored_document *at_cluster_document(const at_cluster *c, const char *name) {
+    return find_document(c, name, 0);
+}
+
+/**
+ * Finds what only one supervisor may know.
+ *
+ * @param c     the cluster
+ * @param name  the supervisor's ID
+ * @return      the secret, or NULL
+ */
+const at_stored_document *at_cluster_secret(const at_cluster *c, const char *name) {
+    return find_document(c, name, 1);
+}
+
+/**
+ * Stores a document or a secret, in place of any with the same name.
+ *
+ * @param c       the cluster
+ * @param name    its name
+ * @param secret  which of the two
+ * @param data    what is in it, which is copied
+ * @param len     its length
+ */
+static void store_document(at_cluster *c, const char *name, int secret, const uint8_t *data, size_t len) {
+    const at_stored_document *old = find_document(c, name, secret);
     size_t                    i   = old ? (size_t)(old - c->documents) : c->ndocuments++;
     if (!old) {
         c->documents    = at_xrealloc(c->documents, c->ndocuments * sizeof *c->documents);
-        c->documents[i] = (at_stored_document){ 0 };
+        c->documents[i] = (at_stored_document){ .secret = secret };
         snprintf(c->documents[i].name, sizeof c->documents[i].name, "%s", name);
     }
 
@@ -491,6 +515,30 @@ void at_cluster_set_document(at_cluster *c, const char *name, const uint8_t *dat
     if (len) {
         memcpy(d->data, data, len);
     }
+}
+
+/**
+ * Stores a document.
+ *
+ * @param c     the cluster
+ * @param name  its name
+ * @param data  what is in it, which is copied
+ * @param len   its length
+ */
+void at_cluster_set_document(at_cluster *c, const char *name, const uint8_t *data, size_t len) {
+    store_document(c, name, 0, data, len);
+}
+
+/**
+ * Stores what only one supervisor may know.
+ *
+ * @param c     the cluster
+ * @param name  the supervisor's ID
+ * @param data  the secret, which is copied
+ * @param len   its length
+ */
+void at_cluster_set_secret(at_cluster *c, const char *name, const uint8_t *data, size_t len) {
+    store_document(c, name, 1, data, len);
 }
 
 /* ---- claims ---- */
