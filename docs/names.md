@@ -99,3 +99,13 @@ Why must `forward` be given? The machine's own settings may lead to a server tha
 - **Say at which port** something is (`SRV`), or know IPv6.
 - **Spread the load.** The order is random, and what programs do with that is up to them.
 - **Work with `atlas dev`**, whose machine has no address that containers can use.
+
+## Not tested yet
+
+So far it has only run on one machine. Before relying on it, this has to be tried on at least two
+real ones:
+
+- A container on each finds and reaches a service on the other.
+- A service moves from one to the other, and is found there.
+- One of the two names servers stops, and comes back.
+- Both stop, and come back.
