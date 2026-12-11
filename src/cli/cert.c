@@ -17,6 +17,7 @@ static int usage(void) {
     fprintf(stderr,
             "usage: atlas cert create CA_DIR\n"
             "       atlas cert issue CA_DIR ROLE ID DIR [DAYS]\n"
+            "       atlas cert block ID, and so on: see atlas --help\n"
             "The first makes a certificate authority for a cluster. Keep CA_DIR to yourself:\n"
             "whoever has it can do anything in the cluster.\n"
             "The second makes a certificate, valid for DAYS (default %d). ROLE is master,\n"

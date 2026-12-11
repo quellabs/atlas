@@ -28,5 +28,6 @@ uint8_t *at_tls_take(at_tls_session *s, size_t *n);
 const char *at_tls_error(const at_tls_session *s);
 const char *at_tls_peer_role(const at_tls_session *s);
 const char *at_tls_peer_id(const at_tls_session *s);
+uint64_t    at_tls_peer_made(const at_tls_session *s);
 
 #endif

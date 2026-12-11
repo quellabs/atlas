@@ -37,6 +37,23 @@ static void save_task(const at_cluster_task *t, at_save_cb save, void *ctx) {
 }
 
 /**
+ * Saves one block of certificates.
+ *
+ * @param s     the block
+ * @param save  called with what to save
+ * @param ctx   passed to save
+ */
+static void save_block(const at_stored_block *s, at_save_cb save, void *ctx) {
+    at_block m = at_cluster_show_block(s);
+    at_buf   b = { 0 };
+    if (at_encode_block(&b, &m) != AT_OK) {
+        at_die("cannot save that %s is blocked", s->id);
+    }
+    save(AT_SAVED_BLOCK, "", 0, b.data, b.len, ctx);
+    at_buf_free(&b);
+}
+
+/**
  * Saves everything in a cluster, as a number of parts.
  *
  * @param c     the cluster
@@ -63,6 +80,9 @@ void at_cluster_save(const at_cluster *c, at_save_cb save, void *ctx) {
     for (size_t i = 0; i < c->ndocuments; i++) {
         const at_stored_document *d = &c->documents[i];
         save(d->secret ? AT_SAVED_SECRET : AT_SAVED_DOCUMENT, d->name, 0, d->data, d->len, ctx);
+    }
+    for (size_t i = 0; i < c->nblocks; i++) {
+        save_block(&c->blocks[i], save, ctx);
     }
     save(AT_SAVED_ENDED, "", c->ended, NULL, 0, ctx);
     save(AT_SAVED_REVISION, "", c->revision, NULL, 0, ctx);
@@ -124,6 +144,25 @@ static int load_task(at_cluster *c, const uint8_t *data, size_t len) {
 }
 
 /**
+ * Loads one block of certificates.
+ *
+ * @param c     the cluster
+ * @param data  the saved block
+ * @param len   its length
+ * @return      nonzero if it is valid
+ */
+static int load_block(at_cluster *c, const uint8_t *data, size_t len) {
+    at_arena arena = { 0 };
+    at_block m;
+    int      ok = at_decode_block(&arena, data, len, &m) == AT_OK;
+    if (ok) {
+        at_cluster_block(c, &m);
+    }
+    at_arena_free(&arena);
+    return ok;
+}
+
+/**
  * Loads a part of a saved cluster.
  *
  * @param c     the cluster, empty before the first part
@@ -152,6 +191,8 @@ int at_cluster_load(at_cluster *c, int kind, const char *id, uint64_t num, const
     case AT_SAVED_SECRET:
         at_cluster_set_secret(c, id, data, len);
         return 1;
+    case AT_SAVED_BLOCK:
+        return load_block(c, data, len);
     case AT_SAVED_VERSION:
         at_cluster_set_version(c, num);
         return 1;

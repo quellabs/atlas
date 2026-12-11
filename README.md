@@ -509,6 +509,7 @@ to a server, as for the other parts. `atlas managers` shows the managers. When o
 | Change what a machine offers | Restart its worker with other options; its tasks keep running |
 | Upgrade Atlas on all servers | `atlas upgrade FILE` |
 | Replace a master | `atlas masters remove m2`, then start it without a journal and add it again |
+| Block a certificate that was lost or stolen | `atlas cert block NAME`, see [security.md](docs/security.md#blocking-certificates) |
 
 In `atlas tasks` a task is shown as `OWNER/ID`; for a task `services/web.1a2b3c4d.5e6f7a8b` the
 container is `atlas-services-T-web.1a2b3c4d.5e6f7a8b`. A container that has ended is kept for ten
@@ -571,8 +572,7 @@ Two things to know:
 Anyone who may run tasks has to be trusted with the machines. See
 [docs/security.md](docs/security.md).
 
-Managers have to be trusted as well: there is no limit to what one may use. And a certificate that
-has been lost or stolen cannot be blocked yet.
+Managers have to be trusted as well: there is no limit to what one may use.
 
 ## More
 

@@ -77,7 +77,7 @@ static int set_validity(mbedtls_x509write_cert *w, int days) {
     time_t           now  = time(NULL);
     time_t           end  = now + (time_t)days * DAY;
     const struct tm *when = NULL;
-    now -= DAY;
+    now -= AT_CERT_EARLY;
     if ((when = gmtime(&now)) != NULL) {
         strftime(from, sizeof from, "%Y%m%d%H%M%S", when);
     }

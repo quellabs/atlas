@@ -77,6 +77,7 @@ void at_cluster_free(at_cluster *c) {
     for (size_t i = 0; i < c->ndocuments; i++) {
         free(c->documents[i].data);
     }
+    free(c->blocks);
     free(c->documents);
     free(c->nodes);
     free(c->tasks);
@@ -547,6 +548,99 @@ void at_cluster_set_document(at_cluster *c, const char *name, const uint8_t *dat
  */
 void at_cluster_set_secret(at_cluster *c, const char *name, const uint8_t *data, size_t len) {
     store_document(c, name, 1, data, len);
+}
+
+/* ---- blocked certificates ---- */
+
+/**
+ * Finds what was last done about the certificates for an ID.
+ *
+ * @param c   the cluster
+ * @param id  the ID
+ * @return    the block, which may have been undone, or NULL
+ */
+const at_stored_block *at_cluster_find_block(const at_cluster *c, const char *id) {
+    for (size_t i = c->nblocks; i-- > 0;) {
+        if (strcmp(c->blocks[i].id, id) == 0) {
+            return &c->blocks[i];
+        }
+    }
+    return NULL;
+}
+
+/**
+ * Counts the IDs for which something was done.
+ *
+ * @param c  the cluster
+ * @return   how many
+ */
+size_t at_cluster_count_blocks(const at_cluster *c) {
+    size_t n = 0;
+    for (size_t i = 0; i < c->nblocks; i++) {
+        n += at_cluster_find_block(c, c->blocks[i].id) == &c->blocks[i];
+    }
+    return n;
+}
+
+/**
+ * Forgets the oldest block that has been followed by another for the same ID.
+ *
+ * @param c  the cluster
+ */
+static void forget_block(at_cluster *c) {
+    for (size_t i = 0; i < c->nblocks; i++) {
+        if (at_cluster_find_block(c, c->blocks[i].id) != &c->blocks[i]) {
+            c->nblocks--;
+            memmove(c->blocks + i, c->blocks + i + 1, (c->nblocks - i) * sizeof *c->blocks);
+            return;
+        }
+    }
+}
+
+/**
+ * Blocks the certificates for an ID, or undoes that. The time up to which they
+ * are blocked never goes back.
+ *
+ * @param c  the cluster
+ * @param b  what to do
+ */
+void at_cluster_block(at_cluster *c, const at_block *b) {
+    const at_stored_block *last = at_cluster_find_block(c, b->id);
+    at_stored_block        s    = { .blocked = b->blocked, .until = b->until, .by_made = b->by_made, .at = b->at };
+    snprintf(s.id, sizeof s.id, "%s", b->id);
+    snprintf(s.by, sizeof s.by, "%s", b->by);
+    if (last && last->until > s.until) {
+        s.until = last->until;
+    }
+
+    c->blocks               = at_xrealloc(c->blocks, (c->nblocks + 1) * sizeof *c->blocks);
+    c->blocks[c->nblocks++] = s;
+    if (c->nblocks > AT_MAX_BLOCKS) {
+        forget_block(c);
+    }
+}
+
+/**
+ * Checks whether a certificate has been blocked.
+ *
+ * @param c     the cluster
+ * @param id    the ID that it is for
+ * @param made  when it was made
+ * @return      nonzero if it has
+ */
+int at_cluster_is_blocked(const at_cluster *c, const char *id, uint64_t made) {
+    const at_stored_block *b = at_cluster_find_block(c, id);
+    return b && b->blocked && made <= b->until;
+}
+
+/**
+ * Returns a block in the form of a message.
+ *
+ * @param b  the block, which owns the text
+ * @return   the message
+ */
+at_block at_cluster_show_block(const at_stored_block *b) {
+    return (at_block){ b->id, b->blocked != 0, b->until, b->by, b->by_made, b->at };
 }
 
 /* ---- managers ---- */

@@ -441,6 +441,19 @@ static void on_tell(const char *text, void *ctx) {
 /* ---- connecting to other masters ---- */
 
 /**
+ * Disconnects from a master whose certificate has been blocked. We try again
+ * later: perhaps it has another by then.
+ *
+ * @param l  the link
+ */
+static void refuse_link(link *l) {
+    at_log("the certificate of master %s has been blocked", l->id);
+    l->ready   = 0;
+    l->refused = 1;
+    at_client_stop(l->client);
+}
+
+/**
  * Called when connected to another master.
  *
  * @param c    the session
@@ -448,6 +461,10 @@ static void on_tell(const char *text, void *ctx) {
  */
 static void on_ready(at_client *c, void *ctx) {
     link *l = ctx;
+    if (l->replica->h.blocked(at_client_conn(c), l->replica->ctx)) {
+        refuse_link(l);
+        return;
+    }
     if (at_client_state(c) < l->replica->h.version(l->replica->ctx)) {
         at_log("master %s cannot read what the others save", l->id);
         l->refused = 1;
@@ -855,6 +872,19 @@ at_replica *at_replica_start(at_net *net, const at_replica_options *o, const at_
  */
 void at_replica_compact(at_replica *r) {
     at_journal_compact(r->journal);
+}
+
+/**
+ * Disconnects from the masters whose certificate has been blocked.
+ *
+ * @param r  the replica
+ */
+void at_replica_check_links(at_replica *r) {
+    for (link *l = r->links; l; l = l->next) {
+        if (l->ready && r->h.blocked(at_client_conn(l->client), r->ctx)) {
+            refuse_link(l);
+        }
+    }
 }
 
 /**

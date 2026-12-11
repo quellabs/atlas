@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <uv.h>
 
 /* How long after an upgrade the masters start saving things that the program
@@ -26,6 +27,8 @@
 #ifndef GO_BACK_MS
 #define GO_BACK_MS (10 * 60 * 1000)
 #endif
+
+#define CLOCK_MAX 3600 /* seconds that the clock of an admin may differ from ours */
 
 /* Their numbers are saved, so they never change. */
 enum record {
@@ -40,7 +43,8 @@ enum record {
     R_DOCUMENT,    /* id = name; num = nonce; data = the document */
     R_SECRET,      /* as R_DOCUMENT */
     R_VERSION,     /* num = the AT_STATE_VERSION of the records after it */
-    R_REMOVE,      /* id = a manager; num = nonce. From AT_STATE_REMOVING on */
+    R_REMOVE,      /* id = a manager; num = nonce */
+    R_BLOCK,       /* num = nonce; data = block */
     R_SAVED = 100  /* this and higher: a part of a snapshot, plus its at_saved_kind */
 };
 
@@ -52,6 +56,7 @@ typedef struct link {
     uint64_t     nonce;    /* matches a pending peer to its R_ADMIT */
     int          reported; /* worker: sent its node report */
     int          watching;
+    int          blocked;                /* it is being disconnected: its certificate does not count any more */
     char         logs_of[AT_ID_MAX + 1]; /* the node it waits for, for the output of a task; or "" */
     uint64_t     change, request;        /* admin: the change of masters it waits for, and what it called that */
     at_buf       login;                  /* admin: the login that it wants stored, an at_login; or empty */
@@ -79,7 +84,51 @@ static at_replica_options options     = { .cluster = "atlas", .id = "m1", .path 
  * @return   nonzero if it has
  */
 static int is_accepted(const link *l) {
-    return at_peer_epoch(l->peer) != 0;
+    return at_peer_epoch(l->peer) != 0 && !l->blocked;
+}
+
+/**
+ * Checks whether the certificate at the other end of a connection has been
+ * blocked.
+ *
+ * @param c    the connection, or NULL
+ * @param ctx  not used
+ * @return     nonzero if it has
+ */
+static int is_blocked(const at_conn *c, void *ctx) {
+    (void)ctx;
+    const char *id = c ? at_conn_peer_id(c) : NULL;
+    return id && at_cluster_is_blocked(cluster, id, at_conn_peer_made(c));
+}
+
+/**
+ * Disconnects a peer whose certificate has been blocked.
+ *
+ * @param l  its link
+ */
+static void refuse_blocked(link *l) {
+    at_log("refused %s: its certificate has been blocked", at_conn_peer_id(at_peer_conn(l->peer)));
+    l->blocked = 1;
+    at_peer_reject(l->peer, AT_REJECT_DENIED, NULL, "this certificate has been blocked");
+}
+
+/**
+ * Disconnects everyone whose certificate has been blocked.
+ *
+ * @return  how many had connected to us
+ */
+static size_t disconnect_blocked(void) {
+    size_t n = 0;
+    for (link *l = links; l; l = l->next) {
+        if (!l->blocked && is_blocked(at_peer_conn(l->peer), NULL)) {
+            refuse_blocked(l);
+            n++;
+        }
+    }
+    if (replica) {
+        at_replica_check_links(replica);
+    }
+    return n;
 }
 
 /**
@@ -636,6 +685,41 @@ static void apply_remove(const at_record *r) {
 }
 
 /**
+ * Applies R_BLOCK: blocks certificates, or undoes that, and tells whoever
+ * wanted it. From here on they are of no use, also to those who are connected.
+ *
+ * @param r  the record
+ */
+static void apply_block(const at_record *r) {
+    at_arena arena = { 0 };
+    at_block m;
+    char     message[256];
+    if (at_decode_block(&arena, r->data, r->len, &m) != AT_OK) {
+        at_arena_free(&arena);
+        return;
+    }
+    at_cluster_block(cluster, &m);
+    size_t n = disconnect_blocked();
+    if (replica && at_replica_leading(replica)) {
+        at_log("%s %s the certificates for %s", m.by, m.blocked ? "blocked" : "unblocked", m.id);
+    }
+
+    if (!m.blocked) {
+        snprintf(message, sizeof message, "%s is not blocked any more", m.id);
+    } else if (strcmp(m.id, m.by) == 0) {
+        snprintf(message, sizeof message, "%s is blocked, except for the certificate that you use now and newer ones; %zu disconnected", m.id, n);
+    } else {
+        snprintf(message, sizeof message, "%s is blocked: no certificate made for it until now works any more; %zu disconnected", m.id, n);
+    }
+    for (const link *l = links; l; l = l->next) {
+        if (l->nonce == r->num) {
+            send_outcome(l, AT_MSG_BLOCK, 0, 1, message);
+        }
+    }
+    at_arena_free(&arena);
+}
+
+/**
  * Applies a part of a snapshot.
  *
  * @param r  the record
@@ -703,6 +787,7 @@ static void on_restore(const uint8_t *data, size_t len, void *ctx) {
         }
         load_record(&r);
     }
+    disconnect_blocked();
 }
 
 /**
@@ -782,6 +867,9 @@ static void on_commit(const at_record *r, void *ctx) {
         break;
     case R_REMOVE:
         apply_remove(r);
+        break;
+    case R_BLOCK:
+        apply_block(r);
         break;
     case R_VERSION:
         apply_version(r);
@@ -1313,7 +1401,7 @@ static void list_managers(const link *l, const at_frame *f) {
 static int remove_manager(const link *l, const at_frame *f, at_arena *arena) {
     at_document     m;
     at_manager_info info;
-    char            why[160] = "";
+    char            why[256] = "";
     if (at_decode_document(arena, f->data, f->len, &m) != AT_OK || is_reserved(m.name)) {
         return 0;
     }
@@ -1322,11 +1410,9 @@ static int remove_manager(const link *l, const at_frame *f, at_arena *arena) {
     if (there) {
         char where[64];
         at_peer_address(there->peer, where, sizeof where);
-        snprintf(why, sizeof why, "it is running, at %s, and would start everything again; stop it first", where);
+        snprintf(why, sizeof why, "it is running, at %s, and would start everything again; stop it first, or block it: atlas cert block %s", where, m.name);
     } else if (strcmp(m.name, AT_ADMIN_OWNER) == 0 || !at_cluster_manager(cluster, m.name, &info)) {
         snprintf(why, sizeof why, "there is no such manager");
-    } else if (cluster->version < AT_STATE_REMOVING) {
-        snprintf(why, sizeof why, "the masters can do that when their upgrade is over, ten minutes after the last one");
     }
 
     if (*why) {
@@ -1417,6 +1503,113 @@ static int pass_logs(const char *node, const at_frame *f, at_arena *arena) {
 }
 
 /**
+ * Checks whether the cluster can do without a master.
+ *
+ * @param id  its ID
+ * @return    NULL, also if there is no such master; or why not
+ */
+static const char *need_master(const char *id) {
+    const at_raft_members *list   = at_replica_members(replica);
+    size_t                 voters = 0, others = 0;
+    int                    found = 0;
+    for (size_t i = 0; i < list->n; i++) {
+        const at_raft_member *m    = &list->members[i];
+        int                   same = strcmp(m->id, id) == 0;
+        found |= same;
+        voters += m->voter != 0;
+        others += m->voter && !same && at_replica_heard(replica, m->id);
+    }
+
+    if (found && others < voters / 2 + 1) {
+        return "that is a master, and without it there are too few";
+    }
+    return found && strcmp(id, options.id) == 0 ? "that is the master that leads; stop it first, so that another takes over" : NULL;
+}
+
+/**
+ * Completes a block that an admin wants, with who does it and when, and checks
+ * whether it can be done.
+ *
+ * @param l  the admin's link
+ * @param m  the block
+ * @return   NULL, or why not
+ */
+static const char *complete_block(const link *l, at_block *m) {
+    const at_conn         *c    = at_peer_conn(l->peer);
+    const at_stored_block *last = at_cluster_find_block(cluster, m->id);
+    uint64_t               now  = (uint64_t)time(NULL);
+    m->by                       = at_conn_peer_id(c);
+    m->by_made                  = at_conn_peer_made(c);
+    m->at                       = now;
+    if (!m->by) {
+        return "this cluster has no certificates";
+    }
+    if (!m->blocked) {
+        return last && last->blocked ? NULL : "it is not blocked";
+    }
+    if (m->until > now + CLOCK_MAX || m->until < now - CLOCK_MAX) {
+        return "your clock and that of the leading master differ by more than an hour";
+    }
+    if (!last && at_cluster_count_blocks(cluster) >= AT_MAX_BLOCKS) {
+        return "there are too many already";
+    }
+
+    /* Whoever does it does not shut themselves out. */
+    if (strcmp(m->id, m->by) == 0) {
+        m->until = m->until < m->by_made ? m->until : m->by_made - 1;
+        if (last && last->until >= m->by_made) {
+            return "that would block the certificate that you use now; make a new one first";
+        }
+    }
+    return need_master(m->id);
+}
+
+/**
+ * Handles an admin's wish to block certificates, or to undo that.
+ *
+ * @param l      the admin's link
+ * @param f      the message
+ * @param arena  owns what is decoded
+ * @return       0 if the message is not acceptable
+ */
+static int got_block(const link *l, const at_frame *f, at_arena *arena) {
+    at_block m;
+    at_buf   b = { 0 };
+    if (at_decode_block(arena, f->data, f->len, &m) != AT_OK) {
+        return 0;
+    }
+
+    const char *error = complete_block(l, &m);
+    if (error) {
+        send_outcome(l, AT_MSG_BLOCK, f->request_id, 0, error);
+    } else if (at_encode_block(&b, &m) == AT_OK) {
+        commit(R_BLOCK, "", l->nonce, b.data, b.len);
+    }
+    at_buf_free(&b);
+    return 1;
+}
+
+/**
+ * Lists the blocked certificates for an admin.
+ *
+ * @param l  the admin's link
+ * @param f  the message
+ */
+static void list_blocks(const link *l, const at_frame *f) {
+    at_block     *all  = at_xcalloc(cluster->nblocks + 1, sizeof *all);
+    at_block_list list = { all, (uint32_t)cluster->nblocks };
+    at_buf        b    = { 0 };
+    for (size_t i = 0; i < cluster->nblocks; i++) {
+        all[i] = at_cluster_show_block(&cluster->blocks[i]);
+    }
+    if (at_encode_block_list(&b, &list) == AT_OK) {
+        at_peer_send(l->peer, AT_MSG_BLOCKS, f->request_id, &b);
+    }
+    at_buf_free(&b);
+    free(all);
+}
+
+/**
  * Handles an admin's message about the masters or anything else
  * that only an admin asks.
  *
@@ -1443,6 +1636,13 @@ static int from_admin(link *l, const at_frame *f, at_arena *arena) {
     }
     if (f->type == AT_MSG_MANAGER) {
         return about_manager(l, f, arena);
+    }
+    if (f->type == AT_MSG_BLOCK) {
+        return got_block(l, f, arena);
+    }
+    if (f->type == AT_MSG_BLOCKS) {
+        list_blocks(l, f);
+        return 1;
     }
     if (f->type == AT_MSG_MANAGERS) {
         list_managers(l, f);
@@ -1489,7 +1689,9 @@ static void on_hello(at_peer *p, uint64_t epoch, void *ctx) {
     at_peer_set_data(p, l);
 
     const char *id = at_peer_id(p);
-    if (l->role == AT_ROLE_MASTER && at_peer_program(p)->state < cluster->version) {
+    if (is_blocked(at_peer_conn(p), NULL)) {
+        refuse_blocked(l);
+    } else if (l->role == AT_ROLE_MASTER && at_peer_program(p)->state < cluster->version) {
         at_peer_reject(p, AT_REJECT_VERSION, NULL, "that master cannot read what the others save");
     } else if (l->role == AT_ROLE_MASTER) {
         at_peer_accept(p, 1);
@@ -1879,7 +2081,7 @@ static void run(void) {
  */
 int at_master_main(int argc, char **argv) {
     static const at_server_handlers  handlers = { on_hello, on_message, on_close };
-    static const at_replica_handlers changes  = { on_commit, on_check, on_save, on_restore, on_lead, on_masters, send_to_master, on_master_message, on_version };
+    static const at_replica_handlers changes  = { on_commit, on_check, on_save, on_restore, on_lead, on_masters, send_to_master, on_master_message, on_version, is_blocked };
     parse_args(argc, argv);
     net        = at_open_net(tls_dir);
     last_nonce = at_random64(); /* other masters see our nonces too */

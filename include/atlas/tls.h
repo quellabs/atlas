@@ -10,7 +10,8 @@
 #include <stddef.h>
 
 #define AT_TLS_NAME_MAX 63
-#define AT_CERT_DAYS    1825 /* how long certificates are valid: five years */
+#define AT_CERT_EARLY   86400 /* seconds that they are valid before they are made */
+#define AT_CERT_DAYS    1825  /* how long certificates are valid: five years */
 
 /* The web page has one that it has signed itself, which browsers warn about. */
 #define AT_PAGE_CERT "page-cert.pem"

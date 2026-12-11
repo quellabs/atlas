@@ -4,6 +4,7 @@
 #include "net/program.h"
 
 #include <string.h>
+#include <time.h>
 #include <uv.h>
 
 #define ADDR "127.0.0.1:17420"
@@ -83,6 +84,11 @@ static void test_certificates(void) {
 static void on_hello(at_peer *p, uint64_t epoch, void *ctx) {
     (void)epoch;
     (void)ctx;
+
+    /* The certificates have just been made. */
+    const at_conn *conn = at_peer_conn(p);
+    uint64_t       made = at_conn_peer_made(conn), now = (uint64_t)time(NULL);
+    CHECK(at_conn_peer_id(conn) ? made <= now && made + 600 > now : made == 0);
     seen.hellos++;
     seen.accepted += at_peer_accept(p, 1) == AT_OK;
 }

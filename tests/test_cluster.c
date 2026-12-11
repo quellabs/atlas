@@ -427,6 +427,44 @@ static void seen(uint64_t epoch, const char *id) {
     at_cluster_task_seen(c, epoch, &ref);
 }
 
+static void block(const char *id, int blocked, uint64_t until) {
+    at_block b = { id, (uint8_t)blocked, until, "alice", 5, 6 };
+    at_cluster_block(c, &b);
+}
+
+static void copy_to(int kind, const char *id, uint64_t num, const uint8_t *data, size_t len, void *ctx) {
+    CHECK(at_cluster_load(ctx, kind, id, num, data, len));
+}
+
+static void test_blocks(void) {
+    setup();
+    CHECK(!at_cluster_is_blocked(c, "n1", 0));
+    block("n1", 1, 100);
+    CHECK(at_cluster_is_blocked(c, "n1", 99) && at_cluster_is_blocked(c, "n1", 100) && !at_cluster_is_blocked(c, "n1", 101) && !at_cluster_is_blocked(c, "n2", 1));
+
+    /* It never goes back, not even after it was undone. */
+    block("n1", 1, 50);
+    CHECK(at_cluster_is_blocked(c, "n1", 100));
+    block("n1", 0, 0);
+    CHECK(!at_cluster_is_blocked(c, "n1", 1));
+    block("n1", 1, 60);
+    CHECK(at_cluster_is_blocked(c, "n1", 100) && !at_cluster_is_blocked(c, "n1", 101) && c->nblocks == 4);
+
+    /* It is saved, with who did it. */
+    at_cluster_events e    = { on_node, on_task, NULL };
+    at_cluster       *copy = at_cluster_create(&e);
+    at_cluster_save(c, copy_to, copy);
+    CHECK(copy->nblocks == 4 && at_cluster_is_blocked(copy, "n1", 100) && !copy->blocks[2].blocked);
+    CHECK(strcmp(copy->blocks[2].by, "alice") == 0 && copy->blocks[2].by_made == 5 && copy->blocks[2].at == 6);
+    at_cluster_free(copy);
+
+    /* What counts is kept, whatever is done after it. */
+    for (int i = 0; i < AT_MAX_BLOCKS + 10; i++) {
+        block("n2", i % 2, 10);
+    }
+    CHECK(at_cluster_count_blocks(c) == 2 && c->nblocks == AT_MAX_BLOCKS && at_cluster_is_blocked(c, "n1", 100) && at_cluster_is_blocked(c, "n2", 10));
+}
+
 static void test_managers(void) {
     at_manager_info info;
     setup();
@@ -636,6 +674,7 @@ int main(void) {
     test_report();
     test_forgetting();
     test_seeing();
+    test_blocks();
     test_managers();
     test_snapshot();
     at_cluster_free(c);

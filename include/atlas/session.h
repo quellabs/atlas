@@ -53,6 +53,7 @@ void        at_peer_set_data(at_peer *p, void *data);
 void       *at_peer_data(const at_peer *p);
 
 const at_program *at_peer_program(const at_peer *p);
+const at_conn    *at_peer_conn(const at_peer *p);
 
 /* ---- worker and manager side ---- */
 
@@ -92,6 +93,7 @@ int      at_client_version(const at_client *c);
 int      at_client_state(const at_client *c);
 int      at_client_waiting(const at_client *c);
 
-const char *at_client_other(const at_client *c);
+const char    *at_client_other(const at_client *c);
+const at_conn *at_client_conn(const at_client *c);
 
 #endif

@@ -75,7 +75,7 @@ The roles are worker, manager, admin (the `atlas` command) and master.
 | Master | Worker | `TASK_START`, `TASK_STOP`, and `TASK_FORGET`: the end of this task is on record. `LOGIN`. `LOGIN_CHECK`: does this login work? `LOGIN_CHECKED` comes back |
 | Manager | Master | `WATCH`, `CLAIM`, `TASK_STOP`, and `TASK_SEEN`: it knows how [its task ended](state.md#tasks); for itself only, `DOCUMENT_SET` and `LOGS` |
 | Master | Manager | After `WATCH`: a `NODE` (with what it has left) and a `TASK` for everything there is, then `SYNCED`, then every change as it happens. `CLAIM_RESULT`. `DOCUMENT`: what this manager should do. `SECRET`: what only it may know |
-| Admin | Master | What a manager sends, and `MASTERS`, `MASTER_CHANGE`, `DOCUMENT_SET`, `DOCUMENT_GET`, `SECRET_SET`, `LOGIN_SET`, `MANAGER` (is it connected?), `MANAGERS`, `MANAGER_REMOVE` and `LOGS`, which the master passes on to a worker, and whose answer, `LOG`, comes back |
+| Admin | Master | What a manager sends, and `MASTERS`, `MASTER_CHANGE`, `DOCUMENT_SET`, `DOCUMENT_GET`, `SECRET_SET`, `LOGIN_SET`, `MANAGER` (is it connected?), `MANAGERS`, `MANAGER_REMOVE`, `BLOCK`, `BLOCKS` and `LOGS`, which the master passes on to a worker, and whose answer, `LOG`, comes back |
 | Any | Master, or back | `UPGRADE`, `UPGRADE_RESULT`, `PIECE_GET` and `PIECE`: a new program, and fetching it. `SERVERS`: which server has which. See [upgrade.md](upgrade.md) |
 | Master | Master | `RAFT`. See [raft.md](raft.md). `KEY`: the key of the [logins](security.md#logins-for-registries) |
 

@@ -361,6 +361,16 @@ uint64_t at_peer_epoch(const at_peer *p) {
 }
 
 /**
+ * Returns the connection of a peer.
+ *
+ * @param p  the peer
+ * @return   the connection
+ */
+const at_conn *at_peer_conn(const at_peer *p) {
+    return p->conn;
+}
+
+/**
  * Tells the address of a peer.
  *
  * @param p     the peer
@@ -449,6 +459,16 @@ struct at_client {
     int                fatal; /* reject code, reported once the connection has closed */
     char               message[256];
 };
+
+/**
+ * Returns the connection with the master.
+ *
+ * @param c  the client
+ * @return   the connection, or NULL
+ */
+const at_conn *at_client_conn(const at_client *c) {
+    return c->conn;
+}
 
 /**
  * Called when connected to a master: says hello.

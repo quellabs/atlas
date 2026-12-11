@@ -27,6 +27,7 @@ struct at_tls_session {
     uint8_t            *out; /* to be sent */
     size_t              out_len, out_cap;
     char                role[AT_TLS_NAME_MAX + 1], id[AT_TLS_NAME_MAX + 1];
+    uint64_t            made; /* when the other side's certificate was */
     char                error[256];
 };
 
@@ -66,6 +67,23 @@ static int subject_part(const mbedtls_x509_crt *cert, const char *oid, size_t le
  */
 static int read_names(const mbedtls_x509_crt *cert, char role[AT_TLS_NAME_MAX + 1], char id[AT_TLS_NAME_MAX + 1]) {
     return subject_part(cert, MBEDTLS_OID_AT_ORG_UNIT, MBEDTLS_OID_SIZE(MBEDTLS_OID_AT_ORG_UNIT), role) && subject_part(cert, MBEDTLS_OID_AT_CN, MBEDTLS_OID_SIZE(MBEDTLS_OID_AT_CN), id);
+}
+
+/**
+ * Tells when a certificate was made.
+ *
+ * @param cert  the certificate
+ * @return      the time, in seconds since 1970
+ */
+static uint64_t time_made(const mbedtls_x509_crt *cert) {
+    const mbedtls_x509_time *t = &cert->valid_from;
+
+    /* Years that start in March have their leap day at the end. */
+    int64_t year    = t->mon > 2 ? t->year : t->year - 1;
+    int64_t month   = (t->mon + 9) % 12;
+    int64_t days    = 365 * year + year / 4 - year / 100 + year / 400 + (153 * month + 2) / 5 + t->day - 1 - 719468;
+    int64_t seconds = days * 86400 + t->hour * 3600 + t->min * 60 + t->sec + AT_CERT_EARLY;
+    return seconds > 0 ? (uint64_t)seconds : 0;
 }
 
 /**
@@ -403,6 +421,7 @@ int at_tls_handshake(at_tls_session *s) {
         snprintf(s->error, sizeof s->error, "the other side's certificate has no role and ID");
         return AT_TLS_FAIL;
     }
+    s->made = time_made(cert);
     return 1;
 }
 
@@ -490,4 +509,14 @@ const char *at_tls_peer_role(const at_tls_session *s) {
  */
 const char *at_tls_peer_id(const at_tls_session *s) {
     return s->id;
+}
+
+/**
+ * Tells when the certificate of the other end was made, after the handshake.
+ *
+ * @param s  the session
+ * @return   the time, in seconds since 1970
+ */
+uint64_t at_tls_peer_made(const at_tls_session *s) {
+    return s->made;
 }

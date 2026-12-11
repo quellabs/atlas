@@ -109,6 +109,7 @@ void *at_conn_data(const at_conn *c);
 /* From the peer's certificate, or NULL without TLS. */
 const char *at_conn_peer_role(const at_conn *c);
 const char *at_conn_peer_id(const at_conn *c);
+uint64_t    at_conn_peer_made(const at_conn *c);
 
 void at_conn_peer_addr(const at_conn *c, char *out, size_t size);
 

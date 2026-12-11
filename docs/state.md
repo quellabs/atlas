@@ -1,7 +1,7 @@
 # The cluster state
 
-The masters know four things: **nodes**, **tasks**, the **epoch** of everyone who
-has connected, and **documents**: texts for managers. `src/core/cluster.c` holds them and the rules for changing them.
+The masters know five things: **nodes**, **tasks**, the **epoch** of everyone who
+has connected, **documents**: texts for managers, and **blocked certificates**. `src/core/cluster.c` holds them and the rules for changing them.
 
 That code has no input or output, no clock and no randomness. Applying the same
 changes in the same order always gives the same state. Everything else rests on
@@ -29,6 +29,7 @@ Nothing changes it directly:
 | `DOCUMENT` | An admin, or a manager itself, stores its text. The encrypted logins for registries are one too |
 | `SECRET` | An admin stores a manager's secret |
 | `REMOVE` | An admin removes a [manager](managers.md#listing-and-removing-managers), its tasks and its texts |
+| `BLOCK` | An admin [blocks certificates](security.md#blocking-certificates), or undoes that |
 
 A claim is decided when its record is *applied*, not when it arrives. So all masters
 decide on it, against the same state, and come to the same answer.
