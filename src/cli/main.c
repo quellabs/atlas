@@ -5,6 +5,7 @@
 #include "cli/cert.h"
 #include "cli/config.h"
 #include "cli/create.h"
+#include "cli/files.h"
 #include "cli/password.h"
 #include "cli/programs.h"
 #include "cli/progress.h"
@@ -1094,6 +1095,7 @@ static void print_usage(FILE *out) {
             "  master FOLDER              keeps the state of the cluster\n"
             "  worker FOLDER              runs containers\n"
             "  manager supervisor FOLDER  keeps the services running\n"
+            "  manager NAME -- PROGRAM    a manager of your own, see atlas manager --help\n"
             "The FOLDER has its settings. These make one, to copy to the server:\n"
             "  master --create-config NAME ADDRESS\n"
             "  worker --create-config NAME\n"
@@ -1503,21 +1505,37 @@ static void run(void) {
 }
 
 /**
- * Checks whether a command starts a manager. Exits if that is not one that
- * comes with Atlas.
+ * Runs a manager of one's own.
  *
  * @param argc  number of arguments
- * @param argv  the arguments
- * @return      nonzero if it does
+ * @param argv  "manager", its name or its folder with settings, and the rest
+ * @return      the exit status
  */
-static int starts_manager(int argc, char **argv) {
-    if (argc < 2 || strcmp(argv[1], "manager") != 0) {
-        return 0;
+static int run_manager(int argc, char **argv) {
+    const char *help = "atlas manager --help";
+    if (argc > 1 && strcmp(argv[1], "--create-config") == 0) {
+        return at_create_command("manager", argc - 1, argv + 1);
     }
-    if (argc < 3 || strcmp(argv[2], "supervisor") != 0) {
-        at_misuse("atlas manager supervisor --help", "which manager? Atlas comes with one: atlas manager supervisor");
+    if (argc > 1 && strcmp(argv[1], "--help") == 0) {
+        return at_manager_main(argc, argv, NULL);
     }
-    return 1;
+    at_log_as("manager");
+    if (argc < 2 || argv[1][0] == '-') {
+        at_misuse(help, "which manager? Such as: atlas manager supervisor, or atlas manager batch -- python batch.py");
+    }
+
+    char       *config = at_path_join(argv[1], "config.json");
+    const char *folder = at_path_exists(config) ? argv[1] : NULL;
+    free(config);
+    if (folder) {
+        argv = at_config_args("manager", &argc, argv);
+    } else if (!at_id_valid(argv[1])) {
+        at_misuse(help, "\"%s\" is not a folder with settings, nor a name for a manager, of small letters, digits, dots and dashes", argv[1]);
+    }
+
+    at_install_start();
+    at_keeper_child();
+    return at_manager_main(argc, argv, folder);
 }
 
 /**
@@ -1538,10 +1556,13 @@ static int run_part(int argc, char **argv) {
         { "dev",        at_dev_main        },
     };
 
-    int manager = starts_manager(argc, argv);
+    int manager = argc > 1 && strcmp(argv[1], "manager") == 0;
     if (manager) { /* its name follows */
         argc--;
         argv++;
+    }
+    if (manager && (argc < 2 || strcmp(argv[1], "supervisor") != 0)) {
+        return run_manager(argc, argv);
     }
     for (size_t i = 0; argc > 1 && i < sizeof parts / sizeof *parts; i++) {
         if (strcmp(argv[1], parts[i].name) == 0 && manager == (parts[i].run == at_supervisor_main)) {

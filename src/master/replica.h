@@ -9,10 +9,6 @@
 
 typedef struct at_replica at_replica;
 
-/* The largest message that may become a record: a little less than fits in a
- * frame, so that it fits in other messages. */
-#define AT_MAX_RECORD (AT_FRAME_MAX_PAYLOAD - 4096u)
-
 /* All are required. Only lead may call back into the replica. */
 typedef struct {
     /* Changes the state. Also called for old records, after a start. */

@@ -4,6 +4,7 @@
 #include "atlas/state.h"
 #include "cli/programs.h"
 #include "core/util.h"
+#include "manager/common.h"
 #include "services/plan.h"
 #include "upgrade/install.h"
 #include "upgrade/keeper.h"
@@ -16,7 +17,6 @@
 #include <string.h>
 #include <uv.h>
 
-#define TICK_MS   1000
 #define ENDED_MAX 5 /* tasks of a service that have ended, for the web page */
 
 static at_net     *net;
@@ -475,9 +475,7 @@ static void on_down(at_client *c, int reason, void *ctx) {
     synced      = 0;
     claimed.seq = 0;
     at_web_disconnected();
-    if (reason != AT_CLOSE_SHUTDOWN) {
-        at_log("lost the master (%s); reconnecting", at_close_reason_name(reason));
-    }
+    at_manager_lost(reason);
 }
 
 /**
@@ -591,17 +589,8 @@ static void parse_args(int argc, char **argv, const char **masters, at_client_op
         }
     }
 
-    /* Tasks that were run by hand are not ours to manage. */
-    if (strcmp(id, AT_ADMIN_OWNER) == 0) {
-        at_misuse(HELP, "the ID %s is for tasks that people run", id);
-    }
-
-    if (!o->nmasters) {
-        masters[o->nmasters++] = "127.0.0.1:7400";
-    }
-    o->masters = masters;
     o->standby = standby;
-    o->id      = id;
+    at_manager_options(HELP, o, masters, id);
 }
 
 /**
@@ -612,31 +601,15 @@ static void parse_args(int argc, char **argv, const char **masters, at_client_op
 static void run(const at_client_options *o) {
     static const at_client_handlers handlers = { on_ready, on_message, on_down, on_fatal };
     net                                      = at_open_net(tls_dir);
-    client                                   = at_client_start(net, o, &handlers, NULL);
-    if (!client) {
-        at_die("a master's address, the cluster's name or the ID is not valid; or a master is on another machine, which takes --tls");
-    }
-
+    client                                   = at_manager_connect(net, o, &handlers);
     if (!no_web) {
         at_web_start(&(at_web_host){ net, client, o->cluster, id, web_addr, tls_dir, path != NULL, &whole, &services, &synced, description, restart });
     }
 
-    uv_loop_t  *loop = at_net_loop(net);
-    uv_timer_t  tick;
-    uv_signal_t signals[2];
-    uv_timer_init(loop, &tick);
-    uv_timer_start(&tick, on_tick, TICK_MS, TICK_MS);
-    for (int i = 0; i < 2; i++) {
-        uv_signal_init(loop, &signals[i]);
-        uv_signal_start(&signals[i], on_signal, i ? SIGTERM : SIGINT);
-    }
-    at_net_run(net);
+    at_manager_loop(net, on_tick, on_signal);
 
     at_log("stopping; the services keep running");
     at_web_stop();
-    uv_close((uv_handle_t *)&tick, NULL);
-    uv_close((uv_handle_t *)&signals[0], NULL);
-    uv_close((uv_handle_t *)&signals[1], NULL);
     at_client_stop(client);
     at_net_destroy(net);
     at_client_free(client);
@@ -651,7 +624,7 @@ static void run(const at_client_options *o) {
  */
 int at_supervisor_main(int argc, char **argv) {
     const char      **masters = at_xcalloc((size_t)argc + 1, sizeof *masters);
-    at_client_options o       = { .cluster = "atlas", .role = AT_ROLE_MANAGER, .max_backoff_ms = 5000 };
+    at_client_options o       = { .cluster = "atlas" };
     parse_args(argc, argv, masters, &o);
     if (!load()) {
         at_die("cannot read the services from %s", path);

@@ -1,6 +1,7 @@
 #include "web/state.h"
 
 #include "atlas/state.h"
+#include "core/json.h"
 #include "services/status.h"
 
 #include <stdio.h>
@@ -115,25 +116,14 @@ static size_t count_tasks(const at_view *v, const char *node) {
 static void add_machine(const at_web_state *s, yyjson_mut_doc *doc, yyjson_mut_val *list, const at_node_info *n) {
     yyjson_mut_val *o = yyjson_mut_arr_add_obj(doc, list);
     yyjson_mut_obj_add_str(doc, o, "name", n->id);
-    yyjson_mut_obj_add_str(doc, o, "status", n->status == AT_NODE_UP ? "up" : n->status == AT_NODE_DOWN ? "down"
-                                                                                                        : "lost");
+    yyjson_mut_obj_add_str(doc, o, "status", at_node_status_word(n->status));
     yyjson_mut_obj_add_uint(doc, o, "cpu_used", n->used.cpu_milli);
     yyjson_mut_obj_add_uint(doc, o, "cpu", n->total.cpu_milli);
     yyjson_mut_obj_add_uint(doc, o, "memory_used", n->used.memory);
     yyjson_mut_obj_add_uint(doc, o, "memory", n->total.memory);
     yyjson_mut_obj_add_uint(doc, o, "containers", count_tasks(s->view, n->id));
 
-    yyjson_mut_val *volumes = yyjson_mut_obj_add_arr(doc, o, "volumes");
-    for (uint32_t i = 0; i < n->nvolumes; i++) {
-        yyjson_mut_arr_add_str(doc, volumes, n->volumes[i]);
-    }
-
-    yyjson_mut_val *ports = yyjson_mut_obj_add_arr(doc, o, "ports");
-    for (uint32_t i = 0; i < n->nports; i++) {
-        char name[AT_PORT_NAME];
-        at_view_port_name(&n->ports[i], name);
-        yyjson_mut_arr_add_strcpy(doc, ports, name);
-    }
+    at_json_add_offers(doc, o, n);
 }
 
 /**

@@ -30,7 +30,7 @@ Think of a small company:
   asks the master to fix any difference.
 
 The supervisor is one *manager*: a program that decides what runs, and where. There can be others, for
-other kinds of work.
+other kinds of work: [docs/managers.md](docs/managers.md) is about writing one.
 
 You do not give these three any work directly. You start them once, leave them running, and use
 commands like `atlas deploy`.
@@ -89,7 +89,7 @@ pool. *What* should run is up to separate programs, which Mesos calls frameworks
 |---|---|
 | Master | `atlas master` |
 | Agent on every machine | `atlas worker` |
-| Framework, such as Marathon | `atlas manager supervisor`, or a manager of your own |
+| Framework, such as Marathon | `atlas manager supervisor`, or a [manager of your own](docs/managers.md) |
 | A machine says what it has, a framework what it needs | The same |
 | Tasks survive a restart of the agent | The same |
 

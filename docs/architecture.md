@@ -36,8 +36,8 @@ to, and reports what became of them.
 
 **Managers** decide what runs where; Mesos calls them frameworks. `atlas manager supervisor` is one: it gets a
 description of services and keeps them running. The `atlas` command is one too,
-in a small way: `atlas run` picks a node. Others can be added without changing
-the master.
+in a small way: `atlas run` picks a node. You can [write one](managers.md) in any language, without
+changing the master.
 
 ## Small kernel, independent managers
 
@@ -107,10 +107,11 @@ Linux is the main platform; Windows works too.
 
 | Directory | Contents |
 |---|---|
-| `include/atlas` | What managers written by others would need: messages, sessions |
+| `include/atlas` | Messages, sessions, and what else the parts share |
+| `examples` | A [manager](managers.md) to start from |
 | `src/net` | Frames, connections, TLS, sessions, message encoding |
 | `src/core` | The cluster state and its rules; shared helpers |
 | `src/raft` | Raft itself, without any input or output |
-| `src/master`, `src/worker`, `src/services`, `src/cli` | The parts, and the commands |
+| `src/master`, `src/worker`, `src/services`, `src/manager`, `src/cli` | The parts, and the commands |
 | `src/web` | The supervisor's [web page](web.md) |
 | `tests` | Unit tests; `tools/e2e.sh` tests everything with real containers |

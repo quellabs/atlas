@@ -44,6 +44,7 @@
 #define AT_MAX_MASTERS        9
 #define AT_MAX_ENTRIES        1024 /* of Raft's log, in a message */
 #define AT_ADDR_MAX           63
+#define AT_MAX_RECORD         (AT_FRAME_MAX_PAYLOAD - 4096u) /* a claim or such; a little less than fits in a frame, so that it fits in other messages */
 #define AT_MAX_DOCUMENT       (512u * 1024u)
 #define AT_MAX_LOG            (512u * 1024u)
 #define AT_MAX_LOG_LINES      10000
