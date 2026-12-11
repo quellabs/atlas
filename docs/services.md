@@ -44,6 +44,10 @@ connected is all it asks the masters.
 
 A file holds *all* services. One that is left out is stopped.
 
+If someone has changed the services on the [web page](web.md), `atlas deploy` does not undo that by
+accident: it shows what differs, and stops, unless the file was made from the latest one, or
+`--replace` is added.
+
 For trying things out, `atlas supervisor --services FILE` reads a file of its own instead, and looks every
 second whether it has changed. What was deployed then does not count.
 

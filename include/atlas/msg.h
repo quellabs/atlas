@@ -12,7 +12,7 @@
  * understand: see docs/upgrade.md. Raise the first whenever an encoding
  * changes, and keep the second one lower, so that a running cluster can be
  * upgraded. Both sides of a connection speak the older one's language. */
-#define AT_PROTOCOL_VERSION 6
+#define AT_PROTOCOL_VERSION 7
 #define AT_PROTOCOL_OLDEST  5
 
 #define AT_ID_MAX             63 /* [a-z0-9][a-z0-9._-]* */
@@ -65,7 +65,9 @@ enum at_msg_type {
     AT_MSG_TASK   = 0x0304, /* an at_task_info */
     AT_MSG_SYNCED = 0x0305,
     /* An at_document, for the supervisor that it is named after: what it should
-     * do. Sent after WATCH, if there is one, and whenever it changes. */
+     * do. Sent after WATCH, if there is one, and whenever it changes. Since
+     * version 7 every supervisor also gets the one with the password, and may
+     * send DOCUMENT_SET for its own, and LOGS for its own tasks. */
     AT_MSG_DOCUMENT = 0x0306,
     /* Admins */
     AT_MSG_MASTERS       = 0x0400, /* admin -> master (empty), and an at_master_list back */
@@ -100,6 +102,9 @@ enum at_role {
 };
 
 #define AT_ADMIN_OWNER "cli"
+
+/* The document with the password of the web page; not a supervisor's ID. */
+#define AT_PASSWORD_DOCUMENT "atlas.password"
 
 /* A program, such as this one. */
 typedef struct {
@@ -138,7 +143,7 @@ enum at_reject_code {
 
 typedef struct {
     uint8_t     code;
-    const char *leader; /* address, may be "" */
+    const char *leader; /* address, may be ""; if busy, the other instance's, without a port */
     const char *message;
 } at_reject;
 

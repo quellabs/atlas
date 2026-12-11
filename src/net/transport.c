@@ -268,6 +268,21 @@ static void receive(at_conn *c, const uint8_t *data, size_t n) {
 static void send_bytes(at_conn *c, uint8_t *data, size_t n);
 
 /**
+ * Tells the address of the other end.
+ *
+ * @param c     the connection
+ * @param out   set to the address, without a port
+ * @param size  room in out
+ */
+void at_conn_peer_addr(const at_conn *c, char *out, size_t size) {
+    struct sockaddr_storage sa;
+    int                     len = sizeof sa;
+    if (uv_tcp_getpeername(&c->tcp, (struct sockaddr *)&sa, &len) != 0 || uv_ip_name((const struct sockaddr *)&sa, out, size) != 0) {
+        snprintf(out, size, "someone");
+    }
+}
+
+/**
  * Closes a connection that could not be made secure. The log says why, at most
  * once a second: anyone can make us log this.
  *
@@ -277,12 +292,8 @@ static void send_bytes(at_conn *c, uint8_t *data, size_t n);
 static void conn_insecure(at_conn *c, const char *why) {
     uint64_t now = uv_now(&c->net->loop);
     if (now - c->net->last_warning >= 1000) {
-        struct sockaddr_storage sa;
-        char                    host[64] = "someone";
-        int                     len      = sizeof sa;
-        if (uv_tcp_getpeername(&c->tcp, (struct sockaddr *)&sa, &len) == 0) {
-            uv_ip_name((const struct sockaddr *)&sa, host, sizeof host);
-        }
+        char host[64];
+        at_conn_peer_addr(c, host, sizeof host);
         at_log("no secure connection with %s: %s", host, why);
         c->net->last_warning = now;
     }

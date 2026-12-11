@@ -48,6 +48,7 @@ const char *at_peer_id(const at_peer *p);
 uint64_t    at_peer_epoch(const at_peer *p);
 int         at_peer_standby(const at_peer *p);
 int         at_peer_version(const at_peer *p);
+void        at_peer_address(const at_peer *p, char *out, size_t size);
 void        at_peer_set_data(at_peer *p, void *data);
 void       *at_peer_data(const at_peer *p);
 
@@ -89,5 +90,7 @@ int      at_client_send(at_client *c, uint16_t type, uint64_t request_id, const 
 uint64_t at_client_epoch(const at_client *c);
 int      at_client_version(const at_client *c);
 int      at_client_waiting(const at_client *c);
+
+const char *at_client_other(const at_client *c);
 
 #endif

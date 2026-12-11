@@ -157,7 +157,7 @@ void at_view_remove_task(at_view *v, at_view_task *t) {
     while (v->tasks[i] != t) {
         i++;
     }
-    v->tasks[i] = v->tasks[--v->ntasks];
+    memmove(v->tasks + i, v->tasks + i + 1, (--v->ntasks - i) * sizeof *v->tasks); /* they stay in order */
     at_arena_free(&t->arena);
     free(t);
 }

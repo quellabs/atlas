@@ -19,17 +19,17 @@ static int is_copy(const at_view_task *t, const char *owner, const at_service *s
 }
 
 /**
- * Checks whether a copy was made from the service's current description, going
- * by its ID.
+ * Checks whether a copy is as it should be: made from the service's current
+ * description, going by its ID, and not to be replaced.
  *
  * @param t  the copy
  * @param s  the service
- * @return   nonzero if it was
+ * @return   nonzero if it is
  */
 int at_plan_is_current(const at_view_task *t, const at_service *s) {
     char prefix[AT_ID_MAX + 1];
     int  n = snprintf(prefix, sizeof prefix, "%s.%s.", s->task.group, s->hash);
-    return strncmp(t->info.status.task.id, prefix, (size_t)n) == 0;
+    return !t->outdated && strncmp(t->info.status.task.id, prefix, (size_t)n) == 0;
 }
 
 /**

@@ -361,6 +361,17 @@ uint64_t at_peer_epoch(const at_peer *p) {
 }
 
 /**
+ * Tells the address of a peer.
+ *
+ * @param p     the peer
+ * @param out   set to the address, without a port
+ * @param size  room in out
+ */
+void at_peer_address(const at_peer *p, char *out, size_t size) {
+    at_conn_peer_addr(p->conn, out, size);
+}
+
+/**
  * Tells whether a peer would rather wait than take over from another.
  *
  * @param p  the peer
@@ -427,6 +438,7 @@ struct at_client {
     at_backoff         backoff;
     at_backoff         first_backoff;          /* after a connection that worked */
     char               redirect[ADDR_MAX + 1]; /* "" = none */
+    char               other[ADDR_MAX + 1];    /* where the instance is that we wait for, or "" */
     char               addr[ADDR_MAX + 1];     /* of the master last tried */
     int                version;                /* of the language to speak */
     int                older;                  /* try that same master again, in an older one */
@@ -498,6 +510,7 @@ static int handle_session_frame(at_client *c, const at_frame *f) {
                     at_log("standing by: another instance is connected");
                 }
                 c->waiting = 1;
+                snprintf(c->other, sizeof c->other, "%s", m.code == AT_REJECT_BUSY ? m.leader : "");
             } else if (m.code == AT_REJECT_VERSION && c->version > AT_PROTOCOL_OLDEST) {
                 c->older = 1;
             } else if (m.code != AT_REJECT_NOT_LEADER) {
@@ -733,4 +746,14 @@ int at_client_version(const at_client *c) {
  */
 int at_client_waiting(const at_client *c) {
     return c->waiting;
+}
+
+/**
+ * Tells where the instance is that we are waiting for.
+ *
+ * @param c  the client
+ * @return   its address, without a port; or "" if that is not known
+ */
+const char *at_client_other(const at_client *c) {
+    return c->other;
 }

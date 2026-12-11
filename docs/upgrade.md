@@ -119,6 +119,12 @@ that has been upgraded can pass on what it runs.
 **The leader goes last.** Every change of leader interrupts claims for a second or two, and this way
 there is only one.
 
+## Language 7
+
+It lets supervisors change their document and read logs, for the [web page](web.md). Upgrade the
+masters first, as `atlas upgrade` does by itself: with older masters a supervisor shows the page, but
+nothing can be changed on it, and no password reaches it.
+
 ## What it does not do yet
 
 - **Each kind of machine needs its own program.** With both Linux and Windows servers, run the

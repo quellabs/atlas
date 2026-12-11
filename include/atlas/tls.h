@@ -12,6 +12,10 @@
 #define AT_TLS_NAME_MAX 63
 #define AT_CERT_DAYS    1825 /* how long certificates are valid: five years */
 
+/* The web page has one that it has signed itself, which browsers warn about. */
+#define AT_PAGE_CERT "page-cert.pem"
+#define AT_PAGE_KEY  "page-key.pem"
+
 typedef struct at_tls at_tls;
 
 at_tls *at_tls_load(const char *dir, char *error, size_t size);
@@ -19,5 +23,6 @@ void    at_tls_free(at_tls *t);
 
 int at_cert_create_ca(const char *dir, char *error, size_t size);
 int at_cert_issue(const char *ca_dir, const char *role, const char *id, const char *dir, int days, char *error, size_t size);
+int at_cert_make_page(const char *dir, char *error, size_t size);
 
 #endif

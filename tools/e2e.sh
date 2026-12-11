@@ -38,7 +38,7 @@ END
     eval "worker$1=$!"
 }
 start_services() {
-    (cd "$dir" && exec "$bin/atlas" supervisor --cluster $cluster --master $ATLAS_MASTER --tls services --services services.json 2>>services.log) &
+    (cd "$dir" && exec "$bin/atlas" supervisor --cluster $cluster --master $ATLAS_MASTER --tls services --no-web --services services.json 2>>services.log) &
     services=$!
 }
 # Describes a service that stops quickly when asked to.
@@ -352,7 +352,7 @@ start_worker() {
     eval "worker$1=$!"
 }
 start_services() {
-    (cd "$dir" && exec "$bin/atlas" supervisor --cluster $cluster --master $first --master $second --master $third --tls services --services services.json 2>>services.log) &
+    (cd "$dir" && exec "$bin/atlas" supervisor --cluster $cluster --master $first --master $second --master $third --tls services --no-web --services services.json 2>>services.log) &
     services=$!
 }
 service 2 $image one
@@ -415,7 +415,7 @@ check "three again" within 15 "^m$old .* up +yes" atlas masters
 # The services move into the cluster.
 kill -9 $services
 standby() { # number
-    "$bin/atlas" supervisor --cluster $cluster --master $first --master $second --master $third --tls services --standby 2>>"$dir/standby$1.log" &
+    "$bin/atlas" supervisor --cluster $cluster --master $first --master $second --master $third --tls services --web 127.0.0.1:1778$1 --standby 2>>"$dir/standby$1.log" &
     eval "s$1=$!"
 }
 standby 1
@@ -437,6 +437,52 @@ check "a change is carried out" within 40 "deployed: 2" deployed
 check "deploying it again has nothing to wait for" within 1 "all is well" atlas deploy services.json
 check "the status shows it" within 1 "^web +2 of 2 +running" atlas status
 check "a service's output can be read" within 1 "==> services/web" atlas logs web
+# The web page.
+page=https://127.0.0.1:17781
+web() { curl -sk -m 15 -b jar -c jar -w ' %{http_code}' -H 'X-Atlas: 1' "$@"; }
+password() { echo "$1" | atlas password; }
+login() { web -d '{"password":"'"$1"'"}' $page/api/login; }
+change() { # service, whether it is new, JSON, base
+    base=${4:-$(web $page/api/state | sed 's/.*"base":"\([^"]*\)".*/\1/')}
+    web -d '{"name":"'$1'","new":'$2',"base":"'$base'","service":'"$3"'}' $page/api/service
+}
+paged='{"image":"'$image'","memory":"16m","args":["sh","-c","echo hello-page; trap exit TERM; while :; do sleep 0.2; done"]}'
+check "there is a web page" within 5 "<title>Atlas" web $page/
+check "without https too" within 1 "Location: https://127.0.0.1:17781/" curl -si http://127.0.0.1:17781/
+check "it is of no use without a password" within 1 '"password":false.* 401' web $page/api/state
+check "which can be set" within 1 "password is set" password "the first password"
+check "not a short one" within 1 "at least 10" password "short"
+check "then it has to be given" within 2 '"password":true.* 401' web $page/api/state
+check "for the services too" within 1 " 401" web $page/services.json
+check "a wrong one does not work" within 1 " 403" login "the wrong password"
+check "the right one does" within 1 " 200" login "the first password"
+check "the page shows the services" within 1 '"name":"web".*"running":2' web $page/api/state
+check "and the machines" within 1 '"name":"e2e-2","status":"up"' web $page/api/state
+check "another site cannot use it" within 1 " 403" web -H 'Origin: https://example.org' -d '{"name":"web"}' $page/api/restart
+check "in no way" within 1 "403" curl -sk -b jar -w '%{http_code}' -d '{"name":"web"}' $page/api/restart
+check "a service can be added there" within 1 " 200" change paged true "$paged"
+check "it runs" within 20 "^paged +1 of 1" atlas status
+check "not twice" within 1 "already.* 409" change paged true "$paged"
+check "nor by someone who has not seen it" within 1 "Someone else.* 409" change paged false "$paged" 0000000000000000
+check "nor a wrong one" within 1 "image.* 400" change wrong true '{"count":1}'
+output() { web "$page/api/logs?task=$(web $page/api/state | grep -o 'paged\.[0-9a-f]*\.[0-9a-f]*' | head -n 1)"; }
+check "its output can be read" within 5 "hello-page" output
+check "that of others cannot" within 1 " 404" web "$page/api/logs?task=f"
+old=$(containers | grep T-paged)
+check "it can be restarted" within 1 " 200" web -d '{"name":"paged"}' $page/api/restart
+check "that makes a new container" absent 25 "$old" containers
+check "which runs" within 20 "^paged +1 of 1" atlas status
+check "deploying a file does not undo that" within 1 "paged: it is not in the file" atlas deploy services.json
+check "by accident" within 1 "^paged +1 of 1" atlas status
+"$bin/atlas" --cluster $cluster services >page.json
+check "but one made from it can be deployed" within 1 "all is well" atlas deploy page.json
+check "another one only with --replace" within 1 "all is well" atlas deploy --replace services.json
+check "that removes what is not in it" absent 15 T-paged containers
+check "a new password" within 1 "password is set" password "the second password"
+check "logs everyone out" within 2 " 401" web $page/api/state
+check "the masters do not know it" [ -z "$(grep -l "second password" *.journal)" ]
+check "the page of a spare says so" within 1 "is a spare" web https://127.0.0.1:17782/
+
 service 2 atlas-e2e-no-such-image:1 bad
 check "deploying a bad version says so" within 1 "not all is well" atlas deploy services.json
 check "and so does the status" within 1 "^web +0 of 2 +failing: .*pull access denied.*old version: 1" atlas status
@@ -465,6 +511,8 @@ docker kill $(containers | grep T-web | head -n 1) >/dev/null
 check "the status shows that no supervisor is there" within 1 "No supervisor is connected|^web +. of 2" atlas status
 check "the second takes over" within 40 "connected to the master" cat "$dir/standby2.log"
 check "and replaces a copy" within 25 "copies: 2" copies
+page=https://127.0.0.1:17782
+check "its page takes over too" within 5 " 200" login "the second password"
 standby 1
 services="$s1 $s2"
 check "the first now stands by" within 10 "standing by" sh -c "tail -n 1 '$dir/standby1.log'"

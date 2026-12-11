@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atlas</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/page.css">
+</head>
+<body>
+
+<header>
+  <h1>Atlas <span id="cluster"></span></h1>
+  <nav id="menu" hidden>
+    <a href="/services.json" download="services.json">Download services.json</a>
+    <button id="logout" class="plain">Log out</button>
+  </nav>
+</header>
+
+<p id="notice" class="notice" role="status" hidden></p>
+
+<main id="login" hidden>
+  <form id="login-form" class="card narrow">
+    <label>Password
+      <input id="password" type="password" autocomplete="current-password" required>
+    </label>
+    <p id="login-error" class="error" role="alert" hidden></p>
+    <button class="main">Log in</button>
+  </form>
+</main>
+
+<main id="no-password" hidden>
+  <div class="card narrow">
+    <h2>No password yet</h2>
+    <p>Set one first. On your own computer:</p>
+    <pre>atlas password</pre>
+  </div>
+</main>
+
+<main id="page" hidden>
+  <section>
+    <div class="title">
+      <h2>Services</h2>
+      <button id="add" class="main">Add service</button>
+    </div>
+    <div id="services" class="list"></div>
+  </section>
+  <section id="others-part" hidden>
+    <h2>Other containers</h2>
+    <div id="others" class="list"></div>
+  </section>
+  <section>
+    <h2>Machines</h2>
+    <div id="machines" class="list"></div>
+  </section>
+</main>
+
+<dialog id="edit">
+  <form id="edit-form">
+    <h2 id="edit-title"></h2>
+    <label id="name-part">Name
+      <input id="f-name" pattern="[a-z0-9][a-z0-9._\-]*" autocomplete="off" spellcheck="false" placeholder="web">
+    </label>
+    <label>Image
+      <input id="f-image" required autocomplete="off" spellcheck="false" placeholder="nginx:1.29">
+    </label>
+    <div class="row">
+      <label>Copies <input id="f-count" type="number" min="0" max="1000" placeholder="1"></label>
+      <label>CPUs <input id="f-cpu" type="number" min="0.001" step="any" placeholder="0.1"></label>
+      <label>Memory <input id="f-memory" autocomplete="off" placeholder="64m"></label>
+    </div>
+    <label>Ports <small>one on each line, as MACHINE:CONTAINER; add /local to keep it on that machine</small>
+      <textarea id="f-ports" rows="2" spellcheck="false" placeholder="8080:80"></textarea>
+    </label>
+    <details id="more">
+    <summary>More settings</summary>
+    <label>Volumes <small>one on each line, as VOLUME:PATH; add :ro to only read it</small>
+      <textarea id="f-mounts" rows="2" spellcheck="false" placeholder="app-data:/data"></textarea>
+    </label>
+    <label>Environment <small>one on each line, as NAME=VALUE</small>
+      <textarea id="f-env" rows="3" spellcheck="false" placeholder="MODE=production"></textarea>
+    </label>
+    <label>Command <small>one part on each line; leave it empty for what the image does by itself</small>
+      <textarea id="f-args" rows="2" spellcheck="false"></textarea>
+    </label>
+    <label>Health check <small>a command that succeeds if a copy works</small>
+      <input id="f-health" autocomplete="off" spellcheck="false" placeholder="curl -fs http://localhost/">
+    </label>
+    </details>
+    <p id="edit-error" class="error" role="alert" hidden></p>
+    <div class="buttons">
+      <button type="button" data-close>Cancel</button>
+      <button class="main">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="ask">
+  <h2 id="ask-title"></h2>
+  <p id="ask-text"></p>
+  <div class="buttons">
+    <button type="button" data-close>Cancel</button>
+    <button type="button" id="ask-yes" class="main"></button>
+  </div>
+</dialog>
+
+<dialog id="logs" class="wide">
+  <h2 id="logs-title"></h2>
+  <pre id="logs-text"></pre>
+  <div class="buttons">
+    <button type="button" id="logs-again">Refresh</button>
+    <button type="button" data-close>Close</button>
+  </div>
+</dialog>
+
+<script src="/page.js"></script>
+</body>
+</html>

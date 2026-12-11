@@ -16,6 +16,7 @@ typedef struct {
     /* For the supervisor's own use; kept when the task changes. */
     uint64_t running_since; /* when we first saw it running, or 0 */
     int      stopping;      /* it has to stop: we asked for that, or the master says so */
+    int      outdated;      /* it is to be replaced, though its service has not changed */
     int      ended_before;  /* it had ended when we began to pay attention */
 } at_view_task;
 

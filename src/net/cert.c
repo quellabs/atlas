@@ -26,7 +26,7 @@ typedef struct {
 
 /* A certificate to make. */
 typedef struct {
-    const char         *subject;
+    const char         *subject, *issuer;
     mbedtls_pk_context *key, *issuer_key;
     int                 is_ca, is_server;
     int                 days;
@@ -136,7 +136,7 @@ static int make_cert(const request *q, unsigned char pem[PEM_MAX]) {
     ok               = ok && mbedtls_x509write_crt_set_serial_raw(&w, serial, sizeof serial) == 0;
 
     ok = ok && mbedtls_x509write_crt_set_subject_name(&w, q->subject) == 0;
-    ok = ok && mbedtls_x509write_crt_set_issuer_name(&w, CA_NAME) == 0;
+    ok = ok && mbedtls_x509write_crt_set_issuer_name(&w, q->issuer) == 0;
     ok = ok && mbedtls_x509write_crt_set_basic_constraints(&w, q->is_ca, q->is_ca ? 0 : -1) == 0;
     ok = ok && mbedtls_x509write_crt_set_subject_key_identifier(&w) == 0;
     ok = ok && mbedtls_x509write_crt_set_authority_key_identifier(&w) == 0;
@@ -197,7 +197,7 @@ static int write_file(const char *dir, const char *name, const unsigned char *te
 /**
  * Makes a key and a certificate for it, and writes both to files.
  *
- * @param q          the request; a CA signs its own certificate
+ * @param q          the request; without the issuer's key, it signs itself
  * @param dir        the directory
  * @param cert_name  the certificate's file name
  * @param key_name   the key's file name
@@ -211,7 +211,7 @@ static int make_files(const request *q, const char *dir, const char *cert_name, 
 
     request full = *q;
     full.key     = &pk;
-    if (q->is_ca) {
+    if (!q->issuer_key) {
         full.issuer_key = &pk;
     }
 
@@ -236,11 +236,35 @@ static int make_files(const request *q, const char *dir, const char *cert_name, 
  */
 int at_cert_create_ca(const char *dir, char *error, size_t size) {
     report  r = { error, size };
-    request q = { .subject = CA_NAME, .is_ca = 1, .days = CA_DAYS };
+    request q = { .subject = CA_NAME, .issuer = CA_NAME, .is_ca = 1, .days = CA_DAYS };
     if (psa_crypto_init() != PSA_SUCCESS) {
         return fail(&r, "cannot initialize", "cryptography");
     }
     return make_files(&q, dir, "ca.pem", "ca-key.pem", &r);
+}
+
+/**
+ * Makes the certificate of the web page, in place of any that is there.
+ *
+ * @param dir    the directory to put it in
+ * @param error  set to what is wrong
+ * @param size   room in error
+ * @return       nonzero on success
+ */
+int at_cert_make_page(const char *dir, char *error, size_t size) {
+    static const char *const files[] = { AT_PAGE_CERT, AT_PAGE_KEY };
+    report                   r       = { error, size };
+    request                  q       = { .subject = "CN=Atlas page", .issuer = "CN=Atlas page", .is_server = 1, .days = AT_CERT_DAYS };
+    if (psa_crypto_init() != PSA_SUCCESS) {
+        return fail(&r, "cannot initialize", "cryptography");
+    }
+
+    for (size_t i = 0; i < 2; i++) {
+        char path[1024];
+        snprintf(path, sizeof path, "%s/%s", dir, files[i]);
+        remove(path);
+    }
+    return make_files(&q, dir, AT_PAGE_CERT, AT_PAGE_KEY, &r);
 }
 
 /**
@@ -321,7 +345,7 @@ int at_cert_issue(const char *ca_dir, const char *role, const char *id, const ch
     int ok = read_ca(ca_dir, ca, &key, &r);
     if (ok) {
         char    subject[128];
-        request q = { .subject = subject, .issuer_key = &key, .is_server = strcmp(role, "master") == 0, .days = days };
+        request q = { .subject = subject, .issuer = CA_NAME, .issuer_key = &key, .is_server = strcmp(role, "master") == 0, .days = days };
         snprintf(subject, sizeof subject, "OU=%s,CN=%s", role, id);
         ok = make_files(&q, dir, "cert.pem", "key.pem", &r) && write_file(dir, "ca.pem", ca, &r);
     }

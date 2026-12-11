@@ -11,8 +11,8 @@ which gives everyone a certificate with two things in it:
 | Who | May |
 |---|---|
 | `worker` | Connect as the node in its certificate, and report on that node's tasks |
-| `supervisor` | Connect with the ID in its certificate, claim resources, and stop its own tasks |
-| `admin` | Run tasks, stop any task, deploy services, read the output of any task, and add and remove masters |
+| `supervisor` | Connect with the ID in its certificate, claim resources, stop its own tasks and read their output, and replace its own document |
+| `admin` | Run tasks, stop any task, deploy services, read the output of any task, set the password of the web page, and add and remove masters |
 | `master` | Be connected to, and take part in Raft |
 
 Replacing the Atlas program on the servers takes the CA's key, which none of these have: see
@@ -26,6 +26,11 @@ Only TLS 1.3 is used, with ECDSA P-256 keys. Session resumption is left out, and
 is everything in mbedTLS that Atlas does not need (`cmake/mbedtls_config.h`).
 
 Host names are not checked: addresses change, and what matters is the role.
+
+## The web page
+
+Browsers have no certificate, so the supervisor's [web page](web.md) wants a password instead. It
+uses TLS too, with a certificate that the supervisor has signed itself.
 
 ## Without certificates
 

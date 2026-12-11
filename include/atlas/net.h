@@ -110,6 +110,8 @@ void *at_conn_data(const at_conn *c);
 const char *at_conn_peer_role(const at_conn *c);
 const char *at_conn_peer_id(const at_conn *c);
 
+void at_conn_peer_addr(const at_conn *c, char *out, size_t size);
+
 /* Reconnect delay: random in [0, cap], where cap doubles on each call. */
 typedef struct {
     uint32_t cap_ms;

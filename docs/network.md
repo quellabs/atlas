@@ -61,7 +61,7 @@ Reasons for REJECT:
 |---|---|
 | Not the leader | Connects to the leader, whose address it may have been told |
 | Fenced: a newer instance has the ID | Stops, or stands by |
-| Busy: another instance is connected, and this one stands by | Tries again later |
+| Busy: another instance is connected, and this one stands by. It is told where that is | Tries again later |
 | Wrong version | Tries again in the older version, if it knows one, or else stops |
 | Wrong cluster, denied | Stops |
 
@@ -73,8 +73,8 @@ The roles are worker, supervisor, admin (the `atlas` command) and master.
 |---|---|---|
 | Worker | Master | `NODE_REPORT` after every connect: the node, and all its containers. `TASK_STATUS` when one changes |
 | Master | Worker | `TASK_START`, `TASK_STOP`, and `TASK_FORGET`: the end of this task is on record |
-| Supervisor | Master | `WATCH`, `CLAIM`, `TASK_STOP` |
-| Master | Supervisor | After `WATCH`: a `NODE` and a `TASK` for everything there is, then `SYNCED`, then every change as it happens. `CLAIM_RESULT`. `DOCUMENT`: what this supervisor should do |
+| Supervisor | Master | `WATCH`, `CLAIM`, `TASK_STOP`; for itself only, `DOCUMENT_SET` and `LOGS` |
+| Master | Supervisor | After `WATCH`: a `NODE` and a `TASK` for everything there is, then `SYNCED`, then every change as it happens. `CLAIM_RESULT`. `DOCUMENT`: what this supervisor should do; another one has the password of the web page |
 | Admin | Master | What a supervisor sends, and `MASTERS`, `MASTER_CHANGE`, `DOCUMENT_SET`, `DOCUMENT_GET`, `SUPERVISOR` (is it connected?) and `LOGS`, which the master passes on to a worker, and whose answer, `LOG`, comes back |
 | Any | Master, or back | `UPGRADE`, `UPGRADE_RESULT`, `PIECE_GET` and `PIECE`: a new program, and fetching it. `SERVERS`: which server has which. See [upgrade.md](upgrade.md) |
 | Master | Master | `RAFT`. See [raft.md](raft.md) |

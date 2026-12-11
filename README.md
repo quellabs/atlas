@@ -13,6 +13,7 @@ platform; Windows works too.
 - [Trying it on one machine](#trying-it-on-one-machine)
 - [Setting up a cluster](#setting-up-a-cluster)
 - [Running services](#running-services)
+- [The web page](#the-web-page)
 - [Daily operation](#daily-operation)
 - [When something fails](#when-something-fails)
 - [What it does not do yet](#what-it-does-not-do-yet)
@@ -404,6 +405,25 @@ atlas run --wait --mount app-data:/data my-app:1.2 ./migrate.sh
 With `--wait` the command lasts as long as the task and returns its exit code. What you start with
 `atlas run` is not restarted when it ends. Run `atlas` by itself for all options.
 
+## The web page
+
+You can also see and change the services in a browser. Set a password first, on your own computer:
+
+```
+atlas password
+```
+
+Then open `https://SERVER:7480`, where `SERVER` is the server that the supervisor runs on. The
+browser warns about the certificate once; let it go on. With `atlas dev` it is
+`http://127.0.0.1:7480`.
+
+Everyone who can reach that server can reach the page, but it is of no use without the password. If
+you do not want a page, put `"web": false` in the supervisor's `config.json`.
+
+If services were changed on the page, `atlas deploy` does not undo that by accident: it shows what
+differs, and stops. `atlas services > services.json` gets the latest, and `atlas deploy --replace`
+goes ahead. [docs/web.md](docs/web.md) has the details.
+
 ## Daily operation
 
 | To | Do |
@@ -411,6 +431,7 @@ With `--wait` the command lasts as long as the task and returns its exit code. W
 | See the machines and their volumes | `atlas nodes` |
 | See how the services are doing | `atlas status` |
 | See what runs | `atlas tasks`, or with `--all` also what has ended |
+| See and change the services in a browser | `atlas password`, then [the web page](#the-web-page) |
 | See the masters, and which one leads | `atlas masters` |
 | Read the output of a service or task | `atlas logs NAME` |
 | Stop a task | `atlas stop OWNER/ID`. One of a service is started again |

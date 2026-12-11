@@ -112,4 +112,5 @@ Linux is the main platform; Windows works too.
 | `src/core` | The cluster state and its rules; shared helpers |
 | `src/raft` | Raft itself, without any input or output |
 | `src/master`, `src/worker`, `src/services`, `src/cli` | The parts, and the commands |
+| `src/web` | The supervisor's [web page](web.md) |
 | `tests` | Unit tests; `tools/e2e.sh` tests everything with real containers |

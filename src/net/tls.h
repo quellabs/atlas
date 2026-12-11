@@ -12,6 +12,8 @@
 
 typedef struct at_tls_session at_tls_session;
 
+at_tls *at_tls_load_page(const char *dir);
+
 int at_tls_signed(at_tls *t, const uint8_t hash[32], const uint8_t *signature, size_t len);
 
 at_tls_session *at_tls_open(at_tls *t, int server);

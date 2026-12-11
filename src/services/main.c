@@ -8,6 +8,7 @@
 #include "upgrade/install.h"
 #include "upgrade/keeper.h"
 #include "upgrade/updater.h"
+#include "web/web.h"
 
 #include <signal.h>
 #include <stdio.h>
@@ -15,7 +16,8 @@
 #include <string.h>
 #include <uv.h>
 
-#define TICK_MS 1000
+#define TICK_MS   1000
+#define ENDED_MAX 5 /* tasks of a service that have ended, for the web page */
 
 static at_net     *net;
 static at_client  *client;
@@ -24,6 +26,7 @@ static const char *tls_dir;
 static int         exit_status;
 
 static at_view           view;
+static at_view           whole;  /* the same with everything, for the web page */
 static int               synced; /* the view is complete */
 static at_services       services;
 static at_service_state *states; /* one for each of the services */
@@ -33,6 +36,8 @@ static char       *text; /* the description of the services as last seen, valid 
 static size_t      text_len;
 static int         described; /* we have had a valid one */
 static int         standby;
+static const char *web_addr; /* where the web page is, or NULL for the default */
+static int         no_web;
 
 /* The claim we are waiting for. One at a time: the next one can then see what
  * the last one took. */
@@ -131,10 +136,13 @@ static void got_document(const at_frame *f) {
     if (at_decode_document(&arena, f->data, f->len, &m) != AT_OK) {
         at_die("bad message from the master");
     }
-    if (!path) { /* otherwise the file counts */
+    if (strcmp(m.name, AT_PASSWORD_DOCUMENT) == 0) {
+        at_web_password(&m);
+    } else if (!path) { /* otherwise the file counts */
         char *fresh = at_xcalloc(1, m.len + 1);
         memcpy(fresh, m.data, m.len);
         use_text(fresh, m.len, "deployed");
+        at_web_saved();
     }
     at_arena_free(&arena);
 }
@@ -246,7 +254,59 @@ static void reconcile(void) {
     }
 }
 
+/**
+ * Replaces all copies of a service, one after the other, as if its description
+ * had changed.
+ *
+ * @param service  its name
+ */
+static void restart(const char *service) {
+    for (size_t i = 0; i < view.ntasks; i++) {
+        at_view_task *t = view.tasks[i];
+        if (strcmp(t->info.group, service) == 0) {
+            at_view_task *same = at_view_find_task(&whole, id, t->info.status.task.id);
+            t->outdated        = 1;
+            if (same) {
+                same->outdated = 1;
+            }
+        }
+    }
+}
+
+/**
+ * Returns the description of the services.
+ *
+ * @param len  set to its length
+ * @return     the description, or NULL
+ */
+static const char *description(size_t *len) {
+    *len = text_len;
+    return text;
+}
+
 /* ---- what the master told us ---- */
+
+/**
+ * Remembers a task for the web page. Of those that have ended, only the last
+ * ones of each group.
+ *
+ * @param f  the master's message
+ */
+static void got_any_task(const at_frame *f) {
+    const at_view_task *t     = at_view_got_task(&whole, f);
+    at_view_task       *first = NULL;
+    size_t              n     = 0;
+    for (size_t i = 0; t && i < whole.ntasks; i++) {
+        at_view_task *o = whole.tasks[i];
+        if (at_task_final(o->info.status.state) && strcmp(o->info.group, t->info.group) == 0 && strcmp(o->info.status.task.owner, t->info.status.task.owner) == 0) {
+            first = first ? first : o;
+            n++;
+        }
+    }
+    if (n > ENDED_MAX) {
+        at_view_remove_task(&whole, first);
+    }
+}
 
 /**
  * Handles the end of one of our tasks.
@@ -337,6 +397,7 @@ static void on_ready(at_client *c, void *ctx) {
     at_log("connected to the master");
     at_keeper_ready();
     at_view_clear(&view);
+    at_view_clear(&whole);
     at_client_send(c, AT_MSG_WATCH, 0, &empty);
 }
 
@@ -357,11 +418,14 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
     at_arena        arena = { 0 };
     at_claim_result result;
     if (f->type == AT_MSG_NODE) {
-        if (!at_view_got_node(&view, f)) {
+        if (!at_view_got_node(&view, f) || !at_view_got_node(&whole, f)) {
             at_die("bad message from the master");
         }
     } else if (f->type == AT_MSG_TASK) {
+        got_any_task(f);
         got_task(f);
+    } else if (f->type == AT_MSG_LOG) {
+        at_web_log(f);
     } else if (f->type == AT_MSG_SYNCED) {
         synced = 1;
         if (!described) {
@@ -392,6 +456,7 @@ static void on_down(at_client *c, int reason, void *ctx) {
     (void)ctx;
     synced      = 0;
     claimed.seq = 0;
+    at_web_disconnected();
     if (reason != AT_CLOSE_SHUTDOWN) {
         at_log("lost the master (%s); reconnecting", at_close_reason_name(reason));
     }
@@ -426,6 +491,7 @@ static void on_tick(uv_timer_t *timer) {
     }
     load();
     reconcile();
+    at_web_tick();
 }
 
 /**
@@ -444,7 +510,7 @@ static void on_signal(uv_signal_t *s, int sig) {
 
 #define HELP "atlas supervisor --help"
 
-static const char *const options[] = { "--master", "--cluster", "--tls", "--id", "--services", NULL };
+static const char *const options[] = { "--master", "--cluster", "--tls", "--id", "--services", "--web", NULL };
 
 /**
  * Explains the options and exits.
@@ -462,7 +528,10 @@ static void usage(void) {
            "                    ID that is in use takes over from the other\n"
            "  --standby         instead, wait until the other is gone\n"
            "  --services FILE   run the services in FILE, and follow changes to it, instead of\n"
-           "                    those that were deployed\n");
+           "                    those that were deployed\n"
+           "  --web ADDR        where the web page is; default port 7480, on 127.0.0.1 without\n"
+           "                    certificates, and otherwise on all addresses of this machine\n"
+           "  --no-web          no web page\n");
     exit(0);
 }
 
@@ -482,6 +551,11 @@ static void parse_args(int argc, char **argv, const char **masters, at_client_op
         if (strcmp(argv[i], "--standby") == 0) {
             standby = 1;
             i--;
+        } else if (strcmp(argv[i], "--no-web") == 0) {
+            no_web = 1;
+            i--;
+        } else if (i + 1 < argc && strcmp(argv[i], "--web") == 0) {
+            web_addr = argv[i + 1];
         } else if (i + 1 == argc) {
             at_bad_option(HELP, options, argv[i], NULL);
         } else if (strcmp(argv[i], "--master") == 0) {
@@ -525,6 +599,10 @@ static void run(const at_client_options *o) {
         at_die("a master's address, the cluster's name or the ID is not valid; or a master is on another machine, which takes --tls");
     }
 
+    if (!no_web) {
+        at_web_start(&(at_web_host){ net, client, o->cluster, id, web_addr, tls_dir, path != NULL, &whole, &services, &synced, description, restart });
+    }
+
     uv_loop_t  *loop = at_net_loop(net);
     uv_timer_t  tick;
     uv_signal_t signals[2];
@@ -537,6 +615,7 @@ static void run(const at_client_options *o) {
     at_net_run(net);
 
     at_log("stopping; the services keep running");
+    at_web_stop();
     uv_close((uv_handle_t *)&tick, NULL);
     uv_close((uv_handle_t *)&signals[0], NULL);
     uv_close((uv_handle_t *)&signals[1], NULL);
@@ -562,6 +641,7 @@ int at_supervisor_main(int argc, char **argv) {
     run(&o);
 
     at_view_clear(&view);
+    at_view_clear(&whole);
     for (size_t i = 0; i < services.n; i++) {
         free(states[i].avoid);
     }

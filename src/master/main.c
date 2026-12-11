@@ -40,7 +40,7 @@ typedef struct link {
     uint64_t     nonce;    /* matches a pending peer to its R_ADMIT */
     int          reported; /* worker: sent its node report */
     int          watching;
-    char         logs_of[AT_ID_MAX + 1]; /* admin: the node it waits for, for the output of a task; or "" */
+    char         logs_of[AT_ID_MAX + 1]; /* the node it waits for, for the output of a task; or "" */
     uint64_t     change, request;        /* admin: the change of masters it waits for, and what it called that */
 } link;
 
@@ -400,8 +400,18 @@ static void apply_stop(const at_record *r) {
 }
 
 /**
- * Applies R_DOCUMENT: stores it, and tells the admin who sent it and the
- * supervisor it is for.
+ * Checks whether a supervisor has a web page, which needs the password.
+ *
+ * @param l  the supervisor's link
+ * @return   nonzero if it has
+ */
+static int has_page(const link *l) {
+    return at_peer_version(l->peer) >= 7;
+}
+
+/**
+ * Applies R_DOCUMENT: stores it, and tells whoever sent it and the
+ * supervisor it is for. The password is for all of those.
  *
  * @param r  the record
  */
@@ -414,9 +424,12 @@ static void apply_document(const at_record *r) {
         }
     }
 
-    const link *l = find_peer(AT_ROLE_SUPERVISOR, r->id);
-    if (l && l->watching) {
-        send_document(l->peer, AT_MSG_DOCUMENT, 0, r->id);
+    int password = strcmp(r->id, AT_PASSWORD_DOCUMENT) == 0;
+    for (const link *l = links; l; l = l->next) {
+        int theirs = password ? has_page(l) : strcmp(at_peer_id(l->peer), r->id) == 0;
+        if (l->role == AT_ROLE_SUPERVISOR && l->watching && theirs) {
+            send_document(l->peer, AT_MSG_DOCUMENT, 0, r->id);
+        }
     }
 }
 
@@ -743,9 +756,9 @@ static void send_to_master(const char *id, const at_buf *b, void *ctx) {
 }
 
 /**
- * Handles an admin's message about a document.
+ * Handles a message about a document. A supervisor may only replace its own.
  *
- * @param l      the admin's link
+ * @param l      the link of who sent it
  * @param f      the message
  * @param arena  owns what is decoded
  * @return       0 if the message is not acceptable
@@ -755,10 +768,14 @@ static int about_document(const link *l, const at_frame *f, at_arena *arena) {
     if (at_decode_document(arena, f->data, f->len, &m) != AT_OK) {
         return 0;
     }
-    if (f->type == AT_MSG_DOCUMENT_GET) {
-        send_document(l->peer, AT_MSG_DOCUMENT_GET, f->request_id, m.name);
+    int password = strcmp(m.name, AT_PASSWORD_DOCUMENT) == 0;
+    if (l->role != AT_ROLE_ADMIN && strcmp(m.name, at_peer_id(l->peer)) != 0) {
+        return 0;
+    }
+    if (f->type == AT_MSG_DOCUMENT_GET) { /* nobody needs to see the password */
+        send_document(l->peer, AT_MSG_DOCUMENT_GET, f->request_id, password ? "-" : m.name);
     } else if (m.len) {
-        at_log("storing a new document for supervisor %s", m.name);
+        at_log("storing %s %s", password ? "the password of" : "a new document for", password ? "the web page" : m.name);
         commit(R_DOCUMENT, m.name, l->nonce, m.data, m.len);
     }
     return f->type == AT_MSG_DOCUMENT_GET || m.len;
@@ -787,9 +804,9 @@ static int about_supervisor(const link *l, const at_frame *f, at_arena *arena) {
 }
 
 /**
- * Tells an admin why it does not get the output of a task.
+ * Tells someone why they do not get the output of a task.
  *
- * @param l    the admin's link
+ * @param l    the link of who asked for it
  * @param why  the reason
  */
 static void refuse_logs(const link *l, const char *why) {
@@ -802,10 +819,10 @@ static void refuse_logs(const link *l, const char *why) {
 }
 
 /**
- * Handles an admin's request for the output of a task: passes it on to the
- * task's worker.
+ * Handles a request for the output of a task: passes it on to the task's
+ * worker. A supervisor may only ask for that of its own.
  *
- * @param l      the admin's link
+ * @param l      the link of who asks
  * @param f      the message
  * @param arena  owns what is decoded
  * @return       0 if the message is not acceptable
@@ -813,6 +830,9 @@ static void refuse_logs(const link *l, const char *why) {
 static int ask_logs(link *l, const at_frame *f, at_arena *arena) {
     at_log_request m;
     if (at_decode_log_request(arena, f->data, f->len, &m) != AT_OK) {
+        return 0;
+    }
+    if (l->role != AT_ROLE_ADMIN && strcmp(m.task.owner, at_peer_id(l->peer)) != 0) {
         return 0;
     }
     const at_cluster_task *t      = at_cluster_find_task(cluster, m.task.owner, m.task.id);
@@ -837,7 +857,7 @@ static int ask_logs(link *l, const at_frame *f, at_arena *arena) {
 }
 
 /**
- * Passes the output of a task on to the admin who asked for it.
+ * Passes the output of a task on to whoever asked for it.
  *
  * @param node   the node that sent it
  * @param f      the message
@@ -852,7 +872,7 @@ static int pass_logs(const char *node, const at_frame *f, at_arena *arena) {
         return 0;
     }
     for (link *l = links; l; l = l->next) {
-        if (l->role == AT_ROLE_ADMIN && l->nonce == f->request_id && strcmp(l->logs_of, node) == 0) {
+        if (l->nonce == f->request_id && strcmp(l->logs_of, node) == 0) {
             l->logs_of[0] = '\0';
             at_peer_send(l->peer, AT_MSG_LOG, 0, &b);
         }
@@ -880,14 +900,11 @@ static int from_admin(link *l, const at_frame *f, at_arena *arena) {
         return 1;
     }
 
-    if (f->type == AT_MSG_DOCUMENT_SET || f->type == AT_MSG_DOCUMENT_GET) {
+    if (f->type == AT_MSG_DOCUMENT_GET) {
         return about_document(l, f, arena);
     }
     if (f->type == AT_MSG_SUPERVISOR) {
         return about_supervisor(l, f, arena);
-    }
-    if (f->type == AT_MSG_LOGS) {
-        return ask_logs(l, f, arena);
     }
 
     at_master_change m;
@@ -932,12 +949,14 @@ static void on_hello(at_peer *p, uint64_t epoch, void *ctx) {
         send_to_leader(p);
     } else if (l->role == AT_ROLE_ADMIN) {
         at_peer_accept(p, 1);
-    } else if (l->role == AT_ROLE_SUPERVISOR && strcmp(id, AT_ADMIN_OWNER) == 0) {
+    } else if (l->role == AT_ROLE_SUPERVISOR && (strcmp(id, AT_ADMIN_OWNER) == 0 || strcmp(id, AT_PASSWORD_DOCUMENT) == 0)) {
         at_peer_reject(p, AT_REJECT_DENIED, NULL, "this supervisor ID is reserved");
     } else if (epoch && at_fence_current(cluster->fence, l->role, id, epoch)) {
         at_peer_accept(p, epoch); /* a reconnect changes nothing */
     } else if (!epoch && at_peer_standby(p) && find_peer(l->role, id)) {
-        at_peer_reject(p, AT_REJECT_BUSY, NULL, "another instance is connected");
+        char where[64];
+        at_peer_address(find_peer(l->role, id)->peer, where, sizeof where);
+        at_peer_reject(p, AT_REJECT_BUSY, where, "another instance is connected");
     } else {
         uint8_t data[9];
         data[0] = (uint8_t)l->role;
@@ -1020,6 +1039,9 @@ static int from_supervisor(link *l, const at_frame *f, at_arena *arena) {
         if (!admin && at_cluster_document(cluster, owner)) {
             send_document(l->peer, AT_MSG_DOCUMENT, 0, owner);
         }
+        if (!admin && has_page(l) && at_cluster_document(cluster, AT_PASSWORD_DOCUMENT)) {
+            send_document(l->peer, AT_MSG_DOCUMENT, 0, AT_PASSWORD_DOCUMENT);
+        }
         send_snapshot(l->peer);
         return 1;
     }
@@ -1041,6 +1063,12 @@ static int from_supervisor(link *l, const at_frame *f, at_arena *arena) {
         }
         commit(R_TASK_STOP, "", 0, f->data, f->len);
         return 1;
+    }
+    if (f->type == AT_MSG_DOCUMENT_SET) {
+        return about_document(l, f, arena);
+    }
+    if (f->type == AT_MSG_LOGS) {
+        return ask_logs(l, f, arena);
     }
     return admin && from_admin(l, f, arena);
 }

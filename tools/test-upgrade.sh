@@ -59,7 +59,7 @@ all_have() { # version, state
 }
 runs() { within 10 "cli/$1 .*: running" atlas run --name $1 --memory 8m $image sleep 900; }
 fake() { # what it does: a program that claims to be Atlas
-    printf '#!/bin/sh\n# atlas-program release=6.6.6 platform=linux-amd64 protocol=6 oldest=5 \n[ $1 = version ] && exit 0\n%s\n' "$1" >fake
+    printf '#!/bin/sh\n# atlas-program release=6.6.6 platform=linux-amd64 protocol=7 oldest=5 \n[ $1 = version ] && exit 0\n%s\n' "$1" >fake
 }
 
 # ---- by hand, from a version that cannot upgrade by itself

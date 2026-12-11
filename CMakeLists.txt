@@ -56,6 +56,7 @@ add_library(atlas_net STATIC
   src/net/cert.c
   src/net/frame.c
   src/net/msg.c
+  src/net/password.c
   src/net/program.c
   src/net/session.c
   src/net/tls.c
@@ -72,6 +73,13 @@ add_executable(netload tools/netload.c)
 target_link_libraries(netload PRIVATE atlas_net)
 target_compile_options(netload PRIVATE -Wall -Wextra)
 
+# The web page is part of the program.
+set(web_files ${CMAKE_SOURCE_DIR}/src/web/page.html ${CMAKE_SOURCE_DIR}/src/web/page.css ${CMAKE_SOURCE_DIR}/src/web/page.js)
+add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/web_files.c
+  COMMAND ${CMAKE_COMMAND} -DOUT=${CMAKE_BINARY_DIR}/web_files.c "-DFILES=${web_files}" -P ${CMAKE_SOURCE_DIR}/cmake/Embed.cmake
+  DEPENDS ${web_files} ${CMAKE_SOURCE_DIR}/cmake/Embed.cmake
+  VERBATIM)
+
 # One program; src/cli/main.c runs the part that is asked for.
 add_executable(atlas
   src/worker/docker.c
@@ -82,6 +90,7 @@ add_executable(atlas
   src/cli/dev.c
   src/cli/files.c
   src/cli/main.c
+  src/cli/password.c
   src/cli/progress.c
   src/cli/settings.c
   src/cli/upgrade.c
@@ -89,6 +98,7 @@ add_executable(atlas
   src/master/main.c
   src/master/record.c
   src/master/replica.c
+  src/services/edit.c
   src/services/main.c
   src/services/plan.c
   src/services/spec.c
@@ -98,13 +108,18 @@ add_executable(atlas
   src/upgrade/keeper.c
   src/upgrade/rollout.c
   src/upgrade/updater.c
+  src/web/http.c
+  src/web/lock.c
+  src/web/state.c
+  src/web/web.c
+  ${CMAKE_BINARY_DIR}/web_files.c
 )
 target_include_directories(atlas PRIVATE src)
 target_link_libraries(atlas PRIVATE atlas_net llhttp_static yyjson)
 target_compile_options(atlas PRIVATE -Wall -Wextra -Wshadow)
 
 enable_testing()
-foreach(name test_cluster test_config test_frame test_journal test_msg test_raft test_services test_session test_settings test_tls test_transport)
+foreach(name test_cluster test_config test_frame test_journal test_msg test_raft test_services test_session test_settings test_tls test_transport test_web)
   add_executable(${name} tests/${name}.c)
   target_include_directories(${name} PRIVATE src)
   target_link_libraries(${name} PRIVATE atlas_net)
@@ -118,6 +133,8 @@ target_sources(test_services PRIVATE src/services/plan.c src/services/spec.c src
 target_link_libraries(test_services PRIVATE yyjson)
 target_sources(test_config PRIVATE src/cli/config.c src/cli/files.c)
 target_link_libraries(test_config PRIVATE yyjson)
+target_sources(test_web PRIVATE src/services/edit.c src/services/plan.c src/services/spec.c src/services/status.c src/web/http.c src/web/lock.c src/web/state.c)
+target_link_libraries(test_web PRIVATE llhttp_static yyjson)
 target_sources(test_settings PRIVATE src/cli/files.c src/cli/settings.c)
 target_link_libraries(test_settings PRIVATE yyjson)
 

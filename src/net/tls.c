@@ -16,10 +16,12 @@ struct at_tls {
     mbedtls_x509_crt   ca, cert;
     mbedtls_pk_context key;
     mbedtls_ssl_config client, server;
+    int                page; /* for browsers, which have no certificate */
 };
 
 struct at_tls_session {
     mbedtls_ssl_context ssl;
+    int                 page;
     const uint8_t      *in; /* received and not yet read by mbedTLS */
     size_t              in_len;
     uint8_t            *out; /* to be sent */
@@ -152,10 +154,56 @@ static int configure(at_tls *t, mbedtls_ssl_config *c, int endpoint) {
     mbedtls_ssl_conf_min_tls_version(c, MBEDTLS_SSL_VERSION_TLS1_3);
     mbedtls_ssl_conf_max_tls_version(c, MBEDTLS_SSL_VERSION_TLS1_3);
 
-    /* Required on both sides: this is what makes it mutual. */
-    mbedtls_ssl_conf_authmode(c, MBEDTLS_SSL_VERIFY_REQUIRED);
-    mbedtls_ssl_conf_ca_chain(c, &t->ca, NULL);
+    /* Required on both sides: this is what makes it mutual. Not of a browser:
+     * the person who uses it has a password. */
+    if (t->page) {
+        mbedtls_ssl_conf_authmode(c, MBEDTLS_SSL_VERIFY_NONE);
+    } else {
+        mbedtls_ssl_conf_authmode(c, MBEDTLS_SSL_VERIFY_REQUIRED);
+        mbedtls_ssl_conf_ca_chain(c, &t->ca, NULL);
+    }
     return mbedtls_ssl_conf_own_cert(c, &t->cert, &t->key) == 0;
+}
+
+/**
+ * Makes room for certificates.
+ *
+ * @return  the room
+ */
+static at_tls *make_tls(void) {
+    at_tls *t = at_xcalloc(1, sizeof *t);
+    mbedtls_x509_crt_init(&t->ca);
+    mbedtls_x509_crt_init(&t->cert);
+    mbedtls_pk_init(&t->key);
+    mbedtls_ssl_config_init(&t->client);
+    mbedtls_ssl_config_init(&t->server);
+    return t;
+}
+
+/**
+ * Loads the certificate of the web page, as at_cert_make_page has made it.
+ *
+ * @param dir  the directory it is in
+ * @return     the certificate, or NULL if there is none that is good for
+ *             another month
+ */
+at_tls *at_tls_load_page(const char *dir) {
+    char              cert[1024], key[1024];
+    mbedtls_x509_time soon;
+    at_tls           *t = make_tls();
+    t->page             = 1;
+    snprintf(cert, sizeof cert, "%s/" AT_PAGE_CERT, dir);
+    snprintf(key, sizeof key, "%s/" AT_PAGE_KEY, dir);
+
+    int ok = psa_crypto_init() == PSA_SUCCESS && mbedtls_x509_crt_parse_file(&t->cert, cert) == 0 && mbedtls_pk_parse_keyfile(&t->key, key, NULL) == 0;
+    ok     = ok && mbedtls_pk_check_pair(&t->cert.pk, &t->key) == 0;
+    ok     = ok && mbedtls_x509_time_gmtime(time(NULL) + WARN_DAYS * 86400, &soon) == 0 && mbedtls_x509_time_cmp(&t->cert.valid_to, &soon) > 0;
+    ok     = ok && configure(t, &t->server, MBEDTLS_SSL_IS_SERVER);
+    if (!ok) {
+        at_tls_free(t);
+        return NULL;
+    }
+    return t;
 }
 
 /**
@@ -169,14 +217,8 @@ static int configure(at_tls *t, mbedtls_ssl_config *c, int endpoint) {
 at_tls *at_tls_load(const char *dir, char *error, size_t size) {
     static const char *const files[] = { "ca.pem", "cert.pem", "key.pem" };
 
-    at_tls *t = at_xcalloc(1, sizeof *t);
-    mbedtls_x509_crt_init(&t->ca);
-    mbedtls_x509_crt_init(&t->cert);
-    mbedtls_pk_init(&t->key);
-    mbedtls_ssl_config_init(&t->client);
-    mbedtls_ssl_config_init(&t->server);
-
-    int ok = psa_crypto_init() == PSA_SUCCESS;
+    at_tls *t  = make_tls();
+    int     ok = psa_crypto_init() == PSA_SUCCESS;
     snprintf(error, size, "cannot initialize cryptography");
     for (size_t i = 0; ok && i < sizeof files / sizeof *files; i++) {
         ok = load_file(t, dir, files[i]);
@@ -276,6 +318,7 @@ static int on_receive(void *ctx, unsigned char *buf, size_t size) {
 at_tls_session *at_tls_open(at_tls *t, int server) {
     at_tls_session *s = at_xcalloc(1, sizeof *s);
     mbedtls_ssl_init(&s->ssl);
+    s->page = t->page;
 
     /* There is no host name to check: what matters is the role, which the
      * session layer looks at. mbedTLS wants to be told so. */
@@ -352,6 +395,9 @@ int at_tls_handshake(at_tls_session *s) {
         return failed(s, r);
     }
 
+    if (s->page) {
+        return 1;
+    }
     const mbedtls_x509_crt *cert = mbedtls_ssl_get_peer_cert(&s->ssl);
     if (!cert || !read_names(cert, s->role, s->id)) {
         snprintf(s->error, sizeof s->error, "the other side's certificate has no role and ID");

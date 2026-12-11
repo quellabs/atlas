@@ -5,12 +5,14 @@
 #include "cli/cert.h"
 #include "cli/config.h"
 #include "cli/create.h"
+#include "cli/password.h"
 #include "cli/programs.h"
 #include "cli/progress.h"
 #include "cli/settings.h"
 #include "cli/upgrade.h"
 #include "core/util.h"
 #include "core/view.h"
+#include "services/edit.h"
 #include "upgrade/install.h"
 #include "upgrade/keeper.h"
 
@@ -44,7 +46,8 @@ static enum {
     STATUS,
     LOGS,
     CONNECT,
-    UPGRADE
+    UPGRADE,
+    PASSWORD
 } command;
 
 static int status = 1;
@@ -73,7 +76,7 @@ static int show_all;
 /* deploy, services, status */
 static at_document document;
 static at_services services;
-static int         no_wait;
+static int         no_wait, replace;
 static int         deployed;
 static int         supervisor_known, supervisor_there; /* whether we know that, and whether it is connected */
 static at_progress progress;
@@ -524,9 +527,35 @@ static void on_progress(uv_timer_t *timer) {
 }
 
 /**
- * Handles the news that the services have been deployed.
+ * Deploys, now that we know what was deployed before: not if someone has
+ * changed that on the web page.
+ *
+ * @param f  the message with it
+ */
+static void deploy_over(const at_frame *f) {
+    at_arena    arena = { 0 };
+    at_document m;
+    int         some = at_decode_document(&arena, f->data, f->len, &m) == AT_OK && m.len;
+    if (some && at_edit_undone(stderr, (const char *)m.data, m.len, (const char *)document.data, document.len)) {
+        fprintf(stderr, "Nothing has been deployed. To get the services as they are now: atlas services > FILE\n");
+        fprintf(stderr, "To deploy this file all the same: atlas deploy --replace FILE\n");
+        finish(1);
+    } else {
+        send_document(AT_MSG_DOCUMENT_SET);
+    }
+    at_arena_free(&arena);
+}
+
+/**
+ * Handles the news that the services, or the password, have been stored.
  */
 static void on_deployed(void) {
+    if (command == PASSWORD) {
+        printf("The password is set. The web page is on the server of the supervisor, at port 7480:\n");
+        printf(tls_dir ? "  https://SERVER:7480\n" : "  http://127.0.0.1:7480\n");
+        finish(0);
+        return;
+    }
     deployed = 1;
     printf("deployed %zu services\n", services.n);
     fflush(stdout);
@@ -733,9 +762,9 @@ static void on_ready(at_client *c, void *ctx) {
         upgrade(at_upgrade_connected(c));
     } else if (command == CHANGE_MASTERS) {
         send_change();
-    } else if (command == DEPLOY && !deployed) {
+    } else if (command == PASSWORD || (command == DEPLOY && !deployed && replace)) {
         send_document(AT_MSG_DOCUMENT_SET);
-    } else if (command == SERVICES) {
+    } else if (command == SERVICES || (command == DEPLOY && !deployed)) {
         send_document(AT_MSG_DOCUMENT_GET);
     } else if (command == DEPLOY || command == STATUS) {
         if (command == STATUS) {
@@ -824,6 +853,8 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
     case AT_MSG_DOCUMENT_GET:
         if (command == STATUS) {
             got_services(f);
+        } else if (command == DEPLOY) {
+            deploy_over(f);
         } else {
             print_document(f);
         }
@@ -920,9 +951,11 @@ static void print_usage(FILE *out) {
             "usage: atlas [--master ADDR]... [--cluster NAME] [--tls DIR] COMMAND\n"
             "\n"
             "Services, which keep running:\n"
-            "  deploy [--no-wait] FILE [ID]\n"
+            "  deploy [--no-wait] [--replace] FILE [ID]\n"
             "                             run these services and no others, and wait until they\n"
-            "                             do; ID is their supervisor's, default services\n"
+            "                             do; ID is their supervisor's, default services; with\n"
+            "                             --replace even if they were changed on the web page\n"
+            "  password                   set the password of the web page\n"
             "  status [ID]                how the services are doing\n"
             "  logs [--lines N] NAME      what a service or task has written; default 100 lines\n"
             "  services [ID]              print what was deployed\n"
@@ -1214,10 +1247,14 @@ static int parse_connect(int argc, char **argv) {
  * @return      nonzero if they are right
  */
 static int parse_deploy(int argc, char **argv) {
-    if (argc && strcmp(argv[1], "--no-wait") == 0) {
-        no_wait = 1;
-        argc--;
-        argv++;
+    for (; argc && argv[1][0] == '-'; argc--, argv++) {
+        if (strcmp(argv[1], "--no-wait") == 0) {
+            no_wait = 1;
+        } else if (strcmp(argv[1], "--replace") == 0) {
+            replace = 1;
+        } else {
+            return 0;
+        }
     }
     if (argc != 1 && argc != 2) {
         return 0;
@@ -1289,6 +1326,11 @@ static int parse_act(int argc, char **argv) {
     if (strcmp(name, "upgrade") == 0) {
         command = UPGRADE;
         at_upgrade_args(argc, argv);
+    } else if (strcmp(name, "password") == 0 && argc == 0) {
+        command       = PASSWORD;
+        document.name = AT_PASSWORD_DOCUMENT;
+        document.data = (const uint8_t *)at_ask_password();
+        document.len  = (uint32_t)strlen((const char *)document.data);
     } else if (strcmp(name, "run") == 0) {
         command = RUN;
         parse_run(argc + 1, argv, 1);
@@ -1313,7 +1355,7 @@ static int parse_act(int argc, char **argv) {
  * @param argv  the name, and the arguments
  */
 static void parse_command(int argc, char **argv) {
-    static const char *const commands[] = { "nodes", "tasks", "masters", "services", "status", "logs", "run", "stop", "deploy", "connect", "upgrade", "master", "worker", "supervisor", "dev" };
+    static const char *const commands[] = { "nodes", "tasks", "masters", "services", "status", "logs", "run", "stop", "deploy", "connect", "password", "upgrade", "master", "worker", "supervisor", "dev" };
     if (argc && strcmp(argv[1], "--help") == 0) {
         print_usage(stdout);
         exit(0);
