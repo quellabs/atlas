@@ -135,7 +135,9 @@ all of them speak it. Workers that do not yet speak it run everything but privat
 ## Language 9
 
 A claim that is rejected because of a port says so; older programs are told that there was no room.
-When a supervisor stops a task its epoch is saved too, once all masters speak this language.
+When a supervisor stops a task its epoch is saved too, once all masters speak this language. From
+then on they also keep how its tasks ended until it [has seen that](state.md#tasks), unless it is too
+old to say so.
 
 Each supervisor now has a web password of its own. The one that was set counts for `services`. For
 one with another name, set it again: `atlas password NAME`.

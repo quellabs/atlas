@@ -37,6 +37,23 @@ static void save_task(const at_cluster_task *t, at_save_cb save, void *ctx) {
 }
 
 /**
+ * Saves that the owner of a task has yet to see its end.
+ *
+ * @param t     the task
+ * @param save  called with what to save
+ * @param ctx   passed to save
+ */
+static void save_unseen(const at_cluster_task *t, at_save_cb save, void *ctx) {
+    at_task_ref m = { t->spec.owner, t->spec.task.id };
+    at_buf      b = { 0 };
+    if (at_encode_task_ref(&b, &m) != AT_OK) {
+        at_die("cannot save task %s/%s", m.owner, m.id);
+    }
+    save(AT_SAVED_UNSEEN, "", 0, b.data, b.len, ctx);
+    at_buf_free(&b);
+}
+
+/**
  * Saves everything in a cluster, as a number of parts.
  *
  * @param c     the cluster
@@ -59,6 +76,9 @@ void at_cluster_save(const at_cluster *c, at_save_cb save, void *ctx) {
     }
     for (size_t i = 0; i < c->ntasks; i++) {
         save_task(c->tasks[i], save, ctx);
+        if (c->tasks[i]->unseen) { /* which needs language 9, as has been seen to */
+            save_unseen(c->tasks[i], save, ctx);
+        }
     }
     for (size_t i = 0; i < c->ndocuments; i++) {
         save(AT_SAVED_DOCUMENT, c->documents[i].name, 0, c->documents[i].data, c->documents[i].len, ctx);
@@ -122,6 +142,28 @@ static int load_task(at_cluster *c, const uint8_t *data, size_t len) {
 }
 
 /**
+ * Loads that the owner of a task has yet to see its end.
+ *
+ * @param c     the cluster
+ * @param data  which task
+ * @param len   its length
+ * @return      nonzero if it is valid
+ */
+static int load_unseen(const at_cluster *c, const uint8_t *data, size_t len) {
+    at_arena         arena = { 0 };
+    at_task_ref      m;
+    at_cluster_task *t = NULL;
+    if (at_decode_task_ref(&arena, data, len, &m) == AT_OK) {
+        t = at_cluster_find_task(c, m.owner, m.id);
+    }
+    if (t) {
+        t->unseen = 1;
+    }
+    at_arena_free(&arena);
+    return t != NULL;
+}
+
+/**
  * Loads a part of a saved cluster.
  *
  * @param c     the cluster, empty before the first part
@@ -141,6 +183,8 @@ int at_cluster_load(at_cluster *c, int kind, const char *id, uint64_t num, const
         return load_node(c, data, len);
     case AT_SAVED_TASK:
         return load_task(c, data, len);
+    case AT_SAVED_UNSEEN:
+        return load_unseen(c, data, len);
     case AT_SAVED_LEVEL:
         at_cluster_set_level(c, num);
         return 1;

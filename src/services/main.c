@@ -325,6 +325,20 @@ static void on_ended(const at_view_task *t) {
 }
 
 /**
+ * Tells the master that we know how one of our tasks has ended, so that it may
+ * forget that.
+ *
+ * @param ref  the task
+ */
+static void say_seen(const at_task_ref *ref) {
+    at_buf b = { 0 };
+    if (at_client_version(client) >= 9 && at_encode_task_ref(&b, ref) == AT_OK) {
+        at_client_send(client, AT_MSG_TASK_SEEN, 0, &b);
+    }
+    at_buf_free(&b);
+}
+
+/**
  * Handles what the master says about a task. We remember only tasks that are
  * ours and have not ended.
  *
@@ -342,6 +356,9 @@ static void got_task(const at_frame *f) {
     int ours   = strcmp(t->info.status.task.owner, id) == 0;
     if (ours && ended && !is_new) {
         on_ended(t);
+    }
+    if (ours && ended) {
+        say_seen(&t->info.status.task);
     }
 
     if (!ours || ended) {

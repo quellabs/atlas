@@ -172,7 +172,7 @@ static void set_state(at_cluster *c, at_cluster_task *t, uint8_t state, int32_t 
 }
 
 /**
- * Finds the task that ended first, of those whose end is confirmed.
+ * Finds the task that ended first, of those that may be forgotten.
  *
  * @param c     the cluster
  * @param like  look only at the group of this task; or NULL
@@ -184,7 +184,7 @@ static at_cluster_task *first_ended(const at_cluster *c, const at_cluster_task *
     *n                     = 0;
     for (size_t i = 0; i < c->ntasks; i++) {
         at_cluster_task *t = c->tasks[i];
-        if (!t->ended) {
+        if (!t->ended || t->unseen) {
             continue;
         }
         if (like && (strcmp(t->spec.owner, like->spec.owner) != 0 || strcmp(t->spec.task.group, like->spec.task.group) != 0)) {
@@ -215,18 +215,13 @@ static void forget(at_cluster *c, at_cluster_task *t) {
 }
 
 /**
- * Notes that a node has confirmed that a task has ended. Forgets another one
- * if there are too many. The order of the tasks stays the same.
+ * Forgets a task if there are too many that have ended. The order of the tasks
+ * stays the same.
  *
  * @param c  the cluster
- * @param t  the task
+ * @param t  the task that has been added to those; it may be the one that goes
  */
-static void confirm_end(at_cluster *c, at_cluster_task *t) {
-    if (t->ended) {
-        return;
-    }
-    t->ended = ++c->ended;
-
+static void forget_one(at_cluster *c, const at_cluster_task *t) {
     size_t           n;
     at_cluster_task *first = first_ended(c, t, &n);
     if (n > AT_KEEP_PER_GROUP) {
@@ -235,6 +230,41 @@ static void confirm_end(at_cluster *c, at_cluster_task *t) {
     first = first_ended(c, NULL, &n);
     if (n > AT_KEEP_ENDED) {
         forget(c, first);
+    }
+}
+
+/**
+ * Notes that a node has confirmed that a task has ended.
+ *
+ * @param c  the cluster
+ * @param t  the task, which may be gone afterwards
+ */
+static void confirm_end(at_cluster *c, at_cluster_task *t) {
+    if (t->ended) {
+        return;
+    }
+    t->ended = ++c->ended;
+    if (!t->unseen) {
+        forget_one(c, t);
+    }
+}
+
+/**
+ * Notes that the owner of a task knows how it has ended, unless another
+ * instance has taken over from the one that says so.
+ *
+ * @param c      the cluster
+ * @param epoch  the epoch of the owner
+ * @param ref    which task
+ */
+void at_cluster_task_seen(at_cluster *c, uint64_t epoch, const at_task_ref *ref) {
+    at_cluster_task *t = at_cluster_find_task(c, ref->owner, ref->id);
+    if (!t || !t->unseen || !at_task_final(t->state) || !at_fence_current(c->fence, AT_ROLE_SUPERVISOR, ref->owner, epoch)) {
+        return;
+    }
+    t->unseen = 0;
+    if (t->ended) {
+        forget_one(c, t);
     }
 }
 
@@ -583,10 +613,11 @@ void at_cluster_load_state(at_cluster_task *t, uint8_t state, const char *messag
  * @param owner  the supervisor that owns the task
  * @param epoch  the owner's epoch, or 0 if it is not fenced
  * @param seq    the claim's number
+ * @param keep   whether to keep its end until the owner has seen it
  * @param p      the task, and where it goes
  * @return       an at_claim_code
  */
-static int place(at_cluster *c, const char *owner, uint64_t epoch, uint64_t seq, const at_placement *p) {
+static int place(at_cluster *c, const char *owner, uint64_t epoch, uint64_t seq, int keep, const at_placement *p) {
     at_node *n = at_cluster_node(c, p->node);
     if (!n || n->status != AT_NODE_UP) {
         return AT_CLAIM_UNKNOWN_NODE;
@@ -608,6 +639,7 @@ static int place(at_cluster *c, const char *owner, uint64_t epoch, uint64_t seq,
     at_cluster_task *t     = at_cluster_add_task(c, n, &start);
     t->epoch               = epoch;
     t->seq                 = seq;
+    t->unseen              = keep;
     return AT_CLAIM_ACCEPTED;
 }
 
@@ -649,6 +681,23 @@ static int already_accepted(const at_cluster *c, const char *owner, uint64_t epo
 }
 
 /**
+ * Checks whether a supervisor leaves too many tasks that have ended for us to
+ * keep.
+ *
+ * @param c      the cluster
+ * @param owner  the supervisor
+ * @return       nonzero if it does
+ */
+static int leaves_too_many(const at_cluster *c, const char *owner) {
+    size_t n = 0;
+    for (size_t i = 0; i < c->ntasks; i++) {
+        const at_cluster_task *t = c->tasks[i];
+        n += t->unseen && at_task_final(t->state) && strcmp(t->spec.owner, owner) == 0;
+    }
+    return n >= AT_KEEP_UNSEEN;
+}
+
+/**
  * Decides on a claim, all or nothing. Repeating an accepted claim is accepted
  * again, without effect.
  *
@@ -656,9 +705,10 @@ static int already_accepted(const at_cluster *c, const char *owner, uint64_t epo
  * @param owner   the supervisor that owns the task
  * @param epoch   the owner's epoch, or 0 if it is not fenced
  * @param claim   the claim
+ * @param keep    whether to keep the ends of its tasks until the owner has seen them
  * @param result  set to the answer
  */
-void at_cluster_claim(at_cluster *c, const char *owner, uint64_t epoch, const at_claim *claim,
+void at_cluster_claim(at_cluster *c, const char *owner, uint64_t epoch, const at_claim *claim, int keep,
                       at_claim_result *result) {
     static const char *const messages[AT_CLAIM_CODES] = {
         "",
@@ -670,6 +720,7 @@ void at_cluster_claim(at_cluster *c, const char *owner, uint64_t epoch, const at
         "a newer instance has taken over",
         "the node does not have a volume that the task needs",
         "a port is taken",
+        "too many of its owner's tasks have ended without the owner having seen it",
     };
     memset(result, 0, sizeof *result);
     result->seq      = claim->seq;
@@ -680,6 +731,7 @@ void at_cluster_claim(at_cluster *c, const char *owner, uint64_t epoch, const at
     if (epoch && !at_fence_current(c->fence, AT_ROLE_SUPERVISOR, owner, epoch)) {
         code = AT_CLAIM_FENCED;
     } else if (!already_accepted(c, owner, epoch, claim)) {
+        code = keep && leaves_too_many(c, owner) ? AT_CLAIM_UNSEEN : AT_CLAIM_ACCEPTED;
         for (uint32_t i = 0; i < claim->nconditions && code == AT_CLAIM_ACCEPTED; i++) {
             result->index = i;
             if (!holds(c, owner, &claim->conditions[i])) {
@@ -688,7 +740,7 @@ void at_cluster_claim(at_cluster *c, const char *owner, uint64_t epoch, const at
         }
         for (uint32_t i = 0; i < claim->nplacements && code == AT_CLAIM_ACCEPTED; i++) {
             result->index = i;
-            code          = place(c, owner, epoch, claim->seq, &claim->placements[i]);
+            code          = place(c, owner, epoch, claim->seq, keep, &claim->placements[i]);
         }
     }
 

@@ -11,9 +11,11 @@
 /* Tasks that have ended are kept for people to look at: the last ones of each
  * group, and the last ones of all. But one whose node has not confirmed the end
  * is always kept. The node may be away, with the task still running, and must be
- * told to stop it when it returns. */
+ * told to stop it when it returns. So is one whose owner still has to say that
+ * it knows; if it has too many of those, it cannot claim more. */
 #define AT_KEEP_PER_GROUP 20
 #define AT_KEEP_ENDED     1000
+#define AT_KEEP_UNSEEN    1000
 
 /* What the masters save is in one language, its level: see docs/upgrade.md.
  * This was the first one; a cluster that has none saved has this. */
@@ -41,6 +43,7 @@ typedef struct {
     uint8_t       health;     /* enum at_health */
     int           stop;       /* its supervisor wants it stopped */
     uint64_t      ended;      /* its node confirmed the end; a later end has a higher number */
+    int           unseen;     /* its owner is to say so when it knows of the end, and has not yet */
 } at_cluster_task;
 
 typedef struct {
@@ -82,7 +85,9 @@ void at_cluster_task_status(at_cluster *c, const char *node, const at_task_statu
 
 at_cluster_task *at_cluster_task_stop(at_cluster *c, uint64_t epoch, const at_task_ref *ref);
 
-void at_cluster_claim(at_cluster *c, const char *owner, uint64_t epoch, const at_claim *claim,
+void at_cluster_task_seen(at_cluster *c, uint64_t epoch, const at_task_ref *ref);
+
+void at_cluster_claim(at_cluster *c, const char *owner, uint64_t epoch, const at_claim *claim, int keep,
                       at_claim_result *result);
 
 const at_stored_document *at_cluster_document(const at_cluster *c, const char *name);
@@ -98,7 +103,8 @@ enum at_saved_kind {
     AT_SAVED_ENDED,
     AT_SAVED_REVISION,
     AT_SAVED_DOCUMENT,
-    AT_SAVED_LEVEL /* comes first; num = the level */
+    AT_SAVED_LEVEL, /* comes first; num = the level */
+    AT_SAVED_UNSEEN /* data = an at_task_ref, of a task that comes before it */
 };
 
 typedef void (*at_save_cb)(int kind, const char *id, uint64_t num, const uint8_t *data, size_t len, void *ctx);

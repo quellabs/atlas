@@ -78,6 +78,9 @@ enum at_msg_type {
      * version 7 a supervisor also gets the one with the password of its web
      * page, under the name AT_PASSWORD_DOCUMENT, and may send DOCUMENT_SET for its own, and LOGS for its own tasks. */
     AT_MSG_DOCUMENT = 0x0306,
+    /* An at_task_ref: the supervisor knows how its task has ended, so the
+     * master may forget that. Until then the master keeps it. Since version 9 */
+    AT_MSG_TASK_SEEN = 0x0307, /* supervisor -> master */
     /* Admins */
     AT_MSG_MASTERS       = 0x0400, /* admin -> master (empty), and an at_master_list back */
     AT_MSG_MASTER_CHANGE = 0x0401, /* admin -> master */
@@ -292,6 +295,7 @@ enum at_claim_code {
     AT_CLAIM_FENCED,
     AT_CLAIM_NO_VOLUME,  /* the node does not have a volume that the task needs */
     AT_CLAIM_PORT_TAKEN, /* a port of the node is; since version 9 */
+    AT_CLAIM_UNSEEN,     /* see TASK_SEEN: too many tasks wait for that; since version 9 */
     AT_CLAIM_CODES
 };
 

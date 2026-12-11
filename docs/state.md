@@ -25,6 +25,7 @@ Nothing changes it directly:
 | `TASK_STATUS` | A worker says what became of a task |
 | `CLAIM` | A supervisor wants to start tasks |
 | `TASK_STOP` | A supervisor wants to stop one |
+| `TASK_SEEN` | A supervisor knows how one has ended |
 | `DOCUMENT` | An admin, or a supervisor itself, stores its text. The scrambled password of a web page is one too, and so are the encrypted logins for registries |
 
 A claim is decided when its record is *applied*, not when it arrives. So all masters
@@ -74,6 +75,14 @@ Ended tasks are kept for people to look at: the last 20 of each group, and 1000 
 all. But one whose node has not confirmed the end is always kept. That node may
 still be running it, and must be told to stop when it returns.
 
+So is **one whose supervisor does not know yet how it ended**. The supervisor was away, perhaps; when
+it returns it finds out, however many have ended meanwhile. It then says `TASK_SEEN`, and the task
+counts as one of those that are only there for people.
+
+- Say it only once the result is safe, for instance written down. Saying it again does no harm.
+- Whoever leaves 1000 ended tasks like this cannot claim any more, until it says so of some.
+- Tasks of people (`atlas run`) are not kept like this, as nobody would say so.
+
 ## Claims
 
 A claim lists placements ("this task on that node") and, if wanted, conditions ("none
@@ -85,7 +94,9 @@ if a task ID is in use, if a condition does not hold, or if the supervisor has b
 fenced.
 
 A supervisor that does not hear whether its claim was accepted can send it again: a
-claim that was accepted before is accepted again, and nothing happens.
+claim that was accepted before is accepted again, and nothing happens. Until the supervisor has said
+that it has seen the task end, that is: after that the masters may have forgotten the task, and
+would run it again.
 
 ## Documents
 

@@ -50,10 +50,12 @@ static at_placement place(const char *node, const char *id, uint32_t cpu, uint64
     return p;
 }
 
+static int keep; /* the ends of what is claimed now, until they are seen */
+
 static at_claim_result claim_as(const char *owner, uint64_t epoch, uint64_t seq, at_placement *p, uint32_t n) {
     at_claim        m = { seq, p, NULL, n, 0 };
     at_claim_result r;
-    at_cluster_claim(c, owner, epoch, &m, &r);
+    at_cluster_claim(c, owner, epoch, &m, keep, &r);
     CHECK(r.seq == seq && r.message);
     return r;
 }
@@ -199,10 +201,10 @@ static void test_conditions(void) {
     at_placement    p = place("n1", "b", 1, 1);
     at_claim        m = { 2, &p, &k, 1, 1 };
     at_claim_result r;
-    at_cluster_claim(c, "web", 1, &m, &r);
+    at_cluster_claim(c, "web", 1, &m, keep, &r);
     CHECK(r.code == AT_CLAIM_CONDITION);
     status("n1", "a", AT_TASK_EXITED); /* ended tasks don't count */
-    at_cluster_claim(c, "web", 1, &m, &r);
+    at_cluster_claim(c, "web", 1, &m, keep, &r);
     CHECK(r.code == AT_CLAIM_ACCEPTED);
 }
 
@@ -370,6 +372,73 @@ static void test_forgetting(void) {
     CHECK(c->ntasks == AT_KEEP_ENDED && !known("w9") && known("w10"));
 }
 
+static void seen(uint64_t epoch, const char *id) {
+    at_task_ref ref = { "web", id };
+    at_cluster_task_seen(c, epoch, &ref);
+}
+
+static void test_seeing(void) {
+    uint64_t seq = 1000, epoch;
+    char     id[32];
+    setup();
+    keep = 1;
+    run_and_end(1, "n1", "job");
+    for (int i = 0; i < AT_KEEP_PER_GROUP + 5; i++) {
+        snprintf(id, sizeof id, "t%d", i);
+        run_and_end(seq++, "n1", id);
+    }
+
+    /* Nothing is forgotten; so a claim that is sent again runs nothing twice. */
+    CHECK(c->ntasks == AT_KEEP_PER_GROUP + 6 && claim1(1, "n1", "job", 1, 1) == AT_CLAIM_ACCEPTED && state("job") == AT_TASK_EXITED);
+
+    /* What has been seen is kept as long as any other. */
+    seen(1, "job");
+    CHECK(known("job"));
+    for (int i = 0; i < AT_KEEP_PER_GROUP; i++) {
+        snprintf(id, sizeof id, "t%d", i);
+        seen(1, id);
+        seen(1, id);
+    }
+    CHECK(!known("job") && known("t0") && c->ntasks == AT_KEEP_PER_GROUP + 5);
+
+    /* One that was replaced has nothing to say; and it has to have ended. */
+    at_fence_admit(c->fence, AT_ROLE_SUPERVISOR, "web", 0, &epoch);
+    seen(1, "t20");
+    CHECK(at_cluster_find_task(c, "web", "t20")->unseen && known("t0"));
+    seen(2, "t20");
+    CHECK(!at_cluster_find_task(c, "web", "t20")->unseen && !known("t0"));
+    at_placement p = place("n1", "busy", 1, 1);
+    CHECK(claim_as("web", 2, seq++, &p, 1).code == AT_CLAIM_ACCEPTED);
+    seen(2, "busy");
+    CHECK(at_cluster_find_task(c, "web", "busy")->unseen);
+    seen(2, "none");
+
+    /* A lost one may be seen before its node confirms the end. */
+    p = place("n2", "away", 1, 1);
+    CHECK(claim_as("web", 2, seq++, &p, 1).code == AT_CLAIM_ACCEPTED);
+    status("n2", "away", AT_TASK_RUNNING);
+    at_cluster_node_down(c, "n2");
+    at_cluster_node_lost(c, "n2");
+    seen(2, "away");
+    CHECK(known("away") && !at_cluster_find_task(c, "web", "away")->ended && known("t1"));
+    up("n2", NULL, 0);
+    CHECK(known("away") && at_cluster_find_task(c, "web", "away")->ended && !known("t1"));
+
+    /* There is a limit to what one owner can leave. */
+    setup();
+    for (int i = 0; i < AT_KEEP_UNSEEN; i++) {
+        snprintf(id, sizeof id, "m%d", i);
+        run_and_end(seq++, "n1", id);
+    }
+    CHECK(claim1(seq, "n1", "more", 1, 1) == AT_CLAIM_UNSEEN && !known("more"));
+    CHECK(claim1(seq - 1, "n1", id, 1, 1) == AT_CLAIM_ACCEPTED); /* a repeat */
+    p = place("n1", "theirs", 1, 1);
+    CHECK(claim_as("cli", 0, 1, &p, 1).code == AT_CLAIM_ACCEPTED);
+    seen(1, id);
+    CHECK(claim1(seq, "n1", "more", 1, 1) == AT_CLAIM_ACCEPTED);
+    keep = 0;
+}
+
 /* ---- snapshots ---- */
 
 typedef struct {
@@ -413,7 +482,9 @@ static void test_snapshot(void) {
     p.task.nargs    = 1;
     CHECK(claim_as("web", 1, 7, &p, 1).code == AT_CLAIM_ACCEPTED);
     claim1(8, "n1", "ended", 500, GB);
+    keep = 1;
     claim1(9, "n2", "lost", 500, GB);
+    keep = 0;
     claim1(10, "n1", "stopping", 500, GB);
     status("n1", "ended", AT_TASK_FAILED);
     at_cluster_node_down(c, "n2");
@@ -447,13 +518,14 @@ static void test_snapshot(void) {
     CHECK(at_cluster_node(c, "n1")->used_cpu == 600 && at_cluster_node(c, "n1")->used_memory == 2 * GB);
     CHECK(at_cluster_node(c, "n2")->used_cpu == 0 && at_cluster_node(c, "n2")->status == AT_NODE_LOST);
     CHECK(at_cluster_find_task(c, "web", "ended")->ended && !at_cluster_find_task(c, "web", "lost")->ended);
+    CHECK(at_cluster_find_task(c, "web", "lost")->unseen && !at_cluster_find_task(c, "web", "ended")->unseen);
     CHECK(claim_as("web", 1, 7, &p, 1).code == AT_CLAIM_ACCEPTED); /* a repeat */
     CHECK(claim_as("web", 2, 11, &p, 1).code == AT_CLAIM_FENCED);
     p.task.id = "ports2";
     CHECK(claim_as("web", 1, 12, &p, 1).code == AT_CLAIM_PORT_TAKEN);
 
     /* What is not valid is refused. */
-    CHECK(!at_cluster_load(c, 99, "", 0, NULL, 0));
+    CHECK(!at_cluster_load(c, 99, "", 0, NULL, 0) && !at_cluster_load(c, AT_SAVED_UNSEEN, "", 0, NULL, 0));
     CHECK(!at_cluster_load(c, AT_SAVED_NODE, "", 0, NULL, 0) && !at_cluster_load(c, AT_SAVED_EPOCH, "x", 1, NULL, 0));
     for (size_t i = 0; i < before.n; i++) {
         const part *q = &before.parts[i];
@@ -476,6 +548,7 @@ int main(void) {
     test_health();
     test_report();
     test_forgetting();
+    test_seeing();
     test_snapshot();
     at_cluster_free(c);
     puts("test_cluster ok");

@@ -32,7 +32,9 @@ enum record {
     R_TASK_STOP,   /* num = epoch, or 0 if not fenced: an admin, or before level 9; data = task_ref */
     R_DOCUMENT,    /* id = name; num = nonce; data = the document */
     R_SAVED,       /* this and higher: a part of a snapshot, plus its at_saved_kind */
-    R_LEVEL = 100  /* num = the language of the records after it */
+    R_LEVEL = 100, /* num = the language of the records after it */
+    R_CLAIM_KEPT,  /* a claim, of which the ends of the tasks are kept until they are seen; since level 9 */
+    R_TASK_SEEN    /* num = epoch; data = task_ref; since level 9 */
 };
 
 /* A connected peer. */
@@ -468,7 +470,7 @@ static void send_result(const link *to, const at_claim_result *result) {
 }
 
 /**
- * Applies R_CLAIM: decides on it, tells the supervisor, and starts the tasks.
+ * Applies R_CLAIM and R_CLAIM_KEPT: decides on it, tells the supervisor, and starts the tasks.
  *
  * @param r  the record
  */
@@ -477,7 +479,7 @@ static void apply_claim(const at_record *r) {
     at_claim        claim;
     at_claim_result result;
     if (at_decode_claim(&arena, r->data, r->len, &claim) == AT_OK) {
-        at_cluster_claim(cluster, r->id, r->num, &claim, &result);
+        at_cluster_claim(cluster, r->id, r->num, &claim, r->type == R_CLAIM_KEPT, &result);
         /* Every admin shares an owner; they tell results apart by seq. */
         for (const link *l = links; l; l = l->next) {
             int theirs = r->num == 0 ? l->role == AT_ROLE_ADMIN
@@ -509,6 +511,20 @@ static void apply_stop(const at_record *r) {
         if (t) {
             send_stop(t);
         }
+    }
+    at_arena_free(&arena);
+}
+
+/**
+ * Applies R_TASK_SEEN: a supervisor knows how a task has ended.
+ *
+ * @param r  the record
+ */
+static void apply_seen(const at_record *r) {
+    at_arena    arena = { 0 };
+    at_task_ref m;
+    if (at_decode_task_ref(&arena, r->data, r->len, &m) == AT_OK) {
+        at_cluster_task_seen(cluster, r->num, &m);
     }
     at_arena_free(&arena);
 }
@@ -638,10 +654,14 @@ static void on_commit(const at_record *r, void *ctx) {
         apply_status(r);
         break;
     case R_CLAIM:
+    case R_CLAIM_KEPT:
         apply_claim(r);
         break;
     case R_TASK_STOP:
         apply_stop(r);
+        break;
+    case R_TASK_SEEN:
+        apply_seen(r);
         break;
     case R_DOCUMENT:
         apply_document(r);
@@ -1303,6 +1323,60 @@ static int from_worker(link *l, const at_frame *f, at_arena *arena) {
 }
 
 /**
+ * Handles a claim.
+ *
+ * @param l      the link of who makes it
+ * @param f      the message
+ * @param arena  owns what is decoded
+ * @return       0 if the message is not acceptable
+ */
+static int got_claim(const link *l, const at_frame *f, at_arena *arena) {
+    at_claim m;
+    if (f->len > AT_MAX_RECORD || at_decode_claim(arena, f->data, f->len, &m) != AT_OK) {
+        return 0;
+    }
+    if (l->role == AT_ROLE_ADMIN) {
+        commit(R_CLAIM, AT_ADMIN_OWNER, 0, f->data, f->len);
+        return 1;
+    }
+
+    /* Before version 9 a supervisor would never say that it has seen an end. */
+    int keep = cluster->level >= 9 && at_peer_version(l->peer) >= 9;
+    commit(keep ? R_CLAIM_KEPT : R_CLAIM, at_peer_id(l->peer), at_peer_epoch(l->peer), f->data, f->len);
+    return 1;
+}
+
+/**
+ * Handles the wish to stop a task, or the news that its end was seen. A
+ * supervisor may only send that about its own; an admin has seen nothing.
+ *
+ * @param l      the link of who sent it
+ * @param f      the message
+ * @param arena  owns what is decoded
+ * @return       0 if the message is not acceptable
+ */
+static int about_task(const link *l, const at_frame *f, at_arena *arena) {
+    at_task_ref m;
+    int         admin = l->role == AT_ROLE_ADMIN, seen = f->type == AT_MSG_TASK_SEEN;
+    if (at_decode_task_ref(arena, f->data, f->len, &m) != AT_OK || (admin && seen)) {
+        return 0;
+    }
+    if (!admin && strcmp(m.owner, at_peer_id(l->peer)) != 0) {
+        return 0;
+    }
+
+    /* It is said of every task that has ended, also if nobody asked. */
+    const at_cluster_task *t = at_cluster_find_task(cluster, m.owner, m.id);
+    if (seen && t && t->unseen) {
+        commit(R_TASK_SEEN, "", at_peer_epoch(l->peer), f->data, f->len);
+    } else if (!seen) {
+        /* Masters from before level 9 would not look at the epoch. */
+        commit(R_TASK_STOP, "", admin || cluster->level < 9 ? 0 : at_peer_epoch(l->peer), f->data, f->len);
+    }
+    return 1;
+}
+
+/**
  * Handles a message from a supervisor or an admin.
  *
  * @param l      the peer's link
@@ -1311,8 +1385,7 @@ static int from_worker(link *l, const at_frame *f, at_arena *arena) {
  * @return       0 if the message is not acceptable
  */
 static int from_supervisor(link *l, const at_frame *f, at_arena *arena) {
-    int         admin = l->role == AT_ROLE_ADMIN;
-    const char *owner = admin ? AT_ADMIN_OWNER : at_peer_id(l->peer);
+    int admin = l->role == AT_ROLE_ADMIN;
     if (f->type == AT_MSG_WATCH) {
         l->watching = 1;
         if (!admin) {
@@ -1322,25 +1395,10 @@ static int from_supervisor(link *l, const at_frame *f, at_arena *arena) {
         return 1;
     }
     if (f->type == AT_MSG_CLAIM) {
-        at_claim m;
-        if (f->len > AT_MAX_RECORD || at_decode_claim(arena, f->data, f->len, &m) != AT_OK) {
-            return 0;
-        }
-        commit(R_CLAIM, owner, admin ? 0 : at_peer_epoch(l->peer), f->data, f->len);
-        return 1;
+        return got_claim(l, f, arena);
     }
-    if (f->type == AT_MSG_TASK_STOP) {
-        at_task_ref m;
-        if (at_decode_task_ref(arena, f->data, f->len, &m) != AT_OK) {
-            return 0;
-        }
-        if (!admin && strcmp(m.owner, owner) != 0) {
-            return 0;
-        }
-
-        /* Masters from before level 9 would not look at the epoch. */
-        commit(R_TASK_STOP, "", admin || cluster->level < 9 ? 0 : at_peer_epoch(l->peer), f->data, f->len);
-        return 1;
+    if (f->type == AT_MSG_TASK_STOP || f->type == AT_MSG_TASK_SEEN) {
+        return about_task(l, f, arena);
     }
     if (f->type == AT_MSG_DOCUMENT_SET) {
         return about_document(l, f, arena);
