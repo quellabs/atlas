@@ -52,16 +52,17 @@ A node:
 
 ```json
 {"node": {"id": "node-1", "status": "up", "os": "linux", "arch": "amd64", "cpu": 4.0, "memory": 8000000000,
-          "free": {"cpu": 3.5, "memory": 7000000000}, "volumes": ["data"], "ports": ["8080", "53/udp"]}}
+          "free": {"cpu": 3.5, "memory": 7000000000}, "volumes": ["data"], "ports": ["8080", "53/udp"], "address": "10.0.0.1"}}
 ```
 
 `status` is `up`, `down` or `lost`; tasks can only be placed on a node that is up. `cpu` is in CPUs,
-`memory` in bytes. `volumes` are those that it offers, `ports` those that are taken.
+`memory` in bytes. `volumes` are those that it offers, `ports` those that are taken. `address` is where other
+machines reach it, or empty if that is not known.
 
 A task:
 
 ```json
-{"task": {"id": "job-1", "owner": "batch", "group": "", "node": "node-1", "image": "busybox", "cpu": 0.5, "memory": 67108864,
+{"task": {"id": "job-1", "owner": "batch", "group": "", "node": "node-1", "image": "busybox", "cpu": 0.5, "memory": 67108864, "ports": ["8080:80"],
           "state": "exited", "ended": true, "stopping": false, "exit_code": 0, "message": ""}}
 ```
 

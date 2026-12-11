@@ -218,6 +218,7 @@ static int encode_node(at_buf *b, const at_node *n) {
     m.used               = (at_resources){ (uint32_t)n->used_cpu, n->used_memory };
     m.volumes            = n->volumes;
     m.nvolumes           = n->nvolumes;
+    m.address            = n->address;
     m.ports              = ports;
     m.nports             = (uint32_t)(count < AT_MAX_TAKEN ? count : AT_MAX_TAKEN);
 
@@ -241,7 +242,9 @@ static int encode_task(at_buf *b, const at_cluster_task *t) {
         t->node->id,
         t->spec.task.image,
         t->spec.task.resources,
-        t->stop != 0
+        t->stop != 0,
+        t->spec.task.ports,
+        t->spec.task.nports
     };
     return at_encode_task_info(b, &m) == AT_OK;
 }

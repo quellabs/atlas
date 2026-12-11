@@ -12,16 +12,16 @@
  * understand. The two sides of a connection speak the older one's. See
  * docs/upgrade.md for when to raise these. A build may set them, for tests. */
 #ifndef AT_PROTOCOL_VERSION
-#define AT_PROTOCOL_VERSION 12
+#define AT_PROTOCOL_VERSION 13
 #endif
-#define AT_PROTOCOL_OLDEST 12
+#define AT_PROTOCOL_OLDEST 13
 
 /* The same for what the masters save, which they all have to agree on. It has
  * nothing to do with the language. */
 #ifndef AT_STATE_VERSION
-#define AT_STATE_VERSION 3
+#define AT_STATE_VERSION 4
 #endif
-#define AT_STATE_OLDEST 3
+#define AT_STATE_OLDEST 4
 
 #define AT_ID_MAX             63 /* [a-z0-9][a-z0-9._-]* */
 #define AT_TEXT_MAX           1024
@@ -273,6 +273,7 @@ typedef struct {
     uint32_t        ntasks;
     const char    **volumes;
     uint32_t        nvolumes;
+    const char     *address; /* where others reach it, without a port; or "" */
 } at_node_report;
 
 typedef struct {
@@ -350,6 +351,7 @@ typedef struct {
     uint32_t       nvolumes;
     at_taken_port *ports; /* that tasks have */
     uint32_t       nports;
+    const char    *address; /* as in the report */
 } at_node_info;
 
 typedef struct {
@@ -358,6 +360,8 @@ typedef struct {
     const char    *group, *node, *image;
     at_resources   resources;
     uint8_t        stopping; /* its manager wants it stopped */
+    at_port       *ports;
+    uint32_t       nports;
 } at_task_info;
 
 typedef struct {

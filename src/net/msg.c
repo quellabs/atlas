@@ -573,6 +573,19 @@ static void x_task_status(codec *x, at_task_status *m) {
 }
 
 /**
+ * Encodes or decodes the address of a node. It may be empty.
+ *
+ * @param x  the codec
+ * @param s  the address
+ */
+static void x_node_address(codec *x, const char **s) {
+    x_str(x, s, AT_ADDR_MAX);
+    if (!x->err && *s && (*s)[strspn(*s, "0123456789abcdefABCDEF.:")]) {
+        fail(x, AT_ERR_INVALID);
+    }
+}
+
+/**
  * Encodes or decodes NODE_REPORT.
  *
  * @param x  the codec
@@ -584,6 +597,7 @@ static void x_node_report(codec *x, at_node_report *m) {
     x_resources(x, &m->total);
     X_LIST(x, m, tasks, ntasks, AT_MAX_REPORTED_TASKS, x_task_status);
     X_LIST(x, m, volumes, nvolumes, AT_MAX_VOLUMES, x_id);
+    x_node_address(x, &m->address);
 }
 
 /**
@@ -656,6 +670,7 @@ static void x_node_info(codec *x, at_node_info *m) {
     x_resources(x, &m->used);
     X_LIST(x, m, volumes, nvolumes, AT_MAX_VOLUMES, x_id);
     X_LIST(x, m, ports, nports, AT_MAX_TAKEN, x_taken_port);
+    x_node_address(x, &m->address);
 }
 
 /**
@@ -672,6 +687,7 @@ static void x_task_info(codec *x, at_task_info *m) {
     x_str(x, &m->image, IMAGE_MAX);
     x_resources(x, &m->resources);
     x_enum(x, &m->stopping, 0, 1);
+    X_LIST(x, m, ports, nports, AT_MAX_PORTS, x_port);
 }
 
 /**

@@ -69,6 +69,8 @@ Without `--standby`, a new instance takes over at once and the older one stops.
 
 - A port with `/local` can only be reached from the machine the copy runs on, for instance by
   a reverse proxy there. Without it, Docker publishes the port to the whole network.
+- With [names](names.md), containers on other machines find the service at `web.services.atlas`, at
+  any port without `/local`.
 - A mount is `VOLUME:PATH`: a volume that some node offers, and where the container sees it.
   With `:ro` the container cannot change it. See [the worker](worker.md#volumes).
 - `stop_timeout` is how long a copy gets to stop by itself before it is killed; an hour at most.

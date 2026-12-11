@@ -50,6 +50,21 @@ the worker: nobody else has to know them, and a task can get at nothing that was
 
 The options are read when the worker starts. Restarting it stops no tasks.
 
+## Its address
+
+The worker tells the masters where other machines reach it: at the address that it uses to reach the
+leading master. Whoever watches the cluster can see it; the [names](names.md) are made of it.
+
+A machine whose worker reaches the master at 127.0.0.1 has no such address, and one behind address
+translation has the wrong one. Then say what it is, in the worker's `config.json`:
+`"address": "10.0.0.5"`.
+
+## Looking up names
+
+With `"dns": ["10.0.0.1", "10.0.0.2"]`, containers ask those servers for names, instead of the ones that
+the machine uses; see [names](names.md). They go on to the next one after a second of silence, where
+many programs would otherwise wait for five. A container keeps what it was started with.
+
 ## Noticing what happens
 
 Every two seconds the worker asks Docker for its containers and compares them with what it

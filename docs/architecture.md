@@ -36,7 +36,8 @@ to, and reports what became of them.
 
 **Managers** decide what runs where; Mesos calls them frameworks. `atlas manager supervisor` is one: it gets a
 description of services and keeps them running. The `atlas` command is one too,
-in a small way: `atlas run` picks a node. You can [write one](managers.md) in any language, without
+in a small way: `atlas run` picks a node. `atlas manager names` only watches, and lets containers
+[find services by name](names.md). You can [write one](managers.md) in any language, without
 changing the master.
 
 ## Small kernel, independent managers

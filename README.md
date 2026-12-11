@@ -436,6 +436,33 @@ atlas run --wait --mount app-data:/data my-app:1.2 ./migrate.sh
 With `--wait` the command lasts as long as the task and returns its exit code. What you start with
 `atlas run` is not restarted when it ends. Run `atlas` by itself for all options.
 
+### Names
+
+Containers can find a service by its name, wherever it runs:
+
+```jsonc
+"db":  { "image": "postgres:17", "ports": ["5432:5432"] },
+"web": { "image": "my-app", "env": { "DATABASE_URL": "postgres://db.services.atlas:5432/app" } }
+```
+
+This takes a manager for names, on two machines whose addresses stay the same. Make a folder for
+each, copy it there, and start it:
+
+```
+atlas manager names --create-config names-1 10.0.0.1 --forward 1.1.1.1
+atlas manager names --create-config names-2 10.0.0.2 --forward 1.1.1.1
+```
+
+`--forward` is the DNS server that knows all other names. Then add this to the `config.json` of every
+worker, and restart it. It counts for containers that are started after that:
+
+```json
+"dns": ["10.0.0.1", "10.0.0.2"]
+```
+
+**From then on these containers depend on it for every name**, also those on the internet. That is why
+there should be two. [docs/names.md](docs/names.md) says what happens if one fails.
+
 ## The web page
 
 You can also see and change the services in a browser. Set a password first, on your own computer:
@@ -563,7 +590,8 @@ Two things to know:
 
 - **Following output as it is written.** `atlas logs` shows what there is, and is done.
 - **Updating without a gap**, by starting the new copy first.
-- **Networking between services.** There is no load balancer and no way to look up a service.
+- **Networks of its own.** Containers reach each other at [ports of the machines](#names), which is not
+  encrypted. There is no load balancer.
 - **Amazon's registry.** Its passwords work for twelve hours, so private images there take a new login
   for every download after that. Other [private images](#private-images) are no trouble.
 - **Keeping secrets.** Environment variables can be read by every admin and are in the journals. Use

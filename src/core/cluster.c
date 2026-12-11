@@ -402,6 +402,7 @@ void at_cluster_node_up(at_cluster *c, const char *id, const at_node_report *r) 
     snprintf(n->os, sizeof n->os, "%s", r->os);
     snprintf(n->arch, sizeof n->arch, "%s", r->arch);
     at_cluster_set_volumes(n, r->volumes, r->nvolumes);
+    snprintf(n->address, sizeof n->address, "%s", r->address ? r->address : "");
     n->total  = r->total;
     n->status = AT_NODE_UP;
     node_changed(c, n);

@@ -39,26 +39,30 @@ static void test_telling(void) {
     at_node_info node = {
         1, "n1", AT_NODE_UP, "linux", "amd64", { 4000, 1000 },
              { 500,  2000 },
-             volumes, 1, ports, 2
+             volumes, 1, ports, 2, "10.0.0.1"
     };
     at_line_node(&out, &node);
     CHECK(told("{\"node\":{\"id\":\"n1\",\"status\":\"up\",\"os\":\"linux\",\"arch\":\"amd64\",\"cpu\":4.0,\"memory\":1000,"
-               "\"free\":{\"cpu\":3.5,\"memory\":0},\"volumes\":[\"data\"],\"ports\":[\"80\",\"53/udp\"]}}\n"));
+               "\"free\":{\"cpu\":3.5,\"memory\":0},\"volumes\":[\"data\"],\"ports\":[\"80\",\"53/udp\"],\"address\":\"10.0.0.1\"}}\n"));
 
+    at_port open[] = {
+        { 8080, 80, AT_TCP, 0 },
+        { 53,   53, AT_UDP, 1 }
+    };
     at_task_info task = {
         1, { { "batch", "j1" }, AT_TASK_RUNNING, 0, "", AT_HEALTH_GOOD },
          "g", "n1", "nginx", { 100, 64 },
-         0
+         0, open, 2
     };
     at_line_task(&out, &task);
-    CHECK(told("{\"task\":{\"id\":\"j1\",\"owner\":\"batch\",\"group\":\"g\",\"node\":\"n1\",\"image\":\"nginx\",\"cpu\":0.1,\"memory\":64,"
+    CHECK(told("{\"task\":{\"id\":\"j1\",\"owner\":\"batch\",\"group\":\"g\",\"node\":\"n1\",\"image\":\"nginx\",\"cpu\":0.1,\"memory\":64,\"ports\":[\"8080:80\",\"53:53/udp/local\"],"
                "\"state\":\"running\",\"ended\":false,\"stopping\":false,\"health\":\"good\",\"message\":\"\"}}\n"));
     task.status.state     = AT_TASK_EXITED;
     task.status.exit_code = 3;
     task.status.health    = AT_HEALTH_UNCHECKED;
     task.stopping         = 1;
     at_line_task(&out, &task);
-    CHECK(told("{\"task\":{\"id\":\"j1\",\"owner\":\"batch\",\"group\":\"g\",\"node\":\"n1\",\"image\":\"nginx\",\"cpu\":0.1,\"memory\":64,"
+    CHECK(told("{\"task\":{\"id\":\"j1\",\"owner\":\"batch\",\"group\":\"g\",\"node\":\"n1\",\"image\":\"nginx\",\"cpu\":0.1,\"memory\":64,\"ports\":[\"8080:80\",\"53:53/udp/local\"],"
                "\"state\":\"exited\",\"ended\":true,\"stopping\":true,\"exit_code\":3,\"message\":\"\"}}\n"));
 }
 

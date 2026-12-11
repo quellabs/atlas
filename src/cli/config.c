@@ -24,23 +24,27 @@ static const struct {
     const char *parts; /* their letters, see letter_of */
     enum kind   kind;
 } keys[] = {
-    { "name",       "--name",       "mw",   TEXT   },
-    { "id",         "--id",         "so",   TEXT   },
-    { "cluster",    "--cluster",    "mwso", TEXT   },
-    { "tls",        "--tls",        "mwso", PATH   },
-    { "masters",    "--master",     "wso",  LIST   },
-    { "listen",     "--listen",     "m",    TEXT   },
-    { "address",    "--address",    "m",    TEXT   },
-    { "journal",    "--journal",    "m",    PATH   },
-    { "lost_after", "--lost-after", "m",    TEXT   },
-    { "docker",     "--docker",     "w",    TEXT   },
-    { "cpu",        "--cpu",        "w",    TEXT   },
-    { "memory",     "--memory",     "w",    TEXT   },
-    { "volumes",    "--volume",     "w",    PAIRS  },
-    { "keep",       "--keep",       "w",    TEXT   },
-    { "standby",    "--standby",    "so",   SWITCH },
-    { "web",        "--web",        "s",    PAGE   },
-    { "program",    "--program",    "o",    LIST   },
+    { "name",       "--name",       "mw",    TEXT   },
+    { "id",         "--id",         "son",   TEXT   },
+    { "cluster",    "--cluster",    "mwson", TEXT   },
+    { "tls",        "--tls",        "mwson", PATH   },
+    { "masters",    "--master",     "wson",  LIST   },
+    { "listen",     "--listen",     "mn",    TEXT   },
+    { "address",    "--address",    "mw",    TEXT   },
+    { "journal",    "--journal",    "m",     PATH   },
+    { "lost_after", "--lost-after", "m",     TEXT   },
+    { "docker",     "--docker",     "w",     TEXT   },
+    { "cpu",        "--cpu",        "w",     TEXT   },
+    { "memory",     "--memory",     "w",     TEXT   },
+    { "volumes",    "--volume",     "w",     PAIRS  },
+    { "keep",       "--keep",       "w",     TEXT   },
+    { "standby",    "--standby",    "so",    SWITCH },
+    { "web",        "--web",        "s",     PAGE   },
+    { "dns",        "--dns",        "w",     LIST   },
+    { "forward",    "--forward",    "n",     LIST   },
+    { "ttl",        "--ttl",        "n",     TEXT   },
+    { "stale",      "--stale",      "n",     TEXT   },
+    { "program",    "--program",    "o",     LIST   },
 };
 
 /**
@@ -50,6 +54,9 @@ static const struct {
  * @return      the command, without "atlas"
  */
 const char *at_part_command(const char *part) {
+    if (strcmp(part, "names") == 0) {
+        return "manager names";
+    }
     return strcmp(part, "supervisor") == 0 ? "manager supervisor" : part;
 }
 
