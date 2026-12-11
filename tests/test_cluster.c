@@ -370,6 +370,8 @@ static void test_adopting(void) {
         AT_HEALTH_UNCHECKED
     };
     const at_node *n;
+    CHECK(!at_fence_unknown(c->fence, AT_ROLE_MANAGER, "web", 1) && at_fence_unknown(c->fence, AT_ROLE_MANAGER, "web", 2));
+    CHECK(!at_fence_unknown(c->fence, AT_ROLE_MANAGER, "db", 0) && at_fence_unknown(c->fence, AT_ROLE_MANAGER, "db", 1));
     at_cluster_adopt(c, "n1", &start); /* it has reported, so it cannot have more */
     CHECK(!state("a"));
 

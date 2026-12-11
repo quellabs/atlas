@@ -118,8 +118,9 @@ Then they take over what there is:
 
 1. The master answers the worker's report with `RECORDS`.
 2. The worker sends a `TASK_RECORD` for every task, from the label `atlas.record` of its container,
-   and reports again. Docker stores that label when it creates the container, so there is no
-   container without it. It is Atlas's own description of the task, not Docker's of the container.
+   and reports again. Docker stores that label when it creates the container, so every container
+   that this version of Atlas made has it. It is Atlas's own description of the task, not Docker's
+   of the container. A container without one that can be read is left alone, with a warning.
 3. The master adds the tasks, with the ID and the owner that they had. Only then the node is up.
 
 A manager that still knows what should run, like a supervisor, must not start it again before all
@@ -129,7 +130,7 @@ cluster did not give, before any node is up.
 
 What this does not do:
 
-- **A node that comes back after that minute** is taken over too, but its tasks may have been started
+- **A node that comes back after that minute** is taken over too, unless another master leads by then, but its tasks may have been started
   elsewhere by then. The supervisor stops the copies that are too many. A job may run twice.
 - **If every program was restarted too**, an empty node may come first, and nothing shows that there
   was a cluster before. Then there is no waiting.
@@ -139,5 +140,6 @@ What this does not do:
   contain a password, and programs that watch containers copy labels. The master does not need them,
   as it never starts a task a second time.
 
-A node that has reported before is asked for nothing, and what it has too many is left alone.
-Otherwise someone with a stolen certificate of a worker could make up tasks of any manager.
+Nothing is asked of a node that has reported before, nor of any node once the cluster has a node that
+reported, unless the master waited for it. What such a node has too many is left alone. Otherwise
+someone with a stolen certificate of a worker could make up tasks of any manager.

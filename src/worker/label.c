@@ -40,7 +40,7 @@ char *at_label_write(const char *owner, const at_task *task) {
  * @param text   the text, or NULL
  * @param owner  the manager that owns the task
  * @param id     the task's ID
- * @param out    gets the task, as an encoded at_task_start; to be freed
+ * @param out    set to the task, as an encoded at_task_start; to be freed
  * @return       nonzero if the text is valid
  */
 int at_label_read(const char *text, const char *owner, const char *id, at_buf *out) {
@@ -59,6 +59,7 @@ int at_label_read(const char *text, const char *owner, const char *id, at_buf *o
         at_arena_free(&arena);
     }
     if (ok) {
+        out->len = 0;
         at_buf_add(out, data, len);
     }
     free(data);

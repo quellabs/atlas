@@ -1023,6 +1023,8 @@ static void send_records(at_client *c) {
             stop_task(t);
         } else if (!t->forgotten && at_label_read(t->record, t->owner, t->id, &b)) {
             at_client_send(c, AT_MSG_TASK_RECORD, 0, &b);
+        } else if (!t->forgotten) {
+            at_log("warning: the container of task %s/%s does not say what the task is; the master cannot take it over", t->owner, t->id);
         }
         at_buf_free(&b);
     }

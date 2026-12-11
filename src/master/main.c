@@ -988,14 +988,31 @@ static void on_lead(int leading, void *ctx) {
  * everything again. So at first no machine counts as up. */
 
 /**
+ * Checks whether we have lost all that we knew: no node has reported yet. Or
+ * we did and have waited for the machines, while we lead; then one that comes
+ * late is taken over as well.
+ *
+ * @return  nonzero if so
+ */
+static int has_lost_all(void) {
+    if (waited) {
+        return 1;
+    }
+    for (size_t i = 0; i < cluster->nnodes; i++) {
+        if (!at_cluster_is_new(cluster, cluster->nodes[i]->id)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/**
  * Starts waiting for all machines, as someone who connects shows that there
  * was a cluster before. Does nothing if this cluster has machines already.
  */
 static void wait_for_machines(void) {
-    for (size_t i = 0; i < cluster->nnodes; i++) {
-        if (!at_cluster_is_new(cluster, cluster->nodes[i]->id)) {
-            return;
-        }
+    if (!has_lost_all()) {
+        return;
     }
     if (!waiting_until && !waited) {
         waiting_until = uv_now(at_net_loop(net)) + lost_ms;
@@ -1047,7 +1064,9 @@ static void stop_waiting(uint64_t now) {
  * @return   nonzero if it has to; it will report again
  */
 static int must_wait(link *l, const at_node_report *m) {
-    if (!at_cluster_is_new(cluster, at_peer_id(l->peer))) {
+    /* Otherwise someone with the certificate of a node that has not joined yet
+     * could make up tasks of any manager. */
+    if (!at_cluster_is_new(cluster, at_peer_id(l->peer)) || !has_lost_all()) {
         return 0;
     }
     if (m->ntasks) {
@@ -1852,7 +1871,7 @@ static void on_hello(at_peer *p, uint64_t epoch, void *ctx) {
         uint8_t data[9];
         data[0] = (uint8_t)l->role;
         memcpy(data + 1, &l->nonce, sizeof l->nonce);
-        if (epoch) {
+        if (at_fence_unknown(cluster->fence, l->role, id, epoch)) {
             wait_for_machines(); /* we did not give it that */
         }
         commit(R_ADMIT, id, epoch, data, sizeof data);
@@ -1909,12 +1928,15 @@ static int from_worker(link *l, const at_frame *f, at_arena *arena) {
         }
         return 1;
     }
-    if (f->type == AT_MSG_TASK_RECORD && l->asked && !l->reported) {
+    if (f->type == AT_MSG_TASK_RECORD && l->asked) {
         at_task_start m;
         if (f->len > AT_MAX_RECORD || at_decode_task_start(arena, f->data, f->len, &m) != AT_OK) {
             return 0;
         }
-        commit(R_ADOPT, id, 0, f->data, f->len);
+        /* After the report it is the answer to a question that we asked twice. */
+        if (!l->reported) {
+            commit(R_ADOPT, id, 0, f->data, f->len);
+        }
         return 1;
     }
     if (f->type == AT_MSG_TASK_STATUS && l->asked && !l->reported) {

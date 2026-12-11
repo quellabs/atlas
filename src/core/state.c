@@ -137,6 +137,20 @@ int at_fence_admit(at_fence *f, int role, const char *id, uint64_t epoch, uint64
 }
 
 /**
+ * Checks whether an epoch is higher than any that was given to an identity.
+ *
+ * @param f      the fence
+ * @param role   the at_role
+ * @param id     the ID within that role
+ * @param epoch  the epoch, or 0 for none
+ * @return       nonzero if it is
+ */
+int at_fence_unknown(const at_fence *f, int role, const char *id, uint64_t epoch) {
+    const fence_entry *e = find(f, role, id);
+    return epoch && (!e || epoch > e->epoch);
+}
+
+/**
  * Checks whether this is still the newest instance, as must be done when
  * applying a claim.
  *
