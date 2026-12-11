@@ -887,6 +887,29 @@ static void x_piece(codec *x, at_piece *m) {
 }
 
 /**
+ * Encodes or decodes a manager in a list.
+ *
+ * @param x  the codec
+ * @param m  the manager
+ */
+static void x_manager(codec *x, at_manager_info *m) {
+    x_id(x, &m->id);
+    x_enum(x, &m->connected, 0, 1);
+    x_u32(x, &m->ntasks);
+    x_resources(x, &m->used);
+}
+
+/**
+ * Encodes or decodes a list of managers.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
+static void x_manager_list(codec *x, at_manager_list *m) {
+    X_LIST(x, m, managers, nmanagers, AT_MAX_MANAGERS, x_manager);
+}
+
+/**
  * Encodes or decodes how a server is doing.
  *
  * @param x  the codec
@@ -989,4 +1012,5 @@ DEFINE_MESSAGE(log_lines)
 DEFINE_MESSAGE(program)
 DEFINE_MESSAGE(piece)
 DEFINE_MESSAGE(server_list)
+DEFINE_MESSAGE(manager_list)
 DEFINE_MESSAGE(login)

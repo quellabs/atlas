@@ -162,6 +162,21 @@ kill -9 $batch; wait $batch 2>/dev/null
 wait $second; code=$?
 check "until the first is gone, and passes on how its program ends" [ $code = 9 ]
 
+# Managers are listed, and one that is gone can be removed.
+echo "[$(job r1 600 0)]" >batch/jobs.json
+"$bin/atlas" manager batch 2>>batch.log &
+batch=$!
+check "a manager is listed" within 15 "batch +connected +1 +0.50 +16" atlas managers
+check "it is not removed while it runs" within 1 "cannot remove batch: it is running, at 127.0.0.1" atlas managers remove batch
+kill -9 $batch; wait $batch 2>/dev/null
+check "nor does it vanish by itself" within 10 "batch +away +1 " atlas managers
+check "its task runs" within 10 "batch/r1 .* running" atlas tasks
+check "it can be removed" within 1 "batch removed; its task is being stopped" atlas managers remove batch
+check "which stops its task" absent 20 "batch/r1" atlas tasks
+check "and then it is gone" absent 2 "batch" atlas managers
+check "so it cannot be removed again" within 1 "no such manager" atlas managers remove batch
+check "nor what people run" within 1 "no such manager" atlas managers remove cli
+
 with() { # certificates, command...
     tls=$1; shift
     if [ "$tls" ]; then timeout 5 "$bin/atlas" --cluster $cluster --tls "$tls" "$@" 2>&1

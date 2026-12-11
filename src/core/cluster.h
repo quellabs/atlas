@@ -95,6 +95,9 @@ void                      at_cluster_set_version(at_cluster *c, uint64_t version
 void                      at_cluster_set_document(at_cluster *c, const char *name, const uint8_t *data, size_t len);
 void                      at_cluster_set_secret(at_cluster *c, const char *name, const uint8_t *data, size_t len);
 
+int    at_cluster_manager(const at_cluster *c, const char *id, at_manager_info *info);
+size_t at_cluster_remove_manager(at_cluster *c, const char *id);
+
 /* ---- saving and loading the whole state (snapshot.c) ---- */
 
 enum at_saved_kind {

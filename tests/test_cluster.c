@@ -427,6 +427,39 @@ static void seen(uint64_t epoch, const char *id) {
     at_cluster_task_seen(c, epoch, &ref);
 }
 
+static void test_managers(void) {
+    at_manager_info info;
+    setup();
+    CHECK(!at_cluster_manager(c, "web", &info) && !at_cluster_manager(c, "none", &info));
+    at_cluster_set_document(c, "web", (const uint8_t *)"x", 1);
+    CHECK(at_cluster_manager(c, "web", &info) && !info.ntasks);
+    at_cluster_set_secret(c, "web", (const uint8_t *)"y", 1);
+    at_cluster_set_document(c, "other", (const uint8_t *)"z", 1);
+
+    keep = 1;
+    run_and_end(1, "n1", "done");
+    CHECK(claim1(2, "n1", "a", 500, GB) == AT_CLAIM_ACCEPTED && claim1(3, "n2", "b", 500, GB) == AT_CLAIM_ACCEPTED && claim1(4, "n2", "lost", 500, GB) == AT_CLAIM_ACCEPTED);
+    status("n2", "lost", AT_TASK_LOST);
+    at_placement p = place("n1", "a", 100, GB);
+    uint64_t     epoch;
+    at_fence_admit(c->fence, AT_ROLE_MANAGER, "other", 0, &epoch);
+    CHECK(claim_as("other", epoch, 5, &p, 1).code == AT_CLAIM_ACCEPTED);
+    CHECK(at_cluster_manager(c, "web", &info) && info.ntasks == 2 && info.used.cpu_milli == 1000 && info.used.memory == 2 * GB);
+
+    /* Its tasks are to stop; those of another are not. */
+    size_t n = c->ntasks;
+    CHECK(at_cluster_remove_manager(c, "web") == 2 && !known("done") && !known("lost") && c->ntasks == n - 2);
+    CHECK(at_cluster_find_task(c, "web", "a")->stop && at_cluster_find_task(c, "web", "b")->stop && !at_cluster_find_task(c, "other", "a")->stop);
+    CHECK(!at_cluster_document(c, "web") && !at_cluster_secret(c, "web") && at_cluster_document(c, "other")->data[0] == 'z');
+
+    /* An old instance is fenced off; and there is nothing left to see. */
+    CHECK(claim1(6, "n1", "c", 1, 1) == AT_CLAIM_FENCED && at_cluster_manager(c, "web", &info) && info.ntasks == 2);
+    status("n1", "a", AT_TASK_EXITED);
+    status("n2", "b", AT_TASK_EXITED);
+    CHECK(!at_cluster_manager(c, "web", &info) && at_cluster_remove_manager(c, "web") == 0 && !known("a"));
+    keep = 0;
+}
+
 static void test_seeing(void) {
     uint64_t seq = 1000, epoch;
     char     id[32];
@@ -603,6 +636,7 @@ int main(void) {
     test_report();
     test_forgetting();
     test_seeing();
+    test_managers();
     test_snapshot();
     at_cluster_free(c);
     puts("test_cluster ok");

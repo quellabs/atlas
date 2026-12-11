@@ -460,6 +460,7 @@ goes ahead. [docs/web.md](docs/web.md) has the details.
 | See what runs | `atlas tasks`, or with `--all` also what has ended |
 | See and change the services in a browser | `atlas password`, then [the web page](#the-web-page) |
 | See the masters, and which one leads | `atlas masters` |
+| See the managers, and what they use | `atlas managers` |
 | Use private images | [Add the login](#private-images) and deploy |
 | Read the output of a service or task | `atlas logs NAME` |
 | Stop a task | `atlas stop OWNER/ID`. One of a service is started again |

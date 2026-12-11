@@ -2,7 +2,7 @@
 # Upgrades a running cluster. On Linux, with Docker.
 # Usage: tools/test-upgrade.sh NEW NEXT   (programs, built with another
 # -DATLAS_RELEASE; about 5 minutes). NEXT may speak a newer language, as from
-# the same source with -DCMAKE_C_FLAGS=-DAT_PROTOCOL_VERSION=11.
+# the same source with -DCMAKE_C_FLAGS=-DAT_PROTOCOL_VERSION=12.
 # Touches only containers labelled atlas.cluster=atlas-upgrade.
 set -u
 new=$(realpath "$1") next=$(realpath "$2")
@@ -59,10 +59,11 @@ all_have() { # version, state
 }
 runs() { within 10 "cli/$1 .*: running" atlas run --name $1 --memory 8m $image sleep 900; }
 fake() { # what it does: a program that claims to be Atlas
-    printf '#!/bin/sh\n# atlas-program release=6.6.6 platform=linux-amd64 protocol=%s oldest=%s state=%s state-oldest=%s \n[ $1 = version ] && exit 0\n%s\n' ${2:-$protocol} ${2:-$protocol} ${3:-1} ${3:-1} "$1" >fake
+    printf '#!/bin/sh\n# atlas-program release=6.6.6 platform=linux-amd64 protocol=%s oldest=%s state=%s state-oldest=%s \n[ $1 = version ] && exit 0\n%s\n' ${2:-$protocol} ${2:-$protocol} ${3:-$state} ${3:-$state} "$1" >fake
 }
 
 protocol=$(grep -ao 'atlas-program release=[^ ]* platform=[^ ]* protocol=[0-9]*' "$new" | head -n 1 | sed 's/.*=//')
+state=$(grep -ao 'atlas-program release=[^ ]* platform=[^ ]* protocol=[0-9]* oldest=[0-9]* state=[0-9]*' "$new" | head -n 1 | sed 's/.*=//')
 
 # ---- a cluster
 
@@ -97,7 +98,7 @@ check "a program needs a signature" within 1 "There is no nothing/ca-key.pem" at
 check "from the right key" within 2 "not signed by this cluster" atlas upgrade "$next" --ca ca2
 fake 'exit 1' $((protocol + 1))
 check "nor one that speaks another language" within 1 "cannot work together" atlas upgrade fake
-fake 'exit 1' $protocol 2
+fake 'exit 1' $protocol $((state + 1))
 check "nor one that saves something else" within 1 "cannot read what the masters" atlas upgrade fake
 check "which changes nothing" all_have $vnew
 
@@ -108,6 +109,7 @@ check "no container has noticed" unharmed
 check "tasks run" runs after
 atlas stop cli/after >/dev/null; sleep 3
 check "the service runs" within 20 "web +2 of 2" atlas status
+check "managers are listed" within 5 "services +connected +2" "$next" --cluster $cluster managers
 check "once more is no trouble" within 1 "runs Atlas $vnext" atlas upgrade "$next"
 check "it stops the normal way" sh -c "kill $pid_w1; sleep 2; ! kill -0 $pid_w1 2>/dev/null"
 start w1

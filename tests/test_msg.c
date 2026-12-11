@@ -285,7 +285,24 @@ static void test_masters(void) {
     at_buf_free(&b);
 }
 
+static void test_managers(void) {
+    at_arena        owner   = { 0 };
+    at_buf          b       = { 0 };
+    at_manager_info items[] = {
+        { "batch",    1, 3, { 500, 1ull << 40 } },
+        { "services", 0, 0, { 0, 0 }            }
+    };
+    at_manager_list list = { items, 2 }, list2;
+    CHECK(at_encode_manager_list(&b, &list) == AT_OK && at_decode_manager_list(&owner, b.data, b.len, &list2) == AT_OK);
+    CHECK(list2.nmanagers == 2 && list2.managers[0].connected && list2.managers[0].ntasks == 3 && list2.managers[0].used.memory == 1ull << 40);
+    CHECK(strcmp(list2.managers[1].id, "services") == 0 && !list2.managers[1].connected);
+    CHECK(at_decode_manager_list(&owner, b.data, b.len - 1, &list2) != AT_OK);
+    at_arena_free(&owner);
+    at_buf_free(&b);
+}
+
 int main(void) {
+    test_managers();
     test_masters();
     test_round_trips();
     test_invalid();

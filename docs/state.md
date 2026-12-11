@@ -28,6 +28,7 @@ Nothing changes it directly:
 | `TASK_SEEN` | A manager knows how one has ended |
 | `DOCUMENT` | An admin, or a manager itself, stores its text. The encrypted logins for registries are one too |
 | `SECRET` | An admin stores a manager's secret |
+| `REMOVE` | An admin removes a [manager](managers.md#listing-and-removing-managers), its tasks and its texts |
 
 A claim is decided when its record is *applied*, not when it arrives. So all masters
 decide on it, against the same state, and come to the same answer.

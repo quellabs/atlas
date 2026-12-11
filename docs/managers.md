@@ -132,6 +132,25 @@ gets a `SIGTERM`. It has five seconds.
 **Two with one ID.** The newest takes over, and the other is stopped. With `--standby` it waits instead,
 until the other is gone; its program is not started before that.
 
+## Listing and removing managers
+
+```
+atlas managers                 # those that are connected, or have something in the cluster
+atlas managers remove batch
+```
+
+A manager that is gone for good leaves its tasks running. Removing it stops them, and the masters
+forget its document, its secret, and how its tasks ended. **This cannot be undone.** For the supervisor that means all
+its services.
+
+It has to be stopped first: a manager that runs would start everything again. If an instance of it is still running
+somewhere, cut off from the cluster, it is refused when it returns. A new one may connect as if it
+had never been there before. To prevent that too, its certificate would have to be revoked, which
+Atlas cannot do yet.
+
+Soon after the masters have been upgraded, removing has to wait until
+[ten minutes](upgrade.md#versions) have passed, if the version before could not do it.
+
 ## On a server
 
 On your own computer:

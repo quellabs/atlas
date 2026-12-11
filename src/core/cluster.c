@@ -549,6 +549,87 @@ void at_cluster_set_secret(at_cluster *c, const char *name, const uint8_t *data,
     store_document(c, name, 1, data, len);
 }
 
+/* ---- managers ---- */
+
+/**
+ * Tells what a manager has in the cluster.
+ *
+ * @param c     the cluster
+ * @param id    its ID
+ * @param info  set to what it has; whether it is connected is not known here
+ * @return      nonzero if it has anything: a task that runs, one whose end it
+ *              has not seen, or a text
+ */
+int at_cluster_manager(const at_cluster *c, const char *id, at_manager_info *info) {
+    int some = at_cluster_document(c, id) || at_cluster_secret(c, id);
+    *info    = (at_manager_info){ .id = id };
+    for (size_t i = 0; i < c->ntasks; i++) {
+        const at_cluster_task *t = c->tasks[i];
+        if (strcmp(t->spec.owner, id) != 0) {
+            continue;
+        }
+        some |= t->unseen;
+        if (!at_task_final(t->state)) {
+            some = 1;
+            info->ntasks++;
+            info->used.cpu_milli += t->spec.task.resources.cpu_milli;
+            info->used.memory += t->spec.task.resources.memory;
+        }
+    }
+    return some;
+}
+
+/**
+ * Removes the texts of a manager.
+ *
+ * @param c   the cluster
+ * @param id  its ID
+ */
+static void remove_documents(at_cluster *c, const char *id) {
+    size_t n = 0;
+    for (size_t i = 0; i < c->ndocuments; i++) {
+        if (strcmp(c->documents[i].name, id) == 0) {
+            free(c->documents[i].data);
+        } else {
+            c->documents[n++] = c->documents[i];
+        }
+    }
+    c->ndocuments = n;
+}
+
+/**
+ * Removes a manager: its tasks are to be stopped, and its texts and what it
+ * has not seen yet are forgotten. An instance that still runs somewhere cannot
+ * change anything any more.
+ *
+ * @param c   the cluster
+ * @param id  its ID
+ * @return    how many tasks are to be stopped
+ */
+size_t at_cluster_remove_manager(at_cluster *c, const char *id) {
+    uint64_t epoch;
+    size_t   n = 0;
+    at_fence_admit(c->fence, AT_ROLE_MANAGER, id, 0, &epoch);
+    remove_documents(c, id);
+
+    /* From the end, as some go. */
+    for (size_t i = c->ntasks; i-- > 0;) {
+        at_cluster_task *t = c->tasks[i];
+        if (strcmp(t->spec.owner, id) != 0) {
+            continue;
+        }
+        t->unseen = 0;
+        if (t->ended) {
+            forget(c, t);
+        } else if (!at_task_final(t->state)) {
+            at_task_ref ref = { t->spec.owner, t->spec.task.id };
+            at_cluster_task_stop(c, 0, &ref);
+            n++;
+        }
+    }
+    return n;
+}
+
 /* ---- claims ---- */
 
 /**

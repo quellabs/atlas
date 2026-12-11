@@ -12,16 +12,20 @@
  * understand. The two sides of a connection speak the older one's. See
  * docs/upgrade.md for when to raise these. A build may set them, for tests. */
 #ifndef AT_PROTOCOL_VERSION
-#define AT_PROTOCOL_VERSION 10
+#define AT_PROTOCOL_VERSION 11
 #endif
 #define AT_PROTOCOL_OLDEST 10
 
 /* The same for what the masters save, which they all have to agree on. It has
  * nothing to do with the language. */
 #ifndef AT_STATE_VERSION
-#define AT_STATE_VERSION 1
+#define AT_STATE_VERSION 2
 #endif
 #define AT_STATE_OLDEST 1
+
+/* What they know from which version on: listing and removing managers. */
+#define AT_PROTOCOL_MANAGERS 11
+#define AT_STATE_REMOVING    2
 
 #define AT_ID_MAX             63 /* [a-z0-9][a-z0-9._-]* */
 #define AT_TEXT_MAX           1024
@@ -42,6 +46,7 @@
 #define AT_MAX_CONDITIONS     256
 #define AT_MAX_REPORTED_TASKS 4096
 #define AT_MAX_MASTERS        9
+#define AT_MAX_MANAGERS       4096 /* in a list */
 #define AT_MAX_ENTRIES        1024 /* of Raft's log, in a message */
 #define AT_ADDR_MAX           63
 #define AT_MAX_RECORD         (AT_FRAME_MAX_PAYLOAD - 4096u) /* a claim or such; a little less than fits in a frame, so that it fits in other messages */
@@ -94,18 +99,21 @@ enum at_msg_type {
      * else may know. Sent when DOCUMENT is. */
     AT_MSG_SECRET = 0x0308, /* master -> manager */
     /* Admins */
-    AT_MSG_MASTERS       = 0x0400, /* admin -> master (empty), and an at_master_list back */
-    AT_MSG_MASTER_CHANGE = 0x0401, /* admin -> master */
-    AT_MSG_MASTER_RESULT = 0x0402, /* master -> admin, once it is done or has failed */
-    AT_MSG_DOCUMENT_SET  = 0x0403, /* admin -> master: an at_document; and back (empty), once it is stored */
-    AT_MSG_DOCUMENT_GET  = 0x0404, /* admin -> master: an at_document without data; and the whole one back */
-    AT_MSG_MANAGER       = 0x0405, /* admin -> master: an at_document without data; and an at_master_result
+    AT_MSG_MASTERS        = 0x0400, /* admin -> master (empty), and an at_master_list back */
+    AT_MSG_MASTER_CHANGE  = 0x0401, /* admin -> master */
+    AT_MSG_MASTER_RESULT  = 0x0402, /* master -> admin, once it is done or has failed */
+    AT_MSG_DOCUMENT_SET   = 0x0403, /* admin -> master: an at_document; and back (empty), once it is stored */
+    AT_MSG_DOCUMENT_GET   = 0x0404, /* admin -> master: an at_document without data; and the whole one back */
+    AT_MSG_MANAGER        = 0x0405, /* admin -> master: an at_document without data; and an at_master_result
                                 * back: whether the manager with that name is connected */
-    AT_MSG_LOGS          = 0x0406, /* admin -> master -> worker: an at_log_request */
-    AT_MSG_LOG           = 0x0407, /* worker -> master -> admin: an at_log_lines, with the request ID of AT_MSG_LOGS */
-    AT_MSG_LOGIN_SET     = 0x0408, /* admin -> master: an at_login, or one without a username to remove it;
+    AT_MSG_LOGS           = 0x0406, /* admin -> master -> worker: an at_log_request */
+    AT_MSG_LOG            = 0x0407, /* worker -> master -> admin: an at_log_lines, with the request ID of AT_MSG_LOGS */
+    AT_MSG_LOGIN_SET      = 0x0408, /* admin -> master: an at_login, or one without a username to remove it;
                                 * and an at_master_result back */
-    AT_MSG_SECRET_SET    = 0x0409, /* admin -> master: an at_document, see SECRET; and an at_master_result back */
+    AT_MSG_SECRET_SET     = 0x0409, /* admin -> master: an at_document, see SECRET; and an at_master_result back */
+    AT_MSG_MANAGERS       = 0x040a, /* admin -> master (empty), and an at_manager_list back */
+    AT_MSG_MANAGER_REMOVE = 0x040b, /* admin -> master: an at_document without data; and an at_master_result
+                                * back: how many tasks are being stopped, or why it was refused */
     /* Masters */
     AT_MSG_RAFT = 0x0500, /* an at_raft_message */
     AT_MSG_KEY  = 0x0501, /* the leader -> the others: the key of the logins */
@@ -473,6 +481,20 @@ typedef struct {
     uint32_t       len;
 } at_log_lines;
 
+/* ---- managers ---- */
+
+typedef struct {
+    const char  *id;
+    uint8_t      connected;
+    uint32_t     ntasks; /* that have not ended */
+    at_resources used;   /* by those */
+} at_manager_info;
+
+typedef struct {
+    at_manager_info *managers;
+    uint32_t         nmanagers;
+} at_manager_list;
+
 /* ---- upgrading ---- */
 
 typedef struct {
@@ -552,6 +574,7 @@ AT_DECLARE_MESSAGE(log_lines)
 AT_DECLARE_MESSAGE(program)
 AT_DECLARE_MESSAGE(piece)
 AT_DECLARE_MESSAGE(server_list)
+AT_DECLARE_MESSAGE(manager_list)
 AT_DECLARE_MESSAGE(login)
 
 #endif

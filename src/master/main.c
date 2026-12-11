@@ -40,6 +40,7 @@ enum record {
     R_DOCUMENT,    /* id = name; num = nonce; data = the document */
     R_SECRET,      /* as R_DOCUMENT */
     R_VERSION,     /* num = the AT_STATE_VERSION of the records after it */
+    R_REMOVE,      /* id = a manager; num = nonce. From AT_STATE_REMOVING on */
     R_SAVED = 100  /* this and higher: a part of a snapshot, plus its at_saved_kind */
 };
 
@@ -572,16 +573,19 @@ static void apply_document(const at_record *r) {
 }
 
 /**
- * Tells an admin whether a secret has been stored.
+ * Tells an admin how something went.
  *
- * @param l      the admin's link
- * @param error  why not, or NULL
+ * @param l        the admin's link
+ * @param type     the message type
+ * @param request  what the admin called it
+ * @param ok       whether it went well
+ * @param message  why not, or what else there is to say
  */
-static void answer_secret(const link *l, const char *error) {
-    at_master_result m = { error == NULL, error ? error : "" };
+static void send_outcome(const link *l, uint16_t type, uint64_t request, int ok, const char *message) {
+    at_master_result m = { ok != 0, message };
     at_buf           b = { 0 };
     if (at_encode_master_result(&b, &m) == AT_OK) {
-        at_peer_send(l->peer, AT_MSG_SECRET_SET, 0, &b);
+        at_peer_send(l->peer, type, request, &b);
     }
     at_buf_free(&b);
 }
@@ -596,13 +600,38 @@ static void apply_secret(const at_record *r) {
     at_cluster_set_secret(cluster, r->id, r->data, r->len);
     for (const link *l = links; l; l = l->next) {
         if (l->nonce == r->num) {
-            answer_secret(l, NULL);
+            send_outcome(l, AT_MSG_SECRET_SET, 0, 1, "");
         }
     }
 
     const link *owner = find_watcher(r->id);
     if (owner) {
         send_secret(owner);
+    }
+}
+
+/**
+ * Applies R_REMOVE: removes a manager, and tells whoever wanted that.
+ *
+ * @param r  the record
+ */
+static void apply_remove(const at_record *r) {
+    char   message[64] = "";
+    size_t n           = at_cluster_remove_manager(cluster, r->id);
+    for (size_t i = 0; i < cluster->ntasks; i++) {
+        const at_cluster_task *t = cluster->tasks[i];
+        if (strcmp(t->spec.owner, r->id) == 0 && !at_task_final(t->state)) {
+            send_stop(t);
+        }
+    }
+
+    if (n) {
+        snprintf(message, sizeof message, n == 1 ? "its task is being stopped" : "its %zu tasks are being stopped", n);
+    }
+    for (const link *l = links; l; l = l->next) {
+        if (l->nonce == r->num) {
+            send_outcome(l, AT_MSG_MANAGER_REMOVE, 0, 1, message);
+        }
     }
 }
 
@@ -750,6 +779,9 @@ static void on_commit(const at_record *r, void *ctx) {
         break;
     case R_SECRET:
         apply_secret(r);
+        break;
+    case R_REMOVE:
+        apply_remove(r);
         break;
     case R_VERSION:
         apply_version(r);
@@ -1210,12 +1242,99 @@ static int about_manager(const link *l, const at_frame *f, at_arena *arena) {
     if (at_decode_document(arena, f->data, f->len, &m) != AT_OK) {
         return 0;
     }
-    at_master_result answer = { find_peer(AT_ROLE_MANAGER, m.name) != NULL, "" };
-    at_buf           b      = { 0 };
-    if (at_encode_master_result(&b, &answer) == AT_OK) {
-        at_peer_send(l->peer, AT_MSG_MANAGER, f->request_id, &b);
+    send_outcome(l, AT_MSG_MANAGER, f->request_id, find_peer(AT_ROLE_MANAGER, m.name) != NULL, "");
+    return 1;
+}
+
+/**
+ * Adds a manager to a list, if it is connected or has something in the
+ * cluster.
+ *
+ * @param list  the list, with room for it
+ * @param id    its ID
+ */
+static void add_manager(at_manager_list *list, const char *id) {
+    at_manager_info *m    = &list->managers[list->nmanagers];
+    int              some = at_cluster_manager(cluster, id, m);
+    m->connected          = find_peer(AT_ROLE_MANAGER, id) != NULL;
+    if ((some || m->connected) && list->nmanagers < AT_MAX_MANAGERS) {
+        list->nmanagers++;
+    }
+}
+
+/**
+ * Lists the managers for an admin.
+ *
+ * @param l  the admin's link
+ * @param f  the message
+ */
+static void list_managers(const link *l, const at_frame *f) {
+    at_manager_list list = { 0 };
+    at_buf          b    = { 0 };
+    size_t          i;
+    int             role;
+    const char     *id;
+    uint64_t        epoch;
+    list.managers = at_xcalloc(AT_MAX_MANAGERS + 1, sizeof *list.managers);
+
+    /* All that have ever connected are there; and some only have a text. */
+    for (i = 0; at_fence_get(cluster->fence, i, &role, &id, &epoch); i++) {
+        if (role == AT_ROLE_MANAGER) {
+            add_manager(&list, id);
+        }
+    }
+    for (i = 0; i < cluster->ndocuments; i++) {
+        uint32_t k = 0;
+        id         = cluster->documents[i].name;
+        while (k < list.nmanagers && strcmp(list.managers[k].id, id) != 0) {
+            k++;
+        }
+        if (k == list.nmanagers && !is_reserved(id)) {
+            add_manager(&list, id);
+        }
+    }
+
+    if (at_encode_manager_list(&b, &list) == AT_OK) {
+        at_peer_send(l->peer, AT_MSG_MANAGERS, f->request_id, &b);
     }
     at_buf_free(&b);
+    free(list.managers);
+}
+
+/**
+ * Handles an admin's wish to remove a manager. Not while it is connected, as it
+ * would start everything again.
+ *
+ * @param l      the admin's link
+ * @param f      the message
+ * @param arena  owns what is decoded
+ * @return       0 if the message is not acceptable
+ */
+static int remove_manager(const link *l, const at_frame *f, at_arena *arena) {
+    at_document     m;
+    at_manager_info info;
+    char            why[160] = "";
+    if (at_decode_document(arena, f->data, f->len, &m) != AT_OK || is_reserved(m.name)) {
+        return 0;
+    }
+
+    const link *there = find_peer(AT_ROLE_MANAGER, m.name);
+    if (there) {
+        char where[64];
+        at_peer_address(there->peer, where, sizeof where);
+        snprintf(why, sizeof why, "it is running, at %s, and would start everything again; stop it first", where);
+    } else if (strcmp(m.name, AT_ADMIN_OWNER) == 0 || !at_cluster_manager(cluster, m.name, &info)) {
+        snprintf(why, sizeof why, "there is no such manager");
+    } else if (cluster->version < AT_STATE_REMOVING) {
+        snprintf(why, sizeof why, "the masters can do that when their upgrade is over, ten minutes after the last one");
+    }
+
+    if (*why) {
+        send_outcome(l, AT_MSG_MANAGER_REMOVE, f->request_id, 0, why);
+    } else {
+        at_log("removing manager %s", m.name);
+        commit(R_REMOVE, m.name, l->nonce, NULL, 0);
+    }
     return 1;
 }
 
@@ -1324,6 +1443,13 @@ static int from_admin(link *l, const at_frame *f, at_arena *arena) {
     }
     if (f->type == AT_MSG_MANAGER) {
         return about_manager(l, f, arena);
+    }
+    if (f->type == AT_MSG_MANAGERS) {
+        list_managers(l, f);
+        return 1;
+    }
+    if (f->type == AT_MSG_MANAGER_REMOVE) {
+        return remove_manager(l, f, arena);
     }
     if (f->type == AT_MSG_LOGIN_SET) {
         return set_login(l, f, arena);

@@ -42,6 +42,8 @@ static enum {
     STOP,
     MASTERS,
     CHANGE_MASTERS,
+    MANAGERS,
+    REMOVE_MANAGER,
     DEPLOY,
     SERVICES,
     STATUS,
@@ -506,7 +508,7 @@ static void send_document(uint16_t type) {
     at_document m     = { document.name, NULL, 0 };
     at_buf      b     = { 0 };
     if (at_encode_document(&b, whole ? &document : &m) != AT_OK) {
-        at_die("the supervisor's ID is not valid");
+        at_misuse("atlas --help", "\"%s\" is not the ID of a manager", m.name);
     }
     at_client_send(client, type, 1, &b);
     at_buf_free(&b);
@@ -840,6 +842,61 @@ static void upgrade(int result) {
     }
 }
 
+/* ---- managers ---- */
+
+/**
+ * Asks for the managers, or to remove one.
+ */
+static void ask_managers(void) {
+    at_buf empty = { 0 };
+    if (at_client_version(client) < AT_PROTOCOL_MANAGERS) {
+        fprintf(stderr, "the masters have an older Atlas, which cannot do that; see atlas upgrade\n");
+        finish(1);
+    } else if (command == MANAGERS) {
+        at_client_send(client, AT_MSG_MANAGERS, 1, &empty);
+    } else {
+        send_document(AT_MSG_MANAGER_REMOVE);
+    }
+}
+
+/**
+ * Prints the managers.
+ *
+ * @param f  the message with the list
+ */
+static void print_managers(const at_frame *f) {
+    at_arena        arena = { 0 };
+    at_manager_list list;
+    if (at_decode_manager_list(&arena, f->data, f->len, &list) != AT_OK) {
+        at_die("bad message from the master");
+    }
+
+    printf("%-20s %-10s %7s %9s %13s\n", "MANAGER", "STATUS", "TASKS", "CPU", "MEMORY (MiB)");
+    for (uint32_t i = 0; i < list.nmanagers; i++) {
+        const at_manager_info *m = &list.managers[i];
+        printf("%-20s %-10s %7u %9.2f %13llu\n", m->id, m->connected ? "connected" : "away", m->ntasks, m->used.cpu_milli / 1000.0, (unsigned long long)(m->used.memory >> 20));
+    }
+    at_arena_free(&arena);
+    finish(0);
+}
+
+/**
+ * Handles the answer to whether a manager could be removed.
+ *
+ * @param f  the message
+ */
+static void got_removed(const at_frame *f) {
+    at_arena         arena = { 0 };
+    at_master_result r     = read_result(f, &arena);
+    if (r.ok) {
+        printf("%s removed%s%s\n", document.name, *r.message ? "; " : "", r.message);
+    } else {
+        fprintf(stderr, "cannot remove %s: %s\n", document.name, r.message);
+    }
+    finish(!r.ok);
+    at_arena_free(&arena);
+}
+
 /* ---- session ---- */
 
 /**
@@ -856,6 +913,8 @@ static void on_ready(at_client *c, void *ctx) {
         upgrade(at_upgrade_connected(c));
     } else if (command == CHANGE_MASTERS) {
         send_change();
+    } else if (command == MANAGERS || command == REMOVE_MANAGER) {
+        ask_managers();
     } else if (command == DEPLOY && !deployed) {
         start_deploy();
     } else if (command == PASSWORD) {
@@ -960,6 +1019,12 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
         break;
     case AT_MSG_MANAGER:
         got_supervisor(f);
+        break;
+    case AT_MSG_MANAGERS:
+        print_managers(f);
+        break;
+    case AT_MSG_MANAGER_REMOVE:
+        got_removed(f);
         break;
     case AT_MSG_LOGIN_SET:
         got_login(f);
@@ -1085,6 +1150,8 @@ static void print_usage(FILE *out) {
             "  masters                    list the masters\n"
             "  masters add ID ADDR        let a new master take part\n"
             "  masters remove ID\n"
+            "  managers                   list the managers, and what they use\n"
+            "  managers remove ID         stop the tasks of a manager that is gone, and forget it\n"
             "  cert create|issue ...      make certificates\n"
             "  upgrade FILE [--ca FOLDER] replace Atlas on all servers by the program FILE, one\n"
             "                             server at a time; FOLDER has the cluster's key, default ca\n"
@@ -1406,6 +1473,8 @@ static int parse_look(int argc, char **argv) {
         show_all = argc;
     } else if (strcmp(name, "masters") == 0 && argc == 0) {
         command = MASTERS;
+    } else if (strcmp(name, "managers") == 0 && argc == 0) {
+        command = MANAGERS;
     } else if ((strcmp(name, "services") == 0 || strcmp(name, "status") == 0) && argc <= 1) {
         command       = name[1] == 'e' ? SERVICES : STATUS;
         document.name = argc ? argv[1] : "services";
@@ -1448,6 +1517,9 @@ static int parse_act(int argc, char **argv) {
     } else if (strcmp(name, "masters") == 0 && argc == 2 && strcmp(argv[1], "remove") == 0) {
         command = CHANGE_MASTERS;
         change  = (at_master_change){ 0, argv[2], "" };
+    } else if (strcmp(name, "managers") == 0 && argc == 2 && strcmp(argv[1], "remove") == 0) {
+        command       = REMOVE_MANAGER;
+        document.name = argv[2];
     } else {
         return strcmp(name, "deploy") == 0 && parse_deploy(argc, argv);
     }
@@ -1461,7 +1533,7 @@ static int parse_act(int argc, char **argv) {
  * @param argv  the name, and the arguments
  */
 static void parse_command(int argc, char **argv) {
-    static const char *const commands[] = { "nodes", "tasks", "masters", "services", "status", "logs", "run", "stop", "deploy", "connect", "password", "upgrade", "master", "worker", "manager", "dev" };
+    static const char *const commands[] = { "nodes", "tasks", "masters", "managers", "services", "status", "logs", "run", "stop", "deploy", "connect", "password", "upgrade", "master", "worker", "manager", "dev" };
     if (argc && strcmp(argv[1], "--help") == 0) {
         print_usage(stdout);
         exit(0);
