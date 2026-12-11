@@ -1,7 +1,9 @@
 # Atlas
 
-Atlas runs Docker containers on a group of machines. You describe what should run. Atlas finds a
-machine with room, starts it there, and replaces it when the container or the machine fails.
+Atlas makes a group of machines look like one large computer, which runs Docker containers. You
+describe what should run. Atlas finds a machine with room, starts it there, and replaces it when the
+container or the machine fails. For other kinds of work, such as batch jobs, you can write a program
+of your own that decides what runs, in any language.
 
 It is one program, written in C, with no database or coordination service to install next to it. Linux is the main
 platform; Windows works too.
@@ -14,6 +16,7 @@ platform; Windows works too.
 - [Setting up a cluster](#setting-up-a-cluster)
 - [Running services](#running-services)
 - [The web page](#the-web-page)
+- [Your own managers](#your-own-managers)
 - [Daily operation](#daily-operation)
 - [When something fails](#when-something-fails)
 - [What it does not do yet](#what-it-does-not-do-yet)
@@ -29,11 +32,11 @@ Think of a small company:
 - **The supervisor sees to it.** It keeps comparing what you asked for with what is running, and
   asks the master to fix any difference.
 
-The supervisor is one *manager*: a program that decides what runs, and where. There can be others, for
-other kinds of work: [docs/managers.md](docs/managers.md) is about writing one.
-
 You do not give these three any work directly. You start them once, leave them running, and use
 commands like `atlas deploy`.
+
+The supervisor is one *manager*: a program that decides what runs, and where. There can be others
+next to it, for other kinds of work: see [your own managers](#your-own-managers).
 
 ### Starting them
 
@@ -89,7 +92,7 @@ pool. *What* should run is up to separate programs, which Mesos calls frameworks
 |---|---|
 | Master | `atlas master` |
 | Agent on every machine | `atlas worker` |
-| Framework, such as Marathon | `atlas manager supervisor`, or a [manager of your own](docs/managers.md) |
+| Framework, such as Marathon | `atlas manager supervisor`, or a [manager of your own](#your-own-managers) |
 | A machine says what it has, a framework what it needs | The same |
 | Tasks survive a restart of the agent | The same |
 
@@ -158,6 +161,7 @@ usually on different machines:
 | `atlas master` | Knows the state of the cluster and decides on claims | 1, or 3 so that one may fail |
 | `atlas worker` | Starts and stops containers on its machine | One per machine |
 | `atlas manager supervisor` | Keeps your services running | 1, or 2 so that one may fail |
+| `atlas manager NAME` | Runs a [manager of your own](#your-own-managers) | As many as you like, or none |
 
 All other commands, such as `atlas run`, do something and are done. You can use them from anywhere.
 
@@ -451,6 +455,41 @@ If services were changed on the page, `atlas deploy` does not undo that by accid
 differs, and stops. `atlas services > services.json` gets the latest, and `atlas deploy --replace`
 goes ahead. [docs/web.md](docs/web.md) has the details.
 
+## Your own managers
+
+Not everything is a service that should always be running. A *manager* of your own decides what runs,
+for work that is different. It is a program in any language: it reads lines of JSON that say what
+there is in the cluster, and prints lines of JSON that say what it wants.
+
+[examples/batch.py](examples/batch.py) is one that runs jobs, each of them once. Give it a list of
+jobs, `jobs.json`:
+
+```json
+[
+  { "id": "job-1", "image": "busybox", "args": ["echo", "hello"], "cpu": 0.1, "memory": 16777216 },
+  { "id": "job-2", "image": "busybox", "args": ["sleep", "5"], "cpu": 0.1, "memory": 16777216 }
+]
+```
+
+With `atlas dev` running in another terminal:
+
+```
+atlas manager batch -- python3 examples/batch.py jobs.json results.txt
+```
+
+It finds a machine for each job, and ends when all are done. How they ended is in `results.txt`.
+
+- **Atlas does the rest**: certificates, finding the master that leads, and connecting again when
+  the connection is lost.
+- **It has the same rights as the supervisor**, and can run anywhere: on your laptop or on a server.
+- **If it stops, its tasks keep running.** When it starts again it hears what became of them.
+
+`atlas manager --create-config batch -- python3 batch.py jobs.json results.txt` makes a folder to copy
+to a server, as for the other parts. `atlas managers` shows the managers. When one is gone for good,
+`atlas managers remove batch` stops its tasks and forgets it.
+
+[docs/managers.md](docs/managers.md) explains how to write one.
+
 ## Daily operation
 
 | To | Do |
@@ -461,6 +500,7 @@ goes ahead. [docs/web.md](docs/web.md) has the details.
 | See and change the services in a browser | `atlas password`, then [the web page](#the-web-page) |
 | See the masters, and which one leads | `atlas masters` |
 | See the managers, and what they use | `atlas managers` |
+| Remove a manager that is gone, and stop its tasks | `atlas managers remove NAME` |
 | Use private images | [Add the login](#private-images) and deploy |
 | Read the output of a service or task | `atlas logs NAME` |
 | Stop a task | `atlas stop OWNER/ID`. One of a service is started again |
@@ -509,6 +549,7 @@ which version every server has. If the `ca` folder is somewhere else, add `--ca 
 | The leading master | Another takes over within seconds, if most masters are left |
 | Most masters | Nothing can be started or replaced, but all that runs keeps running |
 | `atlas manager supervisor` | What runs keeps running; a spare one takes over |
+| A manager of your own | What it started keeps running; when it returns it hears what became of it |
 
 Two things to know:
 
@@ -530,8 +571,11 @@ Two things to know:
 Anyone who may run tasks has to be trusted with the machines. See
 [docs/security.md](docs/security.md).
 
+Managers have to be trusted as well: there is no limit to what one may use. And a certificate that
+has been lost or stolen cannot be blocked yet.
+
 ## More
 
 [docs/](docs/README.md) explains how Atlas works inside, and why it was built that way.
-`tools/e2e.sh build` tests everything with real containers, in about ten minutes.
+`tools/e2e.sh build` tests everything with real containers, in about 25 minutes.
 `tools/test-setup.sh` tests setting up a server, and `tools/test-upgrade.sh` upgrading a cluster.
