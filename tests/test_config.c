@@ -27,6 +27,8 @@ static void test_valid(void) {
     CHECK(are("--name n --master a:1 --master b:2 --cpu 0.5 --keep 600 --volume x=/y"));
     CHECK(parse("supervisor", "{\"standby\": true, \"id\": \"s\"}") && are("--standby --id s"));
     CHECK(parse("supervisor", "{\"standby\": false}") && are(""));
+    CHECK(parse("names", "{\"id\": \"n\", \"listen\": \"a\", \"forward\": [\"b\", \"c\"], \"stale\": 0}") && are("--id n --listen a --forward b --forward c --stale 0"));
+    CHECK(parse("worker", "{\"address\": \"a\", \"dns\": [\"b\"]}") && are("--address a --dns b"));
     CHECK(parse("master", "{}") && are(""));
     CHECK(parse("manager", "{\"id\": \"b\", \"program\": [\"python\", \"b.py\"]}") && are("--id b --program python --program b.py"));
     CHECK(parse("supervisor", "{\"web\": false}") && are("--no-web"));

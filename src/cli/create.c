@@ -19,8 +19,9 @@ typedef struct {
     const char *host;                     /* a master: where others reach it, as it was given */
     char        address[AT_ADDR_MAX + 1]; /* the same, with a port */
     const char *ca, *cluster;
-    at_settings from;    /* with the masters, for the others */
-    char      **program; /* a manager of your own: what to start, or NULL */
+    const char *dns, *forward; /* addresses, separated by commas; or NULL */
+    at_settings from;          /* with the masters, for the others */
+    char      **program;       /* a manager of your own: what to start, or NULL */
 } job;
 
 /**
@@ -41,7 +42,7 @@ static int is(const job *j, const char *part) {
  * @return   nonzero if it is
  */
 static int is_manager(const job *j) {
-    return is(j, "supervisor") || is(j, "manager");
+    return is(j, "supervisor") || is(j, "names") || is(j, "manager");
 }
 
 /**
@@ -65,11 +66,15 @@ static const char *name_there(const job *j) {
  * @param value  its value, or NULL
  */
 static void read_option(job *j, const char *name, const char *value) {
-    static const char *const known[] = { "--ca", "--cluster", "--master", NULL };
+    static const char *const known[] = { "--ca", "--cluster", "--master", "--dns", "--forward", NULL };
     if (value && strcmp(name, "--ca") == 0) {
         j->ca = value;
     } else if (value && strcmp(name, "--cluster") == 0) {
         j->cluster = value;
+    } else if (value && strcmp(name, "--dns") == 0 && is(j, "worker")) {
+        j->dns = value;
+    } else if (value && strcmp(name, "--forward") == 0 && is(j, "names")) {
+        j->forward = value;
     } else if (value && strcmp(name, "--master") == 0 && j->from.nmasters < AT_MAX_MASTERS) {
         j->from.masters[j->from.nmasters++] = value;
     } else {
@@ -111,6 +116,27 @@ static void find_masters(job *j) {
 }
 
 /**
+ * Gives an example of a name, and of what else belongs with it.
+ *
+ * @param j  what is being made
+ * @return   the example
+ */
+static const char *example(const job *j) {
+    static const char *const all[][2] = {
+        { "master",  "m1 10.0.0.1"      },
+        { "worker",  "node-1"           },
+        { "names",   "names-1 10.0.0.1" },
+        { "manager", "batch"            }
+    };
+    for (size_t i = 0; i < sizeof all / sizeof *all; i++) {
+        if (is(j, all[i][0])) {
+            return all[i][1];
+        }
+    }
+    return "services";
+}
+
+/**
  * Reads the arguments. Exits if they are not valid.
  *
  * @param j     set to the job
@@ -134,7 +160,7 @@ static void read_args(job *j, const char *part, int argc, char **argv) {
             i++;
         } else if (!j->name) {
             j->name = argv[i];
-        } else if (is(j, "master") && !j->host) {
+        } else if ((is(j, "master") || is(j, "names")) && !j->host) {
             j->host = argv[i];
         } else {
             at_misuse(j->help, "\"%s\" does not belong here", argv[i]);
@@ -142,13 +168,14 @@ static void read_args(job *j, const char *part, int argc, char **argv) {
     }
 
     if (!j->name || !at_id_valid(j->name)) {
-        at_misuse(j->help, "it needs a name, of small letters, digits, dots and dashes, such as: atlas %s --create-config %s", at_part_command(part), is(j, "worker") ? "node-1" : is(j, "master") ? "m1 10.0.0.1"
-                                                                                                                                                                               : is(j, "manager")  ? "batch"
-                                                                                                                                                                                                   : "services");
+        at_misuse(j->help, "it needs a name, of small letters, digits, dots and dashes, such as: atlas %s --create-config %s", at_part_command(part), example(j));
     }
-    int taken = strcmp(j->name, "supervisor") == 0 || strcmp(j->name, "master") == 0 || strcmp(j->name, "worker") == 0;
+    int taken = strcmp(j->name, "supervisor") == 0 || strcmp(j->name, "names") == 0 || strcmp(j->name, "master") == 0 || strcmp(j->name, "worker") == 0;
     if (is(j, "manager") && taken) {
         at_misuse(j->help, "a manager of your own cannot be called %s, as a part of Atlas is", j->name);
+    }
+    if (is(j, "names") && (!j->host || !j->forward)) {
+        at_misuse(j->help, "at which address is it asked for names, and to which servers does it pass on other names? For instance: atlas manager names --create-config %s 10.0.0.1 --forward 1.1.1.1", j->name);
     }
     if (is(j, "master")) {
         find_address(j);
@@ -216,6 +243,25 @@ static void add_master(const job *j, yyjson_mut_doc *doc, yyjson_mut_val *root) 
 }
 
 /**
+ * Adds a list to the settings.
+ *
+ * @param doc   the JSON
+ * @param root  the settings
+ * @param key   its name
+ * @param text  what is in it, separated by commas; or NULL for no list
+ */
+static void add_list(yyjson_mut_doc *doc, yyjson_mut_val *root, const char *key, const char *text) {
+    if (!text) {
+        return;
+    }
+    yyjson_mut_val *list = yyjson_mut_obj_add_arr(doc, root, key);
+    for (size_t len; *text; text += len + (text[len] == ',')) {
+        len = strcspn(text, ",");
+        yyjson_mut_arr_add_strncpy(doc, list, text, len);
+    }
+}
+
+/**
  * Writes the settings.
  *
  * @param j  the job
@@ -240,8 +286,12 @@ static void write_settings(const job *j) {
     }
     if (is(j, "worker")) {
         yyjson_mut_obj_add_obj(doc, root, "volumes"); /* to be filled in */
+        add_list(doc, root, "dns", j->dns);
     }
-    if (is_manager(j)) {
+    if (is(j, "names")) {
+        yyjson_mut_obj_add_str(doc, root, "listen", j->host);
+        add_list(doc, root, "forward", j->forward);
+    } else if (is_manager(j)) {
         yyjson_mut_obj_add_bool(doc, root, "standby", 1);
     }
 
@@ -302,13 +352,16 @@ static void write_unit(const job *j) {
  */
 static void explain(const job *j) {
     printf("Made the folder %s. Nothing has been started yet.\n\n", j->name);
-    printf("Copy it to %s, with the atlas program, and start it there:\n", is(j, "master") ? j->host : "the server");
+    printf("Copy it to %s, with the atlas program, and start it there:\n", j->host ? j->host : "the server");
     printf("  atlas %s %s\n", at_part_command(j->part), j->name);
 
     if (is(j, "master")) {
         printf("\nIs it the first master of a new cluster? Then add --init to that.\n");
         printf("If not, let it in afterwards, from here:\n");
         printf("  atlas masters add %s %s\n", j->name, j->address);
+    } else if (is(j, "names")) {
+        printf("\nContainers use it if their worker's config.json says so: \"dns\": [\"%s\"]\n", j->host);
+        printf("Run two of these, on different machines: without them, containers cannot look up any name.\n");
     } else if (is(j, "manager") && !(j->program && *j->program)) {
         printf("\nFirst say which program it is, in its config.json: \"program\": [\"python\", \"batch.py\"]\n");
         printf("It is started in that folder, so it can be put there too.\n");

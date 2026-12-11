@@ -23,6 +23,7 @@
 #define MAX_BACKOFF_MS 5000 /* when a master fails, the others must not declare us lost */
 #define POLL_MS        2000
 #define DOCKER_MS      60000
+#define DNS_MAX        3 /* programs use no more (resolv.conf(5)) */
 #define PULL_MS        (30 * 60 * 1000)
 #define NAME_MAX_LEN   (2 * AT_ID_MAX + 16)
 
@@ -64,6 +65,9 @@ static uint64_t     keep_ms = 600000;
 static at_resources total; /* 0 = ask Docker */
 static const char  *volumes[AT_MAX_VOLUMES], *volume_paths[AT_MAX_VOLUMES];
 static uint32_t     nvolumes;
+static const char  *address;      /* where others reach this machine; NULL = find out */
+static const char  *dns[DNS_MAX]; /* what containers ask for names; none = as Docker has it */
+static size_t       ndns;
 static char         os[AT_ID_MAX + 1], arch[AT_ID_MAX + 1];
 
 /* ---- tasks ---- */
@@ -604,6 +608,23 @@ static void add_check(yyjson_mut_doc *doc, yyjson_mut_val *root, yyjson_mut_val 
 }
 
 /**
+ * Describes where a container looks up names.
+ *
+ * @param doc   the JSON document
+ * @param host  its "HostConfig"
+ */
+static void add_dns(yyjson_mut_doc *doc, yyjson_mut_val *host) {
+    if (!ndns) {
+        return;
+    }
+    yyjson_mut_obj_add_val(doc, host, "Dns", yyjson_mut_arr_with_str(doc, dns, ndns));
+
+    /* If one is away, many programs wait for five seconds before they ask the
+     * next one, each time (resolv.conf(5)). */
+    yyjson_mut_arr_add_str(doc, yyjson_mut_obj_add_arr(doc, host, "DnsOptions"), "timeout:1");
+}
+
+/**
  * Describes a task's container the way Docker wants it.
  *
  * @param t  the task
@@ -651,6 +672,7 @@ static char *container_json(const task *t) {
         }
     }
     add_mounts(doc, root, host, s);
+    add_dns(doc, host);
     add_check(doc, root, labels, s);
     char *json = yyjson_mut_write(doc, 0, NULL);
     yyjson_mut_doc_free(doc);
@@ -935,6 +957,21 @@ static void on_poll(uv_timer_t *timer) {
 /* ---- the master ---- */
 
 /**
+ * Finds out where other machines reach this one: at the address that it uses
+ * to reach the master. That of the machine itself is of no use to others.
+ *
+ * @param c     the session with the master
+ * @param out   set to the address, or ""
+ * @param size  room in out
+ */
+static void find_address(const at_client *c, char *out, size_t size) {
+    at_conn_own_addr(at_client_conn(c), out, size);
+    if (strncmp(out, "127.", 4) == 0 || strcmp(out, "::1") == 0) {
+        *out = '\0';
+    }
+}
+
+/**
  * Called after every connect: reports this node and its tasks to the master.
  *
  * @param c    the session with the master
@@ -956,7 +993,9 @@ static void on_ready(at_client *c, void *ctx) {
     for (const task *t = tasks; t; t = t->next) {
         list[n++] = status_of(t);
     }
-    at_node_report report = { os, arch, total, list, (uint32_t)n, volumes, nvolumes };
+    char found[64];
+    find_address(c, found, sizeof found);
+    at_node_report report = { os, arch, total, list, (uint32_t)n, volumes, nvolumes, address ? address : found };
     at_buf         b      = { 0 };
     int            r      = at_encode_node_report(&b, &report);
     if (r != AT_OK) {
@@ -1303,7 +1342,18 @@ static void on_signal(uv_signal_t *s, int sig) {
 
 #define HELP "atlas worker --help"
 
-static const char *const options[] = { "--master", "--cluster", "--name", "--tls", "--docker", "--cpu", "--memory", "--volume", "--keep", NULL };
+static const char *const options[] = { "--master", "--cluster", "--name", "--tls", "--docker", "--cpu", "--memory", "--volume", "--keep", "--address", "--dns", NULL };
+
+/**
+ * Checks whether something is an IP address.
+ *
+ * @param s  the text
+ * @return   nonzero if it is
+ */
+static int is_ip(const char *s) {
+    uint8_t bytes[16];
+    return uv_inet_pton(AF_INET, s, bytes) == 0 || uv_inet_pton(AF_INET6, s, bytes) == 0;
+}
 
 /**
  * Explains the options and exits.
@@ -1323,6 +1373,10 @@ static void usage(void) {
            "  --memory SIZE     offer this much memory, e.g. 4g; default: all\n"
            "  --volume NAME=PATH  offer a file or directory of this machine, by that\n"
            "                    name; may be repeated\n"
+           "  --address IP      where other machines reach this one; default: the address that it\n"
+           "                    uses to reach the master\n"
+           "  --dns IP          where containers look up names; may be repeated. See\n"
+           "                    atlas manager names --help\n"
            "  --keep SECS       keep exited containers, and their logs; default 600\n");
     exit(0);
 }
@@ -1389,6 +1443,10 @@ int at_worker_main(int argc, char **argv) {
             if (!add_volume(v)) {
                 at_misuse(HELP, "\"%s\" is not a volume: it must be NAME=PATH, with each name once", v);
             }
+        } else if (strcmp(a, "--address") == 0 && is_ip(v)) {
+            address = v;
+        } else if (strcmp(a, "--dns") == 0 && is_ip(v) && ndns < DNS_MAX) {
+            dns[ndns++] = v;
         } else if (strcmp(a, "--keep") == 0) {
             keep_ms = strtoull(v, NULL, 10) * 1000;
         } else {

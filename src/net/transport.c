@@ -268,6 +268,21 @@ static void receive(at_conn *c, const uint8_t *data, size_t n) {
 static void send_bytes(at_conn *c, uint8_t *data, size_t n);
 
 /**
+ * Tells our own address on a connection.
+ *
+ * @param c     the connection
+ * @param out   set to the address, without a port; "" if it is not known
+ * @param size  room in out
+ */
+void at_conn_own_addr(const at_conn *c, char *out, size_t size) {
+    struct sockaddr_storage sa;
+    int                     len = sizeof sa;
+    if (uv_tcp_getsockname(&c->tcp, (struct sockaddr *)&sa, &len) != 0 || uv_ip_name((const struct sockaddr *)&sa, out, size) != 0) {
+        *out = '\0';
+    }
+}
+
+/**
  * Tells the address of the other end.
  *
  * @param c     the connection

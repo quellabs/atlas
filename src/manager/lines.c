@@ -107,7 +107,25 @@ void at_line_node(at_buf *out, const at_node_info *n) {
     }
     add_resources(doc, yyjson_mut_obj_add_obj(doc, o, "free"), &left);
     at_json_add_offers(doc, o, n);
+    yyjson_mut_obj_add_str(doc, o, "address", n->address);
     add_line(out, doc);
+}
+
+/**
+ * Adds the ports of a task, written as in a claim.
+ *
+ * @param doc  the JSON
+ * @param o    where to add them
+ * @param t    the task
+ */
+static void add_ports(yyjson_mut_doc *doc, yyjson_mut_val *o, const at_task_info *t) {
+    yyjson_mut_val *list = yyjson_mut_obj_add_arr(doc, o, "ports");
+    for (uint32_t i = 0; i < t->nports; i++) {
+        const at_port *p = &t->ports[i];
+        char           text[32];
+        snprintf(text, sizeof text, "%u:%u%s%s", (unsigned)p->host, (unsigned)p->container, p->protocol == AT_UDP ? "/udp" : "", p->local ? "/local" : "");
+        yyjson_mut_arr_add_strcpy(doc, list, text);
+    }
 }
 
 /**
@@ -127,6 +145,7 @@ void at_line_task(at_buf *out, const at_task_info *t) {
     yyjson_mut_obj_add_str(doc, o, "node", t->node);
     yyjson_mut_obj_add_str(doc, o, "image", t->image);
     add_resources(doc, o, &t->resources);
+    add_ports(doc, o, t);
 
     yyjson_mut_obj_add_str(doc, o, "state", at_task_state_name(t->status.state));
     yyjson_mut_obj_add_bool(doc, o, "ended", at_task_final(t->status.state));

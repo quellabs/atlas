@@ -31,7 +31,7 @@ start_worker() { # number
     cat >"$dir/e2e-$1/config.json" <<END
 {
   "name": "e2e-$1", "cluster": "$cluster", "tls": ".", "masters": ["$ATLAS_MASTER"],
-  "cpu": 1, "memory": "512m", "keep": 4,
+  "cpu": 1, "memory": "512m", "keep": 4, "address": "10.9.0.$1",
   "volumes": { $([ $1 = 1 ] || echo "\"e2e-data\": \"$host/data\", \"e2e-gone\": \"$host/gone\"") }
 }
 END
@@ -54,7 +54,7 @@ versions() { docker inspect -f '{{.Config.Env}}' $(containers | grep T-web); }
 atlas() { "$bin/atlas" --cluster $cluster "$@" 2>&1 | tr -d '\r'; }
 containers() { docker ps "$@" --filter "$label" --format '{{.Names}}'; }
 cleanup() {
-    kill -9 $master ${m1:-} ${m2:-} ${m3:-} $worker1 $worker2 $services 2>/dev/null
+    kill -9 $master ${m1:-} ${m2:-} ${m3:-} $worker1 $worker2 $services ${names:-} 2>/dev/null
     docker rm -f $(containers -a) atlas-e2e-registry >/dev/null 2>&1
     [ $failures -gt 0 ] || { sleep 1; cd /; rm -rf "$dir"; }
 }
@@ -413,6 +413,7 @@ start_m() { # number: 2 or 3
 leader() { atlas --master $all masters | sed -n 's/^m\([123]\) .* leader .*/\1/p'; }
 kill_master() { eval "kill -9 \$m$1; wait \$m$1" 2>/dev/null; }
 restart_master() { if [ $1 = 1 ]; then start_m1; else start_m $1; fi; }
+log_of() { if [ $1 = 1 ]; then echo "$dir/master.log"; else echo "$dir/m$1.log"; fi; } # number
 
 (cd "$dir" && timeout 3 "$bin/atlas" master --listen $third --tls m3 --cluster $cluster --journal none.journal 2>blank.log)
 check "a master does not start a new cluster by accident" grep -q "waiting to be added" "$dir/blank.log"
@@ -423,7 +424,7 @@ patience=15
 kill_master 1; start_m1
 kill $worker1 $services; wait $worker1 $services 2>/dev/null
 start_worker() {
-    "$bin/atlas" worker --cluster $cluster --master $first --master $second --master $third --tls e2e-$1 --name e2e-$1 --cpu 1 --memory 512m --keep 4 $(volumes $1) 2>>"$dir/worker$1.log" &
+    "$bin/atlas" worker --cluster $cluster --master $first --master $second --master $third --tls e2e-$1 --name e2e-$1 --cpu 1 --memory 512m --keep 4 --address 10.9.0.$1 $(volumes $1) 2>>"$dir/worker$1.log" &
     eval "worker$1=$!"
 }
 start_services() {
@@ -433,6 +434,43 @@ start_services() {
 service 2 $image one
 start_worker 1; start_worker 2; start_services
 check "a service runs" within 20 "copies: 2" copies
+
+# Names. The DNS server is asked directly: containers can only ask at port 53.
+cat >"$dir/ask.py" <<END
+import socket, struct, sys
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.settimeout(5)
+name = b"".join(bytes([len(p)]) + p for p in sys.argv[1].encode().split(b".")) + b"\\0"
+s.sendto(b"ab" + struct.pack(">HHHHH", 256, 1, 0, 0, 0) + name + b"\\0\\1\\0\\1", ("127.0.0.1", 17753))
+a = s.recv(512)
+print("code", a[3] & 15, "has", a[7], ".".join(str(b) for b in a[-4:]) if a[7] else "")
+END
+ask() { $python ask.py $1 2>&1 | tr -d '\r'; }
+cert issue ca manager names names
+start_names() { # more options
+    "$bin/atlas" manager names --cluster $cluster --master $first --master $second --master $third --tls names --listen 127.0.0.1:17753 --forward 127.0.0.1:17754 "$@" 2>>"$dir/names.log" &
+    names=$!
+}
+start_names
+check "a service without a port has no address" within 5 "code 0 has 0" ask web.services.atlas
+service 1 $image one ', "ports": ["17790:80"]'
+check "one with a port has that of its machine" within 25 "code 0 has 1 10.9.0.[12]" ask web.services.atlas
+check "what does not exist has none" within 0 "code 3 has 0" ask nope.services.atlas
+check "other names are passed on, here to nobody" within 0 "code 2 has 0" ask example.com
+check "it is a manager like others" within 0 "^names +connected +0" atlas managers
+kill_master 1
+check "it answers without a master" within 0 "code 0 has 1" ask web.services.atlas
+kill $names; wait $names 2>/dev/null; start_names --stale 2
+check "unless it has never seen one" within 3 "code 2 has 0" ask web.services.atlas
+start_m1
+check "and once it has" within 15 "code 0 has 1" ask web.services.atlas
+kill_master 1
+check "but not for longer than it may" within 8 "code 2 has 0" ask web.services.atlas
+start_m1
+check "until there is one again" within 15 "code 0 has 1" ask web.services.atlas
+kill $names; wait $names 2>/dev/null
+service 2 $image one
+check "the service runs twice again" within 25 "copies: 2" copies
 
 check "one master, to begin with" within 5 "^m1 .* leader +yes" atlas masters
 check "a master is added" within 1 "m2 added" atlas masters add m2 $second
@@ -720,8 +758,8 @@ check "now it can be" within 0 "m$other is blocked" atlas cert block m$other
 check "but not another right after it" within 0 "too few of the other masters" atlas cert block m$third_one
 check "nor removed" within 0 "too few of the other masters" atlas masters remove m$third_one
 check "that master takes no part any more" within 10 "^m$other .* down" atlas masters
-check "the others do not talk to it" grep -q "the certificate of master m$other has been blocked" "$dir/m$lead.log" "$dir/m$third_one.log"
-check "nor it to them" within 10 "refused us: this certificate has been blocked" cat "$dir/m$other.log"
+check "the others do not talk to it" grep -q "the certificate of master m$other has been blocked" "$(log_of $lead)" "$(log_of $third_one)"
+check "nor it to them" within 10 "refused us: this certificate has been blocked" cat "$(log_of $other)"
 kill_master $other
 folder=m$other; [ $other = 1 ] && folder=master
 cert issue ca master m$other m$other-new

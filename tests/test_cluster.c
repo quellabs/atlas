@@ -26,7 +26,7 @@ static uint32_t    nvolumes;
 
 static void up(const char *id, at_task_status *tasks, uint32_t n) {
     at_resources   total = { 4000, 8 * GB };
-    at_node_report r     = { "linux", "amd64", total, tasks, n, volumes, nvolumes };
+    at_node_report r     = { "linux", "amd64", total, tasks, n, volumes, nvolumes, "10.0.0.7" };
     at_cluster_node_up(c, id, &r);
 }
 
@@ -454,6 +454,7 @@ static void test_blocks(void) {
     at_cluster_events e    = { on_node, on_task, NULL };
     at_cluster       *copy = at_cluster_create(&e);
     at_cluster_save(c, copy_to, copy);
+    CHECK(strcmp(at_cluster_node(copy, "n1")->address, "10.0.0.7") == 0);
     CHECK(copy->nblocks == 4 && at_cluster_is_blocked(copy, "n1", 100) && !copy->blocks[2].blocked);
     CHECK(strcmp(copy->blocks[2].by, "alice") == 0 && copy->blocks[2].by_made == 5 && copy->blocks[2].at == 6);
     at_cluster_free(copy);

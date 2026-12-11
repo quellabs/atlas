@@ -128,6 +128,12 @@ Clocks matter a bit: the time of a block is that of the admin's computer, which 
 from the leader's. It should not differ from that of the computer that makes certificates, which
 usually is the same one.
 
+## Names
+
+The [DNS server](names.md#who-may-ask) for containers has no certificates or passwords: DNS has none. It
+answers the machines of the cluster and the private networks that its own machine is in, and
+nobody else. Whoever may ask can find out which services there are, and where.
+
 ## What it does not do yet
 
 - **Only the masters know which certificates are [blocked](#blocking-certificates).** Workers and

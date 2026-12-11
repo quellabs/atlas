@@ -23,7 +23,6 @@ static at_net     *net;
 static at_client  *client;
 static const char *id = "services";
 static const char *tls_dir;
-static int         exit_status;
 
 static at_view           view;
 static at_view           whole;  /* the same with everything, for the web page */
@@ -479,23 +478,6 @@ static void on_down(at_client *c, int reason, void *ctx) {
 }
 
 /**
- * Called when the master refuses this supervisor for good.
- *
- * @param c        the session with the master
- * @param code     why, an at_reject_code
- * @param message  the same in words
- * @param ctx      not used
- */
-static void on_fatal(at_client *c, int code, const char *message, void *ctx) {
-    (void)c;
-    (void)code;
-    (void)ctx;
-    at_log("the master refused: %s", message);
-    exit_status = 1;
-    at_net_stop(net);
-}
-
-/**
  * Looks at the file and the services, every second.
  *
  * @param timer  the timer
@@ -572,19 +554,9 @@ static void parse_args(int argc, char **argv, const char **masters, at_client_op
             i--;
         } else if (i + 1 < argc && strcmp(argv[i], "--web") == 0) {
             web_addr = argv[i + 1];
-        } else if (i + 1 == argc) {
-            at_bad_option(HELP, options, argv[i], NULL);
-        } else if (strcmp(argv[i], "--master") == 0) {
-            masters[o->nmasters++] = argv[i + 1];
-        } else if (strcmp(argv[i], "--cluster") == 0) {
-            o->cluster = argv[i + 1];
-        } else if (strcmp(argv[i], "--tls") == 0) {
-            tls_dir = argv[i + 1];
-        } else if (strcmp(argv[i], "--id") == 0) {
-            id = argv[i + 1];
-        } else if (strcmp(argv[i], "--services") == 0) {
+        } else if (i + 1 < argc && strcmp(argv[i], "--services") == 0) {
             path = argv[i + 1];
-        } else {
+        } else if (!at_manager_option(argv[i], argv[i + 1], masters, o, &id, &tls_dir)) {
             at_bad_option(HELP, options, argv[i], argv[i + 1]);
         }
     }
@@ -599,7 +571,7 @@ static void parse_args(int argc, char **argv, const char **masters, at_client_op
  * @param o  the client's options
  */
 static void run(const at_client_options *o) {
-    static const at_client_handlers handlers = { on_ready, on_message, on_down, on_fatal };
+    static const at_client_handlers handlers = { on_ready, on_message, on_down, at_manager_refused };
     net                                      = at_open_net(tls_dir);
     client                                   = at_manager_connect(net, o, &handlers);
     if (!no_web) {
@@ -640,5 +612,5 @@ int at_supervisor_main(int argc, char **argv) {
     at_services_free(&services);
     free(text);
     free(masters);
-    return at_install_status(exit_status);
+    return at_install_status(at_manager_status());
 }

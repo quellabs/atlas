@@ -25,7 +25,8 @@ typedef struct {
     uint64_t     used_cpu, used_memory;
     const char **volumes; /* names, owned by the node */
     uint32_t     nvolumes;
-    uint64_t     down_since; /* the master's own clock; not part of the state */
+    char         address[AT_ADDR_MAX + 1]; /* see at_node_report */
+    uint64_t     down_since;               /* the master's own clock; not part of the state */
 } at_node;
 
 typedef struct {

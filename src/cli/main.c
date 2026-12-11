@@ -1279,11 +1279,13 @@ static void print_usage(FILE *out) {
             "  master FOLDER              keeps the state of the cluster\n"
             "  worker FOLDER              runs containers\n"
             "  manager supervisor FOLDER  keeps the services running\n"
+            "  manager names FOLDER       lets services find each other by name\n"
             "  manager NAME -- PROGRAM    a manager of your own, see atlas manager --help\n"
             "The FOLDER has its settings. These make one, to copy to the server:\n"
             "  master --create-config NAME ADDRESS\n"
             "  worker --create-config NAME\n"
             "  manager supervisor --create-config services\n"
+            "  manager names --create-config names-1 ADDRESS --forward ADDRESS\n"
             "For their options: atlas worker --help, and so on. All three, to try Atlas on this\n"
             "machine, without a FOLDER: atlas dev [WORKER OPTION]...\n"
             "\n"
@@ -1744,11 +1746,13 @@ static int run_part(int argc, char **argv) {
     static const struct {
         const char *name;
         int         (*run)(int argc, char **argv);
+        int         manager;
     } parts[] = {
-        { "master",     at_master_main     },
-        { "worker",     at_worker_main     },
-        { "supervisor", at_supervisor_main },
-        { "dev",        at_dev_main        },
+        { "master",     at_master_main,     0 },
+        { "worker",     at_worker_main,     0 },
+        { "supervisor", at_supervisor_main, 1 },
+        { "names",      at_names_main,      1 },
+        { "dev",        at_dev_main,        0 },
     };
 
     int manager = argc > 1 && strcmp(argv[1], "manager") == 0;
@@ -1756,11 +1760,11 @@ static int run_part(int argc, char **argv) {
         argc--;
         argv++;
     }
-    if (manager && (argc < 2 || strcmp(argv[1], "supervisor") != 0)) {
+    if (manager && (argc < 2 || (strcmp(argv[1], "supervisor") != 0 && strcmp(argv[1], "names") != 0))) {
         return run_manager(argc, argv);
     }
     for (size_t i = 0; argc > 1 && i < sizeof parts / sizeof *parts; i++) {
-        if (strcmp(argv[1], parts[i].name) == 0 && manager == (parts[i].run == at_supervisor_main)) {
+        if (strcmp(argv[1], parts[i].name) == 0 && manager == parts[i].manager) {
             at_log_as(parts[i].name);
             argc--;
             argv++;

@@ -69,10 +69,11 @@ static void test_round_trips(void) {
 
     const char    *volumes[] = { "config", "data" };
     at_resources   total     = { 8000, 1ull << 34 };
-    at_node_report report    = { "linux", "amd64", total, statuses, 2, volumes, 2 }, report2;
+    at_node_report report    = { "linux", "amd64", total, statuses, 2, volumes, 2, "10.0.0.1" }, report2;
     ROUND_TRIP(node_report, &report, &report2);
     CHECK(report2.ntasks == 2 && !strcmp(report2.tasks[1].task.id, "job-9"));
     CHECK(report2.nvolumes == 2 && !strcmp(report2.volumes[1], "data"));
+    CHECK(!strcmp(report2.address, "10.0.0.1"));
     report.ntasks = 0;
     ROUND_TRIP(node_report, &report, &report2);
 
@@ -110,11 +111,19 @@ static void test_round_trips(void) {
         { 53, AT_UDP },
         { 80, AT_TCP }
     };
-    at_node_info node = { 7, "node-1", AT_NODE_DOWN, "linux", "x86_64", total, used, volumes, 1, taken, 2 }, node2;
+    at_node_info node = { 7, "node-1", AT_NODE_DOWN, "linux", "x86_64", total, used, volumes, 1, taken, 2, "fe80::1" }, node2;
     ROUND_TRIP(node_info, &node, &node2);
     CHECK(node2.status == AT_NODE_DOWN && node2.used.cpu_milli == 500);
     CHECK(node2.nports == 2 && node2.ports[0].protocol == AT_UDP && node2.ports[1].port == 80);
-    at_task_info info = { 8, statuses[1], "web", "node-1", "nginx", used, 1 }, info2;
+    CHECK(!strcmp(node2.address, "fe80::1"));
+    at_port open[] = {
+        { 8080, 80, AT_TCP, 1 }
+    };
+    at_buf bad   = { 0 };
+    node.address = "x/y";
+    CHECK(at_encode_node_info(&bad, &node) != AT_OK);
+    at_buf_free(&bad);
+    at_task_info info = { 8, statuses[1], "web", "node-1", "nginx", used, 1, open, 1 }, info2;
     ROUND_TRIP(task_info, &info, &info2);
     CHECK(!strcmp(info2.status.message, "out of memory") && !strcmp(info2.node, "node-1") && info2.stopping);
     at_document doc = { "services", (const uint8_t *)"{\0}", 3 }, doc2;

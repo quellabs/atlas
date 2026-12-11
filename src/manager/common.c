@@ -7,6 +7,38 @@
 
 #define TICK_MS 1000
 
+static at_net *connected; /* the network of the session */
+static int     refused;
+
+/**
+ * Reads an option that every manager has.
+ *
+ * @param name     the option
+ * @param value    its value, or NULL if it is the last word
+ * @param masters  the masters' addresses, to which one is added
+ * @param o        the client's options
+ * @param id       set to the ID
+ * @param tls_dir  set to where the certificates are
+ * @return         nonzero if it is one of those
+ */
+int at_manager_option(const char *name, const char *value, const char **masters, at_client_options *o, const char **id, const char **tls_dir) {
+    if (!value) {
+        return 0;
+    }
+    if (strcmp(name, "--master") == 0) {
+        masters[o->nmasters++] = value;
+    } else if (strcmp(name, "--cluster") == 0) {
+        o->cluster = value;
+    } else if (strcmp(name, "--tls") == 0) {
+        *tls_dir = value;
+    } else if (strcmp(name, "--id") == 0) {
+        *id = value;
+    } else {
+        return 0;
+    }
+    return 1;
+}
+
 /**
  * Completes the options of a manager. Exits if the ID is not one for managers.
  *
@@ -43,7 +75,34 @@ at_client *at_manager_connect(at_net *net, const at_client_options *o, const at_
     if (!client) {
         at_die("a master's address, the cluster's name or the ID is not valid; or a master is on another machine, which takes --tls");
     }
+    connected = net;
     return client;
+}
+
+/**
+ * Called when the master refuses this manager for good: stops.
+ *
+ * @param c        not used
+ * @param code     not used
+ * @param message  why
+ * @param ctx      not used
+ */
+void at_manager_refused(at_client *c, int code, const char *message, void *ctx) {
+    (void)c;
+    (void)code;
+    (void)ctx;
+    at_log("the master refused: %s", message);
+    refused = 1;
+    at_net_stop(connected);
+}
+
+/**
+ * Tells how a manager ended.
+ *
+ * @return  the exit status
+ */
+int at_manager_status(void) {
+    return refused;
 }
 
 /**
