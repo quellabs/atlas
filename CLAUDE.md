@@ -31,6 +31,34 @@ Before proposing how something should work:
 
 This is for designs and new features, not for small changes or fixes.
 
+## Fixing the cause
+
+Fix why a problem exists, not what it looks like. This holds for small fixes
+too: a few lines can add a cost that stays for good.
+
+1. **Find the cause.** Say why the current design allows the problem: what
+   information, rule or ability is missing.
+2. **Look for a change of the model** that makes the problem impossible, rather
+   than one that notices it afterwards.
+3. **Do not make the normal case pay for a rare one.** A recovery must not slow
+   down a normal start, and a rare failure must not make everyone configure
+   something. Say so whenever people who never meet the problem pay for it.
+4. **Distrust workarounds**: extra timeouts, waiting, retries, special files,
+   manual steps and copies of state. Each needs a reason why the design cannot
+   do without it.
+5. **One general mechanism beats several special cases.** If problems have the
+   same cause, solve that once.
+6. **Keep one source of truth.** Do not copy information because it is hard to
+   reach where it is. Say which part owns it and how the others get it.
+7. **Say how the solution itself fails**, and whether it adds a failure, or
+   makes one worse.
+
+When comparing approaches (see [above](#proposing-a-plan)), at least one must
+attack the cause in another way, not be a variation of the same workaround.
+
+If the real solution costs much more, say so honestly. A workaround can be the
+right choice, but as a conscious compromise, not as the first idea.
+
 ## Architecture
 
 Atlas makes a group of machines look like one large computer, on which
