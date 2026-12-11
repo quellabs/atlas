@@ -583,8 +583,32 @@ Two things to know:
 
 - **A machine that is lost may still be running its containers**, if it was only the network that
   failed. Until it is back they can overlap with their replacements.
-- **If most masters are lost for good, there is no repair yet.** That is what the copies of the
-  journals are for.
+- **If most masters are lost for good**, you start over with a new one. The containers go on.
+
+### If most masters are lost
+
+This is for when they never come back. If they are only away, wait.
+
+1. **Switch off every old master, or make sure that it cannot reach the other machines.** Also those
+   that still work. Atlas cannot check this for you, and two clusters would fight over your machines.
+2. Start a first master in the same way as ever, at the address of one of the old ones, with an empty
+   journal:
+
+   ```
+   atlas master m1 --init
+   ```
+
+   This takes the folder `m1` that you made for it. If you do not have it any more, make it again from
+   the `ca` folder; without that there is no way back.
+3. Wait until `atlas nodes` shows all machines. That takes about a minute: the master waits for them, so
+   that nothing is started twice. A machine that comes later is no problem for services, but a job
+   that ran on it may have been started again.
+4. Repeat what the old masters knew: `atlas deploy`, `atlas password`, the logins for registries, the
+   secrets of your own managers. **Block certificates again that were blocked**: until then they work.
+5. Add the other masters again, with empty journals.
+
+Containers keep running all this time. [docs/worker.md](docs/worker.md#when-the-masters-have-lost-everything)
+says how it works.
 
 ## What it does not do yet
 

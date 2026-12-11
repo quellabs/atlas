@@ -1,4 +1,5 @@
 #include "net/password.h"
+#include "core/util.h"
 
 #include <psa/crypto.h>
 #include <stdio.h>
@@ -31,41 +32,6 @@ static int scramble(const char *password, unsigned n, const uint8_t salt[SALT], 
 }
 
 /**
- * Writes bytes as hexadecimal digits.
- *
- * @param out   set to the digits
- * @param data  the bytes
- * @param n     how many
- */
-static void to_hex(char *out, const uint8_t *data, size_t n) {
-    for (size_t i = 0; i < n; i++) {
-        snprintf(out + 2 * i, 3, "%02x", data[i]);
-    }
-}
-
-/**
- * Reads bytes from hexadecimal digits.
- *
- * @param out  set to the bytes
- * @param n    how many there must be
- * @param hex  the digits
- * @return     nonzero if they are valid
- */
-static int from_hex(uint8_t *out, size_t n, const char *hex) {
-    if (strlen(hex) != 2 * n) {
-        return 0;
-    }
-    for (size_t i = 0; i < n; i++) {
-        unsigned byte;
-        if (sscanf(hex + 2 * i, "%2x", &byte) != 1) {
-            return 0;
-        }
-        out[i] = (uint8_t)byte;
-    }
-    return 1;
-}
-
-/**
  * Scrambles a new password.
  *
  * @param password  the password
@@ -78,8 +44,8 @@ int at_password_hash(const char *password, char out[AT_PASSWORD_HASH]) {
     if (psa_crypto_init() != PSA_SUCCESS || psa_generate_random(salt, sizeof salt) != PSA_SUCCESS || !scramble(password, ITERATIONS, salt, hash)) {
         return 0;
     }
-    to_hex(salt_hex, salt, SALT);
-    to_hex(hash_hex, hash, HASH);
+    at_to_hex(salt_hex, salt, SALT);
+    at_to_hex(hash_hex, hash, HASH);
     snprintf(out, AT_PASSWORD_HASH, "pbkdf2-sha256 %u %s %s", ITERATIONS, salt_hex, hash_hex);
     return 1;
 }
@@ -98,7 +64,7 @@ int at_password_check(const char *hash, const char *password) {
     if (sscanf(hash, "pbkdf2-sha256 %9u %32[0-9a-f] %64[0-9a-f]", &n, salt_hex, hash_hex) != 3 || n < 1 || n > ITERATIONS_MAX) {
         return 0;
     }
-    if (!from_hex(salt, SALT, salt_hex) || !from_hex(expected, HASH, hash_hex) || !scramble(password, n, salt, got)) {
+    if (!at_from_hex(salt, SALT, salt_hex) || !at_from_hex(expected, HASH, hash_hex) || !scramble(password, n, salt, got)) {
         return 0;
     }
 

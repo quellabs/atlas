@@ -377,3 +377,38 @@ at_net *at_open_net(const char *tls_dir) {
     }
     return net;
 }
+
+/**
+ * Writes bytes as hexadecimal digits.
+ *
+ * @param out   set to the digits
+ * @param data  the bytes
+ * @param n     how many
+ */
+void at_to_hex(char *out, const uint8_t *data, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        snprintf(out + 2 * i, 3, "%02x", data[i]);
+    }
+}
+
+/**
+ * Reads bytes from hexadecimal digits.
+ *
+ * @param out  set to the bytes
+ * @param n    how many there must be
+ * @param hex  the digits
+ * @return     nonzero if they are valid
+ */
+int at_from_hex(uint8_t *out, size_t n, const char *hex) {
+    if (strlen(hex) != 2 * n || strspn(hex, "0123456789abcdefABCDEF") != 2 * n) {
+        return 0;
+    }
+    for (size_t i = 0; i < n; i++) {
+        unsigned byte;
+        if (sscanf(hex + 2 * i, "%2x", &byte) != 1) {
+            return 0;
+        }
+        out[i] = (uint8_t)byte;
+    }
+    return 1;
+}

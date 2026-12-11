@@ -370,6 +370,45 @@ void at_cluster_set_volumes(at_node *n, const char *const *volumes, uint32_t nvo
 }
 
 /**
+ * Checks whether a node has never reported to this cluster.
+ *
+ * @param c   the cluster
+ * @param id  the node's ID
+ * @return    nonzero if it has not
+ */
+int at_cluster_is_new(const at_cluster *c, const char *id) {
+    const at_node *n = at_cluster_node(c, id);
+    return !n || !n->total.cpu_milli; /* at_cluster_adopt may have added it */
+}
+
+/**
+ * Adds a task that a node already has, before the node reports for the first
+ * time. The cluster has then lost all that it knew. A node that has reported
+ * before has no tasks that we did not give it, so nothing is taken from that:
+ * someone with a stolen certificate could make up tasks of any manager.
+ *
+ * @param c      the cluster
+ * @param id     the node's ID
+ * @param start  the task, which is copied
+ */
+void at_cluster_adopt(at_cluster *c, const char *id, const at_task_start *start) {
+    if (!at_cluster_is_new(c, id) || at_cluster_find_task(c, start->owner, start->task.id)) {
+        return;
+    }
+
+    at_node *n = at_cluster_node(c, id);
+    if (!n) {
+        n         = at_cluster_add_node(c, id, "unknown", "unknown");
+        n->status = AT_NODE_DOWN;
+    }
+    at_cluster_task *t = at_cluster_add_task(c, n, start);
+    t->state           = AT_TASK_RUNNING; /* never to be started: we do not know all of it */
+    t->unseen          = strcmp(start->owner, AT_ADMIN_OWNER) != 0;
+    task_changed(c, t);
+    node_changed(c, n);
+}
+
+/**
  * Checks whether a node's report mentions a task.
  *
  * @param r  the report

@@ -45,6 +45,7 @@ enum record {
     R_VERSION,     /* num = the AT_STATE_VERSION of the records after it */
     R_REMOVE,      /* id = a manager; num = nonce */
     R_BLOCK,       /* num = nonce; data = block */
+    R_ADOPT,       /* id = node; data = task_start, of a task that it has */
     R_SAVED = 100  /* this and higher: a part of a snapshot, plus its at_saved_kind */
 };
 
@@ -55,6 +56,7 @@ typedef struct link {
     int          role;
     uint64_t     nonce;    /* matches a pending peer to its R_ADMIT */
     int          reported; /* worker: sent its node report */
+    int          asked;    /* worker: is to send its tasks, and then that report again */
     int          watching;
     int          blocked;                /* it is being disconnected: its certificate does not count any more */
     char         logs_of[AT_ID_MAX + 1]; /* the node it waits for, for the output of a task; or "" */
@@ -71,6 +73,8 @@ static link       *links;
 static uint64_t    last_nonce;
 static uint64_t    blocking; /* the nonce of who blocks a certificate, until that is committed */
 static uint64_t    lost_ms = 60000;
+static uint64_t    waiting_until; /* until when we wait for the machines of a cluster that we have lost; or 0 */
+static int         waited;        /* it is over: once is enough */
 static int         stopping;
 
 static const char        *listen_addr = "127.0.0.1:7400", *tls_dir;
@@ -445,8 +449,8 @@ static void answer_status(const char *node, const at_task_status *s) {
     if (!t && at_task_final(s->state)) {
         send_ref(node, AT_MSG_TASK_FORGET, &s->task); /* as we did */
     } else if (!t && at_replica_leading(replica)) {
-        /* Perhaps this master started with an empty journal. Killing what we
-         * don't know would then kill everything. */
+        /* Perhaps this master has an old journal. Killing what we don't know
+         * would then kill what was started since. */
         at_log("warning: node %s has unknown task %s/%s; leaving it alone", node, s->task.owner, s->task.id);
     } else if (t && (strcmp(t->node->id, node) != 0 || at_task_final(t->state))) {
         send_ref(node, at_task_final(s->state) ? AT_MSG_TASK_FORGET : AT_MSG_TASK_STOP, &s->task);
@@ -507,6 +511,25 @@ static void apply_node_up(const at_record *r) {
             if (t->stop) {
                 send_stop(t);
             }
+        }
+    }
+    at_arena_free(&arena);
+}
+
+/**
+ * Applies R_ADOPT: a worker has a task, and we have lost all that we knew.
+ *
+ * @param r  the record
+ */
+static void apply_adopt(const at_record *r) {
+    at_arena      arena = { 0 };
+    at_task_start m;
+    if (at_decode_task_start(&arena, r->data, r->len, &m) == AT_OK) {
+        at_cluster_adopt(cluster, r->id, &m);
+
+        at_node *n = at_cluster_node(cluster, r->id);
+        if (n && n->status == AT_NODE_DOWN) {
+            n->down_since = uv_now(at_net_loop(net));
         }
     }
     at_arena_free(&arena);
@@ -845,6 +868,9 @@ static void on_commit(const at_record *r, void *ctx) {
     case R_NODE_UP:
         apply_node_up(r);
         break;
+    case R_ADOPT:
+        apply_adopt(r);
+        break;
     case R_NODE_DOWN:
         at_cluster_node_down(cluster, r->id);
         if ((n = at_cluster_node(cluster, r->id)) != NULL) {
@@ -939,6 +965,8 @@ static void start_leading(void) {
 static void on_lead(int leading, void *ctx) {
     (void)ctx;
     blocking       = 0;
+    waiting_until  = 0;
+    waited         = 0;
     possible_since = 0; /* we do not know what happens while we do not lead */
     if (leading) {
         start_leading();
@@ -950,6 +978,90 @@ static void on_lead(int leading, void *ctx) {
             send_to_leader(l->peer);
         }
     }
+}
+
+/* ---- when everything is lost ----
+ *
+ * If no master is left, people start a new one. It learns from the workers what
+ * runs. Managers that already know what should run are quick: if one of the
+ * machines seems empty, or the other ones are not there yet, they start
+ * everything again. So at first no machine counts as up. */
+
+/**
+ * Starts waiting for all machines, as someone who connects shows that there
+ * was a cluster before. Does nothing if this cluster has machines already.
+ */
+static void wait_for_machines(void) {
+    for (size_t i = 0; i < cluster->nnodes; i++) {
+        if (!at_cluster_is_new(cluster, cluster->nodes[i]->id)) {
+            return;
+        }
+    }
+    if (!waiting_until && !waited) {
+        waiting_until = uv_now(at_net_loop(net)) + lost_ms;
+        at_log("there was a cluster before this one; waiting %llu seconds for all its machines", (unsigned long long)(lost_ms / 1000));
+    }
+}
+
+/**
+ * Asks a worker for its tasks, and to report again.
+ *
+ * @param l  its link
+ */
+static void ask_records(link *l) {
+    at_buf none = { 0 };
+    l->asked    = 1;
+    at_peer_send(l->peer, AT_MSG_RECORDS, 0, &none);
+}
+
+/**
+ * Stops waiting once it has been long enough: the machines that are there now
+ * count.
+ *
+ * @param now  the time
+ */
+static void stop_waiting(uint64_t now) {
+    if (!waiting_until || now < waiting_until) {
+        return;
+    }
+    waiting_until = 0;
+    waited        = 1;
+
+    for (size_t i = 0; i < cluster->nnodes; i++) {
+        cluster->nodes[i]->down_since = now;
+    }
+    for (link *l = links; l; l = l->next) {
+        if (l->role == AT_ROLE_WORKER && l->asked && !l->reported && is_accepted(l)) {
+            ask_records(l);
+        }
+    }
+}
+
+/**
+ * Decides whether a worker's report has to wait. A new node can have tasks
+ * already, if we have lost all that we knew. We take those over before the
+ * node counts as up, or managers would start them again.
+ *
+ * @param l  its link
+ * @param m  its report
+ * @return   nonzero if it has to; it will report again
+ */
+static int must_wait(link *l, const at_node_report *m) {
+    if (!at_cluster_is_new(cluster, at_peer_id(l->peer))) {
+        return 0;
+    }
+    if (m->ntasks) {
+        wait_for_machines();
+    }
+    if (m->ntasks && !l->asked) {
+        at_log("node %s has %u tasks already; taking them over", at_peer_id(l->peer), (unsigned)m->ntasks);
+        ask_records(l);
+        return 1;
+    }
+    if (waiting_until) {
+        l->asked = 1;
+    }
+    return waiting_until != 0;
 }
 
 /* ---- upgrading ---- */
@@ -1740,6 +1852,9 @@ static void on_hello(at_peer *p, uint64_t epoch, void *ctx) {
         uint8_t data[9];
         data[0] = (uint8_t)l->role;
         memcpy(data + 1, &l->nonce, sizeof l->nonce);
+        if (epoch) {
+            wait_for_machines(); /* we did not give it that */
+        }
         commit(R_ADMIT, id, epoch, data, sizeof data);
     }
 }
@@ -1788,9 +1903,22 @@ static int from_worker(link *l, const at_frame *f, at_arena *arena) {
         if (f->len > AT_MAX_RECORD || at_decode_node_report(arena, f->data, f->len, &m) != AT_OK) {
             return 0;
         }
-        l->reported = 1;
-        commit(R_NODE_UP, id, 0, f->data, f->len);
+        if (!must_wait(l, &m)) {
+            l->reported = 1;
+            commit(R_NODE_UP, id, 0, f->data, f->len);
+        }
         return 1;
+    }
+    if (f->type == AT_MSG_TASK_RECORD && l->asked && !l->reported) {
+        at_task_start m;
+        if (f->len > AT_MAX_RECORD || at_decode_task_start(arena, f->data, f->len, &m) != AT_OK) {
+            return 0;
+        }
+        commit(R_ADOPT, id, 0, f->data, f->len);
+        return 1;
+    }
+    if (f->type == AT_MSG_TASK_STATUS && l->asked && !l->reported) {
+        return 1; /* its next report tells */
     }
     if (f->type == AT_MSG_TASK_STATUS && l->reported) {
         at_task_status m;
@@ -1939,7 +2067,7 @@ static void on_message(at_peer *p, const at_frame *f, void *ctx) {
 static void find_lost(uint64_t now) {
     for (size_t i = 0; i < cluster->nnodes; i++) {
         at_node *n = cluster->nodes[i];
-        if (n->status != AT_NODE_DOWN || now - n->down_since < lost_ms) {
+        if (n->status != AT_NODE_DOWN || waiting_until || now - n->down_since < lost_ms) {
             continue;
         }
         n->down_since = now; /* ask once */
@@ -1959,6 +2087,7 @@ static void on_second(uv_timer_t *timer) {
         at_keeper_ready();
     }
     if (leading) {
+        stop_waiting(uv_now(timer->loop));
         find_lost(uv_now(timer->loop));
         raise_version(uv_now(timer->loop));
     }

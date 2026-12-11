@@ -358,6 +358,53 @@ static int known(const char *id) {
     return at_cluster_find_task(c, "web", id) != NULL;
 }
 
+static void test_adopting(void) {
+    setup();
+    at_placement   p     = place("n3", "a", 500, GB);
+    at_task_start  start = { "web", p.task };
+    at_task_status s     = {
+        { "web", "a" },
+        AT_TASK_RUNNING,
+        0,
+        "",
+        AT_HEALTH_UNCHECKED
+    };
+    const at_node *n;
+    at_cluster_adopt(c, "n1", &start); /* it has reported, so it cannot have more */
+    CHECK(!state("a"));
+
+    /* Before the node has reported nothing can be placed there. */
+    CHECK(at_cluster_is_new(c, "n3"));
+    at_cluster_adopt(c, "n3", &start);
+    at_cluster_adopt(c, "n3", &start);
+    CHECK(at_cluster_is_new(c, "n3") && state("a") == AT_TASK_RUNNING && c->ntasks == 1);
+    CHECK(claim1(1, "n3", "b", 100, GB) == AT_CLAIM_UNKNOWN_NODE);
+    CHECK(claim1(2, "n1", "a", 100, GB) == AT_CLAIM_DUPLICATE);
+
+    /* Another node cannot take it. */
+    at_cluster_adopt(c, "n4", &start);
+    CHECK(c->ntasks == 1 && !at_cluster_node(c, "n4"));
+
+    up("n3", &s, 1);
+    n = at_cluster_node(c, "n3");
+    CHECK(!at_cluster_is_new(c, "n3") && n->status == AT_NODE_UP && n->used_cpu == 500 && n->used_memory == GB);
+    CHECK(state("a") == AT_TASK_RUNNING && at_cluster_find_task(c, "web", "a")->unseen);
+
+    /* One that had ended already. */
+    start.task.id = "e";
+    at_cluster_adopt(c, "n4", &start);
+    s.task.id = "e";
+    s.state   = AT_TASK_EXITED;
+    up("n4", &s, 1);
+    CHECK(state("e") == AT_TASK_EXITED && at_cluster_find_task(c, "web", "e")->ended && at_cluster_node(c, "n4")->used_cpu == 0);
+
+    /* One whose container has gone meanwhile. */
+    start.task.id = "g";
+    at_cluster_adopt(c, "n5", &start);
+    up("n5", NULL, 0);
+    CHECK(state("g") == AT_TASK_LOST && at_cluster_node(c, "n5")->used_cpu == 0);
+}
+
 static void test_forgetting(void) {
     uint64_t seq = 1;
     char     id[32];
@@ -673,6 +720,7 @@ int main(void) {
     test_node_loss();
     test_health();
     test_report();
+    test_adopting();
     test_forgetting();
     test_seeing();
     test_blocks();

@@ -5,6 +5,7 @@
  * what it thinks is running, so no exit can be missed for long. */
 #include "worker/docker.h"
 #include "worker/login.h"
+#include "worker/label.h"
 #include "atlas/session.h"
 #include "atlas/state.h"
 #include "cli/programs.h"
@@ -32,7 +33,8 @@ typedef struct task {
     char         owner[AT_ID_MAX + 1], id[AT_ID_MAX + 1];
     char         name[NAME_MAX_LEN]; /* of the container */
     at_arena     arena;
-    at_task      spec; /* image is NULL if we found the container and were not sent the task */
+    at_task      spec;   /* image is NULL if we found the container and were not sent the task */
+    char        *record; /* what it is, see label.h; or NULL if the container does not tell */
     uint8_t      state;
     int32_t      exit_code;
     char         message[512];
@@ -118,6 +120,7 @@ static void remove_task(task *t) {
     }
     *at = t->next;
     at_arena_free(&t->arena);
+    free(t->record);
     free(t);
 }
 
@@ -649,6 +652,7 @@ static char *container_json(const task *t) {
     yyjson_mut_obj_add_str(doc, labels, "atlas.node", node);
     yyjson_mut_obj_add_str(doc, labels, "atlas.owner", t->owner);
     yyjson_mut_obj_add_str(doc, labels, "atlas.task", t->id);
+    yyjson_mut_obj_add_str(doc, labels, "atlas.record", t->record);
 
     yyjson_mut_val *host = yyjson_mut_obj_add_obj(doc, root, "HostConfig");
     yyjson_mut_obj_add_uint(doc, host, "NanoCpus", (uint64_t)s->resources.cpu_milli * 1000000u);
@@ -972,15 +976,11 @@ static void find_address(const at_client *c, char *out, size_t size) {
 }
 
 /**
- * Called after every connect: reports this node and its tasks to the master.
+ * Reports this node and its tasks to the master.
  *
- * @param c    the session with the master
- * @param ctx  not used
+ * @param c  the session with the master
  */
-static void on_ready(at_client *c, void *ctx) {
-    at_keeper_ready();
-    (void)ctx;
-    at_log("connected to the master");
+static void send_report(at_client *c) {
     size_t n = 0;
     for (const task *t = tasks; t; t = t->next) {
         n++;
@@ -1004,7 +1004,42 @@ static void on_ready(at_client *c, void *ctx) {
     at_client_send(c, AT_MSG_NODE_REPORT, 0, &b);
     at_buf_free(&b);
     free(list);
+}
 
+/**
+ * Sends the master all tasks, and then the report again: it has lost all that
+ * it knew. A task that has not started yet is given up. The master could never
+ * have it started again, as we do not tell all of it.
+ *
+ * @param c  the session with the master
+ */
+static void send_records(at_client *c) {
+    for (task *t = tasks, *next; t; t = next) {
+        next = t->next;
+
+        at_buf b = { 0 };
+        if (t->state < AT_TASK_RUNNING) {
+            t->stop = 1;
+            stop_task(t);
+        } else if (!t->forgotten && at_label_read(t->record, t->owner, t->id, &b)) {
+            at_client_send(c, AT_MSG_TASK_RECORD, 0, &b);
+        }
+        at_buf_free(&b);
+    }
+    send_report(c);
+}
+
+/**
+ * Called after every connect.
+ *
+ * @param c    the session with the master
+ * @param ctx  not used
+ */
+static void on_ready(at_client *c, void *ctx) {
+    at_keeper_ready();
+    (void)ctx;
+    at_log("connected to the master");
+    send_report(c);
     for (task *t = tasks; t; t = t->next) {
         if (t->login_id) {
             ask_login(t);
@@ -1038,6 +1073,8 @@ static void handle_start(const at_frame *f) {
     at_arena_free(&t->arena);
     t->arena = arena;
     t->spec  = m.task;
+    free(t->record);
+    t->record = at_label_write(t->owner, &t->spec);
     if (!t->state) {
         t->state = AT_TASK_CLAIMED;
     }
@@ -1165,6 +1202,8 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
     }
     if (f->type == AT_MSG_TASK_START) {
         handle_start(f);
+    } else if (f->type == AT_MSG_RECORDS) {
+        send_records(c);
     } else if (f->type == AT_MSG_TASK_STOP || f->type == AT_MSG_TASK_FORGET) {
         handle_ref(f);
     } else if (f->type == AT_MSG_LOGS) {
@@ -1241,6 +1280,12 @@ static void on_adopt(int status, const char *body, size_t len, void *ctx) {
         /* If it has exited, the first poll finds out how. */
         t->state  = strcmp(state, "created") == 0 ? AT_TASK_STARTING : AT_TASK_RUNNING;
         t->health = health_of(c);
+
+        const char *record = label(c, "atlas.record");
+        if (record) {
+            size_t size = strlen(record) + 1;
+            t->record   = memcpy(at_xcalloc(1, size), record, size);
+        }
         adopted++;
     }
     yyjson_doc_free(doc);

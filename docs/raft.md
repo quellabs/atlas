@@ -142,4 +142,5 @@ Use `--init` only the first time. A first master that has lost its journal, and 
 again, starts a cluster of its own instead of waiting to be added back.
 
 **If most masters are lost for good**, the cluster cannot make changes any more, and there is no
-command yet to make do with those that are left. Keep copies of the journal.
+command yet to make do with those that are left. What can be done is to
+[start over](../README.md#if-most-masters-are-lost): the containers go on.

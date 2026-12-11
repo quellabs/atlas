@@ -14,6 +14,7 @@ limits, its environment and its ports, and these labels:
 | `atlas.node` | The node |
 | `atlas.owner`, `atlas.task` | The task |
 | `atlas.check` | It has a health check |
+| `atlas.record` | What the task is: its group, image, resources, ports and volumes. See [below](#when-the-masters-have-lost-everything) |
 
 A worker that starts looks for containers with its cluster and node in their labels, and
 takes them over. So the worker can be stopped, upgraded or crash without a task noticing.
@@ -107,5 +108,36 @@ it reports everything, and the master answers what it wants done:
 | A task that has ended, and is on record | Forget it |
 | A task the master does not know | Nothing; it logs a warning |
 
-The last is deliberate. A master that lost its journal knows no tasks at all, and would
-otherwise kill everything in the cluster.
+The last is deliberate. A master with an old journal does not know what was started since, and would
+otherwise kill it.
+
+## When the masters have lost everything
+
+If a node is new to the cluster and has tasks already, the masters must have lost all that they knew.
+Then they take over what there is:
+
+1. The master answers the worker's report with `RECORDS`.
+2. The worker sends a `TASK_RECORD` for every task, from the label `atlas.record` of its container,
+   and reports again. Docker stores that label when it creates the container, so there is no
+   container without it. It is Atlas's own description of the task, not Docker's of the container.
+3. The master adds the tasks, with the ID and the owner that they had. Only then the node is up.
+
+A manager that still knows what should run, like a supervisor, must not start it again before all
+machines are back. So the master first waits for a minute (`--lost-after`) in which no node counts
+as up. It does so if a worker comes with tasks, or a worker or manager with an epoch that this
+cluster did not give, before any node is up.
+
+What this does not do:
+
+- **A node that comes back after that minute** is taken over too, but its tasks may have been started
+  elsewhere by then. The supervisor stops the copies that are too many. A job may run twice.
+- **If every program was restarted too**, an empty node may come first, and nothing shows that there
+  was a cluster before. Then there is no waiting.
+- **The end of a task** is only known if its container is still there.
+- A task that was still starting is given up.
+- The label does not have the arguments, the environment or the health check of the task: these may
+  contain a password, and programs that watch containers copy labels. The master does not need them,
+  as it never starts a task a second time.
+
+A node that has reported before is asked for nothing, and what it has too many is left alone.
+Otherwise someone with a stolen certificate of a worker could make up tasks of any manager.

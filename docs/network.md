@@ -71,8 +71,8 @@ The roles are worker, manager, admin (the `atlas` command) and master.
 
 | From | To | Messages |
 |---|---|---|
-| Worker | Master | `NODE_REPORT` after every connect: the node, and all its containers. `TASK_STATUS` when one changes. `LOGIN_GET`: the login for this task's image |
-| Master | Worker | `TASK_START`, `TASK_STOP`, and `TASK_FORGET`: the end of this task is on record. `LOGIN`. `LOGIN_CHECK`: does this login work? `LOGIN_CHECKED` comes back |
+| Worker | Master | `NODE_REPORT` after every connect: the node, and all its containers. `TASK_STATUS` when one changes. `LOGIN_GET`: the login for this task's image. `TASK_RECORD`: a task that it has |
+| Master | Worker | `RECORDS`: what do you have? `TASK_START`, `TASK_STOP`, and `TASK_FORGET`: the end of this task is on record. `LOGIN`. `LOGIN_CHECK`: does this login work? `LOGIN_CHECKED` comes back |
 | Manager | Master | `WATCH`, `CLAIM`, `TASK_STOP`, and `TASK_SEEN`: it knows how [its task ended](state.md#tasks); for itself only, `DOCUMENT_SET` and `LOGS` |
 | Master | Manager | After `WATCH`: a `NODE` (with what it has left) and a `TASK` for everything there is, then `SYNCED`, then every change as it happens. `CLAIM_RESULT`. `DOCUMENT`: what this manager should do. `SECRET`: what only it may know |
 | Admin | Master | What a manager sends, and `MASTERS`, `MASTER_CHANGE`, `DOCUMENT_SET`, `DOCUMENT_GET`, `SECRET_SET`, `LOGIN_SET`, `MANAGER` (is it connected?), `MANAGERS`, `MANAGER_REMOVE`, `BLOCK`, `BLOCKS` and `LOGS`, which the master passes on to a worker, and whose answer, `LOG`, comes back |

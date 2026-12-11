@@ -786,6 +786,37 @@ check "the service has not noticed" within 15 "copies: 2" copies
 sleep 2
 check "the masters' state is the same" within 1 "cli/f .* running" atlas tasks
 
+# All masters lose everything. What runs is still there, and is taken over.
+echo '{ "services": { "web": { "image": "'$image'", "count": 2, "memory": "16m",
+    "args": ["sh", "-c", "trap exit TERM; while :; do sleep 0.2; done"] } } }' >"$dir/services.json"
+atlas deploy --replace services.json >/dev/null
+atlas run --name early --memory 16m $image sleep 900 >/dev/null
+atlas run --name late --memory 16m $image sh -c 'sleep 15; exit 3' >/dev/null
+check "two copies, before everything is lost" within 15 "copies: 2" copies
+check "and a task that will end" task 10 late running
+sleep 5 # what has been replaced is cleaned up
+before=$(containers | grep -v T-late | sort); ids=$(docker ps -q --filter "name=services-T-web" --filter "$label" | sort)
+kill_master 1; kill_master 2; kill_master 3
+kill -9 $worker1; wait $worker1 2>/dev/null # this one has to learn it from the containers
+rm -f "$dir"/*.journal "$dir"/*.journal.key
+check "a task ends with no master there" absent 25 T-late containers
+start_m1
+start_worker 1
+check "a new master waits for all machines" within 10 "waiting 15 seconds for all its machines" cat "$dir/master.log"
+check "a new master finds the nodes" within 30 "e2e-1 +up" atlas nodes
+check "both" within 30 "e2e-2 +up" atlas nodes
+check "it takes over the services" within 5 "copies: 2" copies
+check "and other tasks" task 1 early running
+check "also the end of one" task 5 late "exited .*code 3"
+check "after which its container goes" absent 20 T-late containers -a
+check "deploying again has nothing to do" within 1 "all is well" atlas deploy services.json
+sleep 5
+check "no container was started or stopped" [ "$(containers | sort)" = "$before" ]
+check "they are the same ones" [ "$(docker ps -q --filter "name=services-T-web" --filter "$label" | sort)" = "$ids" ]
+check "what may be secret is not in their labels" absent 0 "trap" docker inspect -f '{{json .Config.Labels}}' $ids
+docker rm -f $(docker ps -q --filter "name=services-T-web" --filter "$label" | head -1) >/dev/null
+check "a copy that fails is replaced" within 20 "copies: 2" copies
+
 check "no master failed" [ -z "$(grep -lE 'assert|not valid$' "$dir"/m?.log "$dir/master.log")" ]
 echo '{ "services": {} }' >"$dir/services.json"
 atlas deploy services.json >/dev/null

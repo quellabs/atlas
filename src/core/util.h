@@ -37,6 +37,9 @@ void at_image_registry(const char *image, char out[AT_REGISTRY_MAX + 1]);
 
 char *at_read_file(const char *path, size_t max, size_t *len);
 
+void at_to_hex(char *out, const uint8_t *data, size_t n);
+int  at_from_hex(uint8_t *out, size_t n, const char *hex);
+
 uint64_t at_random64(void);
 
 at_net *at_open_net(const char *tls_dir);

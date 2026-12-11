@@ -85,6 +85,8 @@ at_node         *at_cluster_node(const at_cluster *c, const char *id);
 at_cluster_task *at_cluster_find_task(const at_cluster *c, const char *owner, const char *id);
 size_t           at_cluster_taken_ports(const at_cluster *c, const at_node *n, at_taken_port **out);
 
+int  at_cluster_is_new(const at_cluster *c, const char *id);
+void at_cluster_adopt(at_cluster *c, const char *id, const at_task_start *start);
 void at_cluster_node_up(at_cluster *c, const char *id, const at_node_report *report);
 void at_cluster_node_down(at_cluster *c, const char *id);
 void at_cluster_node_lost(at_cluster *c, const char *id);

@@ -12,16 +12,16 @@
  * understand. The two sides of a connection speak the older one's. See
  * docs/upgrade.md for when to raise these. A build may set them, for tests. */
 #ifndef AT_PROTOCOL_VERSION
-#define AT_PROTOCOL_VERSION 13
+#define AT_PROTOCOL_VERSION 14
 #endif
-#define AT_PROTOCOL_OLDEST 13
+#define AT_PROTOCOL_OLDEST 14
 
 /* The same for what the masters save, which they all have to agree on. It has
  * nothing to do with the language. */
 #ifndef AT_STATE_VERSION
-#define AT_STATE_VERSION 4
+#define AT_STATE_VERSION 5
 #endif
-#define AT_STATE_OLDEST 4
+#define AT_STATE_OLDEST 5
 
 #define AT_ID_MAX             63 /* [a-z0-9][a-z0-9._-]* */
 #define AT_TEXT_MAX           1024
@@ -76,6 +76,10 @@ enum at_msg_type {
     AT_MSG_LOGIN         = 0x0206, /* and back: an at_login; without a username if there is none */
     AT_MSG_LOGIN_CHECK   = 0x0207, /* master -> worker: an at_login; does it work? */
     AT_MSG_LOGIN_CHECKED = 0x0208, /* and back: an at_master_result */
+    /* What a worker has that the masters do not know, if they have lost everything: it sends all
+     * its tasks, and then its report again. */
+    AT_MSG_RECORDS     = 0x0209, /* master -> worker (empty) */
+    AT_MSG_TASK_RECORD = 0x020a, /* worker -> master: an at_task_start, without what may be secret */
     /* Managers */
     AT_MSG_CLAIM        = 0x0300, /* manager -> master */
     AT_MSG_CLAIM_RESULT = 0x0301, /* master -> manager */
