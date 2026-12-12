@@ -67,8 +67,8 @@ itself only once that is done.
 
 **Snapshots.** A master that is so far behind that the leader no longer has the records it misses is
 sent the whole state, in pieces. So is a new master, always. If it read the log from the beginning it
-would come across old lists of masters. A master that was removed, and added again with an empty
-journal, would find itself in one of those, with a vote, and act on it. Each master compacts its
+would come across old lists of masters. A master that has lost its journal, and takes part again,
+would find itself in one of those, with a vote, and act on it. Each master compacts its
 journal when it likes, as described in [state.md](state.md#on-disk).
 
 ## Adding and removing masters
@@ -91,9 +91,13 @@ for good, as two masters need both.
 **A cluster has a number**, chosen at random when it is created. It is in every message between
 masters, so two clusters cannot get mixed up, even if they have the same name.
 
-**A master that lost its journal does not take part.** It may have promised to keep records, or
-voted, and no longer know it. When a leader greets it as a master with a vote while it knows nothing,
-it refuses and says so. It has to be removed and added again.
+**A master that lost its journal does not take part with its vote.** It may have promised to keep
+records, or voted, and no longer know it. When a leader greets it as a master with a vote while it
+knows nothing, it refuses and says so. It asks to join, as a new master does; the leader then takes
+its vote away, in one change, and forgets what it had told the leader that it had. It gets its vote
+back once it has caught up again, as a new master. Removing it and adding it again would be two
+changes: a leader lost in between would leave the next one with a master of this cluster that is
+not a member, which it refuses.
 
 **A master that cannot read what the others save is refused.** See [upgrade.md](upgrade.md#versions).
 
@@ -124,24 +128,25 @@ atlas master m1
 ```
 
 The address is where the others and the workers can reach it. Every other master starts without
-`--new-cluster`, and waits until it is added:
+`--new-cluster`, and asks the masters in its folder to let it join, as
+[setup.md](setup.md#masters) describes:
 
 ```
-atlas masters add m2 10.0.0.2:7400
+atlas master --create-config m2
 atlas masters
 ```
 
 `--new-cluster` counts only while there is no journal, and only for a master that never belonged to a
 cluster: one with a folder keeps that in its `cluster.json`. A master that has neither a journal nor
-`--new-cluster` waits:
-creating a new, empty cluster by accident is worse. While it waits it takes no part in anything, so
-it does no harm if it should have had a journal.
+`--new-cluster` asks to join: creating a new, empty cluster by accident is worse. Until it is taken
+in it takes no part in anything, so it does no harm if it should have had a journal.
 
-A master that is gone for good is removed with `atlas masters remove m2`, and can then be added
-again, with an empty journal.
+A master that is gone for good is removed with `atlas masters remove m2`. If it comes back, its
+`cluster.json` says that it belonged to this cluster, and it is refused; to let it join again,
+delete its journal and its `cluster.json`.
 
 A first master that has lost its journal does not start a cluster of its own: its `cluster.json` says
-that it belonged to one, so it waits to be added back. A master without a folder keeps no
+that it belonged to one, so it asks to take part again. A master without a folder keeps no
 `cluster.json`: give it `--new-cluster` only the first time.
 
 **If most masters are lost for good**, the cluster cannot make changes any more, and there is no

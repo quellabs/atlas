@@ -773,15 +773,15 @@ static void x_master_list(codec *x, at_master_list *m) {
 }
 
 /**
- * Encodes or decodes MASTER_CHANGE.
+ * Encodes or decodes JOIN.
  *
  * @param x  the codec
  * @param m  the message
  */
-static void x_master_change(codec *x, at_master_change *m) {
-    x_enum(x, &m->add, 0, 1);
-    x_id(x, &m->id);
+static void x_join(codec *x, at_join *m) {
+    x_u64(x, &m->instance);
     x_str(x, &m->addr, AT_ADDR_MAX);
+    x_u16(x, &m->port);
 }
 
 /**
@@ -1072,7 +1072,7 @@ DEFINE_MESSAGE(task_info)
 DEFINE_MESSAGE(synced)
 DEFINE_MESSAGE(saved_task)
 DEFINE_MESSAGE(master_list)
-DEFINE_MESSAGE(master_change)
+DEFINE_MESSAGE(join)
 DEFINE_MESSAGE(master_result)
 DEFINE_MESSAGE(raft_message)
 DEFINE_MESSAGE(document)

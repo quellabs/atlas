@@ -41,7 +41,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         TRY(11, synced)
         TRY(12, saved_task)
         TRY(13, master_list)
-        TRY(14, master_change)
+        TRY(14, join)
         TRY(15, master_result)
         TRY(16, raft_message)
         TRY(17, document)

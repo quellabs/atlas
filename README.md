@@ -278,14 +278,10 @@ atlas master m1
 `cluster.json` which cluster it belongs to, and never starts another one, not even when it loses its
 journal.
 
-Make the other masters the same way: `atlas master --create-config m2 --address 10.0.0.2`, copy the
-folder, and start it with `atlas master m2`. It waits until you let it in, from your own computer:
-
-```
-atlas masters add m2 10.0.0.2:7400
-```
-
-Do this for one master at a time. Each gets a vote once it has caught up; `atlas masters` shows it.
+Make the other masters the same way, without `--new-cluster`: `atlas master --create-config m2`.
+Copy the folder, and start it with `atlas master m2`. It asks the masters to let it join, and the
+others reach it at the address it connects from; give `--address` when that is not where they reach
+it, as behind NAT. Each gets a vote once it has caught up; `atlas masters` shows it.
 
 ### 3. The workers
 
@@ -533,7 +529,7 @@ to a server, as for the other parts. `atlas managers` shows the managers. When o
 | Add a machine | `atlas worker --create-config NAME`, copy the folder, start it |
 | Change what a machine offers | Restart its worker with other options; its tasks keep running |
 | Upgrade Atlas on all servers | `atlas upgrade FILE` |
-| Replace a master | `atlas masters remove m2`, then start it without a journal and add it again |
+| Replace a master | Start the new one without a journal; one that is gone for good: `atlas masters remove m2` |
 | Block a certificate that was lost or stolen | `atlas cert block NAME`, see [security.md](docs/security.md#blocking-certificates) |
 
 In `atlas tasks` a task is shown as `OWNER/ID`; for a task `services/web.1a2b3c4d.5e6f7a8b` the

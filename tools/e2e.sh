@@ -101,8 +101,10 @@ check "atlas connect lists the clusters" within 0 "^\* $cluster +$ATLAS_MASTER" 
 admin master --create-config m1 --new-cluster >/dev/null
 check "a master's folder says where it is" grep -q "\"address\": \"$ATLAS_MASTER\"" m1/config.json
 check "and that it starts the cluster" grep -q '"new_cluster": true' m1/config.json
-for m in 2 3; do admin master --create-config m$m --address 127.0.0.1:$((port + m - 1)) >/dev/null; done
+for m in 2 3; do admin master --create-config m$m >/dev/null; done
 check "only one starts it" [ -z "$(grep new_cluster m2/config.json)" ]
+check "the others need no address: it is where they connect from" [ -z "$(grep address m2/config.json)" ]
+check "they know where to ask to join" grep -q "$ATLAS_MASTER" m2/config.json
 admin worker --create-config e2e-1 >/dev/null
 admin worker --create-config e2e-2 >/dev/null
 check "the others know where the masters are" grep -q "$ATLAS_MASTER" e2e-1/config.json
@@ -276,7 +278,6 @@ check "and in a file with settings" within 1 'data/config.json: there is no sett
 check "a folder without settings is of no use" within 1 "there is no ca/config.json" "$bin/atlas" worker ca
 check "a new one needs a cluster" within 1 "which cluster" person worker --create-config new
 check "and a name" within 1 "needs a name" admin worker --create-config
-check "and an address, if it is for a master" within 1 "where will others" admin master --create-config new
 check "it is never replaced" within 1 "e2e-1 here already" admin worker --create-config e2e-1
 check "help is there" within 1 "^usage: atlas worker" "$bin/atlas" worker --help
 check "nothing is deployed yet" within 1 "nothing has been deployed" atlas status
@@ -416,7 +417,7 @@ all=$first,$second,$third
 m1=$master m2= m3=
 start_m1() { start_master; m1=$master; }
 start_m() { # number: 2 or 3
-    "$bin/atlas" master --name m$1 --listen 127.0.0.1:$((port + $1 - 1)) --tls m$1 \
+    "$bin/atlas" master --name m$1 --listen 127.0.0.1:$((port + $1 - 1)) --master $first --tls m$1 \
         --journal m$1.journal --lost-after $patience --compact 4k 2>>"$dir/m$1.log" &
     eval "m$1=$!"
 }
@@ -426,7 +427,7 @@ restart_master() { if [ $1 = 1 ]; then start_m1; else start_m $1; fi; }
 log_of() { if [ $1 = 1 ]; then echo "$dir/master.log"; else echo "$dir/m$1.log"; fi; } # number
 
 (cd "$dir" && timeout 3 "$bin/atlas" master --listen $third --tls m3 --journal none.journal 2>blank.log)
-check "a master does not start a new cluster by accident" grep -q "waiting to be added" "$dir/blank.log"
+check "a master does not start a new cluster by accident" grep -q "no master to ask to join" "$dir/blank.log"
 
 # From here on, the workers and the supervisor know all three. Finding the next
 # leader can take them more than five seconds.
@@ -483,14 +484,12 @@ service 2 $image one
 check "the service runs twice again" within 25 "copies: 2" copies
 
 check "one master, to begin with" within 5 "^m1 .* leader +yes" atlas masters
-check "a master is added" within 1 "m2 added" atlas masters add m2 $second
-check "it has no vote while it is not there" within 1 "^m2 .* not yet" atlas masters
-check "one at a time" within 1 "refused: " atlas masters add m2 $second
+check "there is no masters add" within 0 "not how to use atlas masters" atlas masters add m2 $second
 start_m 2
-check "once it is there it gets one" within 10 "^m2 .* up +yes" atlas masters
+check "a master joins by itself" within 10 "^m2 .* up +yes" atlas masters
+check "at the address it connects from" grep -q "master m2 joins at $second" "$dir/master.log"
 start_m 3
-check "a third" within 5 "m3 added" atlas masters add m3 $third
-check "gets one too" within 10 "^m3 .* up +yes" atlas masters
+check "a third too" within 10 "^m3 .* up +yes" atlas masters
 check "a master that does not lead knows who does" within 1 "e2e-1 +up" atlas --master $third nodes
 check "a certificate of a worker does not make a master" [ -z "$(atlas masters | grep e2e)" ]
 
@@ -789,10 +788,8 @@ lost=2; [ "$(leader)" = 2 ] && lost=3
 kill_master $lost
 rm "$dir/m$lost.journal"
 start_m $lost
-check "a master without its journal does not take part" within 10 "its journal is gone" cat "$dir/m$lost.log"
-check "it is removed" within 2 "m$lost removed" atlas masters remove m$lost
-check "and added again" within 5 "m$lost added" atlas masters add m$lost 127.0.0.1:$((port + lost - 1))
-check "it gets the whole state" within 15 "^m$lost .* up +yes" atlas masters
+check "a master without its journal asks to take part again" within 10 "master m$lost has lost its journal; it takes part again" cat "$(log_of $(leader))"
+check "it gets the whole state, and its vote back" within 15 "^m$lost .* up +yes" atlas masters
 
 old=$(leader)
 check "a leader can be removed" within 5 "m$old removed" atlas masters remove m$old
@@ -817,7 +814,7 @@ kill -9 $worker1; wait $worker1 2>/dev/null # this one has to learn it from the 
 rm -f "$dir"/*.journal "$dir"/*.journal.key
 check "a task ends with no master there" absent 25 T-late containers
 start_m1
-check "a worker refuses a master of another instance" within 10 "refusing the master" cat "$dir/worker2.log"
+check "a worker refuses a master of another instance" within 20 "refusing the master" cat "$dir/worker2.log" # it tries all three masters, up to 5 seconds apart
 check "so does a person" within 12 "refusing the master at $first" person nodes
 check "who can forget that instance" within 0 "no longer know" person connect $cluster --leave
 kill $worker2; wait $worker2 2>/dev/null

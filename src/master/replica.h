@@ -37,9 +37,15 @@ typedef struct {
     const char *id;          /* our own */
     const char *address;     /* for a new cluster: where others can reach us */
     const char *path;        /* of the journal */
-    int         new_cluster; /* without a journal: start a new cluster, instead of waiting to be added to one */
-    int         belonged;    /* cluster.json says we were in a cluster: so never start one */
+    int         new_cluster; /* without a journal: start a new cluster, instead of asking to join one */
     size_t      compact_size;
+    /* Without a journal, and not starting a cluster, we ask to join one: see
+     * docs/setup.md. */
+    uint64_t           instance; /* the one that cluster.json says we belonged to, or 0 */
+    const char *const *masters;  /* where to ask */
+    size_t             nmasters;
+    const char        *join_address; /* where the others reach us, if it was given; or NULL */
+    uint16_t           port;         /* else, at which port */
 } at_replica_options;
 
 at_replica *at_replica_start(at_net *net, const at_replica_options *o, const at_replica_handlers *h, void *ctx);
@@ -55,7 +61,8 @@ int         at_replica_leading(const at_replica *r);
 const char *at_replica_leader_address(const at_replica *r);
 int         at_replica_heard(const at_replica *r, const char *id);
 int         at_replica_list(const at_replica *r, at_buf *out);
-const char *at_replica_change(at_replica *r, const at_master_change *change, uint64_t *index);
+const char *at_replica_remove(at_replica *r, const char *id, uint64_t *index);
+int         at_replica_join(at_replica *r, const char *id, const at_join *join, const char *from, char *why, size_t size);
 
 const at_raft_members *at_replica_members(const at_replica *r);
 

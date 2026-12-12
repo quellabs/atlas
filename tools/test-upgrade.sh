@@ -48,7 +48,7 @@ start() { # m1, m2, m3, w1, w2 or services: each is a server of its own, with it
     w?) args="worker --name $1 --keep 600" ;;
     *) args="manager supervisor" ;;
     esac
-    case $1 in m?) ;; *) args="$args --master 127.0.0.1:17801 --master 127.0.0.1:17802 --master 127.0.0.1:17803" ;; esac
+    args="$args --master 127.0.0.1:17801 --master 127.0.0.1:17802 --master 127.0.0.1:17803"
     (cd $1 && exec ./atlas $args --tls . 2>>log) &
     eval "pid_$1=$!"
 }
@@ -73,14 +73,14 @@ state=$(grep -ao 'atlas-program release=[^ ]* platform=[^ ]* protocol=[0-9]* old
 "$new" init $cluster alice >/dev/null
 "$new" connect 127.0.0.1:17801 $cluster >/dev/null # before the masters run
 "$new" master --create-config m1 --new-cluster >/dev/null
-for m in m2 m3; do "$new" master --create-config $m --address 127.0.0.1:1780${m#m} >/dev/null; done
+for m in m2 m3; do "$new" master --create-config $m >/dev/null; done # they join by themselves
 for w in w1 w2; do "$new" worker --create-config $w >/dev/null; done
 "$new" manager supervisor --create-config services >/dev/null
 for p in m1 m2 m3 w1 w2 services; do cp "$new" $p/atlas; done
 docker rm -f $(docker ps -aq --filter "$label") >/dev/null 2>&1
 
 start m1; sleep 3
-for m in m2 m3; do start $m; atlas masters add $m 127.0.0.1:1780${m#m}; done
+for m in m2 m3; do start $m; done
 for p in w1 w2 services; do start $p; done
 check "three masters" within 15 "^m3 .* up +yes" atlas masters
 check "and two workers" within 15 "w2 +up" atlas nodes

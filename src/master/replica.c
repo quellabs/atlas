@@ -14,6 +14,7 @@
 #define PIECE          (512u * 1024u)
 #define RETRY_TICKS    50 /* before connecting again to a master that refused us */
 #define MAX_BACKOFF_MS 2000
+#define JOIN_TICKS     20 /* between requests to join a cluster */
 
 /* What is in the journal. */
 enum {
@@ -60,6 +61,8 @@ struct at_replica {
     at_buf   loading; /* the state, while the journal is read */
 
     link           *links, *old_links;
+    at_client      *joiner; /* asks to join a cluster, while we have none */
+    int             joining;
     at_raft_members list; /* what the links are for */
     char            leader[AT_ID_MAX + 1];
     int             leading;
@@ -697,6 +700,8 @@ static void free_old_links(at_replica *r) {
     }
 }
 
+static void keep_joining(at_replica *r);
+
 /**
  * Called ten times a second.
  *
@@ -705,6 +710,7 @@ static void free_old_links(at_replica *r) {
 static void on_tick(uv_timer_t *timer) {
     at_replica *r = timer->data;
     at_raft_tick(r->raft);
+    keep_joining(r);
     if (++r->ticks % RETRY_TICKS == 0) {
         update_links(r);
         free_old_links(r);
@@ -816,27 +822,179 @@ int at_replica_list(const at_replica *r, at_buf *out) {
 }
 
 /**
- * Adds or removes a master.
+ * Removes a master.
  *
- * @param r       the replica
- * @param change  what to do
- * @param index   set to the number of the entry that does it
- * @return        NULL, or why it cannot be done
+ * @param r      the replica
+ * @param id     its ID
+ * @param index  set to the number of the entry that does it
+ * @return       NULL, or why it cannot be done
  */
-const char *at_replica_change(at_replica *r, const at_master_change *change, uint64_t *index) {
-    if (!change->add) {
-        return at_raft_remove(r->raft, change->id, index);
+const char *at_replica_remove(at_replica *r, const char *id, uint64_t *index) {
+    return at_raft_remove(r->raft, id, index);
+}
+
+/**
+ * Works out where the other masters reach one that asks to join: where it
+ * says, or else at the address it connects from, at its port.
+ *
+ * @param join  what it asked
+ * @param from  the address it connects from, without a port
+ * @param out   set to the address
+ * @param size  room in out
+ * @return      nonzero if it fits
+ */
+static int join_address(const at_join *join, const char *from, char *out, size_t size) {
+    int n = *join->addr ? snprintf(out, size, "%s", join->addr) : snprintf(out, size, strchr(from, ':') ? "[%s]:%u" : "%s:%u", from, join->port);
+    return n > 0 && (size_t)n < size && (*join->addr || join->port);
+}
+
+/**
+ * Decides about a master that asks to join, while we lead: see docs/setup.md.
+ * A change that cannot be made now, while another is under way, is made when
+ * it asks again.
+ *
+ * @param r     the replica
+ * @param id    its ID
+ * @param join  what it asked
+ * @param from  the address it connects from, without a port
+ * @param why   set to why it is refused
+ * @param size  room in why
+ * @return      nonzero if it is refused
+ */
+int at_replica_join(at_replica *r, const char *id, const at_join *join, const char *from, char *why, size_t size) {
+    const at_raft_members *list = at_raft_list(r->raft);
+    const at_raft_member  *m    = find_member(r, id);
+    char                   addr[AT_ADDR_MAX + 1];
+    if (join->instance && join->instance != list->cluster) {
+        snprintf(why, size, "it belongs to another instance of the cluster; to move it to this one, delete its journal and its cluster.json");
+    } else if (!m && join->instance) {
+        snprintf(why, size, "it was removed from the cluster; to let it join again, delete its journal and its cluster.json");
+    } else if (!join_address(join, from, addr, sizeof addr) || !at_addr_allowed(r->net, addr)) {
+        snprintf(why, size, "the other masters cannot reach it at %s", *join->addr ? join->addr : from);
+    } else if (!m && list->n == AT_MAX_MASTERS) {
+        snprintf(why, size, "there are too many masters");
+    } else {
+        /* A member that asks has lost its journal. */
+        uint64_t    index = 0;
+        const char *busy  = m ? at_raft_rejoin(r->raft, id, addr, &index) : at_raft_add(r->raft, id, addr, &index);
+        if (!busy && index) {
+            at_log(m ? "master %s has lost its journal; it takes part again at %s, with a vote once it has caught up" : "master %s joins at %s; it gets a vote once it has caught up", id, addr);
+        }
+        return 0;
     }
-    if (!at_addr_allowed(r->net, change->addr)) {
-        return "that address is not valid, or it is on another machine and there are no certificates";
-    }
-    return at_raft_add(r->raft, change->id, change->addr, index);
+    return 1;
 }
 
 /* ---- starting and stopping ---- */
 
+/* ---- asking to join ---- */
+
 /**
- * Starts a cluster if we are to, or else says that we are waiting for one.
+ * Asks the master that we are connected to, to let us join its cluster. One
+ * that does not lead sends us on to the leader.
+ *
+ * @param r  the replica
+ */
+static void send_join(at_replica *r) {
+    const at_replica_options *o = &r->options;
+    at_join                   m = { o->instance, o->join_address ? o->join_address : "", o->port };
+    at_buf                    b = { 0 };
+    if (at_encode_join(&b, &m) == AT_OK) {
+        at_client_send(r->joiner, AT_MSG_JOIN, 0, &b);
+    }
+    at_buf_free(&b);
+}
+
+/**
+ * Called when connected to a master to ask to join.
+ *
+ * @param c    the session
+ * @param ctx  the replica
+ */
+static void on_join_ready(at_client *c, void *ctx) {
+    (void)c;
+    send_join(ctx);
+}
+
+/**
+ * Called with a message over that session. The leader answers by taking us
+ * in, over its own connection to us; so nothing is expected here.
+ *
+ * @param c    the session
+ * @param f    the message
+ * @param ctx  the replica
+ */
+static void on_join_message(at_client *c, const at_frame *f, void *ctx) {
+    (void)c;
+    (void)f;
+    (void)ctx;
+}
+
+/**
+ * Called when that session is lost; we ask again once it is back.
+ *
+ * @param c       the session
+ * @param reason  why
+ * @param ctx     the replica
+ */
+static void on_join_down(at_client *c, int reason, void *ctx) {
+    (void)c;
+    (void)reason;
+    (void)ctx;
+}
+
+/**
+ * Called when the leader refuses us for good.
+ *
+ * @param c        the session
+ * @param code     an at_reject_code
+ * @param message  why
+ * @param ctx      the replica
+ */
+static void on_join_fatal(at_client *c, int code, const char *message, void *ctx) {
+    at_replica *r = ctx;
+    (void)code;
+    at_log("the cluster refuses this master: %s", message);
+    r->joining = 0;
+    at_client_stop(c);
+}
+
+/**
+ * Starts asking to join a cluster.
+ *
+ * @param r  the replica
+ */
+static void start_joining(at_replica *r) {
+    static const at_client_handlers handlers = { on_join_ready, on_join_message, on_join_down, on_join_fatal };
+
+    const at_replica_options *o = &r->options;
+    at_client_options         c = { o->masters, o->nmasters, o->id, AT_ROLE_MASTER, 0, MAX_BACKOFF_MS, 0, NULL, NULL };
+    r->joiner                   = o->nmasters ? at_client_start(r->net, &c, &handlers, r) : NULL;
+    r->joining                  = r->joiner != NULL;
+    if (!r->joiner) {
+        at_log("waiting: there is no master to ask to join; say where they are with --master, or in \"masters\" in its folder");
+    }
+}
+
+/**
+ * Asks again now and then, until we have been taken in.
+ *
+ * @param r  the replica
+ */
+static void keep_joining(at_replica *r) {
+    if (!r->joining) {
+        return;
+    }
+    if (at_raft_list(r->raft)->n) {
+        r->joining = 0;
+        at_client_stop(r->joiner);
+    } else if (r->ticks % JOIN_TICKS == 0) {
+        send_join(r);
+    }
+}
+
+/**
+ * Starts a cluster if we are to, or else asks to join one.
  *
  * @param r  the replica
  */
@@ -845,14 +1003,16 @@ static void check_cluster(at_replica *r) {
     if (at_raft_list(r->raft)->n) {
         return;
     }
-    if (o->belonged) {
-        at_log("there is no cluster in the journal %s, but this master belonged to one: it has lost its journal. Waiting to be added again: atlas masters remove %s, and atlas masters add %s ADDRESS", o->path, o->id, o->id);
+    if (o->instance) {
+        at_log("there is no cluster in the journal %s, but this master belonged to one: it has lost its journal. Asking to take part again", o->path);
     } else if (o->new_cluster) {
         at_log("starting a new cluster");
         at_raft_init(r->raft, at_random64(), o->address);
+        return;
     } else {
-        at_log("there is no cluster in the journal %s; waiting to be added to one: atlas masters add %s ADDRESS (to start a new one instead, use --new-cluster)", o->path, o->id);
+        at_log("there is no cluster in the journal %s; asking to join one", o->path);
     }
+    start_joining(r);
 }
 
 /**
@@ -916,6 +1076,9 @@ void at_replica_check_links(at_replica *r) {
 void at_replica_stop(at_replica *r) {
     r->stopping = 1;
     uv_close((uv_handle_t *)&r->timer, NULL);
+    if (r->joining) {
+        at_client_stop(r->joiner);
+    }
     while (r->links) {
         disconnect(r, &r->links);
     }
@@ -940,6 +1103,7 @@ void at_replica_free(at_replica *r) {
         at_buf_free(&h->message);
         free(h);
     }
+    at_client_free(r->joiner);
     at_raft_free(r->raft);
     at_buf_free(&r->loading);
     free(r);

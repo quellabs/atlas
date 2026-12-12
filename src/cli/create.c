@@ -89,7 +89,8 @@ static int read_option(job *j, const char *name, const char *value) {
 
 /**
  * Finds out where a new master can be reached. The one that starts the cluster
- * is where atlas connect was told it would be. Exits if that is not known.
+ * is where atlas connect was told it would be; one that joins is where it
+ * connects from, unless --address says otherwise. Exits if that is not known.
  *
  * @param j  the job
  */
@@ -97,8 +98,12 @@ static void find_address(job *j) {
     if (!j->host && j->new_cluster && j->cluster->nmasters == 1) {
         j->host = j->cluster->masters[0];
     }
+    if (!j->host && !j->new_cluster) {
+        snprintf(j->address, sizeof j->address, ":7400");
+        return;
+    }
     if (!j->host) {
-        at_misuse(j->help, "where will others reach this master? Say it with --address, such as: atlas master --create-config %s --address 10.0.0.1", j->name);
+        at_misuse(j->help, "where will others reach this master? Say it with --address, such as: atlas master --create-config %s --new-cluster --address 10.0.0.1", j->name);
     }
 
     const char *port = strrchr(j->host, ':');
@@ -118,7 +123,7 @@ static void find_cluster(job *j) {
     at_settings_read(&j->from);
     j->ca      = at_settings_ca(&j->from, j->help);
     j->cluster = at_settings_current(&j->from);
-    if (!j->cluster->nmasters && !is(j, "master")) {
+    if (!j->cluster->nmasters && !j->new_cluster) {
         at_misuse(j->help, "where are the masters of %s? First: atlas connect ADDRESS %s", j->cluster->name, j->cluster->name);
     }
 }
@@ -236,7 +241,9 @@ static void add_master(const job *j, yyjson_mut_doc *doc, yyjson_mut_val *root) 
     char listen[32];
     snprintf(listen, sizeof listen, "0.0.0.0%s", strrchr(j->address, ':'));
     yyjson_mut_obj_add_strcpy(doc, root, "listen", listen);
-    yyjson_mut_obj_add_str(doc, root, "address", j->address);
+    if (j->host) {
+        yyjson_mut_obj_add_str(doc, root, "address", j->address);
+    }
     yyjson_mut_obj_add_str(doc, root, "journal", "atlas.journal");
     if (j->new_cluster) {
         yyjson_mut_obj_add_bool(doc, root, "new_cluster", 1);
@@ -276,7 +283,8 @@ static void write_settings(const job *j) {
 
     if (is(j, "master")) {
         add_master(j, doc, root);
-    } else {
+    }
+    if (j->cluster->nmasters) {
         yyjson_mut_val *list = yyjson_mut_obj_add_arr(doc, root, "masters");
         for (size_t i = 0; i < j->cluster->nmasters; i++) {
             yyjson_mut_arr_add_str(doc, list, j->cluster->masters[i]);
@@ -354,8 +362,8 @@ static void explain(const job *j) {
     printf("  atlas %s %s\n", at_part_command(j->part), j->name);
 
     if (is(j, "master") && !j->new_cluster) {
-        printf("\nLet it in afterwards, from here:\n");
-        printf("  atlas masters add %s %s\n", j->name, j->address);
+        printf("\nIt asks the masters to let it join. atlas masters shows it once it is in, and\n");
+        printf("that it has a vote once it has caught up.\n");
     } else if (is(j, "names")) {
         printf("\nContainers use it if their worker's config.json says so: \"dns\": [\"%s\"]\n", j->host);
         printf("Run two of these, on different machines: without them, containers cannot look up any name.\n");

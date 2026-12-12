@@ -147,7 +147,7 @@ whose other side it does not reach.
 ## Before the statement: who is there
 
 `atlas recover` must know which instance it follows. No master knows that any more, so the workers
-say it. A master that waits to be added, as `atlas master m1` does with an empty journal, now also
+say it. A master that has no journal, and asks to join a cluster as `atlas master m1` then does, also
 listens to workers. Each tells its node, its instance, its chain, its blocks, and how many containers it
 has. The master checks the chains and the blocks, and keeps the list in memory. It tells the worker to try again later.
 

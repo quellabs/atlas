@@ -66,6 +66,7 @@ void at_raft_stored(at_raft *r, uint64_t index, uint64_t term);
 uint64_t    at_raft_propose(at_raft *r, const uint8_t *data, size_t len);
 const char *at_raft_add(at_raft *r, const char *id, const char *addr, uint64_t *index);
 const char *at_raft_remove(at_raft *r, const char *id, uint64_t *index);
+const char *at_raft_rejoin(at_raft *r, const char *id, const char *addr, uint64_t *index);
 
 /* What to store instead of everything stored so far: the vote, a snapshot of
  * the state after entry *index, and the entries after that. */

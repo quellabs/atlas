@@ -864,7 +864,7 @@ static int may_take_part(at_raft *r, const at_raft_message *m) {
     }
     if (m->voter && !r->told_lost) {
         r->told_lost = 1;
-        r->host.tell("this master has a vote, but its journal is gone; remove it from the cluster and add it again", r->ctx);
+        r->host.tell("this master has a vote, but its journal is gone; it takes part again once the leader has taken that away", r->ctx);
     }
     return !m->voter;
 }
@@ -1093,6 +1093,62 @@ const char *at_raft_add(at_raft *r, const char *id, const char *addr, uint64_t *
     memset(m, 0, sizeof *m);
     snprintf(m->id, sizeof m->id, "%s", id);
     snprintf(m->addr, sizeof m->addr, "%s", addr);
+    *index = change(r, &list);
+    return NULL;
+}
+
+/**
+ * Forgets what a master has told us that it has: it has lost its journal.
+ *
+ * @param p     what we know of it
+ * @param next  the next entry to send it
+ */
+static void forget_progress(peer *p, uint64_t next) {
+    at_buf_free(&p->snapshot);
+    p->match          = 0;
+    p->next           = next;
+    p->busy           = 0;
+    p->sent           = 0;
+    p->snapshot_index = 0;
+    p->offset         = 0;
+}
+
+/**
+ * Lets a member that has lost its journal take part again, at an address that
+ * may have changed. It loses its vote until it has caught up once more, as a
+ * new master: with its journal it lost what it had promised. One that has no
+ * vote and has told us of nothing yet is still being caught up, which goes on.
+ *
+ * @param r      the raft
+ * @param id     its ID
+ * @param addr   its address
+ * @param index  set to the number of the entry, or 0 if none was needed
+ * @return       NULL, or why it cannot be done
+ */
+const char *at_raft_rejoin(at_raft *r, const char *id, const char *addr, uint64_t *index) {
+    const char *why = can_change(r);
+    if (why) {
+        return why;
+    }
+    int i = find(&r->list, id);
+    if (i < 0 || is_self(r, (size_t)i)) {
+        return i < 0 ? "there is no master with that name" : "that is this master";
+    }
+
+    *index                      = 0;
+    const at_raft_member *m     = &r->list.members[i];
+    int                   moved = strcmp(m->addr, addr) != 0;
+    if (!m->voter && !moved && !r->peers[i].match) {
+        return NULL;
+    }
+    forget_progress(&r->peers[i], at_raft_log_last(&r->log) + 1);
+    if (!m->voter && !moved) {
+        return NULL;
+    }
+
+    at_raft_members list  = r->list;
+    list.members[i].voter = 0;
+    snprintf(list.members[i].addr, sizeof list.members[i].addr, "%s", addr);
     *index = change(r, &list);
     return NULL;
 }

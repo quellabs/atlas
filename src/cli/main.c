@@ -45,7 +45,7 @@ static enum {
     RUN,
     STOP,
     MASTERS,
-    CHANGE_MASTERS,
+    REMOVE_MASTER,
     MANAGERS,
     REMOVE_MANAGER,
     BLOCK,
@@ -81,8 +81,6 @@ static int         accepted;
 /* stop */
 static char        stop_owner[AT_ID_MAX + 1];
 static const char *stop_id;
-/* masters add, masters remove */
-static at_master_change change;
 /* tasks */
 static int show_all;
 /* deploy, services, status */
@@ -371,20 +369,6 @@ static void print_masters(const at_frame *f) {
 }
 
 /**
- * Asks the master to add or remove a master.
- */
-static void send_change(void) {
-    at_buf b = { 0 };
-    if (at_encode_master_change(&b, &change) == AT_OK) {
-        at_client_send(client, AT_MSG_MASTER_CHANGE, 1, &b);
-    } else {
-        fprintf(stderr, "the ID or address is not valid\n");
-        finish(2);
-    }
-    at_buf_free(&b);
-}
-
-/**
  * Reads how something went. Exits if the message is not valid.
  *
  * @param f      the message
@@ -409,10 +393,8 @@ static void got_master_result(const at_frame *f) {
     at_master_result r     = read_result(f, &arena);
     if (!r.ok) {
         fprintf(stderr, "refused: %s\n", r.message);
-    } else if (change.add) {
-        printf("%s added; it gets a vote once it has caught up\n", change.id);
     } else {
-        printf("%s removed\n", change.id);
+        printf("%s removed\n", document.name);
     }
     at_arena_free(&arena);
     finish(!r.ok);
@@ -431,7 +413,7 @@ static void send_document(uint16_t type) {
     at_document m     = { document.name, NULL, 0 };
     at_buf      b     = { 0 };
     if (at_encode_document(&b, whole ? &document : &m) != AT_OK) {
-        at_misuse("atlas --help", "\"%s\" is not the ID of a manager", m.name);
+        at_misuse("atlas --help", "\"%s\" is not a valid ID", m.name);
     }
     at_client_send(client, type, 1, &b);
     at_buf_free(&b);
@@ -935,8 +917,8 @@ static void on_ready(at_client *c, void *ctx) {
     uv_timer_stop(&connect_timer);
     if (command == UPGRADE) {
         upgrade(at_upgrade_connected(c));
-    } else if (command == CHANGE_MASTERS) {
-        send_change();
+    } else if (command == REMOVE_MASTER) {
+        send_document(AT_MSG_MASTER_REMOVE);
     } else if (command == BLOCK || command == BLOCKED) {
         ask_blocks();
     } else if (command == MANAGERS || command == REMOVE_MANAGER) {
@@ -1185,8 +1167,7 @@ static void print_usage(FILE *out) {
             "The cluster:\n"
             "  nodes                      list the nodes\n"
             "  masters                    list the masters\n"
-            "  masters add ID ADDR        let a new master take part\n"
-            "  masters remove ID\n"
+            "  masters remove ID          take a master out; a new one joins by itself\n"
             "  managers                   list the managers, and what they use\n"
             "  managers remove ID         stop the tasks of a manager that is gone, and forget it\n"
             "  cert block ID              one was lost or stolen: none that was made for ID until\n"
@@ -1679,12 +1660,9 @@ static int parse_act(int argc, char **argv) {
         parse_run(argc + 1, argv, 1);
     } else if (strcmp(name, "stop") == 0 && argc == 1) {
         parse_stop(argv[1]);
-    } else if (strcmp(name, "masters") == 0 && argc == 3 && strcmp(argv[1], "add") == 0) {
-        command = CHANGE_MASTERS;
-        change  = (at_master_change){ 1, argv[2], argv[3] };
     } else if (strcmp(name, "masters") == 0 && argc == 2 && strcmp(argv[1], "remove") == 0) {
-        command = CHANGE_MASTERS;
-        change  = (at_master_change){ 0, argv[2], "" };
+        command       = REMOVE_MASTER;
+        document.name = argv[2];
     } else if (strcmp(name, "cert") == 0 && argc == 2 && (strcmp(argv[1], "block") == 0 || strcmp(argv[1], "unblock") == 0)) {
         command = BLOCK;
         block   = (at_block){ .id = argv[2], .blocked = argv[1][0] == 'b', .until = (uint64_t)time(NULL), .by = "" };

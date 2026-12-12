@@ -680,7 +680,18 @@ static void test_alone(void) {
     }
     CHECK(at_raft_leading(n->raft) && at_raft_applied(n->raft) == 4);
     CHECK(!at_raft_list(n->raft)->members[1].voter);
-    CHECK(!at_raft_remove(n->raft, "m1", &other) && other == 5);
+
+    /* One that has lost its journal takes part again, at its new address. */
+    CHECK(!at_raft_rejoin(n->raft, "m1", "x", &other) && other == 0); /* still being caught up */
+    CHECK(at_raft_rejoin(n->raft, "m0", "x", &other) && at_raft_rejoin(n->raft, "m9", "x", &other));
+    CHECK(!at_raft_rejoin(n->raft, "m1", "y", &other) && other == 5);
+    CHECK(at_raft_rejoin(n->raft, "m1", "z", &other)); /* one at a time */
+    for (int i = 0; i < 200; i++) {
+        now += STEP_MS;
+        run_disk(n);
+    }
+    CHECK(at_raft_applied(n->raft) == 5 && !strcmp(at_raft_list(n->raft)->members[1].addr, "y"));
+    CHECK(!at_raft_remove(n->raft, "m1", &other) && other == 6);
     wipe(n);
     drop_packets(-1);
 }

@@ -27,7 +27,7 @@ static const struct {
     { "name",        "--name",        "mw",    TEXT   },
     { "id",          "--id",          "son",   TEXT   },
     { "tls",         "--tls",         "mwson", PATH   },
-    { "masters",     "--master",      "wson",  LIST   },
+    { "masters",     "--master",      "mwson", LIST   },
     { "listen",      "--listen",      "mn",    TEXT   },
     { "address",     "--address",     "mw",    TEXT   },
     { "journal",     "--journal",     "m",     PATH   },

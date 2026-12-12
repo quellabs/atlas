@@ -91,30 +91,33 @@ to, and the masters it last heard of.
 | A journal | Takes part, as it always has |
 | No journal, and no instance in `cluster.json`, and `new_cluster` in its settings | Starts the cluster, once |
 | No journal, and no instance in `cluster.json` | Asks the leader to join |
-| No journal, but an instance in `cluster.json` | Has lost its journal: asks the leader to join again |
+| No journal, but an instance in `cluster.json` | Has lost its journal: asks the leader to take part again |
 
 So `new_cluster` counts only the first time. A master that loses its journal later never starts a second
 cluster: it knows that it belongs to one.
 
-Asking means: the master connects to the masters it knows, is sent on to the leader, and gives its ID,
-the address where the other masters reach it, and the instance in its `cluster.json`, if any. The
-leader decides:
+Asking means: the master connects to the masters in its folder and in its `cluster.json`, is sent on
+to the leader, and sends `JOIN` with the instance in its `cluster.json`, if any, and where the other
+masters reach it: its `--address`, or else the address that it connects from, with the port that it
+listens on. It asks again every two seconds, until the leader has taken it in. The leader decides:
 
 | The master that asks | The leader |
 |---|---|
-| Has no instance | Adds it: a new master |
-| Has this instance, and is a member | Has lost its journal: removes it, and adds it again |
-| Has this instance, and is not a member | Was removed: refuses it, see [removing](#removing) |
+| Is not a member, and has no instance | Adds it: a new master |
+| Is a member, and has this instance or none | Has lost its journal: takes its vote away, in one change, and forgets what it had heard from it |
+| Is not a member, and has this instance | Was removed: refuses it, see [removing](#removing) |
 | Has another instance | Refuses it, as a worker would refuse such a master |
 
 Adding is what Raft always does: the new master gets the journal, and a vote once it has caught up.
-One change at a time; the others wait, and the masters that asked keep asking.
+A member that has lost its journal gets its vote back in the same way. A member that has no vote and
+has not caught up yet is left as it is: it is being caught up. Taking the vote away is one change,
+not removing and adding again: a leader lost in between would leave the next one with a member of
+this instance that is not a member, which it would refuse.
 
-The leader keeps who asked in memory only. When another master starts leading, every connection
-breaks, and each master that has not been added asks the new leader. Nothing is done twice: Raft
-refuses a master that is a member already, and a change while another is under way. If a leader is
-lost before a change is committed, the next one either has it and commits it, or the master asks
-again.
+The leader keeps nothing about who asked. One change at a time: while another is under way, the
+leader does nothing, and the master asks again. When another master starts leading, the masters that
+have not been taken in ask that one. Nothing is done twice: a master that is a member already is not
+added again. A master that is refused is told why, logs it, and asks no more.
 
 Until it is in a committed list of members, a new master has no vote and does not count for a
 majority. One of another cluster cannot join: Raft keeps clusters apart by their number.

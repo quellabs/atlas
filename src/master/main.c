@@ -81,7 +81,9 @@ static int         waited;        /* it is over: once is enough */
 static int         stopping;
 
 static const char        *listen_addr = "127.0.0.1:7400", *tls_dir;
-static at_replica_options options     = { .id = "m1", .path = "atlas.journal", .compact_size = 4u << 20 };
+static const char        *masters[2 * AT_MAX_MASTERS]; /* where to ask to join, without a journal */
+static size_t             nmasters;
+static at_replica_options options = { .id = "m1", .path = "atlas.journal", .compact_size = 4u << 20 };
 static const char        *instance_file; /* in our folder, if we have one: see docs/setup.md */
 static at_instance        kept;          /* what is in it */
 
@@ -1840,27 +1842,49 @@ static int from_admin(link *l, const at_frame *f, at_arena *arena) {
         return set_login(l, f, arena);
     }
 
-    at_master_change m;
-    if (f->type != AT_MSG_MASTER_CHANGE || l->change || at_decode_master_change(arena, f->data, f->len, &m) != AT_OK) {
+    at_document m;
+    if (f->type != AT_MSG_MASTER_REMOVE || l->change || at_decode_document(arena, f->data, f->len, &m) != AT_OK) {
         return 0;
     }
     l->request        = f->request_id;
-    const char *error = at_id_valid(m.id) ? NULL : "that ID is not valid";
-    if (!error && !m.add) {
-        error = need_master(m.id, 1);
-    }
+    const char *error = need_master(m.name, 1);
     if (!error) {
-        error = at_replica_change(replica, &m, &l->change);
+        error = at_replica_remove(replica, m.name, &l->change);
     }
     if (error) {
         answer_change(l, error);
     } else {
-        at_log("%s master %s", m.add ? "adding" : "removing", m.id);
+        at_log("removing master %s", m.name);
     }
     return 1;
 }
 
 /* ---- peers ---- */
+
+/**
+ * Answers a master that asks to join the cluster: see docs/setup.md. One that
+ * we do not take in is told why, and asks no more.
+ *
+ * @param p  the master
+ * @param f  its JOIN
+ */
+static void consider_join(at_peer *p, const at_frame *f) {
+    at_arena arena = { 0 };
+    at_join  m;
+    if (at_decode_join(&arena, f->data, f->len, &m) != AT_OK) {
+        at_peer_reject(p, AT_REJECT_DENIED, NULL, "unacceptable message");
+    } else if (!at_replica_leading(replica)) {
+        send_to_leader(p);
+    } else {
+        char from[64], why[256];
+        at_peer_address(p, from, sizeof from);
+        if (at_replica_join(replica, at_peer_id(p), &m, from, why, sizeof why)) {
+            at_log("refusing master %s, which asks to join: %s", at_peer_id(p), why);
+            at_peer_reject(p, AT_REJECT_DENIED, NULL, why);
+        }
+    }
+    at_arena_free(&arena);
+}
 
 /**
  * Called when a peer introduces itself.
@@ -2097,6 +2121,8 @@ static void on_message(at_peer *p, const at_frame *f, void *ctx) {
     if (l->role == AT_ROLE_MASTER) {
         if (f->type == AT_MSG_RAFT) {
             at_replica_receive(replica, at_peer_id(p), f);
+        } else if (f->type == AT_MSG_JOIN) {
+            consider_join(p, f);
         } else {
             at_rollout_message(p, f);
         }
@@ -2165,7 +2191,7 @@ static void on_signal(uv_signal_t *s, int sig) {
 
 #define HELP "atlas master --help"
 
-static const char *const option_names[] = { "--name", "--listen", "--address", "--tls", "--journal", "--lost-after", "--compact", NULL };
+static const char *const option_names[] = { "--name", "--listen", "--address", "--master", "--tls", "--journal", "--lost-after", "--compact", NULL };
 
 /**
  * Explains the options and exits.
@@ -2177,7 +2203,8 @@ static void usage(void) {
            "of the current cluster (see atlas connect), to copy to a server.\n"
            "\n"
            "  --new-cluster       start a new cluster, if there is no journal yet; without this\n"
-           "                      it waits to be added to one, with atlas masters add\n"
+           "                      it asks the masters to let it join theirs\n"
+           "  --master ADDR       where those are; repeatable\n"
            "  --name ID           this master's ID, as in its certificate; default m1\n"
            "  --listen ADDR       default 127.0.0.1:7400\n"
            "  --address ADDR      where others reach it, if that is different\n"
@@ -2200,7 +2227,9 @@ static int set_option(const char *name, const char *value) {
     } else if (strcmp(name, "--listen") == 0 && strlen(value) <= AT_ADDR_MAX) {
         listen_addr = value;
     } else if (strcmp(name, "--address") == 0 && strlen(value) <= AT_ADDR_MAX) {
-        options.address = value;
+        options.address = options.join_address = value;
+    } else if (strcmp(name, "--master") == 0 && at_addr_valid(value) && nmasters < AT_MAX_MASTERS) {
+        masters[nmasters++] = value;
     } else if (strcmp(name, "--tls") == 0) {
         tls_dir = value;
     } else if (strcmp(name, "--journal") == 0) {
@@ -2246,6 +2275,7 @@ static void check_addresses(void) {
     if (!options.address) {
         options.address = listen_addr;
     }
+    options.port = (uint16_t)atoi(strrchr(listen_addr, ':') + 1);
     if (!at_addr_allowed(net, options.address)) {
         at_die("%s is not a valid address", options.address);
     }
@@ -2266,7 +2296,14 @@ static void load_instance(void) {
     if (instance_file && !at_instance_load(&kept, instance_file, why, sizeof why)) {
         at_die("%s", why);
     }
-    options.belonged = kept.instance != 0;
+    options.instance = kept.instance;
+
+    /* Ask the masters that we were given, and those that we last heard of. */
+    for (uint32_t i = 0; i < kept.nmasters && nmasters < sizeof masters / sizeof *masters; i++) {
+        masters[nmasters++] = kept.masters[i];
+    }
+    options.masters  = masters;
+    options.nmasters = nmasters;
 }
 
 /**

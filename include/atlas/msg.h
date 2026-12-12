@@ -103,7 +103,7 @@ enum at_msg_type {
     AT_MSG_SECRET = 0x0308, /* master -> manager */
     /* Admins */
     AT_MSG_MASTERS        = 0x0400, /* admin -> master (empty), and an at_master_list back */
-    AT_MSG_MASTER_CHANGE  = 0x0401, /* admin -> master */
+    AT_MSG_MASTER_REMOVE  = 0x0401, /* admin -> master: an at_document without data, named after the master */
     AT_MSG_MASTER_RESULT  = 0x0402, /* master -> admin, once it is done or has failed */
     AT_MSG_DOCUMENT_SET   = 0x0403, /* admin -> master: an at_document; and back (empty), once it is stored */
     AT_MSG_DOCUMENT_GET   = 0x0404, /* admin -> master: an at_document without data; and the whole one back */
@@ -123,6 +123,7 @@ enum at_msg_type {
     /* Masters */
     AT_MSG_RAFT = 0x0500, /* an at_raft_message */
     AT_MSG_KEY  = 0x0501, /* the leader -> the others: the key of the logins */
+    AT_MSG_JOIN = 0x0502, /* a master without a journal -> master: an at_join, again and again; see docs/setup.md */
     /* Upgrading: see docs/upgrade.md. A program is fetched
      * piece by piece, by whoever is told of it. */
     AT_MSG_UPGRADE        = 0x0600, /* admin -> master, and master -> server: an at_program */
@@ -413,11 +414,13 @@ typedef struct {
     uint32_t   nmasters;
 } at_master_list;
 
+/* A master that has no journal asks to take part. */
 typedef struct {
-    uint8_t     add; /* else remove */
-    const char *id;
-    const char *addr; /* only to add */
-} at_master_change;
+    uint64_t    instance; /* of the cluster that it belonged to, from its cluster.json; or 0 */
+    const char *addr;     /* where the other masters reach it; or "": at the address that it
+                           * connects from, at this port */
+    uint16_t    port;
+} at_join;
 
 typedef struct {
     uint8_t     ok;
@@ -612,7 +615,7 @@ AT_DECLARE_MESSAGE(task_info)
 AT_DECLARE_MESSAGE(synced)
 AT_DECLARE_MESSAGE(saved_task)
 AT_DECLARE_MESSAGE(master_list)
-AT_DECLARE_MESSAGE(master_change)
+AT_DECLARE_MESSAGE(join)
 AT_DECLARE_MESSAGE(master_result)
 AT_DECLARE_MESSAGE(raft_message)
 AT_DECLARE_MESSAGE(document)

@@ -296,13 +296,13 @@ static void test_masters(void) {
         { "m2", "[::1]:7400",    0, AT_MASTER_DOWN   }
     };
     at_master_list   list   = { 1ull << 63, items, 2 }, list2;
-    at_master_change change = { 1, "m3", "10.0.0.3:7400" }, change2;
+    at_join          join   = { 42, "", 7400 }, join2;
     at_master_result result = { 0, "no" }, result2;
     CHECK(at_encode_master_list(&b, &list) == AT_OK && at_decode_master_list(&owner, b.data, b.len, &list2) == AT_OK);
     CHECK(list2.cluster == list.cluster && list2.nmasters == 2 && !list2.masters[1].voter);
     CHECK(strcmp(list2.masters[0].addr, "10.0.0.1:7400") == 0 && list2.masters[0].status == AT_MASTER_LEADER);
-    CHECK(at_encode_master_change(&b, &change) == AT_OK && at_decode_master_change(&owner, b.data, b.len, &change2) == AT_OK);
-    CHECK(change2.add && strcmp(change2.id, "m3") == 0 && strcmp(change2.addr, change.addr) == 0);
+    CHECK(at_encode_join(&b, &join) == AT_OK && at_decode_join(&owner, b.data, b.len, &join2) == AT_OK);
+    CHECK(join2.instance == 42 && !*join2.addr && join2.port == 7400);
     CHECK(at_encode_master_result(&b, &result) == AT_OK && at_decode_master_result(&owner, b.data, b.len, &result2) == AT_OK);
     CHECK(!result2.ok && strcmp(result2.message, "no") == 0);
 
