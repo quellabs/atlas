@@ -194,7 +194,7 @@ static void resend_claims(void) {
  * @return       the task's ID, or NULL if it is not about one in particular
  */
 static const char *task_in(const at_claim_result *r, const at_claim *claim) {
-    int one = r->code != AT_CLAIM_ACCEPTED && r->code != AT_CLAIM_CONDITION && r->code != AT_CLAIM_FENCED && r->code != AT_CLAIM_UNSEEN;
+    int one = r->code != AT_CLAIM_ACCEPTED && r->code != AT_CLAIM_CONDITION && r->code != AT_CLAIM_FENCED && r->code != AT_CLAIM_UNSEEN && r->code != AT_CLAIM_RECOVERING;
     return one && r->index < claim->nplacements ? claim->placements[r->index].task.id : NULL;
 }
 

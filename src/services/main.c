@@ -46,6 +46,8 @@ static struct {
     char     node[AT_ID_MAX + 1];
 } claimed;
 
+static int recovering; /* claims are refused while the cluster is recovered */
+
 /**
  * Returns the time.
  *
@@ -386,6 +388,17 @@ static void on_result(const at_claim_result *r) {
         at_die("a newer instance has taken over");
     }
     if (r->code == AT_CLAIM_ACCEPTED) {
+        recovering = 0;
+        return;
+    }
+
+    /* Every node refuses until the recovery is done; the next tick claims
+     * again. Not being told when it is done costs a refused claim a second. */
+    if (r->code == AT_CLAIM_RECOVERING) {
+        if (!recovering) {
+            at_log("claims wait until the cluster is recovered");
+        }
+        recovering = 1;
         return;
     }
 

@@ -893,6 +893,20 @@ static yyjson_doc *read_list(int status, const char *body, size_t len) {
 }
 
 /**
+ * Tells the session how many Atlas containers this node has, for when the
+ * masters have been lost: see docs/recovery.md.
+ */
+static void count_containers(void) {
+    uint32_t n = 0;
+    for (const task *t = tasks; t; t = t->next) {
+        n++;
+    }
+    if (client) {
+        at_client_set_containers(client, n);
+    }
+}
+
+/**
  * Called with the containers Docker has: checks every task against them.
  *
  * @param status  the HTTP status, or 0 if Docker could not be reached
@@ -927,6 +941,7 @@ static void on_list(int status, const char *body, size_t len, void *ctx) {
         check_task(t, state);
     }
     yyjson_doc_free(doc);
+    count_containers();
 }
 
 /**
@@ -1207,6 +1222,9 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
         handle_start(f);
     } else if (f->type == AT_MSG_RECORDS) {
         send_records(c);
+    } else if (f->type == AT_MSG_JOINED) {
+        at_log("this node has joined the recovered cluster");
+        at_client_joined(c);
     } else if (f->type == AT_MSG_TASK_STOP || f->type == AT_MSG_TASK_FORGET) {
         handle_ref(f);
     } else if (f->type == AT_MSG_LOGS) {
@@ -1296,11 +1314,12 @@ static void on_adopt(int status, const char *body, size_t len, void *ctx) {
            (unsigned)(total.cpu_milli % 1000), (unsigned long long)(total.memory >> 20), adopted);
 
     static const at_client_handlers handlers = { on_ready, on_message, on_down, on_fatal };
-    at_client_options               o        = { masters, nmasters, node, AT_ROLE_WORKER, 0, MAX_BACKOFF_MS, 0, at_config_instance_file("worker"), NULL };
+    at_client_options               o        = { masters, nmasters, node, AT_ROLE_WORKER, 0, MAX_BACKOFF_MS, 0, at_config_instance_file("worker"), NULL, 0 };
     client                                   = at_client_start(net, &o, &handlers, NULL);
     if (!client) {
         at_die("a master address or the node name is not valid; or a master is on another machine, which takes --tls");
     }
+    count_containers();
     uv_timer_start(&poll_timer, on_poll, POLL_MS, POLL_MS);
 }
 

@@ -4,6 +4,7 @@
 #include "atlas/state.h"
 #include "atlas/tls.h"
 #include "cli/init.h"
+#include "cli/recover.h"
 #include "cli/config.h"
 #include "cli/create.h"
 #include "cli/files.h"
@@ -1185,6 +1186,9 @@ static void print_usage(FILE *out) {
             "  upgrade FILE               replace Atlas on all servers by the program FILE, one\n"
             "                             server at a time, signed with the cluster's CA\n"
             "  upgrade                    which Atlas every server has\n"
+            "  recover ADDR [--yes]       the masters are lost: make the one at ADDR lead the\n"
+            "                             cluster again, with the CA's key; see docs/recovery.md\n"
+            "  recover [ADDR] --done      the recovery is done: accept claims again\n"
             "  version                    which Atlas this is\n"
             "\n"
             "These keep running, on servers:\n"
@@ -1718,7 +1722,7 @@ static void run(void) {
     char id[32];
     net = at_open_net(tls_dir);
     snprintf(id, sizeof id, "cli-%016llx", (unsigned long long)at_random64());
-    at_client_options o = { masters, nmasters, id, AT_ROLE_ADMIN, 0, MAX_BACKOFF_MS, 0, instance_file, leave_how };
+    at_client_options o = { masters, nmasters, id, AT_ROLE_ADMIN, 0, MAX_BACKOFF_MS, 0, instance_file, leave_how, 0 };
     client              = at_client_start(net, &o, &handlers, NULL);
     if (!client) {
         at_die("a master's address is not valid; or a master is on another machine, which takes --tls");
@@ -1887,6 +1891,10 @@ int main(int argc, char **argv) {
         at_program_describe(&p);
         printf("Atlas %s, %s\n", p.release, p.platform);
         return 0;
+    }
+    if (strcmp(argv[i], "recover") == 0) {
+        choose_cluster();
+        return at_recover_command(argc - i - 1, argv + i, masters, nmasters, tls_dir);
     }
     parse_command(argc - i - 1, argv + i);
     if (command == CONNECT) {

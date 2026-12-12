@@ -8,6 +8,7 @@
 #include "cli/config.h"
 #include "cli/programs.h"
 #include "core/util.h"
+#include "master/census.h"
 #include "master/logins.h"
 #include "master/replica.h"
 #include "net/instance.h"
@@ -49,6 +50,8 @@ enum record {
     R_BLOCK,       /* num = nonce; data = block */
     R_ADOPT,       /* id = node; data = task_start, of a task that it has */
     R_NODE_REMOVE, /* id; num = nonce */
+    R_RECOVERY,    /* num = the AT_STATE_VERSION from here on; data = the instance's chain: see docs/recovery.md */
+    R_RECOVERED,   /* num = nonce: claims may be made again */
     R_SAVED = 100  /* this and higher: a part of a snapshot, plus its at_saved_kind */
 };
 
@@ -60,6 +63,7 @@ typedef struct link {
     uint64_t     nonce;    /* matches a pending peer to its R_ADMIT */
     int          reported; /* worker: sent its node report */
     int          asked;    /* worker: is to send its tasks, and then that report again */
+    int          held;     /* worker: has containers, and cannot show where they come from */
     int          watching;
     int          blocked;                /* it is being disconnected: its certificate does not count any more */
     char         logs_of[AT_ID_MAX + 1]; /* the node it waits for, for the output of a task; or "" */
@@ -77,8 +81,8 @@ static link       *links;
 static uint64_t    last_nonce;
 static uint64_t    blocking; /* the nonce of who blocks a certificate, until that is committed */
 static uint64_t    lost_ms = 60000;
-static uint64_t    waiting_until; /* until when we wait for the machines of a cluster that we have lost; or 0 */
-static int         waited;        /* it is over: once is enough */
+static at_heard    heard;      /* workers, while no master leads: see docs/recovery.md */
+static uint64_t    recovering; /* the nonce of who recovers the cluster, until that is committed */
 static int         stopping;
 
 static const char        *listen_addr = "127.0.0.1:7400", *tls_dir;
@@ -495,6 +499,38 @@ static void apply_admit(const at_record *r) {
 }
 
 /**
+ * Checks whether an instance is one that the cluster's instance follows from.
+ *
+ * @param instance  the instance, or 0
+ * @return          nonzero if it is
+ */
+static int is_before(uint64_t instance) {
+    for (uint32_t i = 0; instance && i < cluster->chain.n; i++) {
+        if (cluster->chain.statements[i].previous == instance) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/**
+ * Tells a worker that came from an instance before ours that its node has
+ * joined, so that it forgets that instance.
+ *
+ * @param node  its node
+ */
+static void send_joined(const char *node) {
+    link  *l    = find_worker(node);
+    at_buf none = { 0 };
+    if (l) {
+        const at_instance *in = at_peer_instance(l->peer);
+        if (is_before(in->instance) || in->from) {
+            at_peer_send(l->peer, AT_MSG_JOINED, 0, &none);
+        }
+    }
+}
+
+/**
  * Applies R_NODE_UP: a worker has connected and reported.
  *
  * @param r  the record
@@ -504,6 +540,7 @@ static void apply_node_up(const at_record *r) {
     at_node_report report;
     if (at_decode_node_report(&arena, r->data, r->len, &report) == AT_OK) {
         at_cluster_node_up(cluster, r->id, &report);
+        send_joined(r->id);
         for (uint32_t i = 0; i < report.ntasks; i++) {
             answer_status(r->id, &report.tasks[i]);
         }
@@ -773,6 +810,52 @@ static void apply_block(const at_record *r) {
 }
 
 /**
+ * Applies R_RECOVERY: this is a new instance of the cluster, which every node
+ * has to join. Tells whoever recovered it. See docs/recovery.md.
+ *
+ * @param r  the record
+ */
+static void apply_recovery(const at_record *r) {
+    uint64_t now = uv_now(at_net_loop(net));
+    if (!at_cluster_recover(cluster, r->data, r->len)) {
+        at_die("the journal holds a recovery that is not valid");
+    }
+    if (r->num > (uint64_t)cluster->version) {
+        at_cluster_set_version(cluster, r->num);
+    }
+    for (size_t i = 0; i < cluster->nnodes; i++) {
+        cluster->nodes[i]->down_since = now;
+    }
+
+    const at_recovery *last = &cluster->chain.statements[cluster->chain.n - 1];
+    at_log("cluster %s is recovering, as instance %016llx, generation %llu: claims are refused until that is done", last->cluster,
+           (unsigned long long)last->instance, (unsigned long long)last->generation);
+    for (const link *l = links; l; l = l->next) {
+        if (recovering && l->nonce == recovering) {
+            send_outcome(l, AT_MSG_RECOVER, 0, 1, "");
+        }
+    }
+    recovering = 0;
+}
+
+/**
+ * Applies R_RECOVERED: claims may be made again. Tells whoever said so.
+ *
+ * @param r  the record
+ */
+static void apply_recovered(const at_record *r) {
+    if (cluster->recovering) {
+        at_log("the recovery is done: claims are accepted again");
+    }
+    cluster->recovering = 0;
+    for (const link *l = links; l; l = l->next) {
+        if (l->nonce == r->num) {
+            send_outcome(l, AT_MSG_RECOVERED, 0, 1, "");
+        }
+    }
+}
+
+/**
  * Applies a part of a snapshot.
  *
  * @param r  the record
@@ -868,7 +951,7 @@ static void apply_version(const at_record *r) {
  */
 static void on_check(const at_record *r, void *ctx) {
     (void)ctx;
-    if (r->type == R_VERSION) {
+    if (r->type == R_VERSION || r->type == R_RECOVERY) {
         at_cluster_check_version(r->num);
     }
 }
@@ -933,6 +1016,12 @@ static void on_commit(const at_record *r, void *ctx) {
     case R_VERSION:
         apply_version(r);
         break;
+    case R_RECOVERY:
+        apply_recovery(r);
+        break;
+    case R_RECOVERED:
+        apply_recovered(r);
+        break;
     default:
         at_die("unknown journal record %d", r->type);
     }
@@ -993,13 +1082,13 @@ static void tell_masters(void);
 static void on_lead(int leading, void *ctx) {
     (void)ctx;
     blocking       = 0;
-    waiting_until  = 0;
-    waited         = 0;
+    recovering     = 0;
     possible_since = 0; /* we do not know what happens while we do not lead */
     if (leading) {
-        /* Workers and managers check which instance of the cluster we lead.
-         * Until the first recovery, that is the number Raft gave it. */
-        at_server_set_instance(server, at_replica_members(replica)->cluster, 0, NULL);
+        /* Workers and managers check which instance of the cluster we lead:
+         * the number Raft gave it, which a recovery chose. */
+        at_server_set_instance(server, at_replica_members(replica)->cluster, cluster->chain.n, cluster->chain.statements);
+        at_heard_clear(&heard);
         tell_masters();
         start_leading();
         send_keys();
@@ -1012,45 +1101,10 @@ static void on_lead(int leading, void *ctx) {
     }
 }
 
-/* ---- when everything is lost ----
+/* ---- joining an instance that was recovered ----
  *
- * If no master is left, people start a new one. It learns from the workers what
- * runs. Managers that already know what should run are quick: if one of the
- * machines seems empty, or the other ones are not there yet, they start
- * everything again. So at first no machine counts as up. */
-
-/**
- * Checks whether we have lost all that we knew: no node has reported yet. Or
- * we did and have waited for the machines, while we lead; then one that comes
- * late is taken over as well.
- *
- * @return  nonzero if so
- */
-static int has_lost_all(void) {
-    if (waited) {
-        return 1;
-    }
-    for (size_t i = 0; i < cluster->nnodes; i++) {
-        if (!at_cluster_is_new(cluster, cluster->nodes[i]->id)) {
-            return 0;
-        }
-    }
-    return 1;
-}
-
-/**
- * Starts waiting for all machines, as someone who connects shows that there
- * was a cluster before. Does nothing if this cluster has machines already.
- */
-static void wait_for_machines(void) {
-    if (!has_lost_all()) {
-        return;
-    }
-    if (!waiting_until && !waited) {
-        waiting_until = uv_now(at_net_loop(net)) + lost_ms;
-        at_log("there was a cluster before this one; waiting %llu seconds for all its machines", (unsigned long long)(lost_ms / 1000));
-    }
-}
+ * See docs/recovery.md. A worker's tasks are taken over before its node counts
+ * as up, or managers would start them again. */
 
 /**
  * Asks a worker for its tasks, and to report again.
@@ -1064,55 +1118,48 @@ static void ask_records(link *l) {
 }
 
 /**
- * Stops waiting once it has been long enough: the machines that are there now
- * count.
- *
- * @param now  the time
- */
-static void stop_waiting(uint64_t now) {
-    if (!waiting_until || now < waiting_until) {
-        return;
-    }
-    waiting_until = 0;
-    waited        = 1;
-
-    for (size_t i = 0; i < cluster->nnodes; i++) {
-        cluster->nodes[i]->down_since = now;
-    }
-    for (link *l = links; l; l = l->next) {
-        if (l->role == AT_ROLE_WORKER && l->asked && !l->reported && is_accepted(l)) {
-            ask_records(l);
-        }
-    }
-}
-
-/**
- * Decides whether a worker's report has to wait. A new node can have tasks
- * already, if we have lost all that we knew. We take those over before the
- * node counts as up, or managers would start them again.
+ * Decides whether a worker's report has to wait: its node has containers, and
+ * has not joined this instance since it was recovered. One that comes from an
+ * instance before ours is asked for its tasks first. One that cannot show
+ * where it comes from is not taken over: anyone with a worker's certificate
+ * could make up tasks of any manager. Nor does it count as up, or managers
+ * would see its tasks as gone.
  *
  * @param l  its link
  * @param m  its report
- * @return   nonzero if it has to; it will report again
+ * @return   nonzero if it has to; it may report again
  */
 static int must_wait(link *l, const at_node_report *m) {
-    /* Otherwise someone with the certificate of a node that has not joined yet
-     * could make up tasks of any manager. */
-    if (!at_cluster_is_new(cluster, at_peer_id(l->peer)) || !has_lost_all()) {
+    const char        *id = at_peer_id(l->peer);
+    const at_node     *n  = at_cluster_node(cluster, id);
+    const at_instance *in = at_peer_instance(l->peer);
+    if (!cluster->chain.n || (n && n->joined) || l->asked || !m->ntasks) {
         return 0;
     }
-    if (m->ntasks) {
-        wait_for_machines();
-    }
-    if (m->ntasks && !l->asked) {
-        at_log("node %s has %u tasks already; taking them over", at_peer_id(l->peer), (unsigned)m->ntasks);
+    if (is_before(in->instance) || is_before(in->from)) {
+        at_log("node %s has %u containers; taking them over", id, (unsigned)m->ntasks);
         ask_records(l);
-        return 1;
+    } else if (!l->held) {
+        at_log("warning: node %s has %u containers, and cannot show that they come from this cluster: they are not taken over, and the node is not up", id,
+               (unsigned)m->ntasks);
+        l->held = 1;
     }
-    if (waiting_until) {
-        l->asked = 1;
+    return 1;
+}
+
+/**
+ * Notes what a worker says about itself while no master leads, for a recovery.
+ * It is told to try again later.
+ *
+ * @param p  the worker
+ */
+static void listen_to(const at_peer *p) {
+    const at_instance *in = at_peer_instance(p);
+    if (at_replica_has_leader(replica)) {
+        return;
     }
-    return waiting_until != 0;
+    int valid = !in->instance || at_chain_valid(at_net_tls(net), at_net_cluster(net), in->instance, in->generation, in->chain, in->nchain);
+    at_heard_note(&heard, at_peer_id(p), in, at_peer_containers(p), valid);
 }
 
 /* ---- upgrading ---- */
@@ -1847,6 +1894,209 @@ static void list_blocks(const link *l, const at_frame *f) {
     free(all);
 }
 
+/* ---- recovering: see docs/recovery.md ---- */
+
+/**
+ * Tells the instance of our journal, if we have one.
+ *
+ * @param in  set to it, to be freed
+ * @return    in, or NULL if we have no journal
+ */
+static const at_instance *journal_instance(at_instance *in) {
+    const at_raft_members *list = at_replica_members(replica);
+    memset(in, 0, sizeof *in);
+    if (!list->n) {
+        return NULL;
+    }
+    at_instance_set(in, list->cluster, cluster->chain.n, 0, cluster->chain.statements);
+    return in;
+}
+
+/**
+ * Fills in what a census says of the workers that were heard, and of the
+ * nodes in our journal that were not.
+ *
+ * @param m       the census
+ * @param follow  the instance that a recovery would follow, or NULL
+ */
+static void list_heard(at_census *m, const at_instance *follow) {
+    m->workers = at_xcalloc(heard.n + 1, sizeof *m->workers);
+    m->missing = at_xcalloc(cluster->nnodes + 1, sizeof *m->missing);
+    for (size_t i = 0; i < heard.n; i++) {
+        const at_heard_worker *w  = &heard.workers[i];
+        m->workers[m->nworkers++] = (at_census_worker){ w->node, w->instance.instance, w->instance.generation, w->containers, (uint8_t)at_heard_reported(w, follow) };
+    }
+    for (size_t i = 0; i < cluster->nnodes && m->nmissing < AT_MAX_CENSUS; i++) {
+        const at_node *n = cluster->nodes[i];
+        if (n->status != AT_NODE_REMOVED && !at_heard_has(&heard, n->id)) {
+            m->missing[m->nmissing++] = n->id;
+        }
+    }
+}
+
+/**
+ * Tells an admin what matters for a recovery: whether a master leads, and if
+ * none does, which workers have reported and which instance a recovery would
+ * follow.
+ *
+ * @param l  the admin's link
+ * @param f  the message
+ */
+static void answer_census(const link *l, const at_frame *f) {
+    at_census          m = { 0 };
+    at_instance        own;
+    char               why[512] = "";
+    const at_instance *journal  = journal_instance(&own);
+    const at_instance *follow   = NULL;
+    m.journal                   = journal != NULL;
+    m.instance                  = journal ? journal->instance : 0;
+    m.generation                = journal ? journal->generation : 0;
+    m.leader                    = at_replica_leader_address(replica);
+    m.why                       = why;
+    if (at_replica_leading(replica)) {
+        m.state = cluster->recovering ? AT_CENSUS_RECOVERING : AT_CENSUS_LEADS;
+    } else if (at_replica_has_leader(replica)) {
+        m.state = AT_CENSUS_FOLLOWS;
+    } else {
+        m.state             = AT_CENSUS_LOST;
+        follow              = at_heard_follow(&heard, journal, why, sizeof why);
+        m.follow            = follow ? follow->instance : 0;
+        m.follow_generation = follow ? follow->generation : 0;
+        list_heard(&m, follow);
+    }
+
+    at_buf b = { 0 };
+    if (at_encode_census(&b, &m) == AT_OK) {
+        at_peer_send(l->peer, AT_MSG_CENSUS, f->request_id, &b);
+    }
+    at_buf_free(&b);
+    free(m.workers);
+    free(m.missing);
+    at_instance_free(&own);
+}
+
+/**
+ * Tells where other masters reach us, after a recovery: our address, unless
+ * we listen on all of them; then the one that the admin reached us at.
+ *
+ * @param l     the admin's link
+ * @param out   set to the address
+ * @param size  room in out
+ */
+static void own_address(const link *l, char *out, size_t size) {
+    const char *a = options.address;
+    if (strncmp(a, "0.0.0.0:", 8) != 0 && strncmp(a, "[::]:", 5) != 0) {
+        snprintf(out, size, "%s", a);
+        return;
+    }
+    char host[64];
+    at_conn_own_addr(at_peer_conn(l->peer), host, sizeof host);
+    snprintf(out, size, strchr(host, ':') ? "[%s]:%u" : "%s:%u", host, (unsigned)options.port);
+}
+
+/**
+ * Checks a recovery statement: it follows the instance that the workers said,
+ * our CA signed it, and it starts from no block history.
+ *
+ * @param m       the statement
+ * @param follow  the instance to follow
+ * @param chain   set to the new instance's chain, to be freed
+ * @return        NULL, or why it is refused
+ */
+static const char *check_statement(const at_recovery *m, const at_instance *follow, at_chain *chain) {
+    static const uint8_t none[AT_HASH] = { 0 };
+    chain->n                           = follow->nchain + 1;
+    chain->statements                  = at_xcalloc(chain->n, sizeof *chain->statements);
+    memcpy(chain->statements, follow->chain, follow->nchain * sizeof *chain->statements);
+    chain->statements[follow->nchain] = *m;
+
+    if (m->generation != follow->generation + 1 || m->previous != follow->instance) {
+        return "the statement does not follow the instance that the workers belong to now; run atlas recover again";
+    }
+    if (!at_chain_valid(at_net_tls(net), at_net_cluster(net), m->instance, m->generation, chain->statements, chain->n)) {
+        return "the statement is not signed by this cluster's CA, or is not of this cluster";
+    }
+    return memcmp(m->blocks, none, AT_HASH) != 0 ? "the statement starts from a block history that this master was not given" : NULL;
+}
+
+/**
+ * Becomes the only master of a new instance of the cluster, whose first record
+ * is RECOVERY, with its chain.
+ *
+ * @param l      the admin's link
+ * @param m      the statement
+ * @param chain  the new instance's chain
+ */
+static void start_instance(const link *l, const at_recovery *m, const at_chain *chain) {
+    char   address[AT_ADDR_MAX + 1];
+    at_buf b = { 0 };
+    if (at_encode_chain(&b, chain) != AT_OK) {
+        send_outcome(l, AT_MSG_RECOVER, 0, 0, "the chain is too long");
+        return;
+    }
+
+    own_address(l, address, sizeof address);
+    at_log("recovering cluster %s as instance %016llx, generation %llu, which follows %016llx; other masters reach this one at %s", m->cluster,
+           (unsigned long long)m->instance, (unsigned long long)m->generation, (unsigned long long)m->previous, address);
+    at_record r = { R_RECOVERY, AT_STATE_VERSION, "", b.data, b.len };
+    recovering  = l->nonce;
+    at_replica_recover(replica, m->instance, address, &r);
+    at_heard_clear(&heard);
+    at_buf_free(&b);
+}
+
+/**
+ * Starts a new instance of the cluster, as an admin says with a statement that
+ * the CA signed: we are its only master, and its first record is RECOVERY. The
+ * admin is told once that is committed.
+ *
+ * @param l      the admin's link
+ * @param f      the message
+ * @param arena  owns what is decoded
+ * @return       0 if the message is not acceptable
+ */
+static int recover(const link *l, const at_frame *f, at_arena *arena) {
+    at_recovery        m;
+    at_instance        own;
+    at_chain           chain    = { 0 };
+    char               why[512] = "";
+    const char        *error    = NULL;
+    const at_instance *follow   = NULL;
+    if (at_decode_recovery(arena, f->data, f->len, &m) != AT_OK) {
+        return 0;
+    }
+
+    if (at_replica_has_leader(replica)) {
+        error = "a master leads the cluster: it is not lost";
+    } else if ((follow = at_heard_follow(&heard, journal_instance(&own), why, sizeof why)) == NULL) {
+        error = why;
+    } else {
+        error = check_statement(&m, follow, &chain);
+    }
+    if (error) {
+        send_outcome(l, AT_MSG_RECOVER, f->request_id, 0, error);
+    } else {
+        start_instance(l, &m, &chain);
+    }
+    free(chain.statements);
+    at_instance_free(&own);
+    return 1;
+}
+
+/**
+ * Handles an admin's word that the recovery is done: claims may be made again.
+ *
+ * @param l  the admin's link
+ * @param f  the message
+ */
+static void end_recovery(const link *l, const at_frame *f) {
+    if (!cluster->recovering) {
+        send_outcome(l, AT_MSG_RECOVERED, f->request_id, 1, "");
+        return;
+    }
+    commit(R_RECOVERED, "", l->nonce, NULL, 0);
+}
+
 /**
  * Handles an admin's message about the masters or anything else
  * that only an admin asks.
@@ -1894,6 +2144,17 @@ static int from_admin(link *l, const at_frame *f, at_arena *arena) {
     }
     if (f->type == AT_MSG_LOGIN_SET) {
         return set_login(l, f, arena);
+    }
+    if (f->type == AT_MSG_CENSUS) {
+        answer_census(l, f);
+        return 1;
+    }
+    if (f->type == AT_MSG_RECOVER) {
+        return recover(l, f, arena);
+    }
+    if (f->type == AT_MSG_RECOVERED) {
+        end_recovery(l, f);
+        return 1;
     }
 
     at_document m;
@@ -1967,7 +2228,12 @@ static void on_hello(at_peer *p, uint64_t epoch, void *ctx) {
         if (at_replica_leading(replica)) {
             send_key(l);
         }
+    } else if (!at_replica_leading(replica) && l->role == AT_ROLE_ADMIN && at_peer_recover(p)) {
+        at_peer_accept(p, 1); /* to recover the cluster, if it is lost */
     } else if (!at_replica_leading(replica)) {
+        if (l->role == AT_ROLE_WORKER) {
+            listen_to(p);
+        }
         send_to_leader(p);
     } else if (l->role == AT_ROLE_ADMIN) {
         at_peer_accept(p, 1);
@@ -1983,9 +2249,6 @@ static void on_hello(at_peer *p, uint64_t epoch, void *ctx) {
         uint8_t data[9];
         data[0] = (uint8_t)l->role;
         memcpy(data + 1, &l->nonce, sizeof l->nonce);
-        if (at_fence_unknown(cluster->fence, l->role, id, epoch)) {
-            wait_for_machines(); /* we did not give it that */
-        }
         commit(R_ADMIT, id, epoch, data, sizeof data);
     }
 }
@@ -2051,7 +2314,7 @@ static int from_worker(link *l, const at_frame *f, at_arena *arena) {
         }
         return 1;
     }
-    if (f->type == AT_MSG_TASK_STATUS && l->asked && !l->reported) {
+    if (f->type == AT_MSG_TASK_STATUS && (l->asked || l->held) && !l->reported) {
         return 1; /* its next report tells */
     }
     if (f->type == AT_MSG_TASK_STATUS && l->reported) {
@@ -2182,6 +2445,12 @@ static void on_message(at_peer *p, const at_frame *f, void *ctx) {
         }
         return;
     }
+    /* An admin that came to recover the cluster may only do that until we
+     * lead. */
+    if (!at_replica_leading(replica) && f->type != AT_MSG_CENSUS && f->type != AT_MSG_RECOVER) {
+        send_to_leader(p);
+        return;
+    }
     int ok = at_rollout_message(p, f);
     if (ok < 0) {
         ok = l->role == AT_ROLE_WORKER ? from_worker(l, f, &arena) : from_manager(l, f, &arena);
@@ -2203,7 +2472,7 @@ static void on_message(at_peer *p, const at_frame *f, void *ctx) {
 static void find_lost(uint64_t now) {
     for (size_t i = 0; i < cluster->nnodes; i++) {
         at_node *n = cluster->nodes[i];
-        if (n->status != AT_NODE_DOWN || waiting_until || now - n->down_since < lost_ms) {
+        if (n->status != AT_NODE_DOWN || now - n->down_since < lost_ms) {
             continue;
         }
         n->down_since = now; /* ask once */
@@ -2223,7 +2492,6 @@ static void on_second(uv_timer_t *timer) {
         at_keeper_ready();
     }
     if (leading) {
-        stop_waiting(uv_now(timer->loop));
         find_lost(uv_now(timer->loop));
         raise_version(uv_now(timer->loop));
     }

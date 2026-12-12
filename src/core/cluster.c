@@ -79,6 +79,8 @@ void at_cluster_free(at_cluster *c) {
     }
     free(c->blocks);
     free(c->documents);
+    at_arena_free(&c->chain_arena);
+    at_buf_free(&c->chain_data);
     free(c->nodes);
     free(c->tasks);
     at_fence_free(c->fence);
@@ -370,33 +372,77 @@ void at_cluster_set_volumes(at_node *n, const char *const *volumes, uint32_t nvo
 }
 
 /**
- * Checks whether a node has never reported to this cluster.
+ * Replaces the chain of the instance by a longer one.
  *
- * @param c   the cluster
- * @param id  the node's ID
- * @return    nonzero if it has not
+ * @param c      the cluster
+ * @param chain  an encoded at_chain, which is copied
+ * @param len    its length
+ * @return       nonzero if it is valid, and longer
  */
-int at_cluster_is_new(const at_cluster *c, const char *id) {
-    const at_node *n = at_cluster_node(c, id);
-    return !n || !n->total.cpu_milli; /* at_cluster_adopt may have added it */
+int at_cluster_set_chain(at_cluster *c, const uint8_t *chain, size_t len) {
+    at_buf   data  = { 0 };
+    at_arena arena = { 0 };
+    at_chain m;
+    at_buf_add(&data, chain, len);
+    if (at_decode_chain(&arena, data.data, data.len, &m) != AT_OK || m.n <= c->chain.n) {
+        at_arena_free(&arena);
+        at_buf_free(&data);
+        return 0;
+    }
+
+    at_arena_free(&c->chain_arena);
+    at_buf_free(&c->chain_data);
+    c->chain       = m;
+    c->chain_arena = arena;
+    c->chain_data  = data;
+    return 1;
 }
 
 /**
- * Adds a task that a node already has, before the node reports for the first
- * time. The cluster has then lost all that it knew. A node that has reported
- * before has no tasks that we did not give it, so nothing is taken from that:
- * someone with a stolen certificate could make up tasks of any manager.
+ * Makes this a new instance of the cluster, which follows the one it was: see
+ * docs/recovery.md. Every node has to join it, and claims are refused until
+ * the recovery is done. A chain that is not longer than ours changes nothing.
+ *
+ * @param c      the cluster
+ * @param chain  the new instance's chain, an encoded at_chain
+ * @param len    its length
+ * @return       nonzero if it is valid
+ */
+int at_cluster_recover(at_cluster *c, const uint8_t *chain, size_t len) {
+    if (!at_cluster_set_chain(c, chain, len)) {
+        return 0;
+    }
+    c->recovering = 1;
+
+    /* No node has joined the new instance yet. */
+    for (size_t i = 0; i < c->nnodes; i++) {
+        at_node *n = c->nodes[i];
+        n->joined  = 0;
+        if (n->status == AT_NODE_UP) {
+            n->status = AT_NODE_DOWN;
+            node_changed(c, n);
+        }
+    }
+    return 1;
+}
+
+/**
+ * Adds a task that a node already has, before the node has joined an instance
+ * that was recovered: see docs/recovery.md. Only then, and only once: a node
+ * that has joined has no tasks that we did not give it, and someone with a
+ * stolen certificate could make up tasks of any manager. A cluster that was
+ * never recovered takes over nothing.
  *
  * @param c      the cluster
  * @param id     the node's ID
  * @param start  the task, which is copied
  */
 void at_cluster_adopt(at_cluster *c, const char *id, const at_task_start *start) {
-    if (!at_cluster_is_new(c, id) || at_cluster_find_task(c, start->owner, start->task.id)) {
+    at_node *n = at_cluster_node(c, id);
+    if (!c->chain.n || (n && n->joined) || at_cluster_find_task(c, start->owner, start->task.id)) {
         return;
     }
 
-    at_node *n = at_cluster_node(c, id);
     if (!n) {
         n         = at_cluster_add_node(c, id, "unknown", "unknown");
         n->status = AT_NODE_DOWN;
@@ -444,6 +490,7 @@ void at_cluster_node_up(at_cluster *c, const char *id, const at_node_report *r) 
     snprintf(n->address, sizeof n->address, "%s", r->address ? r->address : "");
     n->total  = r->total;
     n->status = AT_NODE_UP;
+    n->joined = 1;
     node_changed(c, n);
 
     for (uint32_t i = 0; i < r->ntasks; i++) {
@@ -1059,6 +1106,7 @@ void at_cluster_claim(at_cluster *c, const char *owner, uint64_t epoch, const at
         "the node does not have a volume that the task needs",
         "a port is taken",
         "too many of its owner's tasks have ended without the owner having seen it",
+        "the cluster is being recovered; claim again once that is done",
     };
     memset(result, 0, sizeof *result);
     result->seq      = claim->seq;
@@ -1068,6 +1116,8 @@ void at_cluster_claim(at_cluster *c, const char *owner, uint64_t epoch, const at
     size_t first = c->ntasks;
     if (epoch && !at_fence_current(c->fence, AT_ROLE_MANAGER, owner, epoch)) {
         code = AT_CLAIM_FENCED;
+    } else if (c->recovering) {
+        code = AT_CLAIM_RECOVERING;
     } else if (!already_accepted(c, owner, epoch, claim)) {
         code = keep && leaves_too_many(c, owner) ? AT_CLAIM_UNSEEN : AT_CLAIM_ACCEPTED;
         for (uint32_t i = 0; i < claim->nconditions && code == AT_CLAIM_ACCEPTED; i++) {

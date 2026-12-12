@@ -176,9 +176,10 @@ the certificate of one that may come back: blocks last through a recovery.
 
 Start the new master at an address that the parts know, if you can: then no address has to change. At a
 new address, run `atlas connect NEW prod`, and put the new address in the `masters` of each part's folder. The
-instance is checked as always: a new address lets no master skip that. Either way, the parts and the
-`atlas` command refuse the new instance until they leave the old one: `--leave` for each part, see
-[recovery](recovery.md), and `atlas connect prod --leave` for the command.
+instance is checked as always: a new address lets no master skip that. The parts and the `atlas`
+command accept the new instance by themselves, as the CA signed that it follows theirs; see
+[recovery](recovery.md). Only a part that belongs to an instance off that chain refuses it, and has to
+leave its own with `--leave`.
 
 The other masters join the new instance again after deleting their journals and their
 `cluster.json`, as new masters.

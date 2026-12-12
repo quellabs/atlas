@@ -234,6 +234,7 @@ const char *at_claim_reason(int code) {
         [AT_CLAIM_NO_VOLUME]    = "no_volume",
         [AT_CLAIM_PORT_TAKEN]   = "port_taken",
         [AT_CLAIM_UNSEEN]       = "unseen",
+        [AT_CLAIM_RECOVERING]   = "recovering",
     };
     return code > 0 && code < AT_CLAIM_CODES ? words[code] : NULL;
 }

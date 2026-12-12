@@ -501,6 +501,8 @@ static void x_hash(codec *x, uint8_t hash[AT_HASH]) {
 
 /* ---- messages ---- */
 
+static void x_recovery(codec *x, at_recovery *m);
+
 /**
  * Encodes or decodes HELLO.
  *
@@ -532,6 +534,12 @@ static void x_hello(codec *x, at_hello *m) {
     x_u64(x, &m->instance);
     x_u64(x, &m->generation);
     x_u64(x, &m->from);
+    X_LIST(x, m, chain, nchain, AT_MAX_CHAIN, x_recovery);
+    x_u32(x, &m->containers);
+    x_enum(x, &m->recover, 0, 1);
+    if (!x->err && (m->nchain != m->generation || (!m->instance && m->generation))) {
+        fail(x, AT_ERR_INVALID);
+    }
 }
 
 static void x_bytes(codec *x, const uint8_t **data, uint32_t *len);
@@ -554,6 +562,16 @@ static void x_recovery(codec *x, at_recovery *m) {
     if (!x->err && (!m->generation || !m->instance || !m->previous || m->signature_len > AT_MAX_SIGNATURE)) {
         fail(x, AT_ERR_INVALID);
     }
+}
+
+/**
+ * Encodes or decodes a chain of statements.
+ *
+ * @param x  the codec
+ * @param m  the chain
+ */
+static void x_chain(codec *x, at_chain *m) {
+    X_LIST(x, m, statements, n, AT_MAX_CHAIN, x_recovery);
 }
 
 /**
@@ -956,6 +974,40 @@ static void x_block_list(codec *x, at_block_list *m) {
 }
 
 /**
+ * Encodes or decodes a worker that reported to a master that has lost its
+ * cluster.
+ *
+ * @param x  the codec
+ * @param m  the worker
+ */
+static void x_census_worker(codec *x, at_census_worker *m) {
+    x_id(x, &m->node);
+    x_u64(x, &m->instance);
+    x_u64(x, &m->generation);
+    x_u32(x, &m->containers);
+    x_enum(x, &m->reported, AT_REPORTED_ON_CHAIN, AT_REPORTED_OTHER);
+}
+
+/**
+ * Encodes or decodes CENSUS.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
+static void x_census(codec *x, at_census *m) {
+    x_enum(x, &m->state, AT_CENSUS_LOST, AT_CENSUS_RECOVERING);
+    x_str(x, &m->leader, AT_ADDR_MAX);
+    x_enum(x, &m->journal, 0, 1);
+    x_u64(x, &m->instance);
+    x_u64(x, &m->generation);
+    x_u64(x, &m->follow);
+    x_u64(x, &m->follow_generation);
+    x_text(x, &m->why);
+    X_LIST(x, m, missing, nmissing, AT_MAX_CENSUS, x_id);
+    X_LIST(x, m, workers, nworkers, AT_MAX_CENSUS, x_census_worker);
+}
+
+/**
  * Encodes or decodes a manager in a list.
  *
  * @param x  the codec
@@ -1080,6 +1132,8 @@ DEFINE_MESSAGE(log_request)
 DEFINE_MESSAGE(log_lines)
 DEFINE_MESSAGE(program)
 DEFINE_MESSAGE(recovery)
+DEFINE_MESSAGE(chain)
+DEFINE_MESSAGE(census)
 DEFINE_MESSAGE(piece)
 DEFINE_MESSAGE(server_list)
 DEFINE_MESSAGE(manager_list)

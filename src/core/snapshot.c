@@ -76,6 +76,17 @@ void at_cluster_save(const at_cluster *c, at_save_cb save, void *ctx) {
     for (size_t i = 0; i < c->nnodes; i++) {
         save_node(c->nodes[i], save, ctx);
     }
+    for (size_t i = 0; i < c->nnodes; i++) {
+        if (c->nodes[i]->joined) {
+            save(AT_SAVED_JOINED, c->nodes[i]->id, 0, NULL, 0, ctx);
+        }
+    }
+    if (c->chain.n) {
+        save(AT_SAVED_CHAIN, "", 0, c->chain_data.data, c->chain_data.len, ctx);
+    }
+    if (c->recovering) {
+        save(AT_SAVED_RECOVERING, "", 1, NULL, 0, ctx);
+    }
     for (size_t i = 0; i < c->ntasks; i++) {
         save_task(c->tasks[i], save, ctx);
     }
@@ -166,6 +177,21 @@ static int load_block(at_cluster *c, const uint8_t *data, size_t len) {
 }
 
 /**
+ * Loads that a node has joined since the cluster was recovered.
+ *
+ * @param c   the cluster
+ * @param id  the node
+ * @return    nonzero if it is valid
+ */
+static int load_joined(const at_cluster *c, const char *id) {
+    at_node *n = at_cluster_node(c, id);
+    if (n) {
+        n->joined = 1;
+    }
+    return n != NULL;
+}
+
+/**
  * Loads a part of a saved cluster.
  *
  * @param c     the cluster, empty before the first part
@@ -202,6 +228,13 @@ int at_cluster_load(at_cluster *c, int kind, const char *id, uint64_t num, const
     case AT_SAVED_REVISION:
         c->revision = num;
         return 1;
+    case AT_SAVED_CHAIN:
+        return at_cluster_set_chain(c, data, len);
+    case AT_SAVED_RECOVERING:
+        c->recovering = 1;
+        return 1;
+    case AT_SAVED_JOINED:
+        return load_joined(c, id);
     default:
         return 0;
     }

@@ -9,8 +9,8 @@
 #include <uv.h>
 
 #define HANDSHAKE_MS      5000
-#define HANDSHAKE_PAYLOAD 4096 /* until a peer is accepted */
-#define MAX_REDIRECTS     3    /* in a row, before backing off */
+#define HANDSHAKE_PAYLOAD (64u * 1024u) /* until a peer is accepted; HELLO has a chain */
+#define MAX_REDIRECTS     3             /* in a row, before backing off */
 #define ADDR_MAX          63
 
 static at_program self; /* this program */
@@ -46,6 +46,9 @@ struct at_peer {
     int             version; /* of the language it speaks */
     at_program      program; /* which it runs */
     char            release[AT_ID_MAX + 1], platform[AT_ID_MAX + 1];
+    at_instance     instance;   /* that it belongs to, as it says */
+    uint32_t        containers; /* as it says */
+    int             recover;    /* an admin that is to recover the cluster */
     void           *data;
 };
 
@@ -117,6 +120,9 @@ static void note_hello(at_peer *p, const at_hello *m) {
     snprintf(p->platform, sizeof p->platform, "%s", m->program.platform ? m->program.platform : "");
     p->program.release  = p->release;
     p->program.platform = p->platform;
+    p->containers       = m->containers;
+    p->recover          = m->recover;
+    at_instance_set(&p->instance, m->instance, m->generation, m->from, m->chain);
 }
 
 /**
@@ -194,6 +200,7 @@ static void srv_close(at_conn *c, int reason, void *ctx) {
     if (p->announced) {
         s->h.on_close(p, reason, s->ctx);
     }
+    at_instance_free(&p->instance);
     free(p);
 }
 
@@ -275,9 +282,7 @@ void at_server_set_masters(at_server *s, const at_master *list, uint32_t n) {
  * @param chain       one statement for each, which are copied
  */
 void at_server_set_instance(at_server *s, uint64_t instance, uint64_t generation, const at_recovery *chain) {
-    at_welcome w = { 1, 0, instance, generation, (at_recovery *)(uintptr_t)chain, (uint32_t)generation, NULL, 0 };
-    at_instance_take(&s->instance, &w);
-    s->instance.from = 0;
+    at_instance_set(&s->instance, instance, generation, 0, chain);
 }
 
 /**
@@ -449,6 +454,37 @@ int at_peer_version(const at_peer *p) {
 }
 
 /**
+ * Tells which instance of the cluster a peer says that it belongs to, and
+ * which one it came from. Only its chain has been checked, by nobody.
+ *
+ * @param p  the peer
+ * @return   what it said
+ */
+const at_instance *at_peer_instance(const at_peer *p) {
+    return &p->instance;
+}
+
+/**
+ * Tells how many Atlas containers a worker said that it has.
+ *
+ * @param p  the peer
+ * @return   how many
+ */
+uint32_t at_peer_containers(const at_peer *p) {
+    return p->containers;
+}
+
+/**
+ * Tells whether an admin has come to recover the cluster.
+ *
+ * @param p  the peer
+ * @return   nonzero if so
+ */
+int at_peer_recover(const at_peer *p) {
+    return p->recover;
+}
+
+/**
  * Tells which program a peer runs.
  *
  * @param p  the peer
@@ -509,6 +545,8 @@ struct at_client {
     char               (*configured)[ADDR_MAX + 1]; /* the masters in the options */
     size_t             nconfigured;
     int                unsaved;       /* the instance is not on disk yet */
+    int                recover;       /* see at_client_options */
+    uint32_t           containers;    /* told in HELLO */
     char              *instance_file; /* or NULL */
     char              *leave;         /* how to forget the instance; or NULL */
     at_instance        instance;      /* of the cluster, that we belong to */
@@ -547,7 +585,7 @@ static void cli_open(at_conn *conn, void *ctx) {
         return;
     }
     at_set_deadline(conn, HANDSHAKE_MS);
-    at_hello m      = { c->role, c->id, c->epoch, c->standby != 0, (uint16_t)c->version, self, c->instance.instance, c->instance.generation, c->instance.from };
+    at_hello m      = { c->role, c->id, c->epoch, c->standby != 0, (uint16_t)c->version, self, c->instance.instance, c->instance.generation, c->instance.from, c->instance.chain, c->instance.nchain, c->containers, (uint8_t)(c->recover != 0) };
     m.program.state = AT_STATE_VERSION;
     at_buf b        = { 0 };
     if (at_encode_hello(&b, &m) != AT_OK || at_send(conn, AT_MSG_HELLO, 0, b.data, b.len) != AT_OK) {
@@ -849,6 +887,7 @@ at_client *at_client_start(at_net *net, const at_client_options *o,
     c->role    = o->role;
     c->epoch   = o->epoch;
     c->standby = o->standby;
+    c->recover = o->recover;
     c->version = AT_PROTOCOL_VERSION;
     c->net     = net;
     c->h       = *h;
@@ -938,6 +977,33 @@ int at_client_send(at_client *c, uint16_t type, uint64_t request_id, const at_bu
         return AT_ERR_INVALID;
     }
     return at_send(c->conn, type, request_id, payload->data, payload->len);
+}
+
+/**
+ * Sets how many Atlas containers we have, which the next HELLO tells. A
+ * master that has lost its cluster shows that to people.
+ *
+ * @param c  the client
+ * @param n  how many
+ */
+void at_client_set_containers(at_client *c, uint32_t n) {
+    c->containers = n;
+}
+
+/**
+ * Forgets the instance that we came from: the master has taken over our tasks.
+ * Keeps that on disk.
+ *
+ * @param c  the client
+ */
+void at_client_joined(at_client *c) {
+    if (!c->instance_file || !c->instance.from) {
+        return;
+    }
+    c->instance.from = 0;
+    if (!at_instance_save(&c->instance, c->instance_file)) {
+        at_log("cannot write %s", c->instance_file);
+    }
 }
 
 /**

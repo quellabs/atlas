@@ -70,7 +70,7 @@ static int signed_by_ca(at_tls *tls, const at_recovery *r) {
  * @param b  the other
  * @return   nonzero if they are
  */
-static int same_statement(const at_recovery *a, const at_recovery *b) {
+int at_recovery_same(const at_recovery *a, const at_recovery *b) {
     at_buf x = { 0 }, y = { 0 };
     int    same = at_encode_recovery(&x, a) == AT_OK && at_encode_recovery(&y, b) == AT_OK && x.len == y.len && memcmp(x.data, y.data, x.len) == 0;
     at_buf_free(&x);
@@ -81,9 +81,34 @@ static int same_statement(const at_recovery *a, const at_recovery *b) {
 /* ---- deciding about a master ---- */
 
 /**
- * Checks a master's own chain: one statement for each generation, each
+ * Checks the chain of an instance: one statement for each generation, each
  * following the one before, signed by our CA, of our cluster, ending in the
- * master's instance.
+ * instance.
+ *
+ * @param tls         our certificates, or NULL
+ * @param cluster     our cluster's name
+ * @param instance    the instance
+ * @param generation  how many recoveries it has had
+ * @param chain       its statements
+ * @param n           how many
+ * @return            nonzero if it is valid
+ */
+int at_chain_valid(at_tls *tls, const char *cluster, uint64_t instance, uint64_t generation, const at_recovery *chain, uint32_t n) {
+    if (n != generation || !instance) {
+        return 0;
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        const at_recovery *r     = &chain[i];
+        int                links = i == 0 || r->previous == chain[i - 1].instance;
+        if (r->generation != i + 1 || strcmp(r->cluster, cluster) != 0 || !links || !signed_by_ca(tls, r)) {
+            return 0;
+        }
+    }
+    return !n || chain[n - 1].instance == instance;
+}
+
+/**
+ * Checks a master's own chain.
  *
  * @param tls      our certificates, or NULL
  * @param cluster  our cluster's name
@@ -91,17 +116,7 @@ static int same_statement(const at_recovery *a, const at_recovery *b) {
  * @return         nonzero if it is valid
  */
 static int valid_chain(at_tls *tls, const char *cluster, const at_welcome *w) {
-    if (w->nchain != w->generation) {
-        return 0;
-    }
-    for (uint32_t i = 0; i < w->nchain; i++) {
-        const at_recovery *r     = &w->chain[i];
-        int                links = i == 0 || r->previous == w->chain[i - 1].instance;
-        if (r->generation != i + 1 || strcmp(r->cluster, cluster) != 0 || !links || !signed_by_ca(tls, r)) {
-            return 0;
-        }
-    }
-    return !w->nchain || w->chain[w->nchain - 1].instance == w->instance;
+    return at_chain_valid(tls, cluster, w->instance, w->generation, w->chain, w->nchain);
 }
 
 /**
@@ -113,7 +128,7 @@ static int valid_chain(at_tls *tls, const char *cluster, const at_welcome *w) {
  */
 static int same_history(const at_instance *have, const at_welcome *w) {
     for (uint32_t i = 0; i < have->nchain; i++) {
-        if (!same_statement(&have->chain[i], &w->chain[i])) {
+        if (!at_recovery_same(&have->chain[i], &w->chain[i])) {
             return 0;
         }
     }
@@ -202,6 +217,44 @@ static int copy_chain(at_instance *in, const at_recovery *chain, uint32_t n) {
     in->chain   = all.chain;
     in->nchain  = all.nchain;
     return 1;
+}
+
+/**
+ * Checks whether one instance lies on the chain of another: it is that one, or
+ * one that it follows from. Both chains must be valid.
+ *
+ * @param a  the one
+ * @param b  the other
+ * @return   nonzero if it does
+ */
+int at_instance_on_chain(const at_instance *a, const at_instance *b) {
+    if (a->generation > b->generation) {
+        return 0;
+    }
+    for (uint32_t i = 0; i < a->nchain; i++) {
+        if (!at_recovery_same(&a->chain[i], &b->chain[i])) {
+            return 0;
+        }
+    }
+    return a->generation == b->generation ? a->instance == b->instance : b->chain[a->generation].previous == a->instance;
+}
+
+/**
+ * Sets what we keep to an instance and its chain, which is copied.
+ *
+ * @param in          what we keep
+ * @param instance    the instance
+ * @param generation  how many recoveries it has had
+ * @param from        the one it came from, or 0
+ * @param chain       its statements, one for each generation
+ */
+void at_instance_set(at_instance *in, uint64_t instance, uint64_t generation, uint64_t from, const at_recovery *chain) {
+    in->instance   = instance;
+    in->generation = generation;
+    in->from       = from;
+    if (!copy_chain(in, chain, (uint32_t)generation)) {
+        at_die("cannot copy the chain of instance %016llx", (unsigned long long)instance);
+    }
 }
 
 /**

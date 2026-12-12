@@ -544,7 +544,7 @@ static void connect_to(at_replica *r, const at_raft_member *m) {
     snprintf(l->addr, sizeof l->addr, "%s", m->addr);
 
     const char       *address = l->addr;
-    at_client_options o       = { &address, 1, r->options.id, AT_ROLE_MASTER, 0, MAX_BACKOFF_MS, 0, NULL, NULL };
+    at_client_options o       = { &address, 1, r->options.id, AT_ROLE_MASTER, 0, MAX_BACKOFF_MS, 0, NULL, NULL, 0 };
     l->client                 = at_client_start(r->net, &o, &handlers, l);
     if (!l->client) {
         at_log("cannot connect to master %s at %s", l->id, l->addr);
@@ -777,6 +777,33 @@ const char *at_replica_leader_address(const at_replica *r) {
 }
 
 /**
+ * Checks whether some master leads, as far as we know: we, or another.
+ *
+ * @param r  the replica
+ * @return   nonzero if so
+ */
+int at_replica_has_leader(const at_replica *r) {
+    return at_raft_leader(r->raft) != NULL;
+}
+
+/**
+ * Makes us the only master of another instance of the cluster, from the state
+ * as it is: see docs/recovery.md. The record is its first, stored with it.
+ *
+ * @param r         the replica
+ * @param instance  the new instance, which is the cluster's number for Raft
+ * @param addr      where other masters reach us
+ * @param record    the first record
+ */
+void at_replica_recover(at_replica *r, uint64_t instance, const char *addr, const at_record *record) {
+    at_buf b = { 0 };
+    at_record_write(&b, record);
+    at_raft_restart(r->raft, instance, addr, b.data, b.len);
+    at_buf_free(&b);
+    settle(r);
+}
+
+/**
  * Lists the masters.
  *
  * @param r  the replica
@@ -968,7 +995,7 @@ static void start_joining(at_replica *r) {
     static const at_client_handlers handlers = { on_join_ready, on_join_message, on_join_down, on_join_fatal };
 
     const at_replica_options *o = &r->options;
-    at_client_options         c = { o->masters, o->nmasters, o->id, AT_ROLE_MASTER, 0, MAX_BACKOFF_MS, 0, NULL, NULL };
+    at_client_options         c = { o->masters, o->nmasters, o->id, AT_ROLE_MASTER, 0, MAX_BACKOFF_MS, 0, NULL, NULL, 0 };
     r->joiner                   = o->nmasters ? at_client_start(r->net, &c, &handlers, r) : NULL;
     r->joining                  = r->joiner != NULL;
     if (!r->joiner) {

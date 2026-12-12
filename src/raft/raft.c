@@ -1279,6 +1279,23 @@ int at_raft_load_entry(at_raft *r, uint64_t index, const at_entry *e) {
 }
 
 /**
+ * Makes a list of masters with only us in it.
+ *
+ * @param r        the raft
+ * @param list     set to the list
+ * @param cluster  the cluster's number
+ * @param addr     our address
+ */
+static void only_us(const at_raft *r, at_raft_members *list, uint64_t cluster, const char *addr) {
+    memset(list, 0, sizeof *list);
+    list->cluster          = cluster;
+    list->n                = 1;
+    list->members[0].voter = 1;
+    snprintf(list->members[0].id, sizeof list->members[0].id, "%s", r->id);
+    snprintf(list->members[0].addr, sizeof list->members[0].addr, "%s", addr);
+}
+
+/**
  * Starts a new cluster, of which we are the only master.
  *
  * @param r        the raft, which must know nothing
@@ -1286,13 +1303,9 @@ int at_raft_load_entry(at_raft *r, uint64_t index, const at_entry *e) {
  * @param addr     our address
  */
 void at_raft_init(at_raft *r, uint64_t cluster, const char *addr) {
-    at_raft_members list  = { 0 };
-    at_buf          b     = { 0 };
-    list.cluster          = cluster ? cluster : 1;
-    list.n                = 1;
-    list.members[0].voter = 1;
-    snprintf(list.members[0].id, sizeof list.members[0].id, "%s", r->id);
-    snprintf(list.members[0].addr, sizeof list.members[0].addr, "%s", addr);
+    at_raft_members list;
+    at_buf          b = { 0 };
+    only_us(r, &list, cluster ? cluster : 1, addr);
 
     write_list(&list, &b);
     set_vote(r, 1, "");
@@ -1300,6 +1313,41 @@ void at_raft_init(at_raft *r, uint64_t cluster, const char *addr) {
     add_entry(r, &e);
     at_buf_free(&b);
     use_list(r);
+}
+
+/**
+ * Starts another cluster, of which we are the only master, from the state as
+ * it is: after the last entry that was applied. What came after that is
+ * dropped. The cluster's first entry is stored with everything else, in one
+ * go, so that it is there or the cluster is not. See docs/recovery.md.
+ *
+ * @param r        the raft
+ * @param cluster  the new cluster's number
+ * @param addr     our address
+ * @param data     the record that is its first entry
+ * @param len      its length
+ */
+void at_raft_restart(at_raft *r, uint64_t cluster, const char *addr, const uint8_t *data, size_t len) {
+    at_raft_members list;
+    only_us(r, &list, cluster, addr);
+
+    /* The state is a snapshot of the new cluster, in a new term. */
+    uint64_t base = r->applied, term = r->term + 1;
+    at_raft_log_cut(&r->log, r->log.base + 1);
+    at_raft_log_trim(&r->log, base, term);
+    r->base_list = list;
+    r->term      = term;
+    r->vote[0]   = '\0';
+    r->commit = r->stored = base;
+    at_buf_free(&r->incoming);
+
+    at_entry e = { term, AT_ENTRY_RECORD, data, (uint32_t)len };
+    at_raft_log_add(&r->log, &e);
+    r->role      = FOLLOWER;
+    r->leader[0] = '\0';
+    wait_for_leader(r);
+    use_list(r);
+    r->host.store_all(r->ctx);
 }
 
 /**

@@ -823,19 +823,19 @@ kill_master 1; kill_master 2; kill_master 3
 kill -9 $worker1; wait $worker1 2>/dev/null # this one has to learn it from the containers
 rm -f "$dir"/*.journal "$dir"/*.journal.key
 check "a task ends with no master there" absent 25 T-late containers
-start_m1
-check "a worker refuses a master of another instance" within 20 "refusing the master" cat "$dir/worker2.log" # it tries all three masters, up to 5 seconds apart
-check "so does a person" within 12 "refusing the master at $first" person nodes
-check "who can forget that instance" within 0 "no longer know" person connect $cluster --leave
-kill $worker2; wait $worker2 2>/dev/null
-# These workers have no folder: both keep cluster.json here.
-check "until it leaves its cluster" within 1 "no longer says" "$bin/atlas" worker --leave
+# m1 starts again with an empty journal, and asks the others to let it join: none answers.
+(cd "$dir" && exec "$bin/atlas" master --listen $first --master $second --tls m1 --lost-after $patience --compact 4k 2>>master.log) &
+m1=$!
 start_worker 1
-start_worker 2
-check "a new master waits for all machines" within 10 "waiting 15 seconds for all its machines" cat "$dir/master.log"
+check "a master that no master leads hears the workers" within 30 "e2e-2 +instance" admin recover $first </dev/null
+check "all of them" within 10 "e2e-1 +instance" admin recover $first </dev/null
+check "and nothing is done without an answer" within 0 "Nothing was done" admin recover $first </dev/null
+check "the CA's key makes it lead a new instance" within 0 "leads instance .* generation 1" admin recover $first --yes </dev/null
 check "a new master finds the nodes" within 30 "e2e-1 +up" atlas nodes
 check "and a person follows it" within 1 "e2e-1 +up" person nodes
 check "both" within 30 "e2e-2 +up" atlas nodes
+check "claims wait while it recovers" within 0 "being recovered" atlas run --name refused --memory 16m $image true
+check "until the admin says it is done" within 0 "claims are accepted again" admin recover --done
 check "it takes over the services" within 5 "copies: 2" copies
 check "and other tasks" task 1 early running
 check "also the end of one" task 5 late "exited .*code 3"

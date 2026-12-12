@@ -1,34 +1,42 @@
 # Recovery
 
-This is a design. Nothing of it is built yet, except [taking over containers](worker.md#when-the-masters-have-lost-everything),
-which it changes.
+This is a design, of which part is built: the census, the statement, `RECOVERY` and `RECOVERED`,
+refusing claims while recovering, and taking over the containers of workers that lie on the chain
+([how](worker.md#when-the-masters-have-lost-everything)). Not built yet: unverified nodes and
+`atlas nodes trust`, which for now leave such a worker held: not up, and nothing taken over; the block
+history, whose hash is zero for now; task proofs; and [what managers are told](#what-managers-are-told),
+so the supervisor claims again every second while claims are refused.
 
 If most masters are lost for good, the cluster cannot decide anything any more. Recovery makes one
 master lead again, as a new **instance** of the same cluster. The containers keep running all the time.
 
 ```
 atlas master m1        # on the server: with an empty journal, or that of a master that survived
-atlas recover m1       # on your computer, where atlas init made the CA
+atlas recover 10.0.0.5:7400   # on your computer, where atlas init made the CA; m1's address
 ```
 
 ```
-Workers that reached m1:
-  node-1   instance 5f3a9c01e2d4b876, generation 1   4 containers
-  node-2   instance 5f3a9c01e2d4b876, generation 1   2 containers
-Workers that reached m1 but cannot show where they come from:
-  node-3   no instance                                3 containers
-m1 has no journal, so it cannot tell which machines did not report.
+Workers that reached it:
+  node-1               instance 5f3a9c01e2d4b876, generation 1   4 containers
+  node-2               instance 5f3a9c01e2d4b876, generation 1   2 containers
+Workers that reached it but cannot show where they come from:
+  node-3               no instance                            3 containers
+10.0.0.5:7400 has no journal, so it cannot tell which machines did not report.
 
-node-3 is not trusted: its containers are not taken over, and it does not count as up, until you
-decide (atlas nodes trust node-3).
+Workers that cannot show where they come from are not trusted: their containers are
+not taken over, and their nodes do not count as up.
 
 Every machine not listed above must be switched off, or unable to reach the old masters.
 So must the old masters themselves. Atlas cannot check either. Is that so? yes
-m1 leads instance 9b0e44d7a1c3f205 of cluster prod, generation 2.
+10.0.0.5:7400 leads instance 9b0e44d7a1c3f205 of cluster prod, generation 2.
 Claims are refused until you press Enter. Machines that report now:
-  node-1 up, 4 tasks taken over
-  node-2 up, 2 tasks taken over
+  node-1 up, 4 tasks
+  node-2 up, 2 tasks
 ```
+
+`atlas recover` takes the master's address, as the `atlas` command knows no names of masters. With
+`--yes` it does not ask. Closing its input instead of pressing Enter leaves the cluster recovering:
+`atlas recover --done` ends that later, through any master of the current cluster.
 
 ## Identity and instance
 
@@ -196,7 +204,10 @@ uses exactly the history that you saw, also if more workers reached it meanwhile
   number.
 - Without one, it starts an empty state.
 
-Either way the first record is `RECOVERY`, with the whole chain and the block history. From then on the
+Either way the first record is `RECOVERY`, with the whole chain and the block history. The master
+writes its new journal in one go: the state it has as a snapshot, its new list of masters, and
+`RECOVERY` as the first entry after it, in a new term. A crash leaves the old journal or the new one,
+never half of it. It leads only once `RECOVERY` is applied, so it welcomes no worker before that. From then on the
 instance is **recovering**. A master that has a `RECOVERY` refuses another statement for the same
 generation: if m1 crashed after writing it, running `atlas recover` again finds it recovering.
 
@@ -466,9 +477,10 @@ Three things still depend on order, on purpose:
 
 ## Raft, certificates and versions
 
-- **Raft** does not change. A recovered master with a journal replaces its list of masters with only
-  itself and the new cluster number, as one snapshot. Other masters are added later, with empty
-  journals, as now.
+- **Raft** gets one operation, a restart: the master replaces its list of masters with only itself
+  and the new cluster number, keeps what it applied as a snapshot, drops the entries after that, and
+  adds `RECOVERY` in a new term, all in one write of its journal. Other masters are added later, with
+  empty journals, as now.
 - **Certificates** do not change. Recovery takes the CA's key; blocking takes an admin's.
 - **The protocol** gets a new version: `HELLO` and `WELCOME` get the instance, `TASK_START` gets the
   master's signature, and there are new messages for the list of workers, the statement, `JOINED` and

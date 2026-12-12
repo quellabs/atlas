@@ -56,6 +56,13 @@ void       *at_peer_data(const at_peer *p);
 const at_program *at_peer_program(const at_peer *p);
 const at_conn    *at_peer_conn(const at_peer *p);
 
+/* What HELLO said: which instance of the cluster the peer belongs to, and how
+ * many containers a worker has; see docs/recovery.md. */
+struct at_instance;
+const struct at_instance *at_peer_instance(const at_peer *p);
+uint32_t                  at_peer_containers(const at_peer *p);
+int                       at_peer_recover(const at_peer *p);
+
 /* ---- worker and manager side ---- */
 
 typedef struct at_client at_client;
@@ -77,6 +84,9 @@ typedef struct {
     /* How to make it forget that instance, for when it refuses a master; NULL
      * means --leave. */
     const char *leave;
+    /* An admin that is to recover the cluster: a master that does not lead
+     * accepts it. */
+    int recover;
 } at_client_options;
 
 /* All are required. Any of them may call at_client_stop. */
@@ -96,6 +106,8 @@ int        at_client_gone(const at_client *c);
 void       at_client_free(at_client *c);
 
 int      at_client_send(at_client *c, uint16_t type, uint64_t request_id, const at_buf *payload);
+void     at_client_set_containers(at_client *c, uint32_t n);
+void     at_client_joined(at_client *c);
 uint64_t at_client_epoch(const at_client *c);
 int      at_client_version(const at_client *c);
 int      at_client_state(const at_client *c);

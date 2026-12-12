@@ -26,6 +26,7 @@ typedef struct {
     const char **volumes; /* names, owned by the node */
     uint32_t     nvolumes;
     char         address[AT_ADDR_MAX + 1]; /* see at_node_report */
+    int          joined;                   /* it has been up since the cluster was last recovered */
     uint64_t     down_since;               /* the master's own clock; not part of the state */
 } at_node;
 
@@ -75,7 +76,13 @@ typedef struct {
     uint64_t            revision; /* raised by the caller for every change it applies */
     uint64_t            ended;    /* the last number given to a confirmed end */
     int                 version;  /* of what the masters save, an AT_STATE_VERSION; 0 until they agreed on one */
-    at_cluster_events   events;
+    /* The statements of this instance, from its first recovery on: see
+     * docs/recovery.md. Decoded from chain_data, which they point into. */
+    at_chain          chain;
+    at_arena          chain_arena;
+    at_buf            chain_data;
+    int               recovering; /* claims are refused until it is done */
+    at_cluster_events events;
 } at_cluster;
 
 at_cluster *at_cluster_create(const at_cluster_events *events);
@@ -85,7 +92,7 @@ at_node         *at_cluster_node(const at_cluster *c, const char *id);
 at_cluster_task *at_cluster_find_task(const at_cluster *c, const char *owner, const char *id);
 size_t           at_cluster_taken_ports(const at_cluster *c, const at_node *n, at_taken_port **out);
 
-int  at_cluster_is_new(const at_cluster *c, const char *id);
+int  at_cluster_recover(at_cluster *c, const uint8_t *chain, size_t len);
 void at_cluster_adopt(at_cluster *c, const char *id, const at_task_start *start);
 void at_cluster_node_up(at_cluster *c, const char *id, const at_node_report *report);
 void at_cluster_node_down(at_cluster *c, const char *id);
@@ -128,7 +135,10 @@ enum at_saved_kind {
     AT_SAVED_DOCUMENT,
     AT_SAVED_SECRET,
     AT_SAVED_VERSION, /* comes first; num = the version of all this */
-    AT_SAVED_BLOCK
+    AT_SAVED_BLOCK,
+    AT_SAVED_CHAIN,      /* data = an at_chain */
+    AT_SAVED_RECOVERING, /* the cluster is recovering */
+    AT_SAVED_JOINED      /* id = a node that has joined since; after the nodes */
 };
 
 typedef void (*at_save_cb)(int kind, const char *id, uint64_t num, const uint8_t *data, size_t len, void *ctx);
@@ -141,5 +151,6 @@ at_node         *at_cluster_add_node(at_cluster *c, const char *id, const char *
 at_cluster_task *at_cluster_add_task(at_cluster *c, at_node *n, const at_task_start *start);
 void             at_cluster_set_volumes(at_node *n, const char *const *volumes, uint32_t nvolumes);
 void             at_cluster_load_state(at_cluster_task *t, uint8_t state, const char *message);
+int              at_cluster_set_chain(at_cluster *c, const uint8_t *chain, size_t len);
 
 #endif

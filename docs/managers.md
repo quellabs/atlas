@@ -114,6 +114,7 @@ The answer has the same `id`:
 | `condition` | What is in `unless` does not hold |
 | `unseen` | Too many tasks have ended of which the manager has not said that it has seen it |
 | `fenced` | Another instance of this manager has taken over |
+| `recovering` | The cluster is being [recovered](recovery.md). Claim again once it is done: the master does not keep the claim |
 | `invalid` | There is a mistake in the claim |
 
 Accepted means that the place is taken. What becomes of the task comes as `task` lines.
