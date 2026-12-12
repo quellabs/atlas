@@ -527,6 +527,7 @@ to a server, as for the other parts. `atlas managers` shows the managers. When o
 | Stop a task | `atlas stop OWNER/ID`. One of a service is started again |
 | Stop a service | Remove it from the file and deploy |
 | Add a machine | `atlas worker --create-config NAME`, copy the folder, start it |
+| Forget a machine that is gone | `atlas nodes remove NAME`, once its worker is not connected: its tasks are lost, and are replaced. See [setup.md](docs/setup.md#removing) |
 | Change what a machine offers | Restart its worker with other options; its tasks keep running |
 | Upgrade Atlas on all servers | `atlas upgrade FILE` |
 | Replace a master | Start the new one without a journal; one that is gone for good: `atlas masters remove m2` |

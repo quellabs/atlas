@@ -301,6 +301,24 @@ static void test_node_loss(void) {
     CHECK(at_cluster_node(c, "n1")->used_cpu == 0);
 }
 
+/* A person says that a machine is gone: only while it is not connected. */
+static void test_node_removal(void) {
+    setup();
+    claim1(1, "n1", "a", 1000, GB);
+    status("n1", "a", AT_TASK_RUNNING);
+    CHECK(!at_cluster_remove_node(c, "n1") && !at_cluster_remove_node(c, "n9"));
+    at_cluster_node_down(c, "n1");
+    CHECK(at_cluster_remove_node(c, "n1"));
+    CHECK(!at_cluster_remove_node(c, "n1")); /* once */
+    CHECK(state("a") == AT_TASK_LOST && !strcmp(at_cluster_find_task(c, "web", "a")->message, "the node was removed"));
+    CHECK(at_cluster_node(c, "n1")->status == AT_NODE_REMOVED && at_cluster_node(c, "n1")->used_cpu == 0);
+    CHECK(claim1(2, "n1", "b", 1, 1) == AT_CLAIM_UNKNOWN_NODE);
+
+    /* It comes back: the task stays lost, and is kept to tell it so. */
+    up("n1", NULL, 0);
+    CHECK(at_cluster_node(c, "n1")->status == AT_NODE_UP && state("a") == AT_TASK_LOST);
+}
+
 static void health(const char *id, uint8_t task_state, uint8_t h) {
     at_task_status s = {
         { "web", id },
@@ -720,6 +738,7 @@ int main(void) {
     test_conditions();
     test_status();
     test_node_loss();
+    test_node_removal();
     test_health();
     test_report();
     test_adopting();

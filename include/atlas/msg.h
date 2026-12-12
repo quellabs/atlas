@@ -120,6 +120,8 @@ enum at_msg_type {
     AT_MSG_BLOCK          = 0x040c, /* admin -> master: an at_block, without who and when; and an
                                 * at_master_result back */
     AT_MSG_BLOCKS         = 0x040d, /* admin -> master (empty), and an at_block_list back */
+    AT_MSG_NODE_REMOVE    = 0x040e, /* admin -> master: an at_document without data, named after the node;
+                                     * and an at_master_result back */
     /* Masters */
     AT_MSG_RAFT = 0x0500, /* an at_raft_message */
     AT_MSG_KEY  = 0x0501, /* the leader -> the others: the key of the logins */
@@ -370,8 +372,9 @@ typedef struct {
 
 enum at_node_status {
     AT_NODE_UP = 1,
-    AT_NODE_DOWN, /* disconnected; its tasks may still be running */
-    AT_NODE_LOST  /* disconnected for too long; its tasks are lost */
+    AT_NODE_DOWN,   /* disconnected; its tasks may still be running */
+    AT_NODE_LOST,   /* disconnected for too long; its tasks are lost */
+    AT_NODE_REMOVED /* a person said that it is gone; its tasks are lost. If it comes back, it is up again */
 };
 
 typedef struct {

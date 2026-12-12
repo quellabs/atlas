@@ -46,6 +46,7 @@ static enum {
     STOP,
     MASTERS,
     REMOVE_MASTER,
+    REMOVE_NODE,
     MANAGERS,
     REMOVE_MANAGER,
     BLOCK,
@@ -117,8 +118,8 @@ static void finish(int code) {
  * @return   the name
  */
 static const char *node_status_name(int s) {
-    return s == AT_NODE_UP ? "up" : s == AT_NODE_DOWN ? "down"
-                                                      : "lost";
+    static const char *const names[] = { "", "up", "down", "lost", "removed" };
+    return s >= AT_NODE_UP && s <= AT_NODE_REMOVED ? names[s] : "";
 }
 
 /**
@@ -207,6 +208,9 @@ static void print_nodes(void) {
     for (size_t i = 0; i < view.nnodes; i++) {
         const at_node_info *n = &view.nodes[i]->info;
         char                platform[2 * AT_ID_MAX + 2], cpu[32], memory[48];
+        if (n->status == AT_NODE_REMOVED) {
+            continue;
+        }
         snprintf(platform, sizeof platform, "%s/%s", n->os, n->arch);
         snprintf(cpu, sizeof cpu, "%.2f / %.2f", n->used.cpu_milli / 1000.0, n->total.cpu_milli / 1000.0);
         snprintf(memory, sizeof memory, "%llu / %llu", (unsigned long long)(n->used.memory >> 20),
@@ -923,6 +927,8 @@ static void on_ready(at_client *c, void *ctx) {
         ask_blocks();
     } else if (command == MANAGERS || command == REMOVE_MANAGER) {
         ask_managers();
+    } else if (command == REMOVE_NODE) {
+        send_document(AT_MSG_NODE_REMOVE);
     } else if (command == DEPLOY && !deployed) {
         start_deploy();
     } else if (command == PASSWORD) {
@@ -1038,6 +1044,7 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
         print_managers(f);
         break;
     case AT_MSG_MANAGER_REMOVE:
+    case AT_MSG_NODE_REMOVE:
         got_removed(f);
         break;
     case AT_MSG_LOGIN_SET:
@@ -1166,6 +1173,7 @@ static void print_usage(FILE *out) {
             "\n"
             "The cluster:\n"
             "  nodes                      list the nodes\n"
+            "  nodes remove ID            forget a machine that is gone; its tasks are lost\n"
             "  masters                    list the masters\n"
             "  masters remove ID          take a master out; a new one joins by itself\n"
             "  managers                   list the managers, and what they use\n"
@@ -1660,6 +1668,9 @@ static int parse_act(int argc, char **argv) {
         parse_run(argc + 1, argv, 1);
     } else if (strcmp(name, "stop") == 0 && argc == 1) {
         parse_stop(argv[1]);
+    } else if (strcmp(name, "nodes") == 0 && argc == 2 && strcmp(argv[1], "remove") == 0) {
+        command       = REMOVE_NODE;
+        document.name = argv[2];
     } else if (strcmp(name, "masters") == 0 && argc == 2 && strcmp(argv[1], "remove") == 0) {
         command       = REMOVE_MASTER;
         document.name = argv[2];

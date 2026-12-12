@@ -90,6 +90,7 @@ void at_cluster_adopt(at_cluster *c, const char *id, const at_task_start *start)
 void at_cluster_node_up(at_cluster *c, const char *id, const at_node_report *report);
 void at_cluster_node_down(at_cluster *c, const char *id);
 void at_cluster_node_lost(at_cluster *c, const char *id);
+int  at_cluster_remove_node(at_cluster *c, const char *id);
 
 void at_cluster_task_status(at_cluster *c, const char *node, const at_task_status *s);
 

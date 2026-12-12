@@ -691,7 +691,7 @@ static void x_taken_port(codec *x, at_taken_port *p) {
 static void x_node_info(codec *x, at_node_info *m) {
     x_u64(x, &m->revision);
     x_id(x, &m->id);
-    x_enum(x, &m->status, AT_NODE_UP, AT_NODE_LOST);
+    x_enum(x, &m->status, AT_NODE_UP, AT_NODE_REMOVED);
     x_id(x, &m->os);
     x_id(x, &m->arch);
     x_resources(x, &m->total);

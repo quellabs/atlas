@@ -314,6 +314,16 @@ start_worker 1
 check "a returning node stops lost tasks" absent 30 "T-c$" containers
 check "a lost task stays lost" task 1 c lost
 
+atlas run --name e --node e2e-1 $image sleep 600 >/dev/null
+check "a connected node cannot be removed" within 1 "its worker is connected" atlas nodes remove e2e-1
+kill -9 $worker1
+check "a disconnected one can" within 5 "e2e-1 removed" atlas nodes remove e2e-1
+check "it is no longer listed" [ -z "$(atlas nodes | grep e2e-1)" ]
+check "its tasks are lost" task 1 e "lost .*the node was removed"
+start_worker 1
+check "if it comes back, it is up again" within 10 "e2e-1 +up" atlas nodes
+check "and stops what was lost" absent 30 "T-e$" containers
+
 for i in $(seq 25); do
     atlas run --name many-$i --node e2e-2 $image true >/dev/null
 done

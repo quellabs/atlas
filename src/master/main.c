@@ -48,6 +48,7 @@ enum record {
     R_REMOVE,      /* id = a manager; num = nonce */
     R_BLOCK,       /* num = nonce; data = block */
     R_ADOPT,       /* id = node; data = task_start, of a task that it has */
+    R_NODE_REMOVE, /* id; num = nonce */
     R_SAVED = 100  /* this and higher: a part of a snapshot, plus its at_saved_kind */
 };
 
@@ -719,6 +720,21 @@ static void apply_remove(const at_record *r) {
 }
 
 /**
+ * Applies R_NODE_REMOVE: forgets a machine that is gone, and tells whoever
+ * wanted that.
+ *
+ * @param r  the record
+ */
+static void apply_remove_node(const at_record *r) {
+    int removed = at_cluster_remove_node(cluster, r->id);
+    for (const link *l = links; l; l = l->next) {
+        if (l->nonce == r->num) {
+            send_outcome(l, AT_MSG_NODE_REMOVE, 0, removed, removed ? "" : "its worker has connected again");
+        }
+    }
+}
+
+/**
  * Applies R_BLOCK: blocks certificates, or undoes that, and tells whoever
  * wanted it. From here on they are of no use, also to those who are connected.
  *
@@ -886,6 +902,9 @@ static void on_commit(const at_record *r, void *ctx) {
         break;
     case R_NODE_LOST:
         at_cluster_node_lost(cluster, r->id);
+        break;
+    case R_NODE_REMOVE:
+        apply_remove_node(r);
         break;
     case R_TASK_STATUS:
         apply_status(r);
@@ -1600,6 +1619,38 @@ static int remove_manager(const link *l, const at_frame *f, at_arena *arena) {
 }
 
 /**
+ * Handles a request to forget a machine that is gone: only while its worker is
+ * not connected. See docs/setup.md.
+ *
+ * @param l      the admin's link
+ * @param f      the message
+ * @param arena  owns what is decoded
+ * @return       0 if the message is not acceptable
+ */
+static int remove_node(const link *l, const at_frame *f, at_arena *arena) {
+    at_document    m;
+    const at_node *n;
+    const char    *why = NULL;
+    if (at_decode_document(arena, f->data, f->len, &m) != AT_OK) {
+        return 0;
+    }
+
+    if ((n = at_cluster_node(cluster, m.name)) == NULL || n->status == AT_NODE_REMOVED) {
+        why = "there is no such node";
+    } else if (n->status == AT_NODE_UP || find_peer(AT_ROLE_WORKER, m.name)) {
+        why = "its worker is connected; stop it first, or block it: atlas cert block NODE";
+    }
+
+    if (why) {
+        send_outcome(l, AT_MSG_NODE_REMOVE, f->request_id, 0, why);
+    } else {
+        at_log("removing node %s", m.name);
+        commit(R_NODE_REMOVE, m.name, l->nonce, NULL, 0);
+    }
+    return 1;
+}
+
+/**
  * Tells someone why they do not get the output of a task.
  *
  * @param l    the link of who asked for it
@@ -1837,6 +1888,9 @@ static int from_admin(link *l, const at_frame *f, at_arena *arena) {
     }
     if (f->type == AT_MSG_MANAGER_REMOVE) {
         return remove_manager(l, f, arena);
+    }
+    if (f->type == AT_MSG_NODE_REMOVE) {
+        return remove_node(l, f, arena);
     }
     if (f->type == AT_MSG_LOGIN_SET) {
         return set_login(l, f, arena);

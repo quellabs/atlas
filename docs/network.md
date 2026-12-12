@@ -88,7 +88,7 @@ settings. When the masters change, the leader sends `NEW_LIST` to everyone it ha
 | Master | Worker | `RECORDS`: what do you have? `TASK_START`, `TASK_STOP`, and `TASK_FORGET`: the end of this task is on record. `LOGIN`. `LOGIN_CHECK`: does this login work? `LOGIN_CHECKED` comes back |
 | Manager | Master | `WATCH`, `CLAIM`, `TASK_STOP`, and `TASK_SEEN`: it knows how [its task ended](state.md#tasks); for itself only, `DOCUMENT_SET` and `LOGS` |
 | Master | Manager | After `WATCH`: a `NODE` (with what it has left) and a `TASK` for everything there is, then `SYNCED`, then every change as it happens. `CLAIM_RESULT`. `DOCUMENT`: what this manager should do. `SECRET`: what only it may know |
-| Admin | Master | What a manager sends, and `MASTERS`, `MASTER_REMOVE`, `DOCUMENT_SET`, `DOCUMENT_GET`, `SECRET_SET`, `LOGIN_SET`, `MANAGER` (is it connected?), `MANAGERS`, `MANAGER_REMOVE`, `BLOCK`, `BLOCKS` and `LOGS`, which the master passes on to a worker, and whose answer, `LOG`, comes back |
+| Admin | Master | What a manager sends, and `MASTERS`, `MASTER_REMOVE`, `DOCUMENT_SET`, `DOCUMENT_GET`, `SECRET_SET`, `LOGIN_SET`, `MANAGER` (is it connected?), `MANAGERS`, `MANAGER_REMOVE`, `NODE_REMOVE`, `BLOCK`, `BLOCKS` and `LOGS`, which the master passes on to a worker, and whose answer, `LOG`, comes back |
 | Any | Master, or back | `UPGRADE`, `UPGRADE_RESULT`, `PIECE_GET` and `PIECE`: a new program, and fetching it. `SERVERS`: which server has which. See [upgrade.md](upgrade.md) |
 | Master | Master | `RAFT`. See [raft.md](raft.md). `KEY`: the key of the [logins](security.md#logins-for-registries). `JOIN`: a master without a journal asks to take part, see [setup.md](setup.md#masters); one that does not lead sends it on to the leader with `REJECT` |
 

@@ -113,7 +113,7 @@ static void use(void) {
     for (size_t i = 0; i < names.view.nnodes; i++) {
         const at_node_info *n = &names.view.nodes[i]->info;
         uint8_t             ip[4];
-        if (n->status != AT_NODE_LOST && uv_inet_pton(AF_INET, n->address, ip) != 0) {
+        if (n->status != AT_NODE_LOST && n->status != AT_NODE_REMOVED && uv_inet_pton(AF_INET, n->address, ip) != 0) {
             at_log("no IPv4 address is known for %s, so nothing on it has a name: see --address of atlas worker", n->id);
         }
     }

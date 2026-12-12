@@ -387,8 +387,8 @@ void at_task_release(at_task *t) {
  * @return        its name
  */
 const char *at_node_status_word(int status) {
-    return status == AT_NODE_UP ? "up" : status == AT_NODE_DOWN ? "down"
-                                                                : "lost";
+    static const char *const names[] = { "", "up", "down", "lost", "removed" };
+    return status >= AT_NODE_UP && status <= AT_NODE_REMOVED ? names[status] : "";
 }
 
 /**

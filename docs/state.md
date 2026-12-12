@@ -22,6 +22,7 @@ Nothing changes it directly:
 | `NODE_UP` | A worker reported |
 | `NODE_DOWN` | A worker disconnected |
 | `NODE_LOST` | It stayed away too long |
+| `NODE_REMOVE` | An admin says that a disconnected machine is gone: its tasks are lost, see [setup.md](setup.md#removing) |
 | `ADOPT` | A worker has a task, and [the masters have lost everything](worker.md#when-the-masters-have-lost-everything) |
 | `TASK_STATUS` | A worker says what became of a task |
 | `CLAIM` | A manager wants to start tasks |

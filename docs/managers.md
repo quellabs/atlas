@@ -55,7 +55,7 @@ A node:
           "free": {"cpu": 3.5, "memory": 7000000000}, "volumes": ["data"], "ports": ["8080", "53/udp"], "address": "10.0.0.1"}}
 ```
 
-`status` is `up`, `down` or `lost`; tasks can only be placed on a node that is up. `cpu` is in CPUs,
+`status` is `up`, `down`, `lost` or `removed` (a person said that the machine is gone, with `atlas nodes remove`; it is up again if it comes back); tasks can only be placed on a node that is up. `cpu` is in CPUs,
 `memory` in bytes. `volumes` are those that it offers, `ports` those that are taken. `address` is where other
 machines reach it, or empty if that is not known.
 

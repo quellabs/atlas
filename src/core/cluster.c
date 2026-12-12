@@ -498,6 +498,32 @@ void at_cluster_node_lost(at_cluster *c, const char *id) {
     node_changed(c, n);
 }
 
+/**
+ * Forgets a node that a person says is gone, while it is not connected. Its
+ * tasks that had not ended are lost. Who owns them does not change, and they
+ * are kept: if the node comes back, it is told to stop them, so that nothing
+ * runs twice. See docs/setup.md.
+ *
+ * @param c   the cluster
+ * @param id  its ID
+ * @return    nonzero if it was removed
+ */
+int at_cluster_remove_node(at_cluster *c, const char *id) {
+    at_node *n = at_cluster_node(c, id);
+    if (!n || (n->status != AT_NODE_DOWN && n->status != AT_NODE_LOST)) {
+        return 0;
+    }
+
+    n->status = AT_NODE_REMOVED;
+    for (size_t i = 0; i < c->ntasks; i++) {
+        if (c->tasks[i]->node == n) {
+            set_state(c, c->tasks[i], AT_TASK_LOST, -1, "the node was removed");
+        }
+    }
+    node_changed(c, n);
+    return 1;
+}
+
 /* ---- documents ---- */
 
 /**
