@@ -140,8 +140,14 @@ remembers it.
 
 The `atlas` command keeps its list in the same way, in `.atlas/clusters/NAME/cluster.json`, with
 the address that `atlas connect` was given as where to start. It too refuses a master of another
-instance; after [starting over](recovery.md), `atlas connect prod --leave` makes it forget the old
-one.
+instance.
+
+`atlas connect prod --leave` clears the instance and the list of masters that the `atlas` command
+remembers for `prod`, just as `--leave` does for a worker. Use it after a [recovery](recovery.md), so
+that the command accepts the new instance: until then, every command refuses its masters. It removes
+nothing else: `prod` stays known, with the address to start at, where its CA is, and the copy of your
+identity. The next command that reaches a master accepts that master's instance, so run it only once
+the old masters are switched off.
 
 ## Removing
 
@@ -168,9 +174,11 @@ the certificate of one that may come back: blocks last through a recovery.
 
 ## After a recovery
 
-Start the new master at an address that the parts know, if you can: then nothing more is needed. At a
+Start the new master at an address that the parts know, if you can: then no address has to change. At a
 new address, run `atlas connect NEW prod`, and put the new address in the `masters` of each part's folder. The
-instance is checked as always: a new address lets no master skip that.
+instance is checked as always: a new address lets no master skip that. Either way, the parts and the
+`atlas` command refuse the new instance until they leave the old one: `--leave` for each part, see
+[recovery](recovery.md), and `atlas connect prod --leave` for the command.
 
 The other masters join the new instance again after deleting their journals and their
 `cluster.json`, as new masters.
