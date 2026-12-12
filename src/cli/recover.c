@@ -8,6 +8,7 @@
 #include "atlas/session.h"
 #include "core/util.h"
 #include "core/view.h"
+#include "net/block.h"
 #include "net/instance.h"
 
 #include <stdio.h>
@@ -44,6 +45,7 @@ static int         synced;
 
 static uint8_t     signature[AT_MAX_SIGNATURE];
 static at_recovery statement;
+static at_buf      recover_msg; /* RECOVER: the statement, with the block history */
 static char        cluster_name[AT_ID_MAX + 1];
 static char        address[AT_ADDR_MAX + 1]; /* of the master, to print */
 
@@ -179,8 +181,15 @@ static void make_statement(const at_census *m) {
     do {
         statement.instance = at_random64();
     } while (!statement.instance || statement.instance == m->follow);
-    if (!at_recovery_sign(&statement, ca, signature)) {
+    if (!at_block_set_hash(&m->history, statement.blocks) || !at_recovery_sign(&statement, ca, signature)) {
         at_die("cannot sign with the CA's key in %s", ca);
+    }
+
+    /* The master takes the history as it is: the one that was shown. */
+    at_recover r    = { statement, m->history };
+    recover_msg.len = 0;
+    if (at_encode_recover(&recover_msg, &r) != AT_OK) {
+        at_die("cannot encode the statement");
     }
 }
 
@@ -188,13 +197,25 @@ static void make_statement(const at_census *m) {
  * Sends the statement.
  */
 static void send_statement(void) {
-    at_buf b = { 0 };
-    phase    = RECOVER;
-    if (at_encode_recovery(&b, &statement) != AT_OK) {
-        at_die("cannot encode the statement");
+    phase = RECOVER;
+    send_now(AT_MSG_RECOVER, &recover_msg);
+}
+
+/**
+ * Prints the blocks that a recovery starts from: which IDs end up blocked.
+ *
+ * @param m  the census
+ */
+static void print_history(const at_census *m) {
+    size_t blocked = 0;
+    printf("\nIt starts from %u blocks of certificates that workers and its journal kept. Blocked:", (unsigned)m->records);
+    for (uint32_t i = 0; i < m->history.nblocks; i++) {
+        if (m->history.blocks[i].blocked) {
+            printf(" %s", m->history.blocks[i].id);
+            blocked++;
+        }
     }
-    send_now(AT_MSG_RECOVER, &b);
-    at_buf_free(&b);
+    printf("%s\n", blocked ? "" : " none");
 }
 
 /**
@@ -231,6 +252,7 @@ static void lost(const at_census *m) {
         finish(1);
         return;
     }
+    print_history(m);
     make_statement(m);
     confirm();
 }
@@ -558,6 +580,7 @@ int at_recover_command(int argc, char **argv, const char *const *masters, size_t
     }
     run(masters, nmasters, tls_dir);
     at_view_clear(&view);
+    at_buf_free(&recover_msg);
     at_settings_free(&settings);
     free(ca);
     return status;

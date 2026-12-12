@@ -768,6 +768,7 @@ cp e2e-2-new/*.pem e2e-2/
 start_worker 2
 check "with a new certificate the worker connects" within 15 "e2e-2 +up" atlas nodes
 check "it is unblocked" within 0 "e2e-2 is not blocked any more" atlas cert unblock e2e-2
+check "workers keep the blocks, in case all masters are lost" within 10 '"blocks"' cat "$dir/e2e-1/cluster.json"
 check "and not in the list" absent 0 "^e2e-2" atlas cert blocked
 check "but everything that was done is" within 0 "^e2e-2 +unblocked .* me " atlas cert blocked --all
 
@@ -830,12 +831,14 @@ start_worker 1
 check "a master that no master leads hears the workers" within 30 "e2e-2 +instance" admin recover $first </dev/null
 check "all of them" within 10 "e2e-1 +instance" admin recover $first </dev/null
 check "and nothing is done without an answer" within 0 "Nothing was done" admin recover $first </dev/null
+check "the blocks that workers kept are not lost" within 0 "Blocked:.* eve" admin recover $first </dev/null
 check "the CA's key makes it lead a new instance" within 0 "leads instance .* generation 1" admin recover $first --yes </dev/null
 check "a new master finds the nodes" within 30 "e2e-1 +up" atlas nodes
 check "and a person follows it" within 1 "e2e-1 +up" person nodes
 check "both" within 30 "e2e-2 +up" atlas nodes
 check "claims wait while it recovers" within 0 "being recovered" atlas run --name refused --memory 16m $image true
 check "until the admin says it is done" within 0 "claims are accepted again" admin recover --done
+check "the new masters have the blocks" within 0 "^eve +blocked" atlas cert blocked
 check "it takes over the services" within 5 "copies: 2" copies
 check "and other tasks" task 1 early running
 check "also the end of one" task 5 late "exited .*code 3"

@@ -51,11 +51,13 @@ typedef struct {
     size_t   len;
 } at_stored_document;
 
-/* See at_block. */
+/* See at_block_info; with the block as the admin signed it. */
 typedef struct {
     char     id[AT_ID_MAX + 1], by[AT_ID_MAX + 1];
     int      blocked;
     uint64_t until, by_made, at;
+    at_buf   record; /* the at_block */
+    size_t   cert;   /* of the admin who signed it, in the cluster's certs */
 } at_stored_block;
 
 typedef struct {
@@ -73,6 +75,8 @@ typedef struct {
     size_t              ndocuments;
     at_stored_block    *blocks; /* all that was done, in order; also what was undone */
     size_t              nblocks;
+    at_buf             *certs; /* of the admins who signed those, each once */
+    size_t              ncerts;
     uint64_t            revision; /* raised by the caller for every change it applies */
     uint64_t            ended;    /* the last number given to a confirmed end */
     int                 version;  /* of what the masters save, an AT_STATE_VERSION; 0 until they agreed on one */
@@ -115,11 +119,13 @@ void                      at_cluster_set_version(at_cluster *c, uint64_t version
 void                      at_cluster_set_document(at_cluster *c, const char *name, const uint8_t *data, size_t len);
 void                      at_cluster_set_secret(at_cluster *c, const char *name, const uint8_t *data, size_t len);
 
-void                   at_cluster_block(at_cluster *c, const at_block *b);
+void                   at_cluster_block(at_cluster *c, const at_block_info *info, const at_block *b, const at_cert *cert);
+void                   at_cluster_clear_blocks(at_cluster *c);
 const at_stored_block *at_cluster_find_block(const at_cluster *c, const char *id);
 size_t                 at_cluster_count_blocks(const at_cluster *c);
 int                    at_cluster_is_blocked(const at_cluster *c, const char *id, uint64_t made);
-at_block               at_cluster_show_block(const at_stored_block *b);
+at_block_info          at_cluster_show_block(const at_stored_block *b);
+void                   at_cluster_block_set(const at_cluster *c, at_arena *arena, at_block_set *out);
 
 int    at_cluster_manager(const at_cluster *c, const char *id, at_manager_info *info);
 size_t at_cluster_remove_manager(at_cluster *c, const char *id);
@@ -134,11 +140,12 @@ enum at_saved_kind {
     AT_SAVED_REVISION,
     AT_SAVED_DOCUMENT,
     AT_SAVED_SECRET,
-    AT_SAVED_VERSION, /* comes first; num = the version of all this */
-    AT_SAVED_BLOCK,
+    AT_SAVED_VERSION,    /* comes first; num = the version of all this */
+    AT_SAVED_BLOCK,      /* data = an at_saved_block; after the certificates */
     AT_SAVED_CHAIN,      /* data = an at_chain */
     AT_SAVED_RECOVERING, /* the cluster is recovering */
-    AT_SAVED_JOINED      /* id = a node that has joined since; after the nodes */
+    AT_SAVED_JOINED,     /* id = a node that has joined since; after the nodes */
+    AT_SAVED_CERT        /* num = its place; data = the certificate of an admin who signed a block */
 };
 
 typedef void (*at_save_cb)(int kind, const char *id, uint64_t num, const uint8_t *data, size_t len, void *ctx);

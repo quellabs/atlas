@@ -1,11 +1,12 @@
 # Recovery
 
 This is a design, of which part is built: the census, the statement, `RECOVERY` and `RECOVERED`,
-refusing claims while recovering, and taking over the containers of workers that lie on the chain
-([how](worker.md#when-the-masters-have-lost-everything)). Not built yet: unverified nodes and
-`atlas nodes trust`, which for now leave such a worker held: not up, and nothing taken over; the block
-history, whose hash is zero for now; task proofs; and [what managers are told](#what-managers-are-told),
-so the supervisor claims again every second while claims are refused.
+refusing claims while recovering, taking over the containers of workers that lie on the chain
+([how](worker.md#when-the-masters-have-lost-everything)), and [signed blocks](#blocks) with the block
+history. Not built yet: task proofs, unverified nodes and `atlas nodes trust`, which for now leave a
+worker that cannot show where it comes from held: not up, and nothing taken over; and
+[what managers are told](#what-managers-are-told), so the supervisor claims again every second while
+claims are refused.
 
 If most masters are lost for good, the cluster cannot decide anything any more. Recovery makes one
 master lead again, as a new **instance** of the same cluster. The containers keep running all the time.
@@ -390,11 +391,19 @@ changes is that the `atlas` command signs the block with the admin's own key:
 | `action` | `block` or `unblock` |
 | `until` | For `block`: every certificate for that ID whose start of validity (`notBefore`) is at or before this time is blocked. For `unblock`: 0 |
 | `at` | When it was signed, by the admin's clock |
-| `admin` | The admin's whole certificate |
+| `admin` | The hash of the admin's certificate, which is sent with it |
 
-Encoded, hashed and signed as the statement, with the admin's key. The leader checks a block as now (a
-leader cannot be blocked, and so on) before it records it. Then it sends it to all connected workers. A
-worker that connects gets all blocks. Workers keep them in `cluster.json`.
+Encoded, hashed and signed as the statement, with the admin's key. The `atlas` command works out
+`until`, also that an admin who blocks their own ID does not block the certificate in use. The leader
+checks a block before it records it, and changes nothing in it: the certificate is an admin's, valid now
+and not blocked; `at` and `until` are within an hour of its clock; `until` does not go back; a leader
+cannot be blocked, and so on. Then it sends all connected workers the blocks: for each ID the last one,
+with the certificates of who signed them, each once. A worker that connects gets them too. Workers keep
+them in `cluster.json`, and replace them by what the masters send. The leader refuses a block once
+they would take more than 512 KiB, so that a worker can always send them; nothing is ever cut off.
+
+A worker sends its blocks only to a master that has said that no master leads, in its next `HELLO`.
+Other connections do not carry them.
 
 The masters own the blocks. The workers' copies exist only because all masters can be lost, and they
 are never used while a master knows them.
@@ -407,19 +416,31 @@ there, and from m1's journal if it has one. It trusts nothing about them that it
 1. The certificate in `admin` is signed by the CA, has the role `admin`, and was valid at `at`.
 2. The record's signature is valid for that certificate.
 3. `cluster` is this cluster.
+4. An unblock only if that certificate is still valid now. A signature does not show when it was made,
+   so an expired certificate's key could make up an unblock and date it back. A block counts also from
+   an expired certificate: it can only shut out more. A legitimate unblock is then lost if its
+   certificate expired before the recovery; any admin can unblock the ID again (see
+   [security](security.md#blocking-certificates)).
+5. `at` is at most an hour after now, and `until` at most an hour after `at`. A leader checks that when
+   a block arrives; checking it again means that no record can block certificates that are made long
+   after it, so whoever holds the CA can always make one that works.
 
 It drops the others. Records with the same hash are one record. It does not matter which worker sent
 them: a worker cannot make one up, it can only leave one out, and another worker brings it.
 
-It then goes through them in the order of `at`, and of their hash where that is the same, and keeps,
-for each ID, the last record that counted. A record counts unless the admin who signed it was blocked at
-that point: the last record that counted for the admin's ID is a `block` whose `until` is at or after the
-`notBefore` of the certificate in `admin`. For each ID the last record that counts decides. A later block of an admin does
-not undo what that admin did before it. All records are kept, so the history shows what was undone.
+It then goes through them in the order of `at`, and of their hash where that is the same. A record
+counts unless the admin who signed it was blocked at that point: the last record that counted for the
+admin's ID is a `block` whose `until` is at or after the time the certificate in `admin` was made. For
+each ID the last record that counts decides, and the history keeps only that one, in the same order. A
+later block of an admin does not undo what that admin did before it. Workers that disagree, because one
+missed a block that another has, give the same result in any order: all records go into one set first.
+
+`atlas recover` shows how many valid records there were, and which IDs end up blocked. A history that
+would take more than 512 KiB is not cut off: the recovery is refused.
 
 This order is that of the admins' clocks, while the masters applied them in the order they arrived. If
-the clocks differed, the outcome after a recovery can differ from the one before. The checks that the
-leader made when a block arrived are not made again. 
+the clocks differed, the outcome after a recovery can differ from the one before. Of the checks that
+the leader made when a block arrived, only those in the list above are made again.
 
 ### The boundary
 
@@ -432,8 +453,10 @@ and against nothing else:
 - The next leader, after a crash, reads the same history from the journal.
 
 A worker that did not report in the census may still bring block records that the history does not
-have. Such a **late record** is checked as above, and then recorded like a block that an admin makes
-now: it applies to connections from then on, in the order it arrives, as every block does. It does not
+have: while it still comes from an instance before, it sends its blocks after `WELCOME`. Such a **late
+record** is checked as above, and also against the blocks the masters have now: it counts only if it is
+newer than the last one for its ID, and its admin is not blocked. Then it is recorded like a block that
+an admin makes now: it applies to connections from then on, in the order it arrives, as every block does. It does not
 change the recovery history, and so it does not change what was or will be taken over. A task signed by a
 master certificate that a late record blocks is still taken over, before or after that record arrived:
 whether its origin is valid is decided by the recovery history alone. But the master warns about it, in

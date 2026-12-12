@@ -9,8 +9,8 @@
 #include <uv.h>
 
 #define HANDSHAKE_MS      5000
-#define HANDSHAKE_PAYLOAD (64u * 1024u) /* until a peer is accepted; HELLO has a chain */
-#define MAX_REDIRECTS     3             /* in a row, before backing off */
+#define HANDSHAKE_PAYLOAD AT_FRAME_MAX_PAYLOAD /* until a peer is accepted; HELLO has a chain, and may have blocks */
+#define MAX_REDIRECTS     3                    /* in a row, before backing off */
 #define ADDR_MAX          63
 
 static at_program self; /* this program */
@@ -123,6 +123,10 @@ static void note_hello(at_peer *p, const at_hello *m) {
     p->containers       = m->containers;
     p->recover          = m->recover;
     at_instance_set(&p->instance, m->instance, m->generation, m->from, m->chain);
+    p->instance.blocks.len = 0;
+    if (m->blocks.nblocks && at_encode_block_set(&p->instance.blocks, &m->blocks) != AT_OK) {
+        p->instance.blocks.len = 0;
+    }
 }
 
 /**
@@ -547,6 +551,7 @@ struct at_client {
     int                unsaved;       /* the instance is not on disk yet */
     int                recover;       /* see at_client_options */
     uint32_t           containers;    /* told in HELLO */
+    int                lost;          /* a master said that none leads: HELLO tells our blocks */
     char              *instance_file; /* or NULL */
     char              *leave;         /* how to forget the instance; or NULL */
     at_instance        instance;      /* of the cluster, that we belong to */
@@ -585,13 +590,20 @@ static void cli_open(at_conn *conn, void *ctx) {
         return;
     }
     at_set_deadline(conn, HANDSHAKE_MS);
-    at_hello m      = { c->role, c->id, c->epoch, c->standby != 0, (uint16_t)c->version, self, c->instance.instance, c->instance.generation, c->instance.from, c->instance.chain, c->instance.nchain, c->containers, (uint8_t)(c->recover != 0) };
+    at_hello m      = { c->role, c->id, c->epoch, c->standby != 0, (uint16_t)c->version, self, c->instance.instance, c->instance.generation, c->instance.from, c->instance.chain, c->instance.nchain, c->containers, (uint8_t)(c->recover != 0), { 0 } };
     m.program.state = AT_STATE_VERSION;
-    at_buf b        = { 0 };
+    at_buf   b      = { 0 };
+    at_arena arena  = { 0 };
+
+    /* Only a master that has lost its cluster needs our blocks, for a recovery. */
+    if (c->lost && c->instance.blocks.len && at_decode_block_set(&arena, c->instance.blocks.data, c->instance.blocks.len, &m.blocks) != AT_OK) {
+        memset(&m.blocks, 0, sizeof m.blocks);
+    }
     if (at_encode_hello(&b, &m) != AT_OK || at_send(conn, AT_MSG_HELLO, 0, b.data, b.len) != AT_OK) {
         at_close(conn);
     }
     at_buf_free(&b);
+    at_arena_free(&arena);
 }
 
 /**
@@ -677,6 +689,18 @@ static int accept_instance(at_client *c, const at_welcome *w) {
 }
 
 /**
+ * Gives a master of an instance that follows ours the blocks that we keep: it
+ * may not have had them all when it was recovered. See docs/recovery.md.
+ *
+ * @param c  the client
+ */
+static void bring_blocks(at_client *c) {
+    if (c->role == AT_ROLE_WORKER && c->instance.from && c->instance.blocks.len) {
+        at_send(c->conn, AT_MSG_BLOCK_SET, 0, c->instance.blocks.data, c->instance.blocks.len);
+    }
+}
+
+/**
  * Handles REJECT: what to do next.
  *
  * @param c  the client
@@ -697,6 +721,8 @@ static void handle_reject(at_client *c, const at_reject *m) {
         strncpy(c->message, m->message, sizeof c->message - 1);
     } else if (strlen(m->leader) <= ADDR_MAX && at_addr_valid(m->leader)) {
         strcpy(c->redirect, m->leader);
+    } else {
+        c->lost = 1;
     }
 }
 
@@ -719,8 +745,10 @@ static int handle_session_frame(at_client *c, const at_frame *f) {
             c->ready     = 1;
             c->redirects = 0;
             c->waiting   = 0;
+            c->lost      = 0;
             c->backoff   = c->first_backoff;
             at_set_deadline(c->conn, 0);
+            bring_blocks(c);
             c->h.on_ready(c, c->ctx);
         }
     } else if (f->type == AT_MSG_NEW_LIST && c->ready) {
@@ -988,6 +1016,19 @@ int at_client_send(at_client *c, uint16_t type, uint64_t request_id, const at_bu
  */
 void at_client_set_containers(at_client *c, uint32_t n) {
     c->containers = n;
+}
+
+/**
+ * Keeps the blocks that a master sent, on disk too.
+ *
+ * @param c     the client
+ * @param data  an encoded at_block_set
+ * @param len   its length
+ */
+void at_client_set_blocks(at_client *c, const uint8_t *data, size_t len) {
+    if (c->instance_file && at_instance_set_blocks(&c->instance, data, len) && !at_instance_save(&c->instance, c->instance_file)) {
+        at_log("cannot write %s", c->instance_file);
+    }
 }
 
 /**

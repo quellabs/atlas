@@ -502,6 +502,7 @@ static void x_hash(codec *x, uint8_t hash[AT_HASH]) {
 /* ---- messages ---- */
 
 static void x_recovery(codec *x, at_recovery *m);
+static void x_block_set(codec *x, at_block_set *m);
 
 /**
  * Encodes or decodes HELLO.
@@ -537,6 +538,7 @@ static void x_hello(codec *x, at_hello *m) {
     X_LIST(x, m, chain, nchain, AT_MAX_CHAIN, x_recovery);
     x_u32(x, &m->containers);
     x_enum(x, &m->recover, 0, 1);
+    x_block_set(x, &m->blocks);
     if (!x->err && (m->nchain != m->generation || (!m->instance && m->generation))) {
         fail(x, AT_ERR_INVALID);
     }
@@ -955,6 +957,49 @@ static void x_piece(codec *x, at_piece *m) {
  * @param m  the block
  */
 static void x_block(codec *x, at_block *m) {
+    x_id(x, &m->cluster);
+    x_id(x, &m->id);
+    x_enum(x, &m->blocked, 0, 1);
+    x_u64(x, &m->until);
+    x_u64(x, &m->at);
+    x_hash(x, m->admin);
+    x_bytes(x, &m->signature, &m->signature_len);
+    if (!x->err && (m->signature_len > AT_MAX_SIGNATURE || (!m->blocked && m->until))) {
+        fail(x, AT_ERR_INVALID);
+    }
+}
+
+/**
+ * Encodes or decodes a certificate.
+ *
+ * @param x  the codec
+ * @param m  the certificate
+ */
+static void x_cert(codec *x, at_cert *m) {
+    x_bytes(x, &m->data, &m->len);
+    if (!x->err && (!m->len || m->len > AT_MAX_CERT)) {
+        fail(x, AT_ERR_INVALID);
+    }
+}
+
+/**
+ * Encodes or decodes blocks with the certificates of who signed them.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
+static void x_block_set(codec *x, at_block_set *m) {
+    X_LIST(x, m, blocks, nblocks, AT_MAX_BLOCKS, x_block);
+    X_LIST(x, m, certs, ncerts, AT_MAX_BLOCKS, x_cert);
+}
+
+/**
+ * Encodes or decodes a block as people see it.
+ *
+ * @param x  the codec
+ * @param m  the block
+ */
+static void x_block_info(codec *x, at_block_info *m) {
     x_id(x, &m->id);
     x_enum(x, &m->blocked, 0, 1);
     x_u64(x, &m->until);
@@ -970,7 +1015,19 @@ static void x_block(codec *x, at_block *m) {
  * @param m  the message
  */
 static void x_block_list(codec *x, at_block_list *m) {
-    X_LIST(x, m, blocks, nblocks, AT_MAX_BLOCKS, x_block);
+    X_LIST(x, m, blocks, nblocks, AT_MAX_BLOCKS, x_block_info);
+}
+
+/**
+ * Encodes or decodes a block as a master keeps it.
+ *
+ * @param x  the codec
+ * @param m  the block
+ */
+static void x_saved_block(codec *x, at_saved_block *m) {
+    x_block_info(x, &m->info);
+    x_block(x, &m->block);
+    x_u32(x, &m->cert);
 }
 
 /**
@@ -1005,6 +1062,30 @@ static void x_census(codec *x, at_census *m) {
     x_text(x, &m->why);
     X_LIST(x, m, missing, nmissing, AT_MAX_CENSUS, x_id);
     X_LIST(x, m, workers, nworkers, AT_MAX_CENSUS, x_census_worker);
+    x_block_set(x, &m->history);
+    x_u32(x, &m->records);
+}
+
+/**
+ * Encodes or decodes RECOVER.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
+static void x_recover(codec *x, at_recover *m) {
+    x_recovery(x, &m->statement);
+    x_block_set(x, &m->history);
+}
+
+/**
+ * Encodes or decodes what the masters record of a recovery.
+ *
+ * @param x  the codec
+ * @param m  the record
+ */
+static void x_recovered(codec *x, at_recovered *m) {
+    x_chain(x, &m->chain);
+    x_block_set(x, &m->history);
 }
 
 /**
@@ -1134,9 +1215,13 @@ DEFINE_MESSAGE(program)
 DEFINE_MESSAGE(recovery)
 DEFINE_MESSAGE(chain)
 DEFINE_MESSAGE(census)
+DEFINE_MESSAGE(recover)
+DEFINE_MESSAGE(recovered)
 DEFINE_MESSAGE(piece)
 DEFINE_MESSAGE(server_list)
 DEFINE_MESSAGE(manager_list)
 DEFINE_MESSAGE(block)
+DEFINE_MESSAGE(block_set)
 DEFINE_MESSAGE(block_list)
+DEFINE_MESSAGE(saved_block)
 DEFINE_MESSAGE(login)

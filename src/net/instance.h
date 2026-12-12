@@ -23,6 +23,9 @@ typedef struct at_instance {
      * again. */
     char     (*masters)[AT_ADDR_MAX + 1];
     uint32_t nmasters;
+    /* Worker: the blocks it keeps, an encoded at_block_set, in case all
+     * masters are lost. See docs/recovery.md. */
+    at_buf blocks;
 } at_instance;
 
 enum at_instance_answer {
@@ -41,6 +44,7 @@ void at_instance_take(at_instance *have, const at_welcome *w);
 void at_instance_set(at_instance *in, uint64_t instance, uint64_t generation, uint64_t from, const at_recovery *chain);
 int  at_instance_on_chain(const at_instance *a, const at_instance *b);
 int  at_instance_set_masters(at_instance *in, const at_master *list, uint32_t n);
+int  at_instance_set_blocks(at_instance *in, const uint8_t *data, size_t len);
 
 int  at_instance_load(at_instance *in, const char *path, char *why, size_t size);
 int  at_instance_save(const at_instance *in, const char *path);

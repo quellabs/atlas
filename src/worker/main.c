@@ -1225,6 +1225,8 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
     } else if (f->type == AT_MSG_JOINED) {
         at_log("this node has joined the recovered cluster");
         at_client_joined(c);
+    } else if (f->type == AT_MSG_BLOCK_SET) {
+        at_client_set_blocks(c, f->data, f->len);
     } else if (f->type == AT_MSG_TASK_STOP || f->type == AT_MSG_TASK_FORGET) {
         handle_ref(f);
     } else if (f->type == AT_MSG_LOGS) {

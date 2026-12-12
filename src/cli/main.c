@@ -15,6 +15,7 @@
 #include "cli/upgrade.h"
 #include "core/util.h"
 #include "core/view.h"
+#include "net/block.h"
 #include "net/instance.h"
 #include "services/edit.h"
 #include "upgrade/install.h"
@@ -807,18 +808,55 @@ static void got_removed(const at_frame *f) {
 /* ---- blocked certificates ---- */
 
 /**
+ * Signs what is to be blocked with our own key, as the masters check who did
+ * it, and workers keep it. Whoever blocks their own ID does not shut out the
+ * certificate that they use: only those made before it.
+ *
+ * @param cert       our certificate
+ * @param signature  room for the signature
+ */
+static void sign_block(const at_cert *cert, uint8_t signature[AT_MAX_SIGNATURE]) {
+    at_signer who;
+    uint64_t  now = (uint64_t)time(NULL);
+    block.cluster = at_net_cluster(net);
+    block.at      = now;
+    block.until   = block.blocked ? now : 0;
+    for (int again = 0; again < 2; again++) {
+        if (!at_block_sign(&block, cert, tls_dir, signature) || !at_block_check(at_net_tls(net), block.cluster, &block, cert, &who)) {
+            at_die("cannot sign with your key in %s", tls_dir);
+        }
+        if (!block.blocked || strcmp(block.id, who.id) != 0 || block.until < who.made) {
+            return;
+        }
+        block.until = who.made - 1;
+    }
+}
+
+/**
  * Asks to block certificates, or which ones are.
  */
 static void ask_blocks(void) {
-    at_buf b = { 0 };
+    static uint8_t signature[AT_MAX_SIGNATURE];
+    at_buf         b = { 0 }, own = { 0 };
+    at_cert        cert = { 0 };
     if (command == BLOCKED) {
         at_client_send(client, AT_MSG_BLOCKS, 1, &b);
-    } else if (at_encode_block(&b, &block) == AT_OK) {
+        return;
+    }
+    if (!at_net_tls(net) || !at_cert_read(tls_dir, &own)) {
+        at_die("blocking takes your certificate and key, and %s has none", tls_dir ? tls_dir : "this command");
+    }
+
+    cert             = (at_cert){ own.data, (uint32_t)own.len };
+    at_block_set one = { &block, 1, &cert, 1 };
+    sign_block(&cert, signature);
+    if (at_encode_block_set(&b, &one) == AT_OK) {
         at_client_send(client, AT_MSG_BLOCK, 1, &b);
     } else {
         at_misuse("atlas --help", "\"%s\" is not an ID", block.id);
     }
     at_buf_free(&b);
+    at_buf_free(&own);
 }
 
 /**
@@ -871,7 +909,7 @@ static void show_time(char *out, size_t size, uint64_t seconds) {
  *
  * @param m  the block
  */
-static void print_block(const at_block *m) {
+static void print_block(const at_block_info *m) {
     char until[32] = "", at[32], made[32];
     if (m->blocked) {
         show_time(until, sizeof until, m->until);
@@ -1680,7 +1718,7 @@ static int parse_act(int argc, char **argv) {
         document.name = argv[2];
     } else if (strcmp(name, "cert") == 0 && argc == 2 && (strcmp(argv[1], "block") == 0 || strcmp(argv[1], "unblock") == 0)) {
         command = BLOCK;
-        block   = (at_block){ .id = argv[2], .blocked = argv[1][0] == 'b', .until = (uint64_t)time(NULL), .by = "" };
+        block   = (at_block){ .id = argv[2], .blocked = argv[1][0] == 'b' };
     } else if (strcmp(name, "managers") == 0 && argc == 2 && strcmp(argv[1], "remove") == 0) {
         command       = REMOVE_MANAGER;
         document.name = argv[2];

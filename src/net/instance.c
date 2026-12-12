@@ -276,6 +276,27 @@ void at_instance_take(at_instance *have, const at_welcome *w) {
 }
 
 /**
+ * Replaces the blocks that we keep by those that a master sent.
+ *
+ * @param in    what we keep
+ * @param data  an encoded at_block_set
+ * @param len   its length
+ * @return      nonzero if they are valid and changed anything
+ */
+int at_instance_set_blocks(at_instance *in, const uint8_t *data, size_t len) {
+    at_arena     arena = { 0 };
+    at_block_set m;
+    int          ok = len <= AT_MAX_BLOCK_SET && at_decode_block_set(&arena, data, len, &m) == AT_OK;
+    at_arena_free(&arena);
+    if (!ok || (len == in->blocks.len && (!len || memcmp(data, in->blocks.data, len) == 0))) {
+        return 0;
+    }
+    in->blocks.len = 0;
+    at_buf_add(&in->blocks, data, len);
+    return 1;
+}
+
+/**
  * Replaces the masters that we know by the cluster's list. Addresses that are
  * too long for one are left out.
  *
@@ -385,6 +406,26 @@ static int read_masters(at_instance *in, yyjson_val *list) {
 }
 
 /**
+ * Reads the blocks that we keep.
+ *
+ * @param in    what we keep; its blocks are set
+ * @param v     the JSON string, or NULL
+ * @return      nonzero if they are valid
+ */
+static int read_blocks(at_instance *in, yyjson_val *v) {
+    const char *hex = yyjson_get_str(v);
+    if (!v) {
+        return 1;
+    }
+    size_t   len  = hex ? strlen(hex) / 2 : 0;
+    uint8_t *data = at_xcalloc(len + 1, 1);
+    int      ok   = hex && at_from_hex(data, len, hex);
+    ok            = ok && (at_instance_set_blocks(in, data, len) || in->blocks.len == len);
+    free(data);
+    return ok;
+}
+
+/**
  * Reads the instance we belong to. A file that is not there is no instance.
  *
  * @param in    set to what we keep; free it with at_instance_free
@@ -409,6 +450,7 @@ int at_instance_load(at_instance *in, const char *path, char *why, size_t size) 
     ok               = ok && read_number(yyjson_obj_get(root, "instance"), &in->instance) && read_number(yyjson_obj_get(root, "from"), &in->from);
     ok               = ok && (in->instance || !in->generation) && read_chain(in, yyjson_obj_get(root, "chain"));
     ok               = ok && read_masters(in, yyjson_obj_get(root, "masters"));
+    ok               = ok && read_blocks(in, yyjson_obj_get(root, "blocks"));
     yyjson_doc_free(doc);
     free(text);
     if (!ok) {
@@ -454,6 +496,13 @@ int at_instance_save(const at_instance *in, const char *path) {
         yyjson_mut_arr_add_strcpy(doc, masters, in->masters[i]);
     }
 
+    if (in->blocks.len) {
+        char *hex = at_xcalloc(2 * in->blocks.len + 1, 1);
+        at_to_hex(hex, in->blocks.data, in->blocks.len);
+        yyjson_mut_obj_add_strcpy(doc, root, "blocks", hex);
+        free(hex);
+    }
+
     yyjson_mut_val *chain = yyjson_mut_obj_add_arr(doc, root, "chain");
     for (uint32_t i = 0; i < in->nchain; i++) {
         at_buf b   = { 0 };
@@ -483,6 +532,7 @@ int at_instance_save(const at_instance *in, const char *path) {
 void at_instance_free(at_instance *in) {
     at_arena_free(&in->arena);
     at_buf_free(&in->encoded);
+    at_buf_free(&in->blocks);
     free(in->masters);
     memset(in, 0, sizeof *in);
 }

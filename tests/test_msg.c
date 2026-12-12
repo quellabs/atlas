@@ -52,7 +52,7 @@ static void test_round_trips(void) {
         { "prod", 1, 0xb2, 0xa1, { 9 }, 1000, signature, 3 },
         { "prod", 2, 0xc3, 0xb2, { 0 }, 2000, signature, 3 }
     };
-    at_hello hello = { AT_ROLE_WORKER, "node-1", 0x1122334455667788ull, 1, 0, { 0 }, 0xc3, 2, 0xb2, chain, 2, 7, 0 }, hello2;
+    at_hello hello = { AT_ROLE_WORKER, "node-1", 0x1122334455667788ull, 1, 0, { 0 }, 0xc3, 2, 0xb2, chain, 2, 7, 0, { 0 } }, hello2;
     ROUND_TRIP(hello, &hello, &hello2);
     CHECK(hello2.role == AT_ROLE_WORKER && hello2.epoch == hello.epoch && hello2.standby);
     CHECK(!strcmp(hello2.id, "node-1") && hello2.containers == 7 && !hello2.recover);
@@ -182,12 +182,12 @@ static void test_invalid(void) {
                           "a123456789012345678901234567890123456789012345678901234567890123" };
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
         CHECK(!at_id_valid(bad[i]));
-        at_hello m = { AT_ROLE_WORKER, bad[i], 0, 0, 0, { 0 }, 0, 0, 0, NULL, 0, 0, 0 };
+        at_hello m = { AT_ROLE_WORKER, bad[i], 0, 0, 0, { 0 }, 0, 0, 0, NULL, 0, 0, 0, { 0 } };
         CHECK(at_encode_hello(&b, &m) == AT_ERR_INVALID);
     }
     CHECK(at_id_valid("a12345678901234567890123456789012345678901234567890123456789012"));
 
-    at_hello role = { 5, "a", 0, 0, 0, { 0 }, 0, 0, 0, NULL, 0, 0, 0 };
+    at_hello role = { 5, "a", 0, 0, 0, { 0 }, 0, 0, 0, NULL, 0, 0, 0, { 0 } };
     CHECK(at_encode_hello(&b, &role) == AT_ERR_INVALID);
     at_welcome zero = { 0 };
     CHECK(at_encode_welcome(&b, &zero) == AT_ERR_INVALID);
@@ -226,7 +226,7 @@ static void test_invalid(void) {
     CHECK(at_encode_claim(&b, &claim) == AT_ERR_INVALID);
 
     /* Another version is told apart from garbage. */
-    at_hello hello = { AT_ROLE_WORKER, "node", 0, 0, 0, { 0 }, 0, 0, 0, NULL, 0, 0, 0 }, out;
+    at_hello hello = { AT_ROLE_WORKER, "node", 0, 0, 0, { 0 }, 0, 0, 0, NULL, 0, 0, 0, { 0 } }, out;
     CHECK(at_encode_hello(&b, &hello) == AT_OK);
     CHECK(at_decode_hello(&arena, b.data, b.len, &out) == AT_OK && out.version == AT_PROTOCOL_VERSION);
     b.data[5]++;
@@ -338,7 +338,7 @@ static void test_managers(void) {
     CHECK(strcmp(list2.managers[1].id, "services") == 0 && !list2.managers[1].connected);
     CHECK(at_decode_manager_list(&owner, b.data, b.len - 1, &list2) != AT_OK);
 
-    at_block blocks[] = {
+    at_block_info blocks[] = {
         { "n1", 1, 1ull << 33, "alice", 2, 3 },
         { "n1", 0, 0,          "bob",   0, 0 }
     };
@@ -346,6 +346,19 @@ static void test_managers(void) {
     CHECK(at_encode_block_list(&b, &all) == AT_OK && at_decode_block_list(&owner, b.data, b.len, &all2) == AT_OK && all2.nblocks == 2);
     CHECK(all2.blocks[0].blocked && all2.blocks[0].until == 1ull << 33 && strcmp(all2.blocks[0].by, "alice") == 0 && all2.blocks[0].by_made == 2 && all2.blocks[0].at == 3);
     CHECK(!all2.blocks[1].blocked && strcmp(all2.blocks[1].id, "n1") == 0);
+
+    /* Signed blocks, with the certificates of who signed them. */
+    static const uint8_t sig[] = { 7, 8 }, der[] = { 9 };
+    at_block             signed_blocks[] = {
+        { "prod", "n1", 1, 100, 99, { 1 }, sig, 2 },
+        { "prod", "n2", 0, 0,   98, { 2 }, sig, 2 }
+    };
+    at_cert      cert = { der, 1 };
+    at_block_set set  = { signed_blocks, 2, &cert, 1 }, set2;
+    CHECK(at_encode_block_set(&b, &set) == AT_OK && at_decode_block_set(&owner, b.data, b.len, &set2) == AT_OK);
+    CHECK(set2.nblocks == 2 && set2.ncerts == 1 && set2.blocks[0].until == 100 && set2.blocks[1].admin[0] == 2 && set2.certs[0].data[0] == 9);
+    set.blocks[1].until = 5; /* an unblock blocks nothing */
+    CHECK(at_encode_block_set(&b, &set) == AT_ERR_INVALID);
     at_arena_free(&owner);
     at_buf_free(&b);
 }

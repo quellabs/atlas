@@ -46,13 +46,15 @@ static void save_task(const at_cluster_task *t, at_save_cb save, void *ctx) {
  * @param ctx   passed to save
  */
 static void save_block(const at_stored_block *s, at_save_cb save, void *ctx) {
-    at_block m = at_cluster_show_block(s);
-    at_buf   b = { 0 };
-    if (at_encode_block(&b, &m) != AT_OK) {
+    at_arena       arena = { 0 };
+    at_saved_block m     = { at_cluster_show_block(s), { 0 }, (uint32_t)s->cert };
+    at_buf         b     = { 0 };
+    if (at_decode_block(&arena, s->record.data, s->record.len, &m.block) != AT_OK || at_encode_saved_block(&b, &m) != AT_OK) {
         at_die("cannot save that %s is blocked", s->id);
     }
     save(AT_SAVED_BLOCK, "", 0, b.data, b.len, ctx);
     at_buf_free(&b);
+    at_arena_free(&arena);
 }
 
 /**
@@ -93,6 +95,9 @@ void at_cluster_save(const at_cluster *c, at_save_cb save, void *ctx) {
     for (size_t i = 0; i < c->ndocuments; i++) {
         const at_stored_document *d = &c->documents[i];
         save(d->secret ? AT_SAVED_SECRET : AT_SAVED_DOCUMENT, d->name, 0, d->data, d->len, ctx);
+    }
+    for (size_t i = 0; i < c->ncerts; i++) {
+        save(AT_SAVED_CERT, "", i, c->certs[i].data, c->certs[i].len, ctx);
     }
     for (size_t i = 0; i < c->nblocks; i++) {
         save_block(&c->blocks[i], save, ctx);
@@ -166,14 +171,34 @@ static int load_task(at_cluster *c, const uint8_t *data, size_t len) {
  * @return      nonzero if it is valid
  */
 static int load_block(at_cluster *c, const uint8_t *data, size_t len) {
-    at_arena arena = { 0 };
-    at_block m;
-    int      ok = at_decode_block(&arena, data, len, &m) == AT_OK;
+    at_arena       arena = { 0 };
+    at_saved_block m;
+    int            ok = at_decode_saved_block(&arena, data, len, &m) == AT_OK && m.cert < c->ncerts;
     if (ok) {
-        at_cluster_block(c, &m);
+        at_cert cert = { c->certs[m.cert].data, (uint32_t)c->certs[m.cert].len };
+        at_cluster_block(c, &m.info, &m.block, &cert);
     }
     at_arena_free(&arena);
     return ok;
+}
+
+/**
+ * Loads the certificate of an admin who signed a block.
+ *
+ * @param c      the cluster
+ * @param place  where it was
+ * @param data   the certificate
+ * @param len    its length
+ * @return       nonzero if it is valid
+ */
+static int load_cert(at_cluster *c, uint64_t place, const uint8_t *data, size_t len) {
+    if (place != c->ncerts || !len || len > AT_MAX_CERT) {
+        return 0;
+    }
+    c->certs            = at_xrealloc(c->certs, (c->ncerts + 1) * sizeof *c->certs);
+    c->certs[c->ncerts] = (at_buf){ 0 };
+    at_buf_add(&c->certs[c->ncerts++], data, len);
+    return 1;
 }
 
 /**
@@ -222,6 +247,8 @@ int at_cluster_load(at_cluster *c, int kind, const char *id, uint64_t num, const
         return 1;
     case AT_SAVED_BLOCK:
         return load_block(c, data, len);
+    case AT_SAVED_CERT:
+        return load_cert(c, num, data, len);
     case AT_SAVED_VERSION:
         at_cluster_set_version(c, num);
         return 1;

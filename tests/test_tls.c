@@ -1,5 +1,6 @@
 /* Who may connect to whom. The bytes themselves are covered by test_transport. */
 #include "atlas/session.h"
+#include "certs.h"
 #include "check.h"
 #include "net/program.h"
 
@@ -21,17 +22,7 @@ static struct {
 static const char *const dirs[] = { "tls-ca", "tls-ca2", "tls-master", "tls-worker", "tls-worker2", "tls-manager", "tls-admin", "tls-stranger", "tls-old" };
 
 static void clean_up(void) {
-    static const char *const files[] = { "ca.pem", "ca-key.pem", "cert.pem", "key.pem" };
-    for (size_t i = 0; i < sizeof dirs / sizeof *dirs; i++) {
-        uv_fs_t req;
-        char    path[64];
-        for (size_t k = 0; k < sizeof files / sizeof *files; k++) {
-            snprintf(path, sizeof path, "%s/%s", dirs[i], files[k]);
-            remove(path);
-        }
-        uv_fs_rmdir(NULL, &req, dirs[i], NULL);
-        uv_fs_req_cleanup(&req);
-    }
+    remove_cert_folders(dirs, sizeof dirs / sizeof *dirs);
 }
 
 static int issue(const char *ca, const char *role, const char *id, const char *dir, int days) {
@@ -163,7 +154,7 @@ static void try_connect(const char *server_dir, const char *client_dir, uint8_t 
     server_net               = make_net(server_dir);
     client_net               = make_net(client_dir);
     at_server        *server = at_server_start(server_net, ADDR, &sh, NULL);
-    at_client_options o      = { masters, 1, id, role, 0, 0, 0, NULL, NULL };
+    at_client_options o      = { masters, 1, id, role, 0, 0, 0, NULL, NULL, 0 };
     at_client        *client = at_client_start(client_net, &o, &ch, NULL);
     CHECK(server && client);
 

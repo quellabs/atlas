@@ -114,9 +114,18 @@ are using. If *that* is the stolen one, make a new one first, and block the old 
 What was done with a certificate before that is not undone. A blocked manager's tasks go on, for
 instance, until somebody stops them.
 
-**How it works.** A block is a [record](state.md#how-the-state-changes), so it counts once most masters have
+**How it works.** The `atlas` command signs the block with your own key, and sends your certificate
+with it. The leader checks it before it records it: your certificate is an admin's, valid now and not
+blocked, and your clock differs from the leader's by less than an hour. It does not change what you
+signed. A block is a [record](state.md#how-the-state-changes), so it counts once most masters have
 it, and survives like everything else. It holds the ID and a time: what was made up to then is
-blocked. That time never goes back, not even when it is unblocked and blocked again.
+blocked. That time never goes back, not even when it is unblocked and blocked again: the leader refuses
+a block whose time is earlier than the last one, which only happens when your clock is behind.
+
+The masters send every worker the blocks, the last one for each ID, and workers keep them. They never
+use them; they exist so that a [recovery](recovery.md#blocks) does not lose them when all masters are
+lost. So that a worker can always send them, the leader refuses a block once they would take more
+than 512 KiB.
 
 Every master checks the certificate of whoever connects, before anything else, and that of every master
 that it connects to. When a block is committed, each of them also ends the connections that it has already.
@@ -128,12 +137,20 @@ more records or keys, and its vote does not count. If it will not come back, als
 `atlas masters remove`.
 
 **Who did what** is on record: for each block, the ID in the admin's certificate, when that
-certificate was made, and the time. That cannot be forged by the admin, as the master fills it in. Of
-the last 4096 only those that still count are sure to be kept.
+certificate was made, and the time, all signed by the admin. Of the last 4096 only those that still
+count are sure to be kept.
 
 Clocks matter a bit: the time of a block is that of the admin's computer, which may differ an hour
 from the leader's. It should not differ from that of the computer that makes certificates, which
 usually is the same one.
+
+**After a recovery** an unblock counts only if the certificate that signed it is still valid. A
+signature does not show when it was made: someone with the key of an admin whose certificate has
+expired could otherwise make up an unblock and date it back. A block counts also from an expired
+certificate, as it can only shut out more. So a legitimate unblock can be lost: Alice blocks a
+certificate, later unblocks it, her certificate expires, and then all masters are lost. After the
+recovery the ID is blocked again. Any admin can unblock it again, and a certificate for that ID that is
+made after the block works anyway. See [recovery](recovery.md#after-a-recovery).
 
 ## Names
 
@@ -143,8 +160,8 @@ nobody else. Whoever may ask can find out which services there are, and where.
 
 ## What it does not do yet
 
-- **Only the masters know which certificates are [blocked](#blocking-certificates).** Workers and
-  people do not. So whoever has a stolen certificate of a *master*, and can also change where the
+- **Only the masters check which certificates are [blocked](#blocking-certificates).** Workers keep
+  the blocks, but only for a recovery; they and people do not check them. So whoever has a stolen certificate of a *master*, and can also change where the
   network leads to, can pose as a master to them. Only a new CA helps against that.
 - **On Windows, key files are not protected** beyond what their directory is. On
   Linux only their owner can read them.

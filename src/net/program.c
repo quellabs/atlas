@@ -182,10 +182,23 @@ int at_program_sign(at_program *p, const char *ca_dir, uint8_t signature[AT_MAX_
  * @return           nonzero on success
  */
 int at_ca_sign(const char *ca_dir, const uint8_t hash[AT_HASH], uint8_t signature[AT_MAX_SIGNATURE], size_t *len) {
-    char               path[1024];
+    char path[1024];
+    snprintf(path, sizeof path, "%s/ca-key.pem", ca_dir);
+    return at_key_sign(path, hash, signature, len);
+}
+
+/**
+ * Signs a hash with a key.
+ *
+ * @param path       the key's file
+ * @param hash       what to sign
+ * @param signature  set to the signature
+ * @param len        set to its length
+ * @return           nonzero on success
+ */
+int at_key_sign(const char *path, const uint8_t hash[AT_HASH], uint8_t signature[AT_MAX_SIGNATURE], size_t *len) {
     mbedtls_pk_context key;
     mbedtls_pk_init(&key);
-    snprintf(path, sizeof path, "%s/ca-key.pem", ca_dir);
 
     int ok = mbedtls_pk_parse_keyfile(&key, path, NULL) == 0;
     ok     = ok && mbedtls_pk_sign(&key, MBEDTLS_MD_SHA256, hash, AT_HASH, signature, AT_MAX_SIGNATURE, len) == 0;

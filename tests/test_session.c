@@ -356,7 +356,7 @@ static void raw_open(at_conn *c, void *ctx) {
         at_send(c, AT_MSG_HELLO, 0, "junk", 4);
     }
     if (raw_mode == 4) { /* another version */
-        at_hello h = { AT_ROLE_WORKER, "n", 0, 0, 0, { 0 }, 0, 0, 0, NULL, 0, 0, 0 };
+        at_hello h = { AT_ROLE_WORKER, "n", 0, 0, 0, { 0 }, 0, 0, 0, NULL, 0, 0, 0, { 0 } };
         CHECK(at_encode_hello(&buf, &h) == AT_OK);
         buf.data[5]++;
         at_send(c, AT_MSG_HELLO, 0, buf.data, buf.len);

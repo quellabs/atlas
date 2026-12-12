@@ -1,6 +1,7 @@
 #include "master/census.h"
 
 #include "core/util.h"
+#include "net/block.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,8 +45,78 @@ void at_heard_clear(at_heard *h) {
     for (size_t i = 0; i < h->n; i++) {
         at_instance_free(&h->workers[i].instance);
     }
+    for (size_t i = 0; i < h->nblocks; i++) {
+        at_buf_free(&h->blocks[i]);
+    }
     free(h->workers);
+    free(h->blocks);
     memset(h, 0, sizeof *h);
+}
+
+/**
+ * Keeps one block that a worker brought, unless it was brought already.
+ *
+ * @param h  what was heard
+ * @param b  the block
+ * @param c  the certificate of who signed it
+ */
+static void keep_block(at_heard *h, const at_block *b, const at_cert *c) {
+    at_block_set one = { (at_block *)(uintptr_t)b, 1, (at_cert *)(uintptr_t)c, 1 };
+    at_buf       e   = { 0 };
+    if (at_encode_block_set(&e, &one) != AT_OK) {
+        return;
+    }
+    for (size_t i = 0; i < h->nblocks; i++) {
+        if (h->blocks[i].len == e.len && memcmp(h->blocks[i].data, e.data, e.len) == 0) {
+            at_buf_free(&e);
+            return;
+        }
+    }
+    h->blocks               = at_xrealloc(h->blocks, (h->nblocks + 1) * sizeof *h->blocks);
+    h->blocks[h->nblocks++] = e;
+}
+
+/**
+ * Keeps the blocks that a worker brought, each once, if an admin of this
+ * cluster signed them. When they count is decided when the history is put
+ * together. There is room for twice as many as the masters keep: the rest is
+ * left out, and the history then has to do without it.
+ *
+ * @param h        what was heard
+ * @param tls      our certificates
+ * @param cluster  our cluster's name
+ * @param set      an encoded at_block_set
+ */
+void at_heard_blocks(at_heard *h, at_tls *tls, const char *cluster, const at_buf *set) {
+    at_arena     arena = { 0 };
+    at_block_set m;
+    at_signer    who;
+    if (!set->len || at_decode_block_set(&arena, set->data, set->len, &m) != AT_OK) {
+        at_arena_free(&arena);
+        return;
+    }
+    for (uint32_t i = 0; i < m.nblocks && h->nblocks < 2 * AT_MAX_BLOCKS; i++) {
+        const at_cert *c = at_block_cert(&m, &m.blocks[i]);
+        if (at_block_check(tls, cluster, &m.blocks[i], c, &who)) {
+            keep_block(h, &m.blocks[i], c);
+        }
+    }
+    at_arena_free(&arena);
+}
+
+/**
+ * Gives the blocks that workers brought.
+ *
+ * @param h      what was heard
+ * @param arena  owns what is decoded
+ * @param out    room for h->nblocks sets: set to one for each block
+ */
+void at_heard_block_sets(const at_heard *h, at_arena *arena, at_block_set *out) {
+    for (size_t i = 0; i < h->nblocks; i++) {
+        if (at_decode_block_set(arena, h->blocks[i].data, h->blocks[i].len, &out[i]) != AT_OK) {
+            memset(&out[i], 0, sizeof out[i]);
+        }
+    }
 }
 
 /**

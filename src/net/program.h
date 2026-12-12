@@ -19,5 +19,6 @@ int  at_program_sign(at_program *p, const char *ca_dir, uint8_t signature[AT_MAX
 int  at_program_signed(const at_program *p, const at_net *net);
 int  at_ca_hash(const char *purpose, const at_buf *b, uint8_t hash[AT_HASH]);
 int  at_ca_sign(const char *ca_dir, const uint8_t hash[AT_HASH], uint8_t signature[AT_MAX_SIGNATURE], size_t *len);
+int  at_key_sign(const char *path, const uint8_t hash[AT_HASH], uint8_t signature[AT_MAX_SIGNATURE], size_t *len);
 
 #endif

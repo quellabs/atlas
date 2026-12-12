@@ -17,7 +17,14 @@ struct mbedtls_x509_crt;
 at_tls *at_tls_load_page(const char *dir);
 int     at_tls_cluster_of(const struct mbedtls_x509_crt *cert, char *out, size_t size);
 
+/* Who signed something, as their certificate says. */
+typedef struct {
+    char     role[AT_TLS_NAME_MAX + 1], id[AT_TLS_NAME_MAX + 1];
+    uint64_t made, expires; /* seconds since 1970 */
+} at_signer;
+
 int at_tls_signed(at_tls *t, const uint8_t hash[32], const uint8_t *signature, size_t len);
+int at_tls_check_signer(at_tls *t, const uint8_t *der, size_t len, const uint8_t hash[32], const uint8_t *signature, size_t sig_len, at_signer *who);
 
 at_tls_session *at_tls_open(at_tls *t, int server);
 void            at_tls_close(at_tls_session *s);

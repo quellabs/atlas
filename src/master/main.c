@@ -11,6 +11,7 @@
 #include "master/census.h"
 #include "master/logins.h"
 #include "master/replica.h"
+#include "net/block.h"
 #include "net/instance.h"
 #include "net/seal.h"
 #include "upgrade/install.h"
@@ -30,8 +31,6 @@
 #ifndef GO_BACK_MS
 #define GO_BACK_MS (10 * 60 * 1000)
 #endif
-
-#define CLOCK_MAX 3600 /* seconds that the clock of an admin may differ from ours */
 
 /* Their numbers are saved, so they never change. */
 enum record {
@@ -184,6 +183,42 @@ static void send_start(const at_cluster_task *t) {
     at_buf b = { 0 };
     if (l && at_encode_task_start(&b, &t->spec) == AT_OK) {
         at_peer_send(l->peer, AT_MSG_TASK_START, 0, &b);
+    }
+    at_buf_free(&b);
+}
+
+/**
+ * Encodes the blocks that workers keep.
+ *
+ * @param b  set to them
+ * @return   nonzero on success
+ */
+static int encode_block_set(at_buf *b) {
+    at_arena     arena = { 0 };
+    at_block_set s;
+    at_cluster_block_set(cluster, &arena, &s);
+    int ok = at_encode_block_set(b, &s) == AT_OK;
+    free(s.blocks);
+    free(s.certs);
+    at_arena_free(&arena);
+    return ok;
+}
+
+/**
+ * Gives workers the blocks to keep, in case all masters are lost: one that was
+ * just accepted, or all of them once a block is added.
+ *
+ * @param only  the worker's link, or NULL for all
+ */
+static void send_block_set(const link *only) {
+    at_buf b = { 0 };
+    if (!encode_block_set(&b)) {
+        return;
+    }
+    for (const link *l = links; l; l = l->next) {
+        if ((only ? l == only : l->role == AT_ROLE_WORKER && is_accepted(l)) && l->role == AT_ROLE_WORKER) {
+            at_peer_send(l->peer, AT_MSG_BLOCK_SET, 0, &b);
+        }
     }
     at_buf_free(&b);
 }
@@ -493,6 +528,7 @@ static void apply_admit(const at_record *r) {
         } else if (at_peer_accept(l->peer, granted) == AT_OK) {
             at_log("%s %s connected, epoch %llu", l->role == AT_ROLE_WORKER ? "worker" : "manager", r->id,
                    (unsigned long long)granted);
+            send_block_set(l);
         }
         return;
     }
@@ -772,26 +808,53 @@ static void apply_remove_node(const at_record *r) {
 }
 
 /**
+ * Reads one block that an admin signed, with their certificate, and finds out
+ * who that is. Every master finds the same: it depends on the CA alone.
+ *
+ * @param data   an encoded at_block_set of one block
+ * @param len    its length
+ * @param arena  owns what is decoded
+ * @param set    set to the block
+ * @param who    set to who signed it
+ * @param info   set to what it does, and who did it; it points into who
+ * @return       nonzero if it is valid
+ */
+static int read_block(const uint8_t *data, size_t len, at_arena *arena, at_block_set *set, at_signer *who, at_block_info *info) {
+    if (at_decode_block_set(arena, data, len, set) != AT_OK || set->nblocks != 1 || set->ncerts != 1) {
+        return 0;
+    }
+    const at_block *b = &set->blocks[0];
+    if (!at_block_check(at_net_tls(net), at_net_cluster(net), b, &set->certs[0], who)) {
+        return 0;
+    }
+    *info = (at_block_info){ b->id, b->blocked, b->until, who->id, who->made, b->at };
+    return 1;
+}
+
+/**
  * Applies R_BLOCK: blocks certificates, or undoes that, and tells whoever
  * wanted it. From here on they are of no use, also to those who are connected.
  *
  * @param r  the record
  */
 static void apply_block(const at_record *r) {
-    at_arena arena = { 0 };
-    at_block m;
-    char     message[256];
-    if (at_decode_block(&arena, r->data, r->len, &m) != AT_OK) {
+    at_arena      arena = { 0 };
+    at_block_set  set;
+    at_signer     who;
+    at_block_info m;
+    char          message[256];
+    if (!read_block(r->data, r->len, &arena, &set, &who, &m)) {
         at_arena_free(&arena);
         return;
     }
-    at_cluster_block(cluster, &m);
+    at_cluster_block(cluster, &m, &set.blocks[0], &set.certs[0]);
     size_t n = disconnect_blocked();
     if (r->num == blocking) {
         blocking = 0;
     }
     if (replica && at_replica_leading(replica)) {
         at_log("%s %s the certificates for %s", m.by, m.blocked ? "blocked" : "unblocked", m.id);
+        send_block_set(NULL);
     }
 
     if (!m.blocked) {
@@ -810,16 +873,41 @@ static void apply_block(const at_record *r) {
 }
 
 /**
+ * Replaces the blocks by the history that a recovery starts from. Every master
+ * finds the same in it: what is valid depends on the CA alone.
+ *
+ * @param history  the history
+ */
+static void start_history(const at_block_set *history) {
+    at_cluster_clear_blocks(cluster);
+    for (uint32_t i = 0; i < history->nblocks; i++) {
+        const at_block *b    = &history->blocks[i];
+        const at_cert  *cert = at_block_cert(history, b);
+        at_signer       who;
+        if (at_block_check(at_net_tls(net), at_net_cluster(net), b, cert, &who)) {
+            at_block_info info = { b->id, b->blocked, b->until, who.id, who.made, b->at };
+            at_cluster_block(cluster, &info, b, cert);
+        }
+    }
+}
+
+/**
  * Applies R_RECOVERY: this is a new instance of the cluster, which every node
  * has to join. Tells whoever recovered it. See docs/recovery.md.
  *
  * @param r  the record
  */
 static void apply_recovery(const at_record *r) {
-    uint64_t now = uv_now(at_net_loop(net));
-    if (!at_cluster_recover(cluster, r->data, r->len)) {
+    uint64_t     now   = uv_now(at_net_loop(net));
+    at_arena     arena = { 0 };
+    at_recovered m;
+    at_buf       chain = { 0 };
+    if (at_decode_recovered(&arena, r->data, r->len, &m) != AT_OK || at_encode_chain(&chain, &m.chain) != AT_OK || !at_cluster_recover(cluster, chain.data, chain.len)) {
         at_die("the journal holds a recovery that is not valid");
     }
+    start_history(&m.history);
+    at_buf_free(&chain);
+    at_arena_free(&arena);
     if (r->num > (uint64_t)cluster->version) {
         at_cluster_set_version(cluster, r->num);
     }
@@ -1147,6 +1235,56 @@ static int must_wait(link *l, const at_node_report *m) {
     return 1;
 }
 
+static int block_fits(const at_block_set *m);
+
+/**
+ * Records one block that a worker brought late, if it is valid and newer than
+ * what we have for its ID, as a block that an admin makes now.
+ *
+ * @param node  the worker's node
+ * @param set   what it brought
+ * @param b     one block of that
+ */
+static void take_late_block(const char *node, const at_block_set *set, const at_block *b) {
+    const at_cert         *cert = at_block_cert(set, b);
+    const at_stored_block *last = at_cluster_find_block(cluster, b->id);
+    at_signer              who;
+    if (!at_block_check(at_net_tls(net), at_net_cluster(net), b, cert, &who) || !at_block_in_time(b, &who, (uint64_t)time(NULL))) {
+        return;
+    }
+    if ((last && last->at >= b->at) || at_cluster_is_blocked(cluster, who.id, who.made)) {
+        return;
+    }
+
+    at_block_set one = { (at_block *)(uintptr_t)b, 1, (at_cert *)(uintptr_t)cert, 1 };
+    at_buf       e   = { 0 };
+    if (block_fits(&one) && at_encode_block_set(&e, &one) == AT_OK) {
+        at_log("node %s brought a block that the recovery did not have: %s %s by %s", node, b->blocked ? "blocking" : "unblocking", b->id, who.id);
+        commit(R_BLOCK, "", 0, e.data, e.len);
+    }
+    at_buf_free(&e);
+}
+
+/**
+ * Takes the blocks that a worker brought after a recovery, which it kept from
+ * an instance before: the recovery may have missed them. They apply from now
+ * on; they do not change the recovery's history. See docs/recovery.md.
+ *
+ * @param l  the worker's link
+ * @param f  the message, an at_block_set
+ */
+static void take_late_blocks(const link *l, const at_frame *f) {
+    const at_instance *in    = at_peer_instance(l->peer);
+    at_arena           arena = { 0 };
+    at_block_set       m;
+    if (cluster->chain.n && (is_before(in->instance) || is_before(in->from)) && at_decode_block_set(&arena, f->data, f->len, &m) == AT_OK) {
+        for (uint32_t i = 0; i < m.nblocks; i++) {
+            take_late_block(at_peer_id(l->peer), &m, &m.blocks[i]);
+        }
+    }
+    at_arena_free(&arena);
+}
+
 /**
  * Notes what a worker says about itself while no master leads, for a recovery.
  * It is told to try again later.
@@ -1160,6 +1298,7 @@ static void listen_to(const at_peer *p) {
     }
     int valid = !in->instance || at_chain_valid(at_net_tls(net), at_net_cluster(net), in->instance, in->generation, in->chain, in->nchain);
     at_heard_note(&heard, at_peer_id(p), in, at_peer_containers(p), valid);
+    at_heard_blocks(&heard, at_net_tls(net), at_net_cluster(net), &in->blocks);
 }
 
 /* ---- upgrading ---- */
@@ -1808,46 +1947,89 @@ static const char *need_master(const char *id, int removing) {
 }
 
 /**
- * Completes a block that an admin wants, with who does it and when, and checks
- * whether it can be done.
+ * Checks whether workers could still keep the blocks with one more.
  *
- * @param l  the admin's link
- * @param m  the block
- * @return   NULL, or why not
+ * @param m  the new block, with its certificate
+ * @return   nonzero if they could
  */
-static const char *complete_block(const link *l, at_block *m) {
-    const at_conn         *c    = at_peer_conn(l->peer);
-    const at_stored_block *last = at_cluster_find_block(cluster, m->id);
-    uint64_t               now  = (uint64_t)time(NULL);
-    m->by                       = at_conn_peer_id(c);
-    m->by_made                  = at_conn_peer_made(c);
-    m->at                       = now;
-    if (!m->by) {
-        return "this cluster has no certificates";
-    }
-    if (!m->blocked) {
-        m->until = 0; /* that counts for blocking only */
-        return NULL;
-    }
-    if (m->until > now + CLOCK_MAX || m->until < now - CLOCK_MAX) {
+static int block_fits(const at_block_set *m) {
+    at_arena     arena = { 0 };
+    at_block_set s;
+    at_cluster_block_set(cluster, &arena, &s);
+    s.blocks              = at_xrealloc(s.blocks, (s.nblocks + 1) * sizeof *s.blocks);
+    s.certs               = at_xrealloc(s.certs, (s.ncerts + 1) * sizeof *s.certs);
+    s.blocks[s.nblocks++] = m->blocks[0];
+    s.certs[s.ncerts++]   = m->certs[0];
+
+    int fits = at_block_set_fits(&s);
+    free(s.blocks);
+    free(s.certs);
+    at_arena_free(&arena);
+    return fits;
+}
+
+/**
+ * Checks the time up to which a block blocks. The admin's program worked it
+ * out, and signed it: it is checked here, not changed.
+ *
+ * @param b    the block
+ * @param who  the admin who signed it
+ * @param now  our time
+ * @return     NULL, or why it cannot be done
+ */
+static const char *check_until(const at_block *b, const at_signer *who, uint64_t now) {
+    const at_stored_block *last = at_cluster_find_block(cluster, b->id);
+    int                    self = strcmp(b->id, who->id) == 0; /* then it ends before the certificate in use */
+    if (b->until > now + AT_CLOCK_MAX || (!self && b->until + AT_CLOCK_MAX < now)) {
         return "your clock and that of the leading master differ by more than an hour";
+    }
+    if (last && b->until < last->until) {
+        return "it was blocked up to a later time already; is your clock behind?";
+    }
+
+    /* Whoever does it does not shut themselves out. */
+    if (self && (b->until >= who->made || (last && last->until >= who->made))) {
+        return "that would block the certificate that you use now; make a new one first";
     }
     if (!last && at_cluster_count_blocks(cluster) >= AT_MAX_BLOCKS) {
         return "there are too many already";
     }
-
-    /* Whoever does it does not shut themselves out. */
-    if (strcmp(m->id, m->by) == 0) {
-        m->until = m->until < m->by_made ? m->until : m->by_made - 1;
-        if (last && last->until >= m->by_made) {
-            return "that would block the certificate that you use now; make a new one first";
-        }
-    }
-    return need_master(m->id, 0);
+    return need_master(b->id, 0);
 }
 
 /**
- * Handles an admin's wish to block certificates, or to undo that.
+ * Checks a block that an admin signed: by an admin of this cluster whose
+ * certificate is valid and not blocked, now, and whose clock is about ours.
+ *
+ * @param m    the block, with the admin's certificate
+ * @param who  set to the admin
+ * @return     NULL, or why it cannot be done
+ */
+static const char *check_new_block(const at_block_set *m, at_signer *who) {
+    uint64_t now = (uint64_t)time(NULL);
+    if (!at_net_tls(net)) {
+        return "this cluster has no certificates";
+    }
+    if (m->nblocks != 1 || m->ncerts != 1 || !at_block_check(at_net_tls(net), at_net_cluster(net), &m->blocks[0], &m->certs[0], who)) {
+        return "it is not signed with the key of an admin of this cluster";
+    }
+    if (who->expires < now || at_cluster_is_blocked(cluster, who->id, who->made)) {
+        return "the certificate that signed it has expired, or is blocked";
+    }
+
+    const at_block *b = &m->blocks[0];
+    if (b->at > now + AT_CLOCK_MAX || b->at + AT_CLOCK_MAX < now) {
+        return "your clock and that of the leading master differ by more than an hour";
+    }
+    if (!block_fits(m)) {
+        return "workers could not keep that many blocks";
+    }
+    return b->blocked ? check_until(b, who, now) : NULL;
+}
+
+/**
+ * Handles an admin's wish to block certificates, or to undo that, which they
+ * signed.
  *
  * @param l      the admin's link
  * @param f      the message
@@ -1855,22 +2037,21 @@ static const char *complete_block(const link *l, at_block *m) {
  * @return       0 if the message is not acceptable
  */
 static int got_block(const link *l, const at_frame *f, at_arena *arena) {
-    at_block m;
-    at_buf   b = { 0 };
-    if (at_decode_block(arena, f->data, f->len, &m) != AT_OK) {
+    at_block_set m;
+    at_signer    who;
+    if (at_decode_block_set(arena, f->data, f->len, &m) != AT_OK) {
         return 0;
     }
 
-    const char *error = complete_block(l, &m);
+    const char *error = check_new_block(&m, &who);
     if (error) {
         send_outcome(l, AT_MSG_BLOCK, f->request_id, 0, error);
-    } else if (!m.blocked && !at_cluster_is_blocked(cluster, m.id, 0)) {
+    } else if (!m.blocks[0].blocked && !at_cluster_is_blocked(cluster, m.blocks[0].id, 0)) {
         send_outcome(l, AT_MSG_BLOCK, f->request_id, 1, "it was not blocked"); /* or this is asked again, as the answer was lost */
-    } else if (at_encode_block(&b, &m) == AT_OK) {
+    } else {
         blocking = l->nonce;
-        commit(R_BLOCK, "", l->nonce, b.data, b.len);
+        commit(R_BLOCK, "", l->nonce, f->data, f->len);
     }
-    at_buf_free(&b);
     return 1;
 }
 
@@ -1881,9 +2062,9 @@ static int got_block(const link *l, const at_frame *f, at_arena *arena) {
  * @param f  the message
  */
 static void list_blocks(const link *l, const at_frame *f) {
-    at_block     *all  = at_xcalloc(cluster->nblocks + 1, sizeof *all);
-    at_block_list list = { all, (uint32_t)cluster->nblocks };
-    at_buf        b    = { 0 };
+    at_block_info *all  = at_xcalloc(cluster->nblocks + 1, sizeof *all);
+    at_block_list  list = { all, (uint32_t)cluster->nblocks };
+    at_buf         b    = { 0 };
     for (size_t i = 0; i < cluster->nblocks; i++) {
         all[i] = at_cluster_show_block(&cluster->blocks[i]);
     }
@@ -1935,6 +2116,50 @@ static void list_heard(at_census *m, const at_instance *follow) {
 }
 
 /**
+ * Puts together the block history that a recovery would start from: from the
+ * blocks that workers brought, and those in our journal.
+ *
+ * @param arena    owns what is decoded
+ * @param out      set to the history; free it with at_block_set_free
+ * @param records  set to how many valid blocks it was made of
+ * @return         nonzero if it is small enough to keep
+ */
+static int make_history(at_arena *arena, at_block_set *out, uint32_t *records) {
+    size_t        n    = heard.nblocks;
+    at_block_set *sets = at_xcalloc(n + 1, sizeof *sets);
+    at_heard_block_sets(&heard, arena, sets);
+    at_cluster_block_set(cluster, arena, &sets[n]);
+
+    int ok = at_block_history(at_net_tls(net), at_net_cluster(net), sets, n + 1, (uint64_t)time(NULL), out, records);
+    free(sets[n].blocks);
+    free(sets[n].certs);
+    free(sets);
+    return ok;
+}
+
+/**
+ * Fills in what a census says of a cluster that no master leads: which
+ * instance a recovery would follow, and from which blocks.
+ *
+ * @param m        the census
+ * @param journal  the instance of our journal, or NULL
+ * @param arena    owns what is decoded
+ * @param why      set to why there is no instance to follow
+ * @param size     room in why
+ */
+static void lost_census(at_census *m, const at_instance *journal, at_arena *arena, char *why, size_t size) {
+    const at_instance *follow = at_heard_follow(&heard, journal, why, size);
+    if (follow && !make_history(arena, &m->history, &m->records)) {
+        snprintf(why, size, "the blocks that workers keep are too many to start from");
+        follow = NULL;
+    }
+    m->state             = AT_CENSUS_LOST;
+    m->follow            = follow ? follow->instance : 0;
+    m->follow_generation = follow ? follow->generation : 0;
+    list_heard(m, follow);
+}
+
+/**
  * Tells an admin what matters for a recovery: whether a master leads, and if
  * none does, which workers have reported and which instance a recovery would
  * follow.
@@ -1945,9 +2170,9 @@ static void list_heard(at_census *m, const at_instance *follow) {
 static void answer_census(const link *l, const at_frame *f) {
     at_census          m = { 0 };
     at_instance        own;
+    at_arena           arena    = { 0 };
     char               why[512] = "";
     const at_instance *journal  = journal_instance(&own);
-    const at_instance *follow   = NULL;
     m.journal                   = journal != NULL;
     m.instance                  = journal ? journal->instance : 0;
     m.generation                = journal ? journal->generation : 0;
@@ -1958,11 +2183,7 @@ static void answer_census(const link *l, const at_frame *f) {
     } else if (at_replica_has_leader(replica)) {
         m.state = AT_CENSUS_FOLLOWS;
     } else {
-        m.state             = AT_CENSUS_LOST;
-        follow              = at_heard_follow(&heard, journal, why, sizeof why);
-        m.follow            = follow ? follow->instance : 0;
-        m.follow_generation = follow ? follow->generation : 0;
-        list_heard(&m, follow);
+        lost_census(&m, journal, &arena, why, sizeof why);
     }
 
     at_buf b = { 0 };
@@ -1972,6 +2193,8 @@ static void answer_census(const link *l, const at_frame *f) {
     at_buf_free(&b);
     free(m.workers);
     free(m.missing);
+    at_block_set_free(&m.history);
+    at_arena_free(&arena);
     at_instance_free(&own);
 }
 
@@ -1996,17 +2219,20 @@ static void own_address(const link *l, char *out, size_t size) {
 
 /**
  * Checks a recovery statement: it follows the instance that the workers said,
- * our CA signed it, and it starts from no block history.
+ * our CA signed it, and it has the hash of the block history that comes with
+ * it. That history is the one the admin was shown: it is taken as it is, also
+ * if more workers reported since.
  *
- * @param m       the statement
+ * @param r       the statement, with its history
  * @param follow  the instance to follow
  * @param chain   set to the new instance's chain, to be freed
  * @return        NULL, or why it is refused
  */
-static const char *check_statement(const at_recovery *m, const at_instance *follow, at_chain *chain) {
-    static const uint8_t none[AT_HASH] = { 0 };
-    chain->n                           = follow->nchain + 1;
-    chain->statements                  = at_xcalloc(chain->n, sizeof *chain->statements);
+static const char *check_statement(const at_recover *r, const at_instance *follow, at_chain *chain) {
+    const at_recovery *m = &r->statement;
+    uint8_t            hash[AT_HASH];
+    chain->n          = follow->nchain + 1;
+    chain->statements = at_xcalloc(chain->n, sizeof *chain->statements);
     memcpy(chain->statements, follow->chain, follow->nchain * sizeof *chain->statements);
     chain->statements[follow->nchain] = *m;
 
@@ -2016,7 +2242,10 @@ static const char *check_statement(const at_recovery *m, const at_instance *foll
     if (!at_chain_valid(at_net_tls(net), at_net_cluster(net), m->instance, m->generation, chain->statements, chain->n)) {
         return "the statement is not signed by this cluster's CA, or is not of this cluster";
     }
-    return memcmp(m->blocks, none, AT_HASH) != 0 ? "the statement starts from a block history that this master was not given" : NULL;
+    if (!at_block_set_fits(&r->history) || !at_block_set_hash(&r->history, hash) || memcmp(m->blocks, hash, AT_HASH) != 0) {
+        return "the statement does not have the hash of the block history that came with it";
+    }
+    return NULL;
 }
 
 /**
@@ -2024,14 +2253,17 @@ static const char *check_statement(const at_recovery *m, const at_instance *foll
  * is RECOVERY, with its chain.
  *
  * @param l      the admin's link
- * @param m      the statement
+ * @param rec    the statement, with its block history
  * @param chain  the new instance's chain
  */
-static void start_instance(const link *l, const at_recovery *m, const at_chain *chain) {
-    char   address[AT_ADDR_MAX + 1];
-    at_buf b = { 0 };
-    if (at_encode_chain(&b, chain) != AT_OK) {
-        send_outcome(l, AT_MSG_RECOVER, 0, 0, "the chain is too long");
+static void start_instance(const link *l, const at_recover *rec, const at_chain *chain) {
+    const at_recovery *m = &rec->statement;
+    char               address[AT_ADDR_MAX + 1];
+    at_recovered       first = { *chain, rec->history };
+    at_buf             b     = { 0 };
+    if (at_encode_recovered(&b, &first) != AT_OK || b.len > AT_MAX_RECORD) {
+        send_outcome(l, AT_MSG_RECOVER, 0, 0, "the chain and the block history are too long");
+        at_buf_free(&b);
         return;
     }
 
@@ -2056,13 +2288,13 @@ static void start_instance(const link *l, const at_recovery *m, const at_chain *
  * @return       0 if the message is not acceptable
  */
 static int recover(const link *l, const at_frame *f, at_arena *arena) {
-    at_recovery        m;
+    at_recover         m;
     at_instance        own;
     at_chain           chain    = { 0 };
     char               why[512] = "";
     const char        *error    = NULL;
     const at_instance *follow   = NULL;
-    if (at_decode_recovery(arena, f->data, f->len, &m) != AT_OK) {
+    if (at_decode_recover(arena, f->data, f->len, &m) != AT_OK) {
         return 0;
     }
 
@@ -2241,6 +2473,7 @@ static void on_hello(at_peer *p, uint64_t epoch, void *ctx) {
         at_peer_reject(p, AT_REJECT_DENIED, NULL, "this manager ID is reserved");
     } else if (epoch && at_fence_current(cluster->fence, l->role, id, epoch)) {
         at_peer_accept(p, epoch); /* a reconnect changes nothing */
+        send_block_set(l);
     } else if (!epoch && at_peer_standby(p) && find_peer(l->role, id)) {
         char where[64];
         at_peer_address(find_peer(l->role, id)->peer, where, sizeof where);
@@ -2312,6 +2545,10 @@ static int from_worker(link *l, const at_frame *f, at_arena *arena) {
         if (!l->reported) {
             commit(R_ADOPT, id, 0, f->data, f->len);
         }
+        return 1;
+    }
+    if (f->type == AT_MSG_BLOCK_SET) {
+        take_late_blocks(l, f);
         return 1;
     }
     if (f->type == AT_MSG_TASK_STATUS && (l->asked || l->held) && !l->reported) {

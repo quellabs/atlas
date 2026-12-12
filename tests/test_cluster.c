@@ -511,9 +511,17 @@ static void seen(uint64_t epoch, const char *id) {
     at_cluster_task_seen(c, epoch, &ref);
 }
 
+static const uint8_t der[] = { 1, 2, 3 }, der2[] = { 4, 5 }; /* certificates; the state does not check them */
+
+static void block_by(const char *id, int blocked, uint64_t until, const uint8_t *cert, size_t len) {
+    at_block      b    = { "prod", id, (uint8_t)blocked, blocked ? until : 0, 6, { 0 }, NULL, 0 };
+    at_block_info info = { id, (uint8_t)blocked, until, "alice", 5, 6 };
+    at_cert       who  = { cert, (uint32_t)len };
+    at_cluster_block(c, &info, &b, &who);
+}
+
 static void block(const char *id, int blocked, uint64_t until) {
-    at_block b = { id, (uint8_t)blocked, until, "alice", 5, 6 };
-    at_cluster_block(c, &b);
+    block_by(id, blocked, until, der, sizeof der);
 }
 
 static void copy_to(int kind, const char *id, uint64_t num, const uint8_t *data, size_t len, void *ctx) {
@@ -541,13 +549,24 @@ static void test_blocks(void) {
     CHECK(strcmp(at_cluster_node(copy, "n1")->address, "10.0.0.7") == 0);
     CHECK(copy->nblocks == 4 && at_cluster_is_blocked(copy, "n1", 100) && !copy->blocks[2].blocked);
     CHECK(strcmp(copy->blocks[2].by, "alice") == 0 && copy->blocks[2].by_made == 5 && copy->blocks[2].at == 6);
+    CHECK(copy->ncerts == 1 && copy->certs[0].len == 3);
     at_cluster_free(copy);
+
+    /* Workers keep the last one for each ID, with the certificate of who signed it. */
+    block_by("n3", 1, 70, der2, sizeof der2);
+    at_arena     arena = { 0 };
+    at_block_set set;
+    at_cluster_block_set(c, &arena, &set);
+    CHECK(set.nblocks == 2 && set.blocks[0].until == 60 && !strcmp(set.blocks[1].id, "n3") && set.ncerts == 2 && set.certs[1].len == 2);
+    free(set.blocks);
+    free(set.certs);
+    at_arena_free(&arena);
 
     /* What counts is kept, whatever is done after it. */
     for (int i = 0; i < AT_MAX_BLOCKS + 10; i++) {
         block("n2", i % 2, 10);
     }
-    CHECK(at_cluster_count_blocks(c) == 2 && c->nblocks == AT_MAX_BLOCKS && at_cluster_is_blocked(c, "n1", 100) && at_cluster_is_blocked(c, "n2", 10));
+    CHECK(at_cluster_count_blocks(c) == 3 && c->nblocks == AT_MAX_BLOCKS && at_cluster_is_blocked(c, "n1", 100) && at_cluster_is_blocked(c, "n2", 10));
 }
 
 static void test_managers(void) {

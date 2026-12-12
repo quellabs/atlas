@@ -77,7 +77,7 @@ void at_cluster_free(at_cluster *c) {
     for (size_t i = 0; i < c->ndocuments; i++) {
         free(c->documents[i].data);
     }
-    free(c->blocks);
+    at_cluster_clear_blocks(c);
     free(c->documents);
     at_arena_free(&c->chain_arena);
     at_buf_free(&c->chain_data);
@@ -696,6 +696,32 @@ size_t at_cluster_count_blocks(const at_cluster *c) {
 }
 
 /**
+ * Forgets the certificates that no block names any more.
+ *
+ * @param c  the cluster
+ */
+static void forget_certs(at_cluster *c) {
+    size_t kept = 0;
+    for (size_t i = 0; i < c->ncerts; i++) {
+        int used = 0;
+        for (size_t k = 0; k < c->nblocks; k++) {
+            used = used || c->blocks[k].cert == i;
+        }
+        if (!used) {
+            at_buf_free(&c->certs[i]);
+            continue;
+        }
+
+        /* Those after it move up. */
+        for (size_t k = 0; k < c->nblocks; k++) {
+            c->blocks[k].cert = c->blocks[k].cert == i ? kept : c->blocks[k].cert;
+        }
+        c->certs[kept++] = c->certs[i];
+    }
+    c->ncerts = kept;
+}
+
+/**
  * Forgets the oldest block that has been followed by another for the same ID.
  *
  * @param c  the cluster
@@ -703,33 +729,104 @@ size_t at_cluster_count_blocks(const at_cluster *c) {
 static void forget_block(at_cluster *c) {
     for (size_t i = 0; i < c->nblocks; i++) {
         if (at_cluster_find_block(c, c->blocks[i].id) != &c->blocks[i]) {
+            at_buf_free(&c->blocks[i].record);
             c->nblocks--;
             memmove(c->blocks + i, c->blocks + i + 1, (c->nblocks - i) * sizeof *c->blocks);
+            forget_certs(c);
             return;
         }
     }
 }
 
 /**
- * Blocks the certificates for an ID, or undoes that. The time up to which they
- * are blocked never goes back.
+ * Finds a certificate that is kept, or keeps it.
  *
- * @param c  the cluster
- * @param b  what to do
+ * @param c     the cluster
+ * @param cert  the certificate
+ * @return      its place
  */
-void at_cluster_block(at_cluster *c, const at_block *b) {
-    const at_stored_block *last = at_cluster_find_block(c, b->id);
-    at_stored_block        s    = { .blocked = b->blocked, .until = b->until, .by_made = b->by_made, .at = b->at };
-    snprintf(s.id, sizeof s.id, "%s", b->id);
-    snprintf(s.by, sizeof s.by, "%s", b->by);
+static size_t keep_cert(at_cluster *c, const at_cert *cert) {
+    for (size_t i = 0; i < c->ncerts; i++) {
+        if (c->certs[i].len == cert->len && memcmp(c->certs[i].data, cert->data, cert->len) == 0) {
+            return i;
+        }
+    }
+    c->certs            = at_xrealloc(c->certs, (c->ncerts + 1) * sizeof *c->certs);
+    c->certs[c->ncerts] = (at_buf){ 0 };
+    at_buf_add(&c->certs[c->ncerts], cert->data, cert->len);
+    return c->ncerts++;
+}
+
+/**
+ * Blocks the certificates for an ID, or undoes that. The time up to which they
+ * are blocked never goes back. The caller has checked the block.
+ *
+ * @param c     the cluster
+ * @param info  what it does, and who did it
+ * @param b     the block as the admin signed it
+ * @param cert  the admin's certificate
+ */
+void at_cluster_block(at_cluster *c, const at_block_info *info, const at_block *b, const at_cert *cert) {
+    const at_stored_block *last = at_cluster_find_block(c, info->id);
+    at_stored_block        s    = { .blocked = info->blocked, .until = info->until, .by_made = info->by_made, .at = info->at };
+    snprintf(s.id, sizeof s.id, "%s", info->id);
+    snprintf(s.by, sizeof s.by, "%s", info->by);
     if (last && last->until > s.until) {
         s.until = last->until;
     }
+    if (at_encode_block(&s.record, b) != AT_OK) {
+        at_die("cannot keep the block of %s", info->id);
+    }
 
+    s.cert                  = keep_cert(c, cert);
     c->blocks               = at_xrealloc(c->blocks, (c->nblocks + 1) * sizeof *c->blocks);
     c->blocks[c->nblocks++] = s;
     if (c->nblocks > AT_MAX_BLOCKS) {
         forget_block(c);
+    }
+}
+
+/**
+ * Forgets all blocks, as a recovery starts from a history of its own.
+ *
+ * @param c  the cluster
+ */
+void at_cluster_clear_blocks(at_cluster *c) {
+    for (size_t i = 0; i < c->nblocks; i++) {
+        at_buf_free(&c->blocks[i].record);
+    }
+    for (size_t i = 0; i < c->ncerts; i++) {
+        at_buf_free(&c->certs[i]);
+    }
+    free(c->blocks);
+    free(c->certs);
+    c->blocks  = NULL;
+    c->certs   = NULL;
+    c->nblocks = c->ncerts = 0;
+}
+
+/**
+ * Makes the blocks that workers keep: for each ID the last, with the
+ * certificates of who signed them.
+ *
+ * @param c      the cluster
+ * @param arena  owns what is decoded
+ * @param out    set to the blocks; free its lists with free()
+ */
+void at_cluster_block_set(const at_cluster *c, at_arena *arena, at_block_set *out) {
+    memset(out, 0, sizeof *out);
+    out->blocks = at_xcalloc(c->nblocks + 1, sizeof *out->blocks);
+    out->certs  = at_xcalloc(c->ncerts + 1, sizeof *out->certs);
+    for (size_t i = 0; i < c->ncerts; i++) {
+        out->certs[i] = (at_cert){ c->certs[i].data, (uint32_t)c->certs[i].len };
+    }
+    out->ncerts = (uint32_t)c->ncerts;
+
+    for (size_t i = 0; i < c->nblocks; i++) {
+        const at_stored_block *s = &c->blocks[i];
+        if (at_cluster_find_block(c, s->id) == s && at_decode_block(arena, s->record.data, s->record.len, &out->blocks[out->nblocks]) == AT_OK) {
+            out->nblocks++;
+        }
     }
 }
 
@@ -752,8 +849,8 @@ int at_cluster_is_blocked(const at_cluster *c, const char *id, uint64_t made) {
  * @param b  the block, which owns the text
  * @return   the message
  */
-at_block at_cluster_show_block(const at_stored_block *b) {
-    return (at_block){ b->id, b->blocked != 0, b->until, b->by, b->by_made, b->at };
+at_block_info at_cluster_show_block(const at_stored_block *b) {
+    return (at_block_info){ b->id, b->blocked != 0, b->until, b->by, b->by_made, b->at };
 }
 
 /* ---- managers ---- */

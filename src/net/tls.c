@@ -71,20 +71,63 @@ static int read_names(const mbedtls_x509_crt *cert, char role[AT_TLS_NAME_MAX + 
 }
 
 /**
+ * Converts a time in a certificate.
+ *
+ * @param t  the time
+ * @return   the time, in seconds since 1970
+ */
+static int64_t seconds_of(const mbedtls_x509_time *t) {
+    /* Years that start in March have their leap day at the end. */
+    int64_t year  = t->mon > 2 ? t->year : t->year - 1;
+    int64_t month = (t->mon + 9) % 12;
+    int64_t days  = 365 * year + year / 4 - year / 100 + year / 400 + (153 * month + 2) / 5 + t->day - 1 - 719468;
+    return days * 86400 + t->hour * 3600 + t->min * 60 + t->sec;
+}
+
+/**
  * Tells when a certificate was made.
  *
  * @param cert  the certificate
  * @return      the time, in seconds since 1970
  */
 static uint64_t time_made(const mbedtls_x509_crt *cert) {
-    const mbedtls_x509_time *t = &cert->valid_from;
-
-    /* Years that start in March have their leap day at the end. */
-    int64_t year    = t->mon > 2 ? t->year : t->year - 1;
-    int64_t month   = (t->mon + 9) % 12;
-    int64_t days    = 365 * year + year / 4 - year / 100 + year / 400 + (153 * month + 2) / 5 + t->day - 1 - 719468;
-    int64_t seconds = days * 86400 + t->hour * 3600 + t->min * 60 + t->sec + AT_CERT_EARLY;
+    int64_t seconds = seconds_of(&cert->valid_from) + AT_CERT_EARLY;
     return seconds > 0 ? (uint64_t)seconds : 0;
+}
+
+/**
+ * Checks a certificate that comes with something that it signed: our CA made
+ * it, and its key made the signature. Whether it was valid at the time that
+ * matters is for the caller to decide: the dates are only told.
+ *
+ * @param t          our certificates
+ * @param der        the certificate
+ * @param len        its length
+ * @param hash       what was signed
+ * @param signature  the signature
+ * @param sig_len    its length
+ * @param who        set to what the certificate says
+ * @return           nonzero if both are valid
+ */
+int at_tls_check_signer(at_tls *t, const uint8_t *der, size_t len, const uint8_t hash[32], const uint8_t *signature, size_t sig_len, at_signer *who) {
+    const uint32_t   dates = MBEDTLS_X509_BADCERT_EXPIRED | MBEDTLS_X509_BADCERT_FUTURE;
+    mbedtls_x509_crt cert;
+    uint32_t         flags = 0;
+    mbedtls_x509_crt_init(&cert);
+
+    int ok = mbedtls_x509_crt_parse_der(&cert, der, len) == 0;
+    if (ok) {
+        mbedtls_x509_crt_verify(&cert, &t->ca, NULL, NULL, &flags, NULL, NULL);
+        ok = !(flags & ~dates) && read_names(&cert, who->role, who->id);
+        ok = ok && mbedtls_pk_verify(&cert.pk, MBEDTLS_MD_SHA256, hash, 32, signature, sig_len) == 0;
+    }
+    if (ok) {
+        int64_t expires = seconds_of(&cert.valid_to);
+        who->made       = time_made(&cert);
+        who->expires    = expires > 0 ? (uint64_t)expires : 0;
+    }
+    mbedtls_x509_crt_free(&cert);
+    return ok;
 }
 
 /**

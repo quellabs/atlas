@@ -108,6 +108,7 @@ void       at_client_free(at_client *c);
 int      at_client_send(at_client *c, uint16_t type, uint64_t request_id, const at_buf *payload);
 void     at_client_set_containers(at_client *c, uint32_t n);
 void     at_client_joined(at_client *c);
+void     at_client_set_blocks(at_client *c, const uint8_t *data, size_t len);
 uint64_t at_client_epoch(const at_client *c);
 int      at_client_version(const at_client *c);
 int      at_client_state(const at_client *c);

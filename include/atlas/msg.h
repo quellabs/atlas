@@ -12,16 +12,16 @@
  * understand. The two sides of a connection speak the older one's. See
  * docs/upgrade.md for when to raise these. A build may set them, for tests. */
 #ifndef AT_PROTOCOL_VERSION
-#define AT_PROTOCOL_VERSION 16
+#define AT_PROTOCOL_VERSION 17
 #endif
-#define AT_PROTOCOL_OLDEST 16
+#define AT_PROTOCOL_OLDEST 17
 
 /* The same for what the masters save, which they all have to agree on. It has
  * nothing to do with the language. */
 #ifndef AT_STATE_VERSION
-#define AT_STATE_VERSION 6
+#define AT_STATE_VERSION 7
 #endif
-#define AT_STATE_OLDEST 6
+#define AT_STATE_OLDEST 7
 
 #define AT_ID_MAX             63 /* [a-z0-9][a-z0-9._-]* */
 #define AT_TEXT_MAX           1024
@@ -43,10 +43,12 @@
 #define AT_MAX_REPORTED_TASKS 4096
 #define AT_MAX_CHAIN          256 /* recoveries of one cluster */
 #define AT_MAX_MASTERS        9
-#define AT_MAX_BLOCKS         4096 /* of certificates, with those that were undone */
-#define AT_MAX_MANAGERS       4096 /* in a list */
-#define AT_MAX_CENSUS         4096 /* workers that report to a master that has lost its cluster, and nodes that do not */
-#define AT_MAX_ENTRIES        1024 /* of Raft's log, in a message */
+#define AT_MAX_BLOCKS         4096           /* of certificates, with those that were undone */
+#define AT_MAX_BLOCK_SET      (512u * 1024u) /* bytes: the blocks that workers keep, encoded */
+#define AT_MAX_CERT           4096           /* bytes of a certificate */
+#define AT_MAX_MANAGERS       4096           /* in a list */
+#define AT_MAX_CENSUS         4096           /* workers that report to a master that has lost its cluster, and nodes that do not */
+#define AT_MAX_ENTRIES        1024           /* of Raft's log, in a message */
 #define AT_ADDR_MAX           63
 #define AT_MAX_RECORD         (AT_FRAME_MAX_PAYLOAD - 4096u) /* a claim or such; a little less than fits in a frame, so that it fits in other messages */
 #define AT_MAX_DOCUMENT       (512u * 1024u)
@@ -86,6 +88,11 @@ enum at_msg_type {
     /* After a recovery: the worker's tasks have been taken over, and its node is up. It forgets
      * the instance it came from. Empty. */
     AT_MSG_JOINED = 0x020b, /* master -> worker */
+    /* The blocks that a worker keeps, in case all masters are lost: see docs/recovery.md. An
+     * at_block_set: master -> worker, all of them, after WELCOME and whenever one is added; and
+     * worker -> master after WELCOME, while it comes from an instance before, so that the master
+     * learns those that it did not have. */
+    AT_MSG_BLOCK_SET = 0x020c,
     /* Managers */
     AT_MSG_CLAIM        = 0x0300, /* manager -> master */
     AT_MSG_CLAIM_RESULT = 0x0301, /* master -> manager */
@@ -121,14 +128,14 @@ enum at_msg_type {
     AT_MSG_MANAGERS       = 0x040a, /* admin -> master (empty), and an at_manager_list back */
     AT_MSG_MANAGER_REMOVE = 0x040b, /* admin -> master: an at_document without data; and an at_master_result
                                 * back: how many tasks are being stopped, or why it was refused */
-    AT_MSG_BLOCK          = 0x040c, /* admin -> master: an at_block, without who and when; and an
-                                * at_master_result back */
+    AT_MSG_BLOCK          = 0x040c, /* admin -> master: an at_block_set of one block, which the admin
+                                * signed; and an at_master_result back */
     AT_MSG_BLOCKS         = 0x040d, /* admin -> master (empty), and an at_block_list back */
     AT_MSG_NODE_REMOVE    = 0x040e, /* admin -> master: an at_document without data, named after the node;
                                      * and an at_master_result back */
     /* Recovering a cluster whose masters are lost: see docs/recovery.md. */
     AT_MSG_CENSUS    = 0x040f, /* admin -> master (empty), and an at_census back */
-    AT_MSG_RECOVER   = 0x0410, /* admin -> master: an at_recovery; and an at_master_result back */
+    AT_MSG_RECOVER   = 0x0410, /* admin -> master: an at_recover; and an at_master_result back */
     AT_MSG_RECOVERED = 0x0411, /* admin -> master (empty): claims may be made again; and an
                                 * at_master_result back */
     /* Masters */
@@ -207,6 +214,58 @@ typedef struct {
     uint32_t     n;
 } at_chain;
 
+/* ---- blocked certificates ---- */
+
+/* Blocks the certificates for an ID, or undoes that, as an admin signs it with
+ * their own key: see docs/security.md and docs/recovery.md. Times are in
+ * seconds since 1970. */
+typedef struct {
+    const char    *cluster;
+    const char    *id;
+    uint8_t        blocked;        /* 0: not any more */
+    uint64_t       until;          /* those made up to then; 0 to unblock */
+    uint64_t       at;             /* when, by the admin's clock */
+    uint8_t        admin[AT_HASH]; /* the hash of the admin's certificate */
+    const uint8_t *signature;
+    uint32_t       signature_len;
+} at_block;
+
+/* A certificate, in DER. */
+typedef struct {
+    const uint8_t *data;
+    uint32_t       len;
+} at_cert;
+
+/* Blocks, with the certificates of the admins who signed them. */
+typedef struct {
+    at_block *blocks;
+    uint32_t  nblocks;
+    at_cert  *certs;
+    uint32_t  ncerts;
+} at_block_set;
+
+/* A block as people see it. */
+typedef struct {
+    const char *id;
+    uint8_t     blocked;
+    uint64_t    until;   /* for those that are undone, as it was */
+    const char *by;      /* the admin who did this, as in their certificate */
+    uint64_t    by_made; /* when that certificate was made */
+    uint64_t    at;
+} at_block_info;
+
+typedef struct {
+    at_block_info *blocks; /* in order; for each ID the last one counts */
+    uint32_t       nblocks;
+} at_block_list;
+
+/* How a master keeps a block. */
+typedef struct {
+    at_block_info info;
+    at_block      block;
+    uint32_t      cert; /* which of the certificates that are kept with it */
+} at_saved_block;
+
 typedef struct {
     uint8_t     role;
     const char *id;
@@ -222,6 +281,9 @@ typedef struct {
     uint32_t     nchain;
     uint32_t     containers; /* worker: how many Atlas containers it has */
     uint8_t      recover;    /* admin: to recover the cluster; a master that does not lead accepts it */
+    /* Worker: the blocks it keeps, once it has heard that no master leads;
+     * otherwise none. */
+    at_block_set blocks;
 } at_hello;
 
 typedef struct {
@@ -537,24 +599,6 @@ typedef struct {
     uint32_t       len;
 } at_log_lines;
 
-/* ---- blocked certificates ---- */
-
-/* Blocks the certificates for an ID, or undoes that. Times are in seconds
- * since 1970. */
-typedef struct {
-    const char *id;
-    uint8_t     blocked; /* 0: not any more */
-    uint64_t    until;   /* those made up to then */
-    const char *by;      /* the admin who did this, as in their certificate */
-    uint64_t    by_made; /* when that certificate was made */
-    uint64_t    at;      /* when they did it */
-} at_block;
-
-typedef struct {
-    at_block *blocks; /* in order; for each ID the last one counts */
-    uint32_t  nblocks;
-} at_block_list;
-
 /* ---- recovering ---- */
 
 /* What a worker's instance has to do with the one that a recovery would follow. */
@@ -592,7 +636,23 @@ typedef struct {
     uint32_t          nmissing;
     at_census_worker *workers;
     uint32_t          nworkers;
+    /* LOST: the blocks that a recovery would start from, and how many
+     * records that were valid it was made of. */
+    at_block_set history;
+    uint32_t     records;
 } at_census;
+
+/* A recovery: the statement, and the block history whose hash it has. */
+typedef struct {
+    at_recovery  statement;
+    at_block_set history;
+} at_recover;
+
+/* What the masters record of a recovery. */
+typedef struct {
+    at_chain     chain;
+    at_block_set history;
+} at_recovered;
 
 /* ---- managers ---- */
 
@@ -688,11 +748,15 @@ AT_DECLARE_MESSAGE(program)
 AT_DECLARE_MESSAGE(recovery)
 AT_DECLARE_MESSAGE(chain)
 AT_DECLARE_MESSAGE(census)
+AT_DECLARE_MESSAGE(recover)
+AT_DECLARE_MESSAGE(recovered)
 AT_DECLARE_MESSAGE(piece)
 AT_DECLARE_MESSAGE(server_list)
 AT_DECLARE_MESSAGE(manager_list)
 AT_DECLARE_MESSAGE(block)
+AT_DECLARE_MESSAGE(block_set)
 AT_DECLARE_MESSAGE(block_list)
+AT_DECLARE_MESSAGE(saved_block)
 AT_DECLARE_MESSAGE(login)
 
 #endif
