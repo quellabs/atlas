@@ -14,14 +14,16 @@
 
 /* What to make. */
 typedef struct {
-    const char *part, *name;
-    char        help[64];
-    const char *host;                     /* a master: where others reach it, as it was given */
-    char        address[AT_ADDR_MAX + 1]; /* the same, with a port */
-    const char *ca, *cluster;
-    const char *dns, *forward; /* addresses, separated by commas; or NULL */
-    at_settings from;          /* with the masters, for the others */
-    char      **program;       /* a manager of your own: what to start, or NULL */
+    const char       *part, *name;
+    char              help[64];
+    const char       *host;                     /* names: where it is asked; a master: where others reach it */
+    char              address[AT_ADDR_MAX + 1]; /* a master: the same, with a port */
+    int               new_cluster;              /* a master that starts the cluster */
+    char             *ca;                       /* the CA's folder */
+    const char       *dns, *forward;            /* addresses, separated by commas; or NULL */
+    at_settings       from;                     /* what this computer remembers */
+    at_known_cluster *cluster;                  /* the current one, of which it is */
+    char            **program;                  /* a manager of your own: what to start, or NULL */
 } job;
 
 /**
@@ -63,34 +65,42 @@ static const char *name_there(const job *j) {
  *
  * @param j      the job
  * @param name   the option
- * @param value  its value, or NULL
+ * @param value  what follows it, or NULL
+ * @return       1 if it took that as its value, else 0
  */
-static void read_option(job *j, const char *name, const char *value) {
-    static const char *const known[] = { "--ca", "--cluster", "--master", "--dns", "--forward", NULL };
-    if (value && strcmp(name, "--ca") == 0) {
-        j->ca = value;
-    } else if (value && strcmp(name, "--cluster") == 0) {
-        j->cluster = value;
+static int read_option(job *j, const char *name, const char *value) {
+    static const char *const known[] = { "--new-cluster", "--address", "--dns", "--forward", NULL };
+    if (is(j, "master") && strcmp(name, "--new-cluster") == 0) {
+        j->new_cluster = 1;
+        return 0;
+    }
+
+    if (value && strcmp(name, "--address") == 0 && is(j, "master")) {
+        j->host = value;
     } else if (value && strcmp(name, "--dns") == 0 && is(j, "worker")) {
         j->dns = value;
     } else if (value && strcmp(name, "--forward") == 0 && is(j, "names")) {
         j->forward = value;
-    } else if (value && strcmp(name, "--master") == 0 && j->from.nmasters < AT_MAX_MASTERS) {
-        j->from.masters[j->from.nmasters++] = value;
     } else {
         at_bad_option(j->help, known, name, value);
     }
+    return 1;
 }
 
 /**
- * Finds out where a new master can be reached. Exits if that was not said.
+ * Finds out where a new master can be reached. The one that starts the cluster
+ * is where atlas connect was told it would be. Exits if that is not known.
  *
  * @param j  the job
  */
 static void find_address(job *j) {
-    if (!j->host) {
-        at_misuse(j->help, "where will others reach this master? For instance: atlas master --create-config %s 10.0.0.1", j->name);
+    if (!j->host && j->new_cluster && j->cluster->nmasters == 1) {
+        j->host = j->cluster->masters[0];
     }
+    if (!j->host) {
+        at_misuse(j->help, "where will others reach this master? Say it with --address, such as: atlas master --create-config %s --address 10.0.0.1", j->name);
+    }
+
     const char *port = strrchr(j->host, ':');
     int         has  = port && !strchr(port, ']');
     if (snprintf(j->address, sizeof j->address, "%s%s", j->host, has ? "" : ":7400") >= (int)sizeof j->address) {
@@ -99,19 +109,17 @@ static void find_address(job *j) {
 }
 
 /**
- * Finds out where the masters are. Exits if that is not known.
+ * Finds the current cluster, with its CA and its masters. Exits if this
+ * computer does not know them.
  *
  * @param j  the job
  */
-static void find_masters(job *j) {
-    if (j->from.nmasters) {
-        return;
-    }
-    if (!at_settings_read(&j->from)) {
-        at_misuse(j->help, "where are the masters? Use atlas connect first, or --master ADDRESS");
-    }
-    if (!j->cluster) {
-        j->cluster = j->from.cluster;
+static void find_cluster(job *j) {
+    at_settings_read(&j->from);
+    j->ca      = at_settings_ca(&j->from, j->help);
+    j->cluster = at_settings_current(&j->from);
+    if (!j->cluster->nmasters && !is(j, "master")) {
+        at_misuse(j->help, "where are the masters of %s? First: atlas connect ADDRESS %s", j->cluster->name, j->cluster->name);
     }
 }
 
@@ -123,7 +131,7 @@ static void find_masters(job *j) {
  */
 static const char *example(const job *j) {
     static const char *const all[][2] = {
-        { "master",  "m1 10.0.0.1"      },
+        { "master",  "m1"               },
         { "worker",  "node-1"           },
         { "names",   "names-1 10.0.0.1" },
         { "manager", "batch"            }
@@ -147,7 +155,6 @@ static const char *example(const job *j) {
 static void read_args(job *j, const char *part, int argc, char **argv) {
     memset(j, 0, sizeof *j);
     j->part = part;
-    j->ca   = "ca";
     snprintf(j->help, sizeof j->help, "atlas %s --help", at_part_command(part));
 
     for (int i = 1; i < argc; i++) {
@@ -156,11 +163,10 @@ static void read_args(job *j, const char *part, int argc, char **argv) {
             break;
         }
         if (argv[i][0] == '-') {
-            read_option(j, argv[i], argv[i + 1]);
-            i++;
+            i += read_option(j, argv[i], argv[i + 1]);
         } else if (!j->name) {
             j->name = argv[i];
-        } else if ((is(j, "master") || is(j, "names")) && !j->host) {
+        } else if (is(j, "names") && !j->host) {
             j->host = argv[i];
         } else {
             at_misuse(j->help, "\"%s\" does not belong here", argv[i]);
@@ -177,10 +183,10 @@ static void read_args(job *j, const char *part, int argc, char **argv) {
     if (is(j, "names") && (!j->host || !j->forward)) {
         at_misuse(j->help, "at which address is it asked for names, and to which servers does it pass on other names? For instance: atlas manager names --create-config %s 10.0.0.1 --forward 1.1.1.1", j->name);
     }
+
+    find_cluster(j);
     if (is(j, "master")) {
         find_address(j);
-    } else {
-        find_masters(j);
     }
 }
 
@@ -192,23 +198,15 @@ static void read_args(job *j, const char *part, int argc, char **argv) {
  * @param j  the job
  */
 static void make_certificate(const job *j) {
-    char error[2048], *key = at_path_join(j->ca, "ca-key.pem");
-    if (!at_path_exists(key)) {
-        fprintf(stderr, "There is no %s, which is what makes certificates.\n", key);
-        fprintf(stderr, "  If your cluster has it somewhere else: --ca FOLDER\n");
-        fprintf(stderr, "  If this is a new cluster, make it first: atlas cert create %s\n", j->ca);
-        exit(1);
-    }
+    char error[2048];
     if (at_path_exists(j->name)) {
         fprintf(stderr, "There is a %s here already; it is left as it is.\n", j->name);
         exit(1);
     }
-
     if (!at_cert_issue(j->ca, is_manager(j) ? "manager" : j->part, j->name, j->name, AT_CERT_DAYS, error, sizeof error)) {
         fprintf(stderr, "%s\n", error);
         exit(1);
     }
-    free(key);
 }
 
 /**
@@ -240,6 +238,9 @@ static void add_master(const job *j, yyjson_mut_doc *doc, yyjson_mut_val *root) 
     yyjson_mut_obj_add_strcpy(doc, root, "listen", listen);
     yyjson_mut_obj_add_str(doc, root, "address", j->address);
     yyjson_mut_obj_add_str(doc, root, "journal", "atlas.journal");
+    if (j->new_cluster) {
+        yyjson_mut_obj_add_bool(doc, root, "new_cluster", 1);
+    }
 }
 
 /**
@@ -272,16 +273,13 @@ static void write_settings(const job *j) {
     yyjson_mut_doc_set_root(doc, root);
     yyjson_mut_obj_add_str(doc, root, is_manager(j) ? "id" : "name", j->name);
     yyjson_mut_obj_add_str(doc, root, "tls", ".");
-    if (j->cluster) {
-        yyjson_mut_obj_add_str(doc, root, "cluster", j->cluster);
-    }
 
     if (is(j, "master")) {
         add_master(j, doc, root);
     } else {
         yyjson_mut_val *list = yyjson_mut_obj_add_arr(doc, root, "masters");
-        for (size_t i = 0; i < j->from.nmasters; i++) {
-            yyjson_mut_arr_add_str(doc, list, j->from.masters[i]);
+        for (size_t i = 0; i < j->cluster->nmasters; i++) {
+            yyjson_mut_arr_add_str(doc, list, j->cluster->masters[i]);
         }
     }
     if (is(j, "worker")) {
@@ -351,13 +349,12 @@ static void write_unit(const job *j) {
  * @param j  the job
  */
 static void explain(const job *j) {
-    printf("Made the folder %s. Nothing has been started yet.\n\n", j->name);
+    printf("Made the folder %s, of the cluster %s. Nothing has been started yet.\n\n", j->name, j->cluster->name);
     printf("Copy it to %s, with the atlas program, and start it there:\n", j->host ? j->host : "the server");
     printf("  atlas %s %s\n", at_part_command(j->part), j->name);
 
-    if (is(j, "master")) {
-        printf("\nIs it the first master of a new cluster? Then add --new-cluster to that.\n");
-        printf("If not, let it in afterwards, from here:\n");
+    if (is(j, "master") && !j->new_cluster) {
+        printf("\nLet it in afterwards, from here:\n");
         printf("  atlas masters add %s %s\n", j->name, j->address);
     } else if (is(j, "names")) {
         printf("\nContainers use it if their worker's config.json says so: \"dns\": [\"%s\"]\n", j->host);
@@ -386,6 +383,7 @@ int at_create_command(const char *part, int argc, char **argv) {
     write_settings(&j);
     write_unit(&j);
     explain(&j);
+    free(j.ca);
     at_settings_free(&j.from);
     return 0;
 }

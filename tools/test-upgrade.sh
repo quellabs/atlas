@@ -13,10 +13,12 @@ label="label=atlas.cluster=$cluster"
 image=busybox:1.36.0-musl
 failures=0
 masters=127.0.0.1:17801,127.0.0.1:17802,127.0.0.1:17803
-export ATLAS_MASTER=$masters ATLAS_TLS=$dir/alice
+export ATLAS_MASTER=$masters ATLAS_TLS=$dir/alice-$cluster
 cd "$dir"
+# This directory is the admin's computer.
+export HOME=$dir USERPROFILE=$dir
 
-atlas() { "$cli" --cluster $cluster "$@" 2>&1; }
+atlas() { "$cli" "$@" 2>&1; }
 containers() { docker ps "$@" --filter "$label" --format '{{.ID}} {{.Names}}' | sort; }
 cleanup() {
     for p in m1 m2 m3 w1 w2 services; do eval "kill -9 \${pid_$p:-}" 2>/dev/null; done
@@ -47,7 +49,7 @@ start() { # m1, m2, m3, w1, w2 or services: each is a server of its own, with it
     *) args="manager supervisor" ;;
     esac
     case $1 in m?) ;; *) args="$args --master 127.0.0.1:17801 --master 127.0.0.1:17802 --master 127.0.0.1:17803" ;; esac
-    (cd $1 && exec ./atlas $args --cluster $cluster --tls . 2>>log) &
+    (cd $1 && exec ./atlas $args --tls . 2>>log) &
     eval "pid_$1=$!"
 }
 stop() { eval "kill \$pid_$1; wait \$pid_$1" 2>/dev/null; }
@@ -67,12 +69,13 @@ state=$(grep -ao 'atlas-program release=[^ ]* platform=[^ ]* protocol=[0-9]* old
 
 # ---- a cluster
 
-"$new" cert create ca >/dev/null
-"$new" cert create ca2 >/dev/null
-for m in m1 m2 m3; do "$new" cert issue ca master $m $m; done
-for w in w1 w2; do "$new" cert issue ca worker $w $w; done
-"$new" cert issue ca manager services services
-"$new" cert issue ca admin alice alice
+"$new" init other alice >/dev/null
+"$new" init $cluster alice >/dev/null
+"$new" connect 127.0.0.1:17801 $cluster >/dev/null # before the masters run
+"$new" master --create-config m1 --new-cluster >/dev/null
+for m in m2 m3; do "$new" master --create-config $m --address 127.0.0.1:1780${m#m} >/dev/null; done
+for w in w1 w2; do "$new" worker --create-config $w >/dev/null; done
+"$new" manager supervisor --create-config services >/dev/null
 for p in m1 m2 m3 w1 w2 services; do cp "$new" $p/atlas; done
 docker rm -f $(docker ps -aq --filter "$label") >/dev/null 2>&1
 
@@ -94,8 +97,10 @@ containers >before
 vnew=$("$new" version | sed 's/Atlas \(.*\),.*/\1/') vnext=$("$next" version | sed 's/Atlas \(.*\),.*/\1/')
 check "all servers can be looked at" all_have $vnew
 check "something else is not sent" within 1 "is not an Atlas program" atlas upgrade services.json
-check "a program needs a signature" within 1 "There is no nothing/ca-key.pem" atlas upgrade "$next" --ca nothing
-check "from the right key" within 2 "not signed by this cluster" atlas upgrade "$next" --ca ca2
+check "a program needs a signature" within 1 "which cluster" env HOME=$dir/elsewhere USERPROFILE=$dir/elsewhere "$cli" upgrade "$next"
+"$new" connect 127.0.0.1:17801 other >/dev/null # its CA signs, which is not this one's
+check "from the right key" within 2 "not signed by this cluster" atlas upgrade "$next"
+"$new" connect $cluster >/dev/null
 fake 'exit 1' $((protocol + 1))
 check "nor one that speaks another language" within 1 "cannot work together" atlas upgrade fake
 fake 'exit 1' $protocol $((state + 1))
@@ -109,7 +114,7 @@ check "no container has noticed" unharmed
 check "tasks run" runs after
 atlas stop cli/after >/dev/null; sleep 3
 check "the service runs" within 20 "web +2 of 2" atlas status
-check "managers are listed" within 5 "services +connected +2" "$next" --cluster $cluster managers
+check "managers are listed" within 5 "services +connected +2" "$next" managers
 check "once more is no trouble" within 1 "runs Atlas $vnext" atlas upgrade "$next"
 check "it stops the normal way" sh -c "kill $pid_w1; sleep 2; ! kill -0 $pid_w1 2>/dev/null"
 start w1

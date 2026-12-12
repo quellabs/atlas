@@ -2,7 +2,8 @@
  * keep running start here too. */
 #include "atlas/session.h"
 #include "atlas/state.h"
-#include "cli/cert.h"
+#include "atlas/tls.h"
+#include "cli/init.h"
 #include "cli/config.h"
 #include "cli/create.h"
 #include "cli/files.h"
@@ -62,11 +63,14 @@ static int status = 1;
 static int synced;
 
 /* which cluster */
-static const char *masters[AT_MAX_MASTERS];
-static size_t      nmasters;
-static const char *cluster, *tls_dir;
-static at_settings settings;
-static int         remembered; /* the settings tell which */
+static const char       *masters[AT_MAX_MASTERS];
+static size_t            nmasters;
+static const char       *tls_dir;
+static at_settings       settings;
+static at_known_cluster *known;                       /* the settings tell which; or NULL */
+static char             *instance_file, *leave_how;   /* of that cluster */
+static const char       *connect_addr, *connect_name; /* atlas connect */
+static int               connect_leave;
 
 /* run */
 static at_task     spec;
@@ -345,81 +349,7 @@ static void send_stop(void) {
 }
 
 /**
- * Takes over the addresses of the masters from their own list. Not if it has
- * none of those that we know: then we reach them in another way.
- *
- * @param s     the settings
- * @param list  the list
- * @return      nonzero if that changes something
- */
-static int learn_masters(at_settings *s, const at_master_list *list) {
-    size_t known = 0;
-    for (size_t i = 0; i < s->nmasters; i++) {
-        for (uint32_t k = 0; k < list->nmasters; k++) {
-            known += strcmp(s->masters[i], list->masters[k].addr) == 0;
-        }
-    }
-    if (!known || (known == s->nmasters && known == list->nmasters)) {
-        return 0;
-    }
-
-    s->nmasters = list->nmasters;
-    for (size_t i = 0; i < s->nmasters; i++) {
-        s->masters[i] = list->masters[i].addr;
-    }
-    return 1;
-}
-
-/**
- * Remembers the cluster that we are connected to.
- *
- * @param list  its masters
- */
-static void remember(const at_master_list *list) {
-    at_settings s   = { .nmasters = nmasters, .cluster = cluster };
-    char       *tls = tls_dir && *tls_dir ? at_settings_keep_tls(tls_dir) : NULL;
-    s.tls           = tls;
-    memcpy(s.masters, masters, sizeof masters);
-    learn_masters(&s, list);
-
-    char *path = at_settings_path("config.json");
-    if (!at_settings_write(&s)) {
-        at_die("cannot write %s", path);
-    }
-    printf("connected; %s now has:\n\n", path);
-    for (size_t i = 0; i < s.nmasters; i++) {
-        printf("  master       %s\n", s.masters[i]);
-    }
-    if (tls) {
-        printf("  certificate  %s\n", tls);
-    }
-    at_settings_read(&settings); /* it keeps the registries that were there */
-    for (size_t i = 0; i < settings.nlogins; i++) {
-        printf("  registry     %s, for the next atlas deploy\n", settings.logins[i].registry);
-    }
-    free(path);
-    free(tls);
-}
-
-/**
- * Remembers a master that was added.
- *
- * @param addr  its address
- */
-static void remember_master(const char *addr) {
-    for (size_t i = 0; i < settings.nmasters; i++) {
-        if (strcmp(settings.masters[i], addr) == 0) {
-            return;
-        }
-    }
-    if (remembered && settings.nmasters < AT_MAX_MASTERS) {
-        settings.masters[settings.nmasters++] = addr;
-        at_settings_write(&settings); /* if it fails, the others still lead there */
-    }
-}
-
-/**
- * Prints the masters, and remembers them.
+ * Prints the masters.
  *
  * @param f  the message with the list
  */
@@ -429,13 +359,6 @@ static void print_masters(const at_frame *f) {
     if (at_decode_master_list(&arena, f->data, f->len, &list) != AT_OK) {
         at_die("bad message from the master");
     }
-    if (command == CONNECT) {
-        remember(&list);
-        at_arena_free(&arena);
-        finish(0);
-        return;
-    }
-
     printf("%-20s %-24s %-7s %s\n", "MASTER", "ADDRESS", "STATUS", "VOTES");
     for (uint32_t i = 0; i < list.nmasters; i++) {
         const at_master *m     = &list.masters[i];
@@ -443,10 +366,6 @@ static void print_masters(const at_frame *f) {
                                                                                                       : "down";
         printf("%-20s %-24s %-7s %s\n", m->id, m->addr, state, m->voter ? "yes" : "not yet");
     }
-    if (remembered && learn_masters(&settings, &list)) {
-        at_settings_write(&settings); /* if it fails, the old ones may still do */
-    }
-    settings.nmasters = 0; /* they may point into the list */
     at_arena_free(&arena);
     finish(0);
 }
@@ -491,7 +410,6 @@ static void got_master_result(const at_frame *f) {
     if (!r.ok) {
         fprintf(stderr, "refused: %s\n", r.message);
     } else if (change.add) {
-        remember_master(change.addr);
         printf("%s added; it gets a vote once it has caught up\n", change.id);
     } else {
         printf("%s removed\n", change.id);
@@ -1035,7 +953,7 @@ static void on_ready(at_client *c, void *ctx) {
         }
         watch_services();
     } else {
-        at_client_send(c, command == MASTERS || command == CONNECT ? AT_MSG_MASTERS : AT_MSG_WATCH, 0, &empty);
+        at_client_send(c, command == MASTERS ? AT_MSG_MASTERS : AT_MSG_WATCH, 0, &empty);
     }
 }
 
@@ -1211,10 +1129,7 @@ static void on_connect_timeout(uv_timer_t *t) {
     for (size_t i = 0; i < nmasters; i++) {
         fprintf(stderr, "%s %s", i ? "," : "", masters[i]);
     }
-    fprintf(stderr, "\n");
-    if (command != CONNECT) {
-        fprintf(stderr, "To use another cluster: atlas connect ADDRESS\n");
-    }
+    fprintf(stderr, "\nTo use another cluster: atlas connect NAME\n");
     finish(1);
 }
 
@@ -1229,7 +1144,18 @@ static void on_connect_timeout(uv_timer_t *t) {
  */
 static void print_usage(FILE *out) {
     fprintf(out,
-            "usage: atlas [--master ADDR]... [--cluster NAME] [--tls DIR] COMMAND\n"
+            "usage: atlas [--master ADDR]... [--tls DIR] COMMAND\n"
+            "\n"
+            "Clusters, on your own computer:\n"
+            "  init NAME YOU              make the CA of the cluster NAME, and your identity in it;\n"
+            "                             again with another YOU, an identity for another admin\n"
+            "  connect ADDR NAME [--tls DIR]\n"
+            "                             the masters of NAME are at ADDR: make it the current\n"
+            "                             cluster, which all commands work on. DIR has your\n"
+            "                             certificate, if atlas init made it elsewhere\n"
+            "  connect NAME               make another cluster that you know the current one\n"
+            "  connect NAME --leave       forget which instance of NAME it is, after a new start\n"
+            "  connect                    which clusters you know, and which is current\n"
             "\n"
             "Services, which keep running:\n"
             "  deploy [--no-wait] [--replace] FILE [ID]\n"
@@ -1257,22 +1183,18 @@ static void print_usage(FILE *out) {
             "  tasks [--all]              list the tasks; with --all also those that ended\n"
             "\n"
             "The cluster:\n"
-            "  connect ADDR... [--tls DIR]\n"
-            "                             use this cluster from now on; one master's address will\n"
-            "                             do, DIR has your certificate\n"
             "  nodes                      list the nodes\n"
             "  masters                    list the masters\n"
             "  masters add ID ADDR        let a new master take part\n"
             "  masters remove ID\n"
             "  managers                   list the managers, and what they use\n"
             "  managers remove ID         stop the tasks of a manager that is gone, and forget it\n"
-            "  cert create|issue ...      make certificates\n"
             "  cert block ID              one was lost or stolen: none that was made for ID until\n"
             "                             now works any more; a new one does\n"
             "  cert unblock ID\n"
             "  cert blocked [--all]       which are; with --all everything that was done\n"
-            "  upgrade FILE [--ca FOLDER] replace Atlas on all servers by the program FILE, one\n"
-            "                             server at a time; FOLDER has the cluster's key, default ca\n"
+            "  upgrade FILE               replace Atlas on all servers by the program FILE, one\n"
+            "                             server at a time, signed with the cluster's CA\n"
             "  upgrade                    which Atlas every server has\n"
             "  version                    which Atlas this is\n"
             "\n"
@@ -1282,8 +1204,9 @@ static void print_usage(FILE *out) {
             "  manager supervisor FOLDER  keeps the services running\n"
             "  manager names FOLDER       lets services find each other by name\n"
             "  manager NAME -- PROGRAM    a manager of your own, see atlas manager --help\n"
-            "The FOLDER has its settings. These make one, to copy to the server:\n"
-            "  master --create-config NAME ADDRESS\n"
+            "The FOLDER has its settings. These make one of the current cluster, to copy to the\n"
+            "server:\n"
+            "  master --create-config NAME [--new-cluster] [--address ADDR]\n"
             "  worker --create-config NAME\n"
             "  manager supervisor --create-config services\n"
             "  manager names --create-config names-1 ADDRESS --forward ADDRESS\n"
@@ -1291,7 +1214,7 @@ static void print_usage(FILE *out) {
             "machine, without a FOLDER: atlas dev [WORKER OPTION]...\n"
             "\n"
             "For scripts: --master and --tls, or ATLAS_MASTER (separated by commas) and ATLAS_TLS,\n"
-            "go before what atlas connect has remembered.\n");
+            "go before the current cluster.\n");
 }
 
 /**
@@ -1410,7 +1333,7 @@ static void add_masters(const char *list) {
  * @return      the index of the command
  */
 static int parse_options(int argc, char **argv) {
-    static const char *const options[] = { "--master", "--tls", "--cluster", NULL };
+    static const char *const options[] = { "--master", "--tls", NULL };
     int                      i         = 1;
     for (; i < argc && argv[i][0] == '-'; i += 2) {
         if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
@@ -1422,8 +1345,6 @@ static int parse_options(int argc, char **argv) {
             add_masters(argv[i + 1]);
         } else if (strcmp(argv[i], "--tls") == 0) {
             tls_dir = argv[i + 1];
-        } else if (strcmp(argv[i], "--cluster") == 0) {
-            cluster = argv[i + 1];
         } else {
             at_bad_option(HELP, options, argv[i], argv[i + 1]);
         }
@@ -1436,30 +1357,133 @@ static int parse_options(int argc, char **argv) {
 }
 
 /**
- * Finds out which cluster to use. What was remembered describes one cluster as
- * a whole, so it does not count when another master was named.
+ * Finds out which cluster to use: the current one, unless other masters were
+ * named. What was remembered describes one cluster as a whole, so it does not
+ * count then.
  */
 static void choose_cluster(void) {
     const char *env = getenv("ATLAS_MASTER");
     if (!tls_dir) {
         tls_dir = getenv("ATLAS_TLS");
     }
-    if (command != CONNECT && !nmasters && env) {
+    if (!nmasters && env) {
         add_masters(env);
     }
 
-    if (command != CONNECT && !nmasters && at_settings_read(&settings)) {
-        remembered = 1;
-        nmasters   = settings.nmasters;
-        memcpy(masters, settings.masters, sizeof masters);
-        cluster = cluster ? cluster : settings.cluster;
-        if (!tls_dir && settings.tls) {
-            tls_dir = at_settings_path(settings.tls); /* stays for good */
+    if (!nmasters && at_settings_read(&settings) && (known = at_settings_current(&settings)) != NULL) {
+        if (!known->nmasters) {
+            at_misuse(HELP, "where are the masters of %s? First: atlas connect ADDRESS %s", known->name, known->name);
         }
+        nmasters = known->nmasters;
+        memcpy(masters, known->masters, sizeof masters);
+        if (!tls_dir) {
+            tls_dir = at_settings_identity(known->name); /* stays for good */
+        }
+
+        /* Only a master of our instance is believed about where the others
+         * are, as workers do it. */
+        instance_file = at_settings_instance_file(known->name);
+        leave_how     = at_xcalloc(1, 2 * AT_ID_MAX);
+        snprintf(leave_how, 2 * AT_ID_MAX, "atlas connect %s --leave", known->name);
     }
     if (!nmasters) {
         add_masters("127.0.0.1:7400");
     }
+}
+
+/**
+ * Remembers where to find the masters of a cluster, with the certificates to
+ * use, and makes it the current cluster. Nothing is sent: the commands that
+ * need the cluster connect to it, and check it then.
+ *
+ * @return  the exit status
+ */
+static int connect_to(void) {
+    at_settings_read(&settings);
+    if (tls_dir && *tls_dir) {
+        char cluster[AT_ID_MAX + 1];
+        if (!at_cert_ca_cluster(tls_dir, cluster, sizeof cluster) || strcmp(cluster, connect_name) != 0) {
+            at_die("%s has no certificates of the cluster %s", tls_dir, connect_name);
+        }
+        at_settings_keep_identity(connect_name, tls_dir);
+    }
+
+    known             = at_settings_add(&settings, connect_name);
+    known->masters[0] = connect_addr;
+    known->nmasters   = 1;
+    settings.current  = known->name;
+    char *path        = at_settings_path("config.json");
+    if (!at_settings_write(&settings)) {
+        at_die("cannot write %s", path);
+    }
+
+    char *own = at_settings_identity(known->name);
+    printf("%s is now the current cluster. Commands look for its masters at %s first.\n", known->name, connect_addr);
+    printf(own ? "They use your certificate in %s.\n" : "There is no certificate of yours for it, in %s: that works only on this machine.\n", own ? own : path);
+    for (size_t i = 0; i < settings.nlogins; i++) {
+        printf("The next atlas deploy logs the cluster in to %s.\n", settings.logins[i].registry);
+    }
+    free(own);
+    free(path);
+    return 0;
+}
+
+/**
+ * Makes the commands forget which instance of a cluster they work on, so that
+ * the next master that they reach may lead it, as after a new start. See
+ * docs/recovery.md.
+ *
+ * @param cluster  the cluster
+ * @return         the exit status
+ */
+static int forget_instance(const char *cluster) {
+    char  why[512];
+    char *path = at_settings_instance_file(cluster);
+    if (!at_instance_leave(path, why, sizeof why)) {
+        at_die("%s", why);
+    }
+    printf("Commands no longer know which instance of %s it is. The next master that they reach\n"
+           "may lead it.\n",
+           cluster);
+    free(path);
+    return 0;
+}
+
+/**
+ * Lists the clusters that this computer knows, or makes one of those the
+ * current cluster.
+ *
+ * @return  the exit status
+ */
+static int connect_known(void) {
+    at_settings_read(&settings);
+    if (connect_name) {
+        known = at_settings_find(&settings, connect_name);
+        if (!known) {
+            at_die("this computer does not know the cluster %s; say where it is: atlas connect ADDRESS %s", connect_name, connect_name);
+        }
+        settings.current = known->name;
+        if (!at_settings_write(&settings)) {
+            at_die("cannot write the settings in your home directory");
+        }
+    }
+    if (connect_leave) {
+        return forget_instance(known->name);
+    }
+
+    if (!settings.nclusters) {
+        printf("This computer knows no cluster. To make one: atlas init NAME YOUR-NAME\n");
+    }
+    for (size_t i = 0; i < settings.nclusters; i++) {
+        const at_known_cluster *k       = &settings.clusters[i];
+        int                     current = k == at_settings_current(&settings);
+        printf("%s %-20s", current ? "*" : " ", k->name);
+        for (size_t m = 0; m < k->nmasters; m++) {
+            printf("%s%s", m ? ", " : " ", k->masters[m]);
+        }
+        printf("%s\n", k->nmasters ? "" : " where it is, is not known yet");
+    }
+    return 0;
 }
 
 /**
@@ -1499,6 +1523,17 @@ static void read_services(const char *path) {
 }
 
 /**
+ * Tells an address from the name of a cluster: an address ends in a port.
+ *
+ * @param s  either
+ * @return   nonzero if it is an address
+ */
+static int is_address(const char *s) {
+    const char *colon = strrchr(s, ':');
+    return colon && colon[1] && strspn(colon + 1, "0123456789") == strlen(colon + 1);
+}
+
+/**
  * Reads the arguments of the connect command.
  *
  * @param argc  number of arguments after its name
@@ -1506,25 +1541,35 @@ static void read_services(const char *path) {
  * @return      nonzero if they are right
  */
 static int parse_connect(int argc, char **argv) {
-    static const char *const options[] = { "--tls", "--cluster", NULL };
+    static const char *const options[] = { "--tls", "--leave", NULL };
     command                            = CONNECT;
     for (int i = 1; i <= argc; i++) {
         const char *value = i < argc ? argv[i + 1] : NULL;
-        if (argv[i][0] != '-') {
-            add_masters(argv[i]);
-            continue;
-        }
-        if (value && strcmp(argv[i], "--tls") == 0) {
+        if (strcmp(argv[i], "--leave") == 0) {
+            connect_leave = 1;
+        } else if (argv[i][0] == '-') {
+            if (!value || strcmp(argv[i], "--tls") != 0) {
+                at_bad_option(HELP, options, argv[i], value);
+            }
             tls_dir = value;
-        } else if (value && strcmp(argv[i], "--cluster") == 0) {
-            cluster = value;
+            i++;
+        } else if (is_address(argv[i]) && !connect_addr) {
+            connect_addr = argv[i];
+        } else if (!connect_name) {
+            connect_name = argv[i];
         } else {
-            at_bad_option(HELP, options, argv[i], value);
+            at_misuse(HELP, "\"%s\" does not belong here: atlas connect takes an address and the name of a cluster", argv[i]);
         }
-        i++;
     }
-    if (!nmasters) {
-        at_misuse(HELP, "atlas connect needs the address of a master, such as 10.0.0.1:7400");
+
+    if (connect_name && !at_id_valid(connect_name)) {
+        at_misuse(HELP, "\"%s\" is neither the address of a master with its port, such as 10.0.0.1:7400, nor the name of a cluster", connect_name);
+    }
+    if (connect_addr && !connect_name) {
+        at_misuse(HELP, "which cluster is at %s? Say its name: atlas connect %s NAME", connect_addr, connect_addr);
+    }
+    if (connect_leave && (connect_addr || !connect_name)) {
+        at_misuse(HELP, "--leave is for a cluster that this computer knows: atlas connect NAME --leave");
     }
     return 1;
 }
@@ -1684,10 +1729,10 @@ static void run(void) {
     char id[32];
     net = at_open_net(tls_dir);
     snprintf(id, sizeof id, "cli-%016llx", (unsigned long long)at_random64());
-    at_client_options o = { masters, nmasters, cluster ? cluster : "atlas", id, AT_ROLE_ADMIN, 0, MAX_BACKOFF_MS, 0, NULL };
+    at_client_options o = { masters, nmasters, id, AT_ROLE_ADMIN, 0, MAX_BACKOFF_MS, 0, instance_file, leave_how };
     client              = at_client_start(net, &o, &handlers, NULL);
     if (!client) {
-        at_die("a master's address or the cluster name is not valid; or a master is on another machine, which takes --tls");
+        at_die("a master's address is not valid; or a master is on another machine, which takes --tls");
     }
 
     uv_timer_init(at_net_loop(net), &connect_timer);
@@ -1844,10 +1889,9 @@ int main(int argc, char **argv) {
         return at_keeper_run(part, argv);
     }
 
-    int i      = parse_options(argc, argv);
-    int blocks = i + 1 < argc && (strcmp(argv[i + 1], "block") == 0 || strcmp(argv[i + 1], "unblock") == 0 || strcmp(argv[i + 1], "blocked") == 0);
-    if (strcmp(argv[i], "cert") == 0 && !blocks) { /* those are for the cluster */
-        return at_cert_command(argc - i - 1, argv + i + 1);
+    int i = parse_options(argc, argv);
+    if (strcmp(argv[i], "init") == 0) {
+        return at_init_command(argc - i - 1, argv + i);
     }
     if (strcmp(argv[i], "version") == 0) {
         at_program_file p;
@@ -1856,6 +1900,9 @@ int main(int argc, char **argv) {
         return 0;
     }
     parse_command(argc - i - 1, argv + i);
+    if (command == CONNECT) {
+        return connect_addr ? connect_to() : connect_known();
+    }
     choose_cluster();
     run();
 
@@ -1868,5 +1915,7 @@ int main(int argc, char **argv) {
     free(spec.ports);
     at_mounts_free(spec.mounts, spec.nmounts);
     free(spec.env);
+    free(instance_file);
+    free(leave_how);
     return status;
 }

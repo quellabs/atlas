@@ -541,7 +541,7 @@ static void connect_to(at_replica *r, const at_raft_member *m) {
     snprintf(l->addr, sizeof l->addr, "%s", m->addr);
 
     const char       *address = l->addr;
-    at_client_options o       = { &address, 1, r->options.cluster, r->options.id, AT_ROLE_MASTER, 0, MAX_BACKOFF_MS, 0, NULL };
+    at_client_options o       = { &address, 1, r->options.id, AT_ROLE_MASTER, 0, MAX_BACKOFF_MS, 0, NULL, NULL };
     l->client                 = at_client_start(r->net, &o, &handlers, l);
     if (!l->client) {
         at_log("cannot connect to master %s at %s", l->id, l->addr);
@@ -845,7 +845,9 @@ static void check_cluster(at_replica *r) {
     if (at_raft_list(r->raft)->n) {
         return;
     }
-    if (o->new_cluster) {
+    if (o->belonged) {
+        at_log("there is no cluster in the journal %s, but this master belonged to one: it has lost its journal. Waiting to be added again: atlas masters remove %s, and atlas masters add %s ADDRESS", o->path, o->id, o->id);
+    } else if (o->new_cluster) {
         at_log("starting a new cluster");
         at_raft_init(r->raft, at_random64(), o->address);
     } else {

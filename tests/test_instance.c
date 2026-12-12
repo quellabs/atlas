@@ -49,7 +49,7 @@ static at_recovery statement(uint64_t generation, uint64_t instance, uint64_t pr
 static void setup(void) {
     char error[512];
     clean_up();
-    CHECK(at_cert_create_ca("inst-ca", error, sizeof error) && at_cert_create_ca("inst-ca2", error, sizeof error));
+    CHECK(at_cert_create_ca("inst-ca", "test", error, sizeof error) && at_cert_create_ca("inst-ca2", "test", error, sizeof error));
     CHECK(at_cert_issue("inst-ca", "worker", "node-1", "inst-worker", 10, error, sizeof error));
     tls = at_tls_load("inst-worker", error, sizeof error);
     CHECK(tls != NULL);

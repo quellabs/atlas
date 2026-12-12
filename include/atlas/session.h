@@ -35,8 +35,7 @@ typedef struct {
     void (*on_close)(at_peer *p, int reason, void *ctx);
 } at_server_handlers;
 
-at_server *at_server_start(at_net *net, const char *addr, const char *cluster,
-                           const at_server_handlers *h, void *ctx);
+at_server *at_server_start(at_net *net, const char *addr, const at_server_handlers *h, void *ctx);
 void       at_server_free(at_server *s);
 void       at_server_set_instance(at_server *s, uint64_t instance, uint64_t generation, const at_recovery *chain);
 void       at_server_set_masters(at_server *s, const at_master *list, uint32_t n);
@@ -64,7 +63,6 @@ typedef struct at_client at_client;
 typedef struct {
     const char *const *masters; /* addresses, tried in turn */
     size_t             nmasters;
-    const char        *cluster;
     const char        *id;
     uint8_t            role;
     uint64_t           epoch;          /* normally 0: take over from any older instance */
@@ -76,6 +74,9 @@ typedef struct {
      * its masters, or those of one that follows it, may lead us; see
      * docs/recovery.md. NULL: anyone may, and nothing is kept. */
     const char *instance_file;
+    /* How to make it forget that instance, for when it refuses a master; NULL
+     * means --leave. */
+    const char *leave;
 } at_client_options;
 
 /* All are required. Any of them may call at_client_stop. */

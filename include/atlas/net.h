@@ -84,6 +84,7 @@ at_net_options at_net_defaults(void);
 at_net           *at_net_create(const at_net_options *options);
 struct uv_loop_s *at_net_loop(at_net *net);
 at_tls           *at_net_tls(const at_net *net);
+const char       *at_net_cluster(const at_net *net);
 void              at_net_run(at_net *net);
 void              at_net_stop(at_net *net);
 void              at_net_destroy(at_net *net);

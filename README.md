@@ -229,28 +229,38 @@ Options of `atlas dev` go to the worker, for instance `atlas dev --volume data=/
 In this example the masters are 10.0.0.1, 10.0.0.2 and 10.0.0.3. Workers and people connect to the
 masters, on port 7400; workers need no open port for Atlas.
 
-### 1. Certificates
+### 1. The cluster
 
 Do this once, on your own computer:
 
 ```
-atlas cert create ca
-atlas cert issue ca admin alice alice
+atlas init prod alice
+atlas connect 10.0.0.1:7400 prod
 ```
 
-The first makes the folder `ca`, with the key that makes all other certificates. **Keep it to
-yourself**: whoever has it can do anything in the cluster. The second makes a certificate for you,
-in the folder `alice`.
+The first makes the cluster `prod`: the folder `ca-prod`, with the key that makes all other
+certificates, and your own certificate, in the folder `alice-prod`. **Keep `ca-prod` to yourself**:
+whoever has it can do anything in the cluster. The second says where its first master will be, and
+makes `prod` the current cluster: every `atlas` command on this page works on it from now on. It
+sends nothing, so no master needs to run yet: the commands that need the cluster check it.
+
+Atlas remembers this in `.atlas`, in your home directory, with a copy of your certificate, so that
+moving `alice-prod` breaks nothing. Each command that reaches a master of the cluster learns from it
+where all of its masters are. For more than one cluster, see [docs/setup.md](docs/setup.md#several-clusters):
+`atlas connect staging` switches to another. Scripts can use `--master` and `--tls`, or
+`ATLAS_MASTER` and `ATLAS_TLS`, instead. Naming a master there means that nothing in the file
+counts.
 
 ### 2. The masters
 
-Still on your own computer, next to `ca`:
+Still on your own computer:
 
 ```
-atlas master --create-config m1 10.0.0.1
+atlas master --create-config m1 --new-cluster
 ```
 
-This starts nothing. It makes the folder `m1`, with everything the server needs:
+This starts nothing. It makes the folder `m1`, with everything the server needs, for the address that
+`atlas connect` was given:
 
 | File | |
 |---|---|
@@ -261,26 +271,15 @@ This starts nothing. It makes the folder `m1`, with everything the server needs:
 Copy that folder and the `atlas` program to the server 10.0.0.1, and start it there:
 
 ```
-atlas master m1 --new-cluster
+atlas master m1
 ```
 
-`--new-cluster` starts a new cluster, so only the very first master gets it, and only the first time.
+`--new-cluster` makes `m1` start the cluster. That counts only the first time: `m1` keeps in its
+`cluster.json` which cluster it belongs to, and never starts another one, not even when it loses its
+journal.
 
-On your own computer, connect to the cluster:
-
-```
-atlas connect 10.0.0.1:7400 --tls alice
-```
-
-You do this once: every `atlas` command on this page uses that cluster from now on. Atlas copies the
-certificate and remembers the rest in `.atlas/config.json`, in your home directory. It keeps the
-list of masters there up to date when you add one or run `atlas masters`. To switch to another
-cluster, connect to that one; for one on your own machine, such as that of `atlas dev`, with
-`atlas connect 127.0.0.1:7400`. Scripts can use `--master` and `--tls`, or `ATLAS_MASTER` and
-`ATLAS_TLS`, instead. Naming a master there means that nothing in the file counts.
-
-Make the other masters the same way: `atlas master --create-config m2 10.0.0.2`, copy the folder,
-and start it with `atlas master m2`. It waits until you let it in, from your own computer:
+Make the other masters the same way: `atlas master --create-config m2 --address 10.0.0.2`, copy the
+folder, and start it with `atlas master m2`. It waits until you let it in, from your own computer:
 
 ```
 atlas masters add m2 10.0.0.2:7400
@@ -337,9 +336,8 @@ sudo cp -r node-1 /etc/atlas/worker
 sudo systemctl enable --now /etc/atlas/worker/atlas-worker.service
 ```
 
-For a master or supervisor, replace `worker`. For the very first master, run
-`sudo atlas master /etc/atlas/master --new-cluster` once before the last line, and press Ctrl+C when it is
-running. On a system without systemd, let something else keep `atlas worker /etc/atlas/worker` running.
+For a master or supervisor, replace `worker`. On a system without systemd, let something else keep
+`atlas worker /etc/atlas/worker` running.
 
 | To | Do |
 |---|---|
@@ -544,14 +542,14 @@ minutes, so that its output can still be read.
 
 **Logs.** Every part writes to its standard error. Under systemd: `journalctl -u atlas-worker`.
 
-**Backups.** Keep a copy of the masters' journals (not of `atlas.journal.key`), the services file and the `ca` directory. Atlas
+**Backups.** Keep a copy of the masters' journals (not of `atlas.journal.key`), the services file and the CA's folder, such as `ca-prod`. Atlas
 does not copy what is in volumes.
 
 **Certificates** last five years; Atlas warns during the last thirty days.
 
 ### Upgrading Atlas
 
-On your own computer, next to the `ca` folder:
+On your own computer, where `atlas init` made the CA:
 
 ```
 atlas upgrade ./atlas-new
@@ -562,7 +560,8 @@ at a time. Containers keep running. If the new program does not work on a server
 back to the old one within a minute, and the upgrade stops there.
 
 A server that is switched off is upgraded when it is back. `atlas upgrade` without a file shows
-which version every server has. If the `ca` folder is somewhere else, add `--ca FOLDER`.
+which version every server has. It signs the program with the CA of the current cluster, so run it
+where `atlas init` made that.
 
 [docs/upgrade.md](docs/upgrade.md) has the details.
 
@@ -595,11 +594,14 @@ This is for when they never come back. If they are only away, wait.
    journal:
 
    ```
+   atlas master m1 --leave
    atlas master m1 --new-cluster
    ```
 
-   This takes the folder `m1` that you made for it. If you do not have it any more, make it again from
-   the `ca` folder; without that there is no way back.
+   This takes the folder `m1` that you made for it. `--leave` makes it forget the cluster that it
+   belonged to, which it keeps in `cluster.json`: otherwise it would wait to be added back to that.
+   If you do not have the folder any more, make it again with `atlas master --create-config m1
+   --new-cluster`, where `atlas init` made the CA; without that there is no way back.
 3. The workers refuse it, as it is a new cluster. On each machine, stop the worker, and start it again
    after:
 

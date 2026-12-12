@@ -508,19 +508,18 @@ static void on_signal(uv_signal_t *s, int sig) {
 
 #define HELP "atlas manager supervisor --help"
 
-static const char *const options[] = { "--master", "--cluster", "--tls", "--id", "--services", "--web", NULL };
+static const char *const options[] = { "--master", "--tls", "--id", "--services", "--web", NULL };
 
 /**
  * Explains the options and exits.
  */
 static void usage(void) {
     printf("usage: atlas manager supervisor [FOLDER] [options]\n"
-           "       atlas manager supervisor --create-config services [--ca FOLDER] [--master ADDR]... [--cluster NAME]\n"
+           "       atlas manager supervisor --create-config services\n"
            "The first starts a supervisor, with the settings in FOLDER: it keeps the services running\n"
            "that were deployed with atlas deploy. The second makes such a folder, to copy to a server.\n"
            "\n"
            "  --master ADDR     may be repeated; default 127.0.0.1:7400\n"
-           "  --cluster NAME    default atlas\n"
            "  --tls DIR         certificates; default $ATLAS_TLS\n"
            "  --id ID           tells supervisors apart; default services. One that starts with an\n"
            "                    ID that is in use takes over from the other\n"
@@ -575,7 +574,7 @@ static void run(const at_client_options *o) {
     net                                      = at_open_net(tls_dir);
     client                                   = at_manager_connect(net, o, &handlers);
     if (!no_web) {
-        at_web_start(&(at_web_host){ net, client, o->cluster, id, web_addr, tls_dir, path != NULL, &whole, &services, &synced, description, restart });
+        at_web_start(&(at_web_host){ net, client, at_net_cluster(net), id, web_addr, tls_dir, path != NULL, &whole, &services, &synced, description, restart });
     }
 
     at_manager_loop(net, on_tick, on_signal);
@@ -596,7 +595,7 @@ static void run(const at_client_options *o) {
  */
 int at_supervisor_main(int argc, char **argv) {
     const char      **masters = at_xcalloc((size_t)argc + 1, sizeof *masters);
-    at_client_options o       = { .cluster = "atlas" };
+    at_client_options o       = { 0 };
     parse_args(argc, argv, masters, &o);
     if (!load()) {
         at_die("cannot read the services from %s", path);

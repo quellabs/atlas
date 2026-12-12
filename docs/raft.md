@@ -111,16 +111,16 @@ state, or sends it again.
 
 ## Operating
 
-The first master starts a cluster. On your own computer:
+The first master starts a cluster. On your own computer, after `atlas connect 10.0.0.1:7400 prod`:
 
 ```
-atlas master --create-config m1 10.0.0.1
+atlas master --create-config m1 --new-cluster
 ```
 
 and on 10.0.0.1, in the directory to which the folder `m1` was copied:
 
 ```
-atlas master m1 --new-cluster
+atlas master m1
 ```
 
 The address is where the others and the workers can reach it. Every other master starts without
@@ -131,15 +131,18 @@ atlas masters add m2 10.0.0.2:7400
 atlas masters
 ```
 
-`--new-cluster` counts only while there is no journal. A master that has neither a journal nor `--new-cluster` waits:
+`--new-cluster` counts only while there is no journal, and only for a master that never belonged to a
+cluster: one with a folder keeps that in its `cluster.json`. A master that has neither a journal nor
+`--new-cluster` waits:
 creating a new, empty cluster by accident is worse. While it waits it takes no part in anything, so
 it does no harm if it should have had a journal.
 
 A master that is gone for good is removed with `atlas masters remove m2`, and can then be added
 again, with an empty journal.
 
-Use `--new-cluster` only the first time. A first master that has lost its journal, and is started with it
-again, starts a cluster of its own instead of waiting to be added back.
+A first master that has lost its journal does not start a cluster of its own: its `cluster.json` says
+that it belonged to one, so it waits to be added back. A master without a folder keeps no
+`cluster.json`: give it `--new-cluster` only the first time.
 
 **If most masters are lost for good**, the cluster cannot make changes any more, and there is no
 command yet to make do with those that are left. What can be done is to

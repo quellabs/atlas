@@ -141,9 +141,9 @@ static const at_client_handlers client_handlers = { on_ready, on_message, on_dow
 static int         standby;       /* of clients that start now */
 static const char *instance_file; /* of clients that start now */
 
-static void start(cli *x, const char *cluster, uint64_t epoch) {
+static void start(cli *x, uint64_t epoch) {
     static const char *const masters[] = { ADDR };
-    at_client_options        o         = { masters, 1, cluster, "web", AT_ROLE_MANAGER, epoch, 0, standby, instance_file };
+    at_client_options        o         = { masters, 1, "web", AT_ROLE_MANAGER, epoch, 0, standby, instance_file, NULL };
     x->client                          = at_client_start(net, &o, &client_handlers, x);
     CHECK(x->client);
 }
@@ -155,8 +155,8 @@ static void setup(void) {
     net   = at_net_create(NULL);
     fence = at_fence_create();
     CHECK(net && fence);
-    server  = at_server_start(net, ADDR, "test", &server_handlers, NULL);
-    server2 = at_server_start(net, ADDR2, "test", &server_handlers, &m);
+    server  = at_server_start(net, ADDR, &server_handlers, NULL);
+    server2 = at_server_start(net, ADDR2, &server_handlers, &m);
     CHECK(server && server2);
     uv_timer_init(at_net_loop(net), &end_timer);
     uv_timer_init(at_net_loop(net), &step_timer);
@@ -200,20 +200,12 @@ static void step_claim(uv_timer_t *t) {
 
 static void test_claim(void) {
     setup();
-    start(&a, "test", 0);
+    start(&a, 0);
     uv_timer_start(&step_timer, step_claim, 300, 0);
     finish(600);
     CHECK(before_a.ready == 1 && before_a.epoch == 1 && before_a.messages == 1);
     CHECK(m.messages == 1 && !strcmp(m.from, "web") && m.from_epoch == 1);
     CHECK(before_a.down == 0 && before_a.fatal == 0);
-}
-
-static void test_wrong_cluster(void) {
-    setup();
-    start(&a, "other", 0);
-    finish(1000);
-    CHECK(before_a.fatal == AT_REJECT_CLUSTER && before_a.ready == 0);
-    CHECK(m.hellos == 0);
 }
 
 static void step_reject_busy(uv_timer_t *t) {
@@ -226,13 +218,13 @@ static void step_reject_busy(uv_timer_t *t) {
  * afterwards may arrive, even from the same moment. */
 static void step_takeover(uv_timer_t *t) {
     (void)t;
-    start(&b, "test", 0);
+    start(&b, 0);
     uv_timer_start(&step_timer, step_claim, 1, 1); /* a keeps claiming */
 }
 
 static void test_fencing(void) {
     setup();
-    start(&a, "test", 0);
+    start(&a, 0);
     uv_timer_start(&step_timer, step_takeover, 300, 0);
     finish(1000);
     CHECK(before_a.down == 1 && before_a.fatal == AT_REJECT_FENCED);
@@ -246,14 +238,14 @@ static void step_busy(uv_timer_t *t) {
     (void)t;
     standby = 0;
     m.busy  = 1;
-    start(&b, "test", 0);
+    start(&b, 0);
     uv_timer_start(&step_timer, step_reject_busy, 100, 0);
 }
 
 static void test_standby(void) {
     setup();
     standby = 1;
-    start(&a, "test", 0);
+    start(&a, 0);
     uv_timer_start(&step_timer, step_busy, 300, 0);
     finish(3000);
     CHECK(before_a.fatal == 0 && before_a.down == 1 && before_a.ready == 2 && before_a.epoch == 3);
@@ -263,14 +255,14 @@ static void test_standby(void) {
 /* An instance that wakes up after the takeover is refused. */
 static void step_stale(uv_timer_t *t) {
     (void)t;
-    start(&b, "test", 1);
+    start(&b, 1);
 }
 
 static void test_stale_epoch(void) {
     setup();
     uint64_t e;
     at_fence_admit(fence, AT_ROLE_MANAGER, "web", 0, &e);
-    start(&a, "test", 0);
+    start(&a, 0);
     uv_timer_start(&step_timer, step_stale, 300, 0);
     finish(1000);
     CHECK(before_a.epoch == 2 && before_a.down == 0);
@@ -285,7 +277,7 @@ static void step_reject(uv_timer_t *t) {
 
 static void test_reconnect(void) {
     setup();
-    start(&a, "test", 0);
+    start(&a, 0);
     uv_timer_start(&step_timer, step_reject, 300, 0);
     finish(2000);
     CHECK(before_a.ready == 2 && before_a.down == 1 && before_a.epoch == 1 && before_a.fatal == 0);
@@ -294,7 +286,7 @@ static void test_reconnect(void) {
 /* The same instance is back before the master noticed it was gone. */
 static void test_half_open(void) {
     setup();
-    start(&a, "test", 0);
+    start(&a, 0);
     uv_timer_start(&step_timer, step_stale, 300, 0); /* b resumes epoch 1 */
     b.stop_on_ready = 1;
     finish(400);
@@ -305,7 +297,7 @@ static void test_half_open(void) {
 static void test_redirect(void) {
     setup();
     m.redirect = 1;
-    start(&a, "test", 0);
+    start(&a, 0);
     finish(300); /* at once, without backing off */
     CHECK(before_a.ready == 1 && m.accepted_by == 2 && m.hellos == 2);
 }
@@ -313,7 +305,7 @@ static void test_redirect(void) {
 static void test_no_leader_yet(void) {
     setup();
     m.reject_first = 3;
-    start(&a, "test", 0);
+    start(&a, 0);
     finish(8000); /* backoff: at most 0.5 + 1 + 2 s */
     CHECK(before_a.ready == 1 && before_a.fatal == 0 && m.hellos == 4);
 }
@@ -327,7 +319,7 @@ static void step_accept(uv_timer_t *t) {
 static void test_deferred_accept(void) {
     setup();
     m.defer = 1;
-    start(&a, "test", 0);
+    start(&a, 0);
     uv_timer_start(&step_timer, step_accept, 500, 0);
     finish(1000);
     CHECK(before_a.ready == 1 && before_a.epoch == 5);
@@ -341,7 +333,7 @@ static void step_stop_a(uv_timer_t *t) {
 static void test_gone_before_accept(void) {
     setup();
     m.defer = 1;
-    start(&a, "test", 0);
+    start(&a, 0);
     uv_timer_start(&step_timer, step_stop_a, 300, 0);
     finish(800);
     CHECK(m.hellos == 1 && closes_before == 1 && m.last == NULL && before_a.ready == 0);
@@ -364,7 +356,7 @@ static void raw_open(at_conn *c, void *ctx) {
         at_send(c, AT_MSG_HELLO, 0, "junk", 4);
     }
     if (raw_mode == 4) { /* another version */
-        at_hello h = { AT_ROLE_WORKER, "test", "n", 0, 0, 0, { 0 }, 0, 0, 0 };
+        at_hello h = { AT_ROLE_WORKER, "n", 0, 0, 0, { 0 }, 0, 0, 0 };
         CHECK(at_encode_hello(&buf, &h) == AT_OK);
         buf.data[5]++;
         at_send(c, AT_MSG_HELLO, 0, buf.data, buf.len);
@@ -428,7 +420,7 @@ static void old_frame(at_conn *c, const at_frame *f, void *ctx) {
 static void test_old_master(void) {
     static const char *const masters[] = { "127.0.0.1:17412" };
     at_handlers              h         = { NULL, old_frame, NULL };
-    at_client_options        o         = { masters, 1, "test", "web", AT_ROLE_WORKER, 0, 0, 0, NULL };
+    at_client_options        o         = { masters, 1, "web", AT_ROLE_WORKER, 0, 0, 0, NULL, NULL };
     setup();
     CHECK(at_listen(net, masters[0], &h, NULL) == AT_OK);
     a.client = at_client_start(net, &o, &client_handlers, &a);
@@ -440,7 +432,7 @@ static void test_old_master(void) {
 static void test_options(void) {
     setup();
     const char *const good[] = { ADDR }, *const bad[] = { "localhost:1" };
-    at_client_options o = { bad, 1, "test", "web", AT_ROLE_WORKER, 0, 0, 0, NULL };
+    at_client_options o = { bad, 1, "web", AT_ROLE_WORKER, 0, 0, 0, NULL, NULL };
     CHECK(!at_client_start(net, &o, &client_handlers, &a));
     o.masters = good;
     o.id      = "Web";
@@ -448,7 +440,7 @@ static void test_options(void) {
     o.id   = "web";
     o.role = 0;
     CHECK(!at_client_start(net, &o, &client_handlers, &a));
-    CHECK(!at_server_start(net, "nope", "test", &server_handlers, NULL));
+    CHECK(!at_server_start(net, "nope", &server_handlers, NULL));
     finish(10);
 }
 
@@ -488,7 +480,7 @@ static void test_instances(void) {
     at_server_set_instance(server, 0xa1, 0, NULL);
     at_server_set_masters(server, &(at_master){ "m1", ADDR, 1, 0 }, 1);
     instance_file = "session-instance.json";
-    start(&a, "test", 0);
+    start(&a, 0);
     instance_file = NULL;
     uv_timer_start(&step_timer, step_new_list, 300, 0);
     finish(3000);
@@ -503,7 +495,6 @@ static void test_instances(void) {
 int main(void) {
     test_options();
     test_claim();
-    test_wrong_cluster();
     test_fencing();
     test_standby();
     test_stale_epoch();

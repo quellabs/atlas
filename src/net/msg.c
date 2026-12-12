@@ -521,7 +521,6 @@ static void x_hello(codec *x, at_hello *m) {
         fail(x, AT_ERR_VERSION);
     }
     x_enum(x, &m->role, AT_ROLE_WORKER, AT_ROLE_MASTER);
-    x_id(x, &m->cluster);
     x_id(x, &m->id);
     x_u64(x, &m->epoch);
     x_enum(x, &m->standby, 0, 1);

@@ -47,8 +47,9 @@ atlas manager supervisor --create-config services
 ```
 
 `atlas connect` remembers where the masters of `prod` are, and makes it the current cluster: every
-`atlas` command on this computer works on it, and every folder made after this is of it. It works
-before any master runs: then it says that nobody answers there yet.
+`atlas` command on this computer works on it, and every folder made after this is of it. It sends
+nothing, so it works before any master runs. The commands that need the cluster check it when they
+connect: a wrong address or certificate shows there.
 
 `--new-cluster` makes `m1` the master that starts the cluster. Copy each folder and the `atlas` program to
 its server, and start it there, in any order:
@@ -134,7 +135,10 @@ A new list replaces the old one; addresses of masters that are gone are dropped.
 refused never gets to send a list. The masters' own list is the one that counts: `cluster.json` only
 remembers it.
 
-The `atlas` command keeps its list in the same way, with what `atlas connect` remembered.
+The `atlas` command keeps its list in the same way, in `.atlas/clusters/NAME/cluster.json`, with
+the address that `atlas connect` was given as where to start. It too refuses a master of another
+instance; after [starting over](recovery.md), `atlas connect prod --leave` makes it forget the old
+one.
 
 ## Removing
 
@@ -201,7 +205,7 @@ masters they mean with `--master`, or `ATLAS_MASTER`.
 
 | Where | What |
 |---|---|
-| The admin's computer | `ca-prod` and `alice-prod` for each cluster; for each, where its masters are; and which cluster is current |
+| The admin's computer | `ca-prod` for each cluster, where `atlas init` made it. In `.atlas`: which cluster is current; for each, where its masters are, a copy of the admin's certificate, and `cluster.json` |
 | A master | Its folder, its journal (the members, their addresses, the state), and `cluster.json` |
 | A worker | Its folder, and `cluster.json`: see [recovery.md](recovery.md#what-workers-and-managers-keep) |
 | A manager with a folder | The same, without `from` |

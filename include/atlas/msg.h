@@ -167,7 +167,6 @@ typedef struct {
 
 typedef struct {
     uint8_t     role;
-    const char *cluster;
     const char *id;
     uint64_t    epoch;   /* 0 = new instance, take over; else resume this epoch */
     uint8_t     standby; /* do not take over while another instance is connected */
@@ -215,9 +214,8 @@ typedef struct {
 
 enum at_reject_code {
     AT_REJECT_NOT_LEADER = 1, /* retry, at `leader` if it is known */
-    AT_REJECT_FENCED,         /* this and the next three are final */
+    AT_REJECT_FENCED,         /* this and the next two are final */
     AT_REJECT_VERSION,
-    AT_REJECT_CLUSTER,
     AT_REJECT_DENIED,
     AT_REJECT_BUSY /* another instance is connected; retry, if standing by */
 };

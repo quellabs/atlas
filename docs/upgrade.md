@@ -8,7 +8,7 @@ This gives every server in the cluster a new Atlas, one at a time, while contain
 
 ## What happens
 
-1. Your computer signs the program with the key in the `ca` folder, and sends it to the leading
+1. Your computer signs the program with the key of the CA of the current cluster, and sends it to the leading
    master.
 2. The leader orders one server to upgrade. That fetches the program, checks the signature, and
    stops; the new program takes its place.
@@ -131,7 +131,7 @@ cannot happen: the masters do not change its version while one of them is away.
 
 **Signing on the person's computer.** It would be simpler to let the masters check that it is an
 admin who sends the program. But then whoever breaks into one master has all servers at once. The
-`ca` folder is already what must be kept safe.
+folder of the CA is already what must be kept safe.
 
 **The program is not in Raft.** The state that the masters share would grow by megabytes, and is
 sent around as a whole now and then. The leader's own program serves as the copy instead: a master

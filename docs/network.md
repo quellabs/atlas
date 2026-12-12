@@ -63,9 +63,12 @@ Reasons for REJECT:
 | Fenced: a newer instance has the ID | Stops, or stands by |
 | Busy: another instance is connected, and this one stands by. It is told where that is | Tries again later |
 | Wrong version | Tries again in an older version, if it knows one, or else stops |
-| Wrong cluster, denied | Stops |
+| Denied: the certificate is for another role or ID | Stops |
 
 The roles are worker, manager, admin (the `atlas` command) and master.
+
+HELLO does not name the cluster. With certificates, both ends have the same CA, which names it:
+one of another cluster does not get past TLS. Without them, every program is of the cluster `atlas`.
 
 A worker, and a manager started with a folder, keep in `cluster.json` which instance of the cluster
 they belong to. After WELCOME they check that the master leads that one, or one that follows it after

@@ -24,7 +24,7 @@
 static at_net     *net;
 static at_client  *client;
 static const char *id;
-static const char *cluster = "atlas";
+static const char *cluster; /* its name, from the CA */
 static const char *tls_dir;
 static int         synced; /* the program knows everything, so it may ask for things */
 static int         exit_status;
@@ -692,7 +692,7 @@ static void on_signal(uv_signal_t *s, int sig) {
  */
 static void usage(void) {
     printf("usage: atlas manager NAME [options] -- PROGRAM [ARGUMENT]...\n"
-           "       atlas manager --create-config NAME [--ca FOLDER] [--master ADDR]... [--cluster NAME]\n"
+           "       atlas manager --create-config NAME\n"
            "                     [-- PROGRAM [ARGUMENT]...]\n"
            "       atlas manager FOLDER\n"
            "       atlas manager supervisor ...   the one for services, that comes with Atlas\n"
@@ -702,7 +702,6 @@ static void usage(void) {
            "a server; the third starts what is in there.\n"
            "\n"
            "  --master ADDR     may be repeated; default 127.0.0.1:7400\n"
-           "  --cluster NAME    default atlas\n"
            "  --tls DIR         certificates; default $ATLAS_TLS\n"
            "  --id ID           tells managers apart; default NAME. One that starts with an ID that\n"
            "                    is in use takes over from the other\n"
@@ -719,11 +718,9 @@ static void usage(void) {
  * @param o        the client's options
  */
 static void read_option(const char *name, char *value, const char **masters, at_client_options *o) {
-    static const char *const known[] = { "--master", "--cluster", "--tls", "--id", NULL };
+    static const char *const known[] = { "--master", "--tls", "--id", NULL };
     if (value && strcmp(name, "--master") == 0) {
         masters[o->nmasters++] = value;
-    } else if (value && strcmp(name, "--cluster") == 0) {
-        cluster = value;
     } else if (value && strcmp(name, "--tls") == 0) {
         tls_dir = value;
     } else if (value && strcmp(name, "--id") == 0) {
@@ -762,7 +759,6 @@ static void parse_args(int argc, char **argv, const char **masters, at_client_op
     if (!id || !command[0]) {
         at_misuse(HELP, "which program is it? Put it at the end, such as: atlas manager %s -- python batch.py", folder ? folder : argv[1]);
     }
-    o->cluster = cluster;
     at_manager_options(HELP, o, masters, id);
 }
 
@@ -785,6 +781,7 @@ static void close_handle(void *h) {
 static void run(const at_client_options *o) {
     static const at_client_handlers handlers = { on_ready, on_message, on_down, on_fatal };
     net                                      = at_open_net(tls_dir);
+    cluster                                  = at_net_cluster(net);
     client                                   = at_manager_connect(net, o, &handlers);
     at_manager_loop(net, on_tick, on_signal);
 

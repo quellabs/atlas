@@ -16,7 +16,8 @@ struct at_tls {
     mbedtls_x509_crt   ca, cert;
     mbedtls_pk_context key;
     mbedtls_ssl_config client, server;
-    int                page; /* for browsers, which have no certificate */
+    int                page;                   /* for browsers, which have no certificate */
+    char               cluster[AT_ID_MAX + 1]; /* its name, from the CA */
 };
 
 struct at_tls_session {
@@ -122,6 +123,23 @@ static int load_file(at_tls *t, const char *dir, const char *name) {
 }
 
 /**
+ * Finds the name of a cluster in the certificate of its CA.
+ *
+ * @param cert  the certificate
+ * @param out   set to the name
+ * @param size  room in out
+ * @return      nonzero if it has a valid one
+ */
+int at_tls_cluster_of(const mbedtls_x509_crt *cert, char *out, size_t size) {
+    char name[AT_TLS_NAME_MAX + 1];
+    if (!subject_part(cert, MBEDTLS_OID_AT_ORGANIZATION, MBEDTLS_OID_SIZE(MBEDTLS_OID_AT_ORGANIZATION), name) || !at_id_valid(name) || strlen(name) >= size) {
+        return 0;
+    }
+    strcpy(out, name);
+    return 1;
+}
+
+/**
  * Checks our own certificate, so that a mistake shows at once and not when
  * someone refuses us.
  *
@@ -140,6 +158,11 @@ static int check_own(at_tls *t, char *error, size_t size) {
     }
     if (mbedtls_pk_check_pair(&t->cert.pk, &t->key) != 0) {
         snprintf(error, size, "key.pem does not belong to cert.pem");
+        return 0;
+    }
+
+    if (!at_tls_cluster_of(&t->ca, t->cluster, sizeof t->cluster)) {
+        snprintf(error, size, "ca.pem does not name a cluster");
         return 0;
     }
 
@@ -270,6 +293,16 @@ void at_tls_free(at_tls *t) {
     mbedtls_x509_crt_free(&t->cert);
     mbedtls_pk_free(&t->key);
     free(t);
+}
+
+/**
+ * Tells which cluster the certificates are of.
+ *
+ * @param t  the certificates
+ * @return   the name of the cluster
+ */
+const char *at_tls_cluster(const at_tls *t) {
+    return t->cluster;
 }
 
 /**

@@ -2,6 +2,7 @@
  * written to. */
 #include "atlas/msg.h"
 #include "atlas/tls.h"
+#include "net/tls.h"
 
 #include <mbedtls/oid.h>
 #include <mbedtls/pk.h>
@@ -14,7 +15,7 @@
 #include <uv.h>
 
 #define PEM_MAX 8192
-#define CA_NAME "CN=Atlas CA"
+#define CA_NAME "O=%s,CN=Atlas CA" /* with the name of the cluster */
 #define CA_DAYS 7300
 #define DAY     86400
 
@@ -227,20 +228,45 @@ static int make_files(const request *q, const char *dir, const char *cert_name, 
 /* ---- the CA ---- */
 
 /**
- * Creates a certificate authority.
+ * Creates the certificate authority of a cluster, which names it.
  *
- * @param dir    the directory to put it in
- * @param error  set to what is wrong
+ * @param dir      the directory to put it in
+ * @param cluster  the name of the cluster
+ * @param error    set to what is wrong
  * @param size   room in error
  * @return       nonzero on success
  */
-int at_cert_create_ca(const char *dir, char *error, size_t size) {
-    report  r = { error, size };
-    request q = { .subject = CA_NAME, .issuer = CA_NAME, .is_ca = 1, .days = CA_DAYS };
+int at_cert_create_ca(const char *dir, const char *cluster, char *error, size_t size) {
+    report r = { error, size };
+    char   name[128];
+    if (!at_id_valid(cluster)) {
+        return fail(&r, "this is not a valid name for a cluster:", cluster);
+    }
     if (psa_crypto_init() != PSA_SUCCESS) {
         return fail(&r, "cannot initialize", "cryptography");
     }
+
+    snprintf(name, sizeof name, CA_NAME, cluster);
+    request q = { .subject = name, .issuer = name, .is_ca = 1, .days = CA_DAYS };
     return make_files(&q, dir, "ca.pem", "ca-key.pem", &r);
+}
+
+/**
+ * Tells which cluster a CA is of.
+ *
+ * @param dir   the CA's directory
+ * @param out   set to the name of the cluster
+ * @param size  room in out
+ * @return      nonzero on success
+ */
+int at_cert_ca_cluster(const char *dir, char *out, size_t size) {
+    char             path[1024];
+    mbedtls_x509_crt cert;
+    mbedtls_x509_crt_init(&cert);
+    snprintf(path, sizeof path, "%s/ca.pem", dir);
+    int ok = psa_crypto_init() == PSA_SUCCESS && mbedtls_x509_crt_parse_file(&cert, path) == 0 && at_tls_cluster_of(&cert, out, size);
+    mbedtls_x509_crt_free(&cert);
+    return ok;
 }
 
 /**
@@ -271,12 +297,13 @@ int at_cert_make_page(const char *dir, char *error, size_t size) {
  * Reads a CA's certificate and key.
  *
  * @param dir  its directory
- * @param pem  set to the certificate
- * @param key  set to the key
+ * @param pem   set to the certificate
+ * @param name  set to its name, which certificates that it issues name
+ * @param key   set to the key
  * @param r    where to report what is wrong
  * @return     nonzero on success
  */
-static int read_ca(const char *dir, unsigned char pem[PEM_MAX], mbedtls_pk_context *key, const report *r) {
+static int read_ca(const char *dir, unsigned char pem[PEM_MAX], char name[128], mbedtls_pk_context *key, const report *r) {
     char path[1024];
     snprintf(path, sizeof path, "%s/ca-key.pem", dir);
     if (mbedtls_pk_parse_keyfile(key, path, NULL) != 0) {
@@ -293,7 +320,9 @@ static int read_ca(const char *dir, unsigned char pem[PEM_MAX], mbedtls_pk_conte
 
     mbedtls_x509_crt cert;
     mbedtls_x509_crt_init(&cert);
-    int ok = mbedtls_x509_crt_parse(&cert, pem, n + 1) == 0 && mbedtls_pk_check_pair(&cert.pk, key) == 0;
+    char cluster[AT_ID_MAX + 1];
+    int  ok = mbedtls_x509_crt_parse(&cert, pem, n + 1) == 0 && mbedtls_pk_check_pair(&cert.pk, key) == 0 && at_tls_cluster_of(&cert, cluster, sizeof cluster);
+    snprintf(name, 128, CA_NAME, ok ? cluster : "");
     mbedtls_x509_crt_free(&cert);
     return ok ? 1 : fail(r, "this is not the CA's certificate:", path);
 }
@@ -340,12 +369,13 @@ int at_cert_issue(const char *ca_dir, const char *role, const char *id, const ch
     }
 
     unsigned char      ca[PEM_MAX];
+    char               issuer[128];
     mbedtls_pk_context key;
     mbedtls_pk_init(&key);
-    int ok = read_ca(ca_dir, ca, &key, &r);
+    int ok = read_ca(ca_dir, ca, issuer, &key, &r);
     if (ok) {
         char    subject[128];
-        request q = { .subject = subject, .issuer = CA_NAME, .issuer_key = &key, .is_server = strcmp(role, "master") == 0, .days = days };
+        request q = { .subject = subject, .issuer = issuer, .issuer_key = &key, .is_server = strcmp(role, "master") == 0, .days = days };
         snprintf(subject, sizeof subject, "OU=%s,CN=%s", role, id);
         ok = make_files(&q, dir, "cert.pem", "key.pem", &r) && write_file(dir, "ca.pem", ca, &r);
     }

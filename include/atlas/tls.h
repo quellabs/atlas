@@ -22,7 +22,10 @@ typedef struct at_tls at_tls;
 at_tls *at_tls_load(const char *dir, char *error, size_t size);
 void    at_tls_free(at_tls *t);
 
-int at_cert_create_ca(const char *dir, char *error, size_t size);
+const char *at_tls_cluster(const at_tls *t);
+
+int at_cert_create_ca(const char *dir, const char *cluster, char *error, size_t size);
+int at_cert_ca_cluster(const char *dir, char *out, size_t size);
 int at_cert_issue(const char *ca_dir, const char *role, const char *id, const char *dir, int days, char *error, size_t size);
 int at_cert_make_page(const char *dir, char *error, size_t size);
 

@@ -28,8 +28,6 @@ int at_manager_option(const char *name, const char *value, const char **masters,
     }
     if (strcmp(name, "--master") == 0) {
         masters[o->nmasters++] = value;
-    } else if (strcmp(name, "--cluster") == 0) {
-        o->cluster = value;
     } else if (strcmp(name, "--tls") == 0) {
         *tls_dir = value;
     } else if (strcmp(name, "--id") == 0) {
@@ -44,7 +42,7 @@ int at_manager_option(const char *name, const char *value, const char **masters,
  * Completes the options of a manager. Exits if the ID is not one for managers.
  *
  * @param help     the command that explains how it is used
- * @param o        the options, with the number of masters and the cluster
+ * @param o        the options, with the number of masters
  * @param masters  their addresses; has room for one
  * @param id       the manager's ID
  */
@@ -75,7 +73,7 @@ void at_manager_options(const char *help, at_client_options *o, const char **mas
 at_client *at_manager_connect(at_net *net, const at_client_options *o, const at_client_handlers *handlers) {
     at_client *client = at_client_start(net, o, handlers, NULL);
     if (!client) {
-        at_die("a master's address, the cluster's name or the ID is not valid; or a master is on another machine, which takes --tls");
+        at_die("a master's address or the ID is not valid; or a master is on another machine, which takes --tls");
     }
     connected = net;
     return client;

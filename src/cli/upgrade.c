@@ -1,6 +1,7 @@
 #include "cli/upgrade.h"
 
 #include "cli/files.h"
+#include "cli/settings.h"
 #include "core/util.h"
 #include "upgrade/fetch.h"
 
@@ -31,29 +32,26 @@ static size_t nservers;
 /* ---- preparing ---- */
 
 /**
- * Reads the new program, and signs it. Exits if it cannot.
- *
- * @param ca  the CA's directory
+ * Reads the new program, and signs it with the CA of the current cluster:
+ * servers accept only that. Exits if it cannot.
  */
-static void prepare(const char *ca) {
-    char *key = at_path_join(ca, "ca-key.pem");
+static void prepare(void) {
+    at_settings settings = { 0 };
     if (!at_path_exists(path)) {
         at_die("there is no file %s", path);
     }
     if (!at_program_read(&program, path)) {
         at_die("%s is not an Atlas program", path);
     }
-    if (!at_path_exists(key)) {
-        fprintf(stderr, "There is no %s. Servers only accept a program that is signed with that key.\n", key);
-        fprintf(stderr, "  If it is somewhere else: --ca FOLDER\n");
-        exit(1);
-    }
 
+    at_settings_read(&settings);
+    char *ca          = at_settings_ca(&settings, HELP);
     program.info.made = (uint64_t)time(NULL);
     if (!at_program_sign(&program.info, ca, signature)) {
-        at_die("cannot sign the program with %s", key);
+        at_die("cannot sign the program with the key in %s", ca);
     }
-    free(key);
+    free(ca);
+    at_settings_free(&settings);
 }
 
 /**
@@ -63,13 +61,9 @@ static void prepare(const char *ca) {
  * @param argv  the name, and the arguments
  */
 void at_upgrade_args(int argc, char **argv) {
-    static const char *const options[] = { "--ca", NULL };
-    const char              *ca        = "ca";
     for (int i = 1; i <= argc; i++) {
-        if (i < argc && strcmp(argv[i], "--ca") == 0) {
-            ca = argv[++i];
-        } else if (argv[i][0] == '-') {
-            at_bad_option(HELP, options, argv[i], i < argc ? argv[i + 1] : NULL);
+        if (argv[i][0] == '-') {
+            at_misuse(HELP, "atlas upgrade has no option %s", argv[i]);
         } else if (path) {
             at_misuse(HELP, "atlas upgrade takes one program");
         } else {
@@ -77,7 +71,7 @@ void at_upgrade_args(int argc, char **argv) {
         }
     }
     if (path) {
-        prepare(ca);
+        prepare();
     }
 }
 

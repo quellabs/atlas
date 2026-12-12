@@ -52,8 +52,9 @@ static at_tls *load(const char *dir) {
 
 static void test_certificates(void) {
     char error[512];
-    CHECK(at_cert_create_ca("tls-ca", error, sizeof error) && at_cert_create_ca("tls-ca2", error, sizeof error));
-    CHECK(!at_cert_create_ca("tls-ca", error, sizeof error)); /* never replaced */
+    CHECK(at_cert_create_ca("tls-ca", "test", error, sizeof error) && at_cert_create_ca("tls-ca2", "other", error, sizeof error));
+    CHECK(!at_cert_create_ca("tls-ca", "test", error, sizeof error)); /* never replaced */
+    CHECK(!at_cert_create_ca("tls-x", "Not a name", error, sizeof error));
 
     CHECK(issue("tls-ca", "master", "m1", "tls-master", 10));
     CHECK(issue("tls-ca", "worker", "node-1", "tls-worker", 10));
@@ -70,8 +71,15 @@ static void test_certificates(void) {
     CHECK(!issue("tls-worker", "worker", "node-1", "tls-x", 10)); /* not a CA */
 
     at_tls *good = load("tls-worker");
-    CHECK(good);
+    CHECK(good && strcmp(at_tls_cluster(good), "test") == 0);
     at_tls_free(good);
+
+    /* Every identity is of the cluster that its CA names. */
+    char cluster[64];
+    CHECK(at_cert_ca_cluster("tls-ca2", cluster, sizeof cluster) && strcmp(cluster, "other") == 0);
+    CHECK(at_cert_ca_cluster("tls-stranger", cluster, sizeof cluster) && strcmp(cluster, "other") == 0);
+    CHECK(!at_cert_ca_cluster("tls-nowhere", cluster, sizeof cluster));
+
     CHECK(!load("tls-old")); /* expired */
     CHECK(!load("tls-nowhere"));
     CHECK(rename("tls-worker/key.pem", "tls-worker/x") == 0 && rename("tls-worker2/key.pem", "tls-worker/key.pem") == 0);
@@ -154,8 +162,8 @@ static void try_connect(const char *server_dir, const char *client_dir, uint8_t 
     memset(&seen, 0, sizeof seen);
     server_net               = make_net(server_dir);
     client_net               = make_net(client_dir);
-    at_server        *server = at_server_start(server_net, ADDR, "test", &sh, NULL);
-    at_client_options o      = { masters, 1, "test", id, role, 0, 0, 0, NULL };
+    at_server        *server = at_server_start(server_net, ADDR, &sh, NULL);
+    at_client_options o      = { masters, 1, id, role, 0, 0, 0, NULL, NULL };
     at_client        *client = at_client_start(client_net, &o, &ch, NULL);
     CHECK(server && client);
 

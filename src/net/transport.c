@@ -1000,6 +1000,17 @@ at_tls *at_net_tls(const at_net *net) {
 }
 
 /**
+ * Tells which cluster we are of: the one that our CA names, or without
+ * certificates "atlas".
+ *
+ * @param net  the network
+ * @return     the name of the cluster
+ */
+const char *at_net_cluster(const at_net *net) {
+    return net->opt.tls ? at_tls_cluster(net->opt.tls) : "atlas";
+}
+
+/**
  * Returns the libuv loop, for adding your own timers and handles.
  *
  * @param net  the network

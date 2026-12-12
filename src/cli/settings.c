@@ -16,22 +16,81 @@
 /* ---- the file ---- */
 
 /**
- * Reads the addresses of the masters.
+ * Reads the addresses of the masters of a cluster.
  *
- * @param s  where to put them
+ * @param k  where to put them
  * @param v  the JSON value
  * @return   nonzero if it is valid
  */
-static int read_masters(at_settings *s, yyjson_val *v) {
+static int read_masters(at_known_cluster *k, yyjson_val *v) {
     size_t      i, n;
     yyjson_val *item;
     yyjson_arr_foreach(v, i, n, item) {
-        if (!yyjson_is_str(item) || s->nmasters == AT_MAX_MASTERS) {
+        if (!yyjson_is_str(item) || k->nmasters == AT_MAX_MASTERS) {
             return 0;
         }
-        s->masters[s->nmasters++] = yyjson_get_str(item);
+        k->masters[k->nmasters++] = yyjson_get_str(item);
     }
-    return s->nmasters > 0;
+    return yyjson_is_arr(v);
+}
+
+/**
+ * Reads what is remembered of one cluster.
+ *
+ * @param k      where to put it, with its name
+ * @param v      the JSON object
+ * @param error  set to what is wrong
+ * @param size   room in error
+ * @return       nonzero if it is valid
+ */
+static int read_cluster(at_known_cluster *k, yyjson_val *v, char *error, size_t size) {
+    size_t      i, n;
+    yyjson_val *key, *value;
+    yyjson_obj_foreach(v, i, n, key, value) {
+        const char *name = yyjson_get_str(key), *text = yyjson_get_str(value);
+        int         ok = text && *text;
+        if (strcmp(name, "masters") == 0) {
+            ok = read_masters(k, value);
+        } else if (strcmp(name, "ca") == 0) {
+            k->ca = text;
+        } else {
+            snprintf(error, size, "the cluster %s has no setting \"%s\"", k->name, name);
+            return 0;
+        }
+
+        if (!ok) {
+            snprintf(error, size, "\"%s\" of the cluster %s is not valid", name, k->name);
+            return 0;
+        }
+    }
+    return yyjson_is_obj(v);
+}
+
+/**
+ * Reads the clusters.
+ *
+ * @param s      where to put them
+ * @param v      the JSON object
+ * @param error  set to what is wrong
+ * @param size   room in error
+ * @return       nonzero if they are valid
+ */
+static int read_clusters(at_settings *s, yyjson_val *v, char *error, size_t size) {
+    size_t      i, n;
+    yyjson_val *key, *value;
+    yyjson_obj_foreach(v, i, n, key, value) {
+        const char *name = yyjson_get_str(key);
+        if (!at_id_valid(name) || s->nclusters == AT_MAX_KNOWN) {
+            snprintf(error, size, "\"%s\" is not the name of a cluster, or there are too many", name);
+            return 0;
+        }
+        at_known_cluster *k = &s->clusters[s->nclusters++];
+        k->name             = name;
+        if (!read_cluster(k, value, error, size)) {
+            return 0;
+        }
+    }
+    return yyjson_is_obj(v);
 }
 
 /**
@@ -98,15 +157,19 @@ static int read_logins(at_settings *s, yyjson_val *v, char *error, size_t size) 
 static int read_all(at_settings *s, char *error, size_t size) {
     size_t      i, n;
     yyjson_val *key, *value, *root = yyjson_doc_get_root(s->doc);
+    if (!yyjson_is_obj(root)) {
+        snprintf(error, size, "it is not a JSON object");
+        return 0;
+    }
+
     yyjson_obj_foreach(root, i, n, key, value) {
-        const char *name = yyjson_get_str(key), *text = yyjson_get_str(value);
-        int         ok = text && *text;
-        if (strcmp(name, "masters") == 0) {
-            ok = read_masters(s, value);
-        } else if (strcmp(name, "tls") == 0) {
-            s->tls = text;
-        } else if (strcmp(name, "cluster") == 0) {
-            s->cluster = text;
+        const char *name = yyjson_get_str(key);
+        int         ok   = 1;
+        if (strcmp(name, "current") == 0) {
+            s->current = yyjson_get_str(value);
+            ok         = s->current != NULL;
+        } else if (strcmp(name, "clusters") == 0) {
+            ok = read_clusters(s, value, error, size);
         } else if (strcmp(name, "registries") == 0) {
             ok = read_logins(s, value, error, size);
         } else {
@@ -122,10 +185,11 @@ static int read_all(at_settings *s, char *error, size_t size) {
         }
     }
 
-    if (!s->nmasters) {
-        snprintf(error, size, "there are no \"masters\"");
+    if (s->current && !at_settings_current(s)) {
+        snprintf(error, size, "the current cluster %s is not one of the \"clusters\"", s->current);
+        return 0;
     }
-    return s->nmasters > 0;
+    return 1;
 }
 
 /**
@@ -241,6 +305,24 @@ static void keep_registries(yyjson_mut_doc *doc, yyjson_mut_val *root, const cha
 }
 
 /**
+ * Adds what is remembered of a cluster.
+ *
+ * @param doc   the new settings
+ * @param list  their object of clusters
+ * @param k     the cluster
+ */
+static void write_cluster(yyjson_mut_doc *doc, yyjson_mut_val *list, const at_known_cluster *k) {
+    yyjson_mut_val *obj     = yyjson_mut_obj_add_obj(doc, list, k->name);
+    yyjson_mut_val *masters = yyjson_mut_obj_add_arr(doc, obj, "masters");
+    for (size_t i = 0; i < k->nmasters; i++) {
+        yyjson_mut_arr_add_str(doc, masters, k->masters[i]);
+    }
+    if (k->ca) {
+        yyjson_mut_obj_add_str(doc, obj, "ca", k->ca);
+    }
+}
+
+/**
  * Writes the settings, in place of the ones that were there.
  *
  * @param s  the settings
@@ -250,15 +332,12 @@ int at_settings_write(const at_settings *s) {
     yyjson_mut_doc *doc  = yyjson_mut_doc_new(NULL);
     yyjson_mut_val *root = yyjson_mut_obj(doc);
     yyjson_mut_doc_set_root(doc, root);
-    yyjson_mut_val *list = yyjson_mut_obj_add_arr(doc, root, "masters");
-    for (size_t i = 0; i < s->nmasters; i++) {
-        yyjson_mut_arr_add_str(doc, list, s->masters[i]);
+    if (s->current) {
+        yyjson_mut_obj_add_str(doc, root, "current", s->current);
     }
-    if (s->tls) {
-        yyjson_mut_obj_add_str(doc, root, "tls", s->tls);
-    }
-    if (s->cluster) {
-        yyjson_mut_obj_add_str(doc, root, "cluster", s->cluster);
+    yyjson_mut_val *list = yyjson_mut_obj_add_obj(doc, root, "clusters");
+    for (size_t i = 0; i < s->nclusters; i++) {
+        write_cluster(doc, list, &s->clusters[i]);
     }
 
     size_t len;
@@ -277,38 +356,154 @@ int at_settings_write(const at_settings *s) {
 }
 
 /**
- * Keeps a copy of someone's certificates with their settings. Exits if it
- * cannot.
+ * Finds the folder of a cluster, with this person's certificates and the
+ * cluster.json of the atlas command.
  *
- * @param dir  the directory they are in
- * @return     the name of the copy, to be freed
+ * @param cluster  the cluster
+ * @param name     a file in it, or "" for the folder itself
+ * @return         its path, to be freed
  */
-char *at_settings_keep_tls(const char *dir) {
+static char *cluster_path(const char *cluster, const char *name) {
+    char rel[AT_ID_MAX + 64];
+    snprintf(rel, sizeof rel, "clusters/%s%s%s", cluster, *name ? "/" : "", name);
+    return at_settings_path(rel);
+}
+
+/**
+ * Makes the folder of a cluster, unless it is there.
+ *
+ * @param cluster  the cluster
+ * @return         its path, to be freed
+ */
+static char *make_cluster_folder(const char *cluster) {
+    char *top = at_settings_path(""), *all = at_settings_path("clusters"), *dir = cluster_path(cluster, "");
+    at_make_folder(top, 0700);
+    at_make_folder(all, 0700);
+    at_make_folder(dir, 0700);
+    free(all);
+    free(top);
+    return dir;
+}
+
+/**
+ * Keeps a copy of someone's certificates for a cluster, so that commands do not
+ * depend on the folder that they were made in. Exits if it cannot.
+ *
+ * @param cluster  the cluster
+ * @param dir      the folder they are in
+ */
+void at_settings_keep_identity(const char *cluster, const char *dir) {
     char *from = at_path_resolve(dir);
     if (!from) {
         at_die("there is no %s", dir);
     }
 
-    /* The copy has the name of the directory itself, whatever the path. */
-    const char *name = from;
-    for (const char *p = from; *p; p++) {
-        if ((*p == '/' || *p == '\\') && p[1]) {
-            name = p + 1;
-        }
-    }
-
-    char *folder = at_settings_path(""), *to = at_path_join(folder, name);
-    at_make_folder(folder, 0700);
+    char *to   = make_cluster_folder(cluster);
     char *real = at_path_resolve(to);
     if (!real || strcmp(real, from) != 0) {
         at_copy_certificates(from, to);
     }
-
-    char *out = at_xcalloc(1, strlen(name) + 1);
-    strcpy(out, name);
     free(real);
     free(to);
-    free(folder);
     free(from);
-    return out;
+}
+
+/**
+ * Finds this person's certificates for a cluster.
+ *
+ * @param cluster  the cluster
+ * @return         their folder, to be freed; or NULL if there are none
+ */
+char *at_settings_identity(const char *cluster) {
+    char *cert  = cluster_path(cluster, "cert.pem");
+    int   found = at_path_exists(cert);
+    free(cert);
+    return found ? cluster_path(cluster, "") : NULL;
+}
+
+/**
+ * Finds the file in which commands keep which instance of a cluster they work
+ * on, and its masters. Makes its folder.
+ *
+ * @param cluster  the cluster
+ * @return         its path, to be freed
+ */
+char *at_settings_instance_file(const char *cluster) {
+    free(make_cluster_folder(cluster));
+    return cluster_path(cluster, "cluster.json");
+}
+
+/* ---- the clusters ---- */
+
+/**
+ * Finds a cluster that is remembered.
+ *
+ * @param s     the settings
+ * @param name  its name
+ * @return      the cluster, or NULL
+ */
+at_known_cluster *at_settings_find(at_settings *s, const char *name) {
+    for (size_t i = 0; name && i < s->nclusters; i++) {
+        if (strcmp(s->clusters[i].name, name) == 0) {
+            return &s->clusters[i];
+        }
+    }
+    return NULL;
+}
+
+/**
+ * Finds a cluster, or starts to remember it. Exits if there are too many.
+ *
+ * @param s     the settings
+ * @param name  its name, which must stay
+ * @return      the cluster
+ */
+at_known_cluster *at_settings_add(at_settings *s, const char *name) {
+    at_known_cluster *k = at_settings_find(s, name);
+    if (k) {
+        return k;
+    }
+    if (s->nclusters == AT_MAX_KNOWN) {
+        at_die("this computer knows too many clusters already");
+    }
+
+    k = &s->clusters[s->nclusters++];
+    memset(k, 0, sizeof *k);
+    k->name = name;
+    return k;
+}
+
+/**
+ * Finds the current cluster: the one that commands work on.
+ *
+ * @param s  the settings
+ * @return   the cluster, or NULL if there is none
+ */
+at_known_cluster *at_settings_current(at_settings *s) {
+    return at_settings_find(s, s->current);
+}
+
+/**
+ * Finds the CA of the current cluster, which makes certificates and signs.
+ * Exits if this computer does not have it.
+ *
+ * @param s     the settings, which have been read
+ * @param help  the command that explains how it is used
+ * @return      the CA's directory, to be freed
+ */
+char *at_settings_ca(at_settings *s, const char *help) {
+    const at_known_cluster *k = at_settings_current(s);
+    if (!k) {
+        at_misuse(help, "which cluster? First: atlas init NAME YOUR-NAME, and atlas connect ADDRESS NAME");
+    }
+    if (!k->ca) {
+        at_misuse(help, "this computer does not have the CA of the cluster %s: do this where atlas init %s was run", k->name, k->name);
+    }
+
+    char *dir = at_settings_path(k->ca), *key = at_path_join(dir, "ca-key.pem");
+    if (!at_path_exists(key)) {
+        at_die("there is no %s, the key of the cluster %s: was the folder moved? Then run atlas init %s ... where it is now", key, k->name, k->name);
+    }
+    free(key);
+    return dir;
 }

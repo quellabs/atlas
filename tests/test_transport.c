@@ -359,7 +359,7 @@ int main(void) {
 
     /* A master's certificate can be used at both ends. */
     remove_certificates();
-    CHECK(at_cert_create_ca("transport-ca", error, sizeof error));
+    CHECK(at_cert_create_ca("transport-ca", "test", error, sizeof error));
     CHECK(at_cert_issue("transport-ca", "master", "m1", "transport-cert", 1, error, sizeof error));
     secure = 1;
     test_all();

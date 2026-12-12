@@ -8,7 +8,7 @@ master lead again, as a new **instance** of the same cluster. The containers kee
 
 ```
 atlas master m1        # on the server: with an empty journal, or that of a master that survived
-atlas recover m1       # on your computer, with the ca folder
+atlas recover m1       # on your computer, where atlas init made the CA
 ```
 
 ```

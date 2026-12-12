@@ -34,11 +34,11 @@ typedef struct {
 } at_replica_handlers;
 
 typedef struct {
-    const char *cluster;
     const char *id;          /* our own */
     const char *address;     /* for a new cluster: where others can reach us */
     const char *path;        /* of the journal */
     int         new_cluster; /* without a journal: start a new cluster, instead of waiting to be added to one */
+    int         belonged;    /* cluster.json says we were in a cluster: so never start one */
     size_t      compact_size;
 } at_replica_options;
 

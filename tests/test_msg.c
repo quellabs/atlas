@@ -47,10 +47,10 @@ static at_task sample_task(void) {
 }
 
 static void test_round_trips(void) {
-    at_hello hello = { AT_ROLE_MANAGER, "prod", "services", 0x1122334455667788ull, 1, 0, { 0 }, 0xa1, 2, 0xb2 }, hello2;
+    at_hello hello = { AT_ROLE_MANAGER, "services", 0x1122334455667788ull, 1, 0, { 0 }, 0xa1, 2, 0xb2 }, hello2;
     ROUND_TRIP(hello, &hello, &hello2);
     CHECK(hello2.role == AT_ROLE_MANAGER && hello2.epoch == hello.epoch && hello2.standby);
-    CHECK(!strcmp(hello2.cluster, "prod") && !strcmp(hello2.id, "services"));
+    CHECK(!strcmp(hello2.id, "services"));
     CHECK(hello2.instance == 0xa1 && hello2.generation == 2 && hello2.from == 0xb2);
 
     at_welcome welcome = { 7, 3, 0, 0, NULL, 0, NULL, 0 }, welcome2;
@@ -176,12 +176,12 @@ static void test_invalid(void) {
                           "a123456789012345678901234567890123456789012345678901234567890123" };
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
         CHECK(!at_id_valid(bad[i]));
-        at_hello m = { AT_ROLE_WORKER, "prod", bad[i], 0, 0, 0, { 0 }, 0, 0, 0 };
+        at_hello m = { AT_ROLE_WORKER, bad[i], 0, 0, 0, { 0 }, 0, 0, 0 };
         CHECK(at_encode_hello(&b, &m) == AT_ERR_INVALID);
     }
     CHECK(at_id_valid("a12345678901234567890123456789012345678901234567890123456789012"));
 
-    at_hello role = { 5, "prod", "a", 0, 0, 0, { 0 }, 0, 0, 0 };
+    at_hello role = { 5, "a", 0, 0, 0, { 0 }, 0, 0, 0 };
     CHECK(at_encode_hello(&b, &role) == AT_ERR_INVALID);
     at_welcome zero = { 0 };
     CHECK(at_encode_welcome(&b, &zero) == AT_ERR_INVALID);
@@ -220,7 +220,7 @@ static void test_invalid(void) {
     CHECK(at_encode_claim(&b, &claim) == AT_ERR_INVALID);
 
     /* Another version is told apart from garbage. */
-    at_hello hello = { AT_ROLE_WORKER, "prod", "a", 0, 0, 0, { 0 }, 0, 0, 0 }, out;
+    at_hello hello = { AT_ROLE_WORKER, "node", 0, 0, 0, { 0 }, 0, 0, 0 }, out;
     CHECK(at_encode_hello(&b, &hello) == AT_OK);
     CHECK(at_decode_hello(&arena, b.data, b.len, &out) == AT_OK && out.version == AT_PROTOCOL_VERSION);
     b.data[5]++;

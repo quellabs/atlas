@@ -60,7 +60,7 @@ static uint64_t   poll_started;
 static int        docker_down;
 static int        exit_status;
 
-static const char  *cluster = "atlas";
+static const char  *cluster; /* its name, from the CA */
 static char         node[AT_ID_MAX + 1];
 static const char  *masters[16];
 static size_t       nmasters;
@@ -1296,10 +1296,10 @@ static void on_adopt(int status, const char *body, size_t len, void *ctx) {
            (unsigned)(total.cpu_milli % 1000), (unsigned long long)(total.memory >> 20), adopted);
 
     static const at_client_handlers handlers = { on_ready, on_message, on_down, on_fatal };
-    at_client_options               o        = { masters, nmasters, cluster, node, AT_ROLE_WORKER, 0, MAX_BACKOFF_MS, 0, at_config_instance_file("worker") };
+    at_client_options               o        = { masters, nmasters, node, AT_ROLE_WORKER, 0, MAX_BACKOFF_MS, 0, at_config_instance_file("worker"), NULL };
     client                                   = at_client_start(net, &o, &handlers, NULL);
     if (!client) {
-        at_die("a master address, the cluster name or the node name is not valid; or a master is on another machine, which takes --tls");
+        at_die("a master address or the node name is not valid; or a master is on another machine, which takes --tls");
     }
     uv_timer_start(&poll_timer, on_poll, POLL_MS, POLL_MS);
 }
@@ -1390,7 +1390,7 @@ static void on_signal(uv_signal_t *s, int sig) {
 
 #define HELP "atlas worker --help"
 
-static const char *const options[] = { "--master", "--cluster", "--name", "--tls", "--docker", "--cpu", "--memory", "--volume", "--keep", "--address", "--dns", NULL };
+static const char *const options[] = { "--master", "--name", "--tls", "--docker", "--cpu", "--memory", "--volume", "--keep", "--address", "--dns", NULL };
 
 /**
  * Checks whether something is an IP address.
@@ -1408,12 +1408,11 @@ static int is_ip(const char *s) {
  */
 static void usage(void) {
     printf("usage: atlas worker [FOLDER] [options]\n"
-           "       atlas worker --create-config NAME [--ca FOLDER] [--master ADDR]... [--cluster NAME]\n"
-           "The first starts a worker, with the settings in FOLDER. The second makes such a folder,\n"
-           "to copy to a server.\n"
+           "       atlas worker --create-config NAME\n"
+           "The first starts a worker, with the settings in FOLDER. The second makes such a folder\n"
+           "of the current cluster (see atlas connect), to copy to a server.\n"
            "\n"
            "  --master ADDR     may be repeated; default 127.0.0.1:7400\n"
-           "  --cluster NAME    default atlas\n"
            "  --name NODE       default: the host name\n"
            "  --tls DIR         certificates; default $ATLAS_TLS\n"
            "  --docker PATH     Docker's socket or named pipe\n"
@@ -1477,8 +1476,6 @@ int at_worker_main(int argc, char **argv) {
         const char *a = argv[i], *v = argv[i + 1];
         if (strcmp(a, "--master") == 0 && nmasters < sizeof masters / sizeof *masters) {
             masters[nmasters++] = v;
-        } else if (strcmp(a, "--cluster") == 0) {
-            cluster = v;
         } else if (strcmp(a, "--name") == 0 && at_id_valid(v)) {
             snprintf(node, sizeof node, "%s", v);
         } else if (strcmp(a, "--tls") == 0) {
@@ -1507,9 +1504,10 @@ int at_worker_main(int argc, char **argv) {
         masters[nmasters++] = "127.0.0.1:7400";
     }
 
-    net    = at_open_net(tls_dir);
-    loop   = at_net_loop(net);
-    docker = at_docker_create(loop, docker_path);
+    net     = at_open_net(tls_dir);
+    cluster = at_net_cluster(net);
+    loop    = at_net_loop(net);
+    docker  = at_docker_create(loop, docker_path);
     uv_signal_t sigint, sigterm;
     uv_signal_init(loop, &sigint);
     uv_signal_init(loop, &sigterm);

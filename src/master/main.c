@@ -5,10 +5,12 @@
  * masters that do not lead run the same code with nobody connected. */
 #include "atlas/session.h"
 #include "core/cluster.h"
+#include "cli/config.h"
 #include "cli/programs.h"
 #include "core/util.h"
 #include "master/logins.h"
 #include "master/replica.h"
+#include "net/instance.h"
 #include "net/seal.h"
 #include "upgrade/install.h"
 #include "upgrade/keeper.h"
@@ -79,7 +81,9 @@ static int         waited;        /* it is over: once is enough */
 static int         stopping;
 
 static const char        *listen_addr = "127.0.0.1:7400", *tls_dir;
-static at_replica_options options     = { .cluster = "atlas", .id = "m1", .path = "atlas.journal", .compact_size = 4u << 20 };
+static at_replica_options options     = { .id = "m1", .path = "atlas.journal", .compact_size = 4u << 20 };
+static const char        *instance_file; /* in our folder, if we have one: see docs/setup.md */
+static at_instance        kept;          /* what is in it */
 
 /* ---- finding and telling peers ---- */
 
@@ -947,7 +951,7 @@ static void send_to_leader(at_peer *p) {
  * Starts leading. All workers will connect to us, so until then no node is up.
  */
 static void start_leading(void) {
-    at_log("leading cluster %s: %zu nodes, %zu tasks", options.cluster, cluster->nnodes, cluster->ntasks);
+    at_log("leading cluster %s: %zu nodes, %zu tasks", at_net_cluster(net), cluster->nnodes, cluster->ntasks);
     for (size_t i = 0; i < cluster->nnodes; i++) {
         at_node *n    = cluster->nodes[i];
         n->down_since = uv_now(at_net_loop(net));
@@ -1237,6 +1241,15 @@ static void tell_masters(void) {
         all[i] = (at_master){ list->members[i].id, list->members[i].addr, (uint8_t)(list->members[i].voter != 0), AT_MASTER_DOWN };
     }
     at_server_set_masters(server, all, (uint32_t)list->n);
+
+    /* We keep them too, with the cluster, once the journal has one. */
+    int changed = list->cluster && (at_instance_set_masters(&kept, all, (uint32_t)list->n) || kept.instance != list->cluster);
+    if (instance_file && changed) {
+        kept.instance = list->cluster;
+        if (!at_instance_save(&kept, instance_file)) {
+            at_log("cannot write %s", instance_file);
+        }
+    }
 }
 
 /**
@@ -2152,23 +2165,22 @@ static void on_signal(uv_signal_t *s, int sig) {
 
 #define HELP "atlas master --help"
 
-static const char *const option_names[] = { "--name", "--listen", "--address", "--cluster", "--tls", "--journal", "--lost-after", "--compact", NULL };
+static const char *const option_names[] = { "--name", "--listen", "--address", "--tls", "--journal", "--lost-after", "--compact", NULL };
 
 /**
  * Explains the options and exits.
  */
 static void usage(void) {
     printf("usage: atlas master [FOLDER] [options]\n"
-           "       atlas master --create-config NAME ADDRESS [--ca FOLDER] [--cluster NAME]\n"
-           "The first starts a master, with the settings in FOLDER. The second makes such a folder,\n"
-           "to copy to a server, which others reach at ADDRESS.\n"
+           "       atlas master --create-config NAME [--new-cluster] [--address ADDR]\n"
+           "The first starts a master, with the settings in FOLDER. The second makes such a folder\n"
+           "of the current cluster (see atlas connect), to copy to a server.\n"
            "\n"
            "  --new-cluster       start a new cluster, if there is no journal yet; without this\n"
            "                      it waits to be added to one, with atlas masters add\n"
            "  --name ID           this master's ID, as in its certificate; default m1\n"
            "  --listen ADDR       default 127.0.0.1:7400\n"
            "  --address ADDR      where others reach it, if that is different\n"
-           "  --cluster NAME      default atlas\n"
            "  --tls DIR           certificates; default $ATLAS_TLS\n"
            "  --journal FILE      default atlas.journal\n"
            "  --lost-after SECS   declare a disconnected node lost; default 60\n");
@@ -2189,8 +2201,6 @@ static int set_option(const char *name, const char *value) {
         listen_addr = value;
     } else if (strcmp(name, "--address") == 0 && strlen(value) <= AT_ADDR_MAX) {
         options.address = value;
-    } else if (strcmp(name, "--cluster") == 0) {
-        options.cluster = value;
     } else if (strcmp(name, "--tls") == 0) {
         tls_dir = value;
     } else if (strcmp(name, "--journal") == 0) {
@@ -2247,6 +2257,19 @@ static void check_addresses(void) {
 }
 
 /**
+ * Reads which cluster we belonged to, if we keep that: a master that has lost
+ * its journal must not start another one. Exits if the file is not valid.
+ */
+static void load_instance(void) {
+    char why[512];
+    instance_file = at_config_instance_file("master");
+    if (instance_file && !at_instance_load(&kept, instance_file, why, sizeof why)) {
+        at_die("%s", why);
+    }
+    options.belonged = kept.instance != 0;
+}
+
+/**
  * Runs until told to stop.
  */
 static void run(void) {
@@ -2261,7 +2284,7 @@ static void run(void) {
     uv_signal_start(&sigint, on_signal, SIGINT);
     uv_signal_start(&sigterm, on_signal, SIGTERM);
 
-    at_log("master %s of cluster %s listening on %s", options.id, options.cluster, listen_addr);
+    at_log("master %s of cluster %s listening on %s", options.id, at_net_cluster(net), listen_addr);
     at_net_run(net);
     at_log("stopping");
 
@@ -2289,11 +2312,13 @@ int at_master_main(int argc, char **argv) {
 
     /* Listening comes first: it keeps a second master off the same journal. No
      * connection is handled until the loop runs. */
-    server = at_server_start(net, listen_addr, options.cluster, &handlers, NULL);
+    server = at_server_start(net, listen_addr, &handlers, NULL);
     if (!server) {
-        at_die("cannot listen on %s as cluster %s", listen_addr, options.cluster);
+        at_die("cannot listen on %s", listen_addr);
     }
+    load_instance();
     replica = at_replica_start(net, &options, &changes, NULL);
+    tell_masters();
     at_rollout_start(&(at_rollout_host){ net, list_servers, get_version, restart });
     run();
 
@@ -2303,6 +2328,7 @@ int at_master_main(int argc, char **argv) {
     at_server_free(server);
     at_replica_free(replica);
     at_cluster_free(cluster);
+    at_instance_free(&kept);
     at_logins_stop();
     return at_install_status(0);
 }

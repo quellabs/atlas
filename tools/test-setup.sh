@@ -26,14 +26,16 @@ check() { # description, pattern, command...
 start() { in_box systemctl enable --now /etc/atlas/$1/atlas-$1.service; sleep 3; in_box systemctl is-active atlas-$1; }
 sleep 5
 
-in_box sh -c "cp /b/$2 /usr/local/bin/atlas; mkdir /etc/atlas; atlas cert create ca; atlas cert issue ca admin alice alice"
-check "a folder for a master" "Made the folder m1" in_box atlas master --create-config m1 127.0.0.1
+in_box sh -c "cp /b/$2 /usr/local/bin/atlas; mkdir /etc/atlas"
+check "a cluster is made" "Made ca-setup" in_box atlas init setup alice
+check "it is said where it will be" "is now the current cluster" in_box atlas connect 127.0.0.1:7400 setup
+check "a folder for a master" "Made the folder m1" in_box atlas master --create-config m1 --new-cluster
 check "its key is private" "^600" in_box stat -c '%a' m1/key.pem
 check "systemd accepts its file" "^fine" in_box sh -c 'cp -r m1 /etc/atlas/master; systemd-analyze verify /etc/atlas/master/atlas-master.service && echo fine'
 
-in_box timeout 4 atlas master /etc/atlas/master --new-cluster >/dev/null
-check "the first master starts" "^active" start master
-check "one can connect" "^connected" in_box atlas connect 127.0.0.1:7400 --tls alice
+check "the first master starts the cluster" "^active" start master
+check "one can reach it" "^m1 .* leader" in_box atlas masters
+check "the master keeps which cluster it is of" '"instance"' in_box cat /etc/atlas/master/cluster.json
 
 in_box sh -c 'atlas worker --create-config node-1; sed "s/{/{ \"docker\": \"\/docker.sock\",/" -i node-1/config.json; sed -i "s/\"volumes\": {.*}/\"volumes\": {}/" node-1/config.json; cp -r node-1 /etc/atlas/worker'
 in_box sh -c 'atlas manager supervisor --create-config services; cp -r services /etc/atlas/supervisor'
@@ -53,7 +55,7 @@ check "all is back after a restart of the machine" "node-1 +up" in_box atlas nod
 
 check "a part can be stopped for good" "inactive" in_box sh -c 'systemctl disable --now atlas-supervisor; systemctl is-active atlas-supervisor'
 in_box sh -c 'rm /etc/atlas/master/atlas.journal; systemctl restart atlas-master'
-check "a master without its journal does not start a new cluster" "waiting to be added" in_box sh -c 'sleep 2; journalctl -u atlas-master -n 5 --no-pager'
+check "a master without its journal does not start a new cluster" "it has lost its journal" in_box sh -c 'sleep 2; journalctl -u atlas-master -n 5 --no-pager'
 
 docker rm -f $box >/dev/null
 [ $failures = 0 ] && echo "all passed"

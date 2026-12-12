@@ -88,7 +88,7 @@ add_executable(atlas
   src/worker/login.c
   src/worker/main.c
   src/worker/label.c
-  src/cli/cert.c
+  src/cli/init.c
   src/cli/config.c
   src/cli/create.c
   src/cli/dev.c

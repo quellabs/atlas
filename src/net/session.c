@@ -50,7 +50,6 @@ struct at_peer {
 };
 
 struct at_server {
-    char               cluster[AT_ID_MAX + 1];
     at_server_handlers h;
     void              *ctx;
     at_peer           *peers;
@@ -136,8 +135,6 @@ static void handle_hello(at_peer *p, const at_frame *f) {
     } else if (r != AT_OK) {
         p->state = P_DONE;
         at_close(p->conn);
-    } else if (strcmp(m.cluster, s->cluster) != 0) {
-        at_peer_reject(p, AT_REJECT_CLUSTER, NULL, "wrong cluster");
     } else if (!authorized(p->conn, &m)) {
         at_peer_reject(p, AT_REJECT_DENIED, NULL, "the certificate is for another role or ID");
     } else {
@@ -204,24 +201,18 @@ static void srv_close(at_conn *c, int reason, void *ctx) {
  * Starts accepting peers.
  *
  * @param net      the network
- * @param addr     the address to listen on
- * @param cluster  the cluster's name
- * @param h        the callbacks, which are copied
- * @param ctx      passed to them
- * @return         the server, or NULL if the address or cluster name is
- *                 invalid or the port is taken
+ * @param addr  the address to listen on
+ * @param h     the callbacks, which are copied
+ * @param ctx   passed to them
+ * @return      the server, or NULL if the address is invalid or the port is
+ *              taken
  */
-at_server *at_server_start(at_net *net, const char *addr, const char *cluster,
-                           const at_server_handlers *h, void *ctx) {
+at_server *at_server_start(at_net *net, const char *addr, const at_server_handlers *h, void *ctx) {
     static const at_handlers handlers = { srv_open, srv_frame, srv_close };
-    if (!at_id_valid(cluster)) {
-        return NULL;
-    }
-    at_server *s = calloc(1, sizeof *s);
+    at_server               *s        = calloc(1, sizeof *s);
     if (!s) {
         return NULL;
     }
-    strcpy(s->cluster, cluster);
     s->h   = *h;
     s->ctx = ctx;
     if (at_listen(net, addr, &handlers, s) != AT_OK) {
@@ -495,7 +486,6 @@ struct at_client {
     at_conn           *conn;
     char               (*masters)[ADDR_MAX + 1];
     size_t             nmasters, next;
-    char               cluster[AT_ID_MAX + 1];
     char               id[AT_ID_MAX + 1];
     uint8_t            role;
     uint64_t           epoch;
@@ -520,6 +510,7 @@ struct at_client {
     size_t             nconfigured;
     int                unsaved;       /* the instance is not on disk yet */
     char              *instance_file; /* or NULL */
+    char              *leave;         /* how to forget the instance; or NULL */
     at_instance        instance;      /* of the cluster, that we belong to */
     char               refused[256];  /* why the last master was not ours, or "" */
 };
@@ -556,7 +547,7 @@ static void cli_open(at_conn *conn, void *ctx) {
         return;
     }
     at_set_deadline(conn, HANDSHAKE_MS);
-    at_hello m      = { c->role, c->cluster, c->id, c->epoch, c->standby != 0, (uint16_t)c->version, self, c->instance.instance, c->instance.generation, c->instance.from };
+    at_hello m      = { c->role, c->id, c->epoch, c->standby != 0, (uint16_t)c->version, self, c->instance.instance, c->instance.generation, c->instance.from };
     m.program.state = AT_STATE_VERSION;
     at_buf b        = { 0 };
     if (at_encode_hello(&b, &m) != AT_OK || at_send(conn, AT_MSG_HELLO, 0, b.data, b.len) != AT_OK) {
@@ -628,10 +619,10 @@ static void learn_masters(at_client *c, const at_master *list, uint32_t n) {
  */
 static int accept_instance(at_client *c, const at_welcome *w) {
     char why[256] = "";
-    int  answer   = c->instance_file ? at_instance_check(at_net_tls(c->net), c->cluster, &c->instance, w, why, sizeof why) : AT_INSTANCE_SAME;
+    int  answer   = c->instance_file ? at_instance_check(at_net_tls(c->net), at_net_cluster(c->net), &c->instance, w, why, sizeof why) : AT_INSTANCE_SAME;
     if (answer == AT_INSTANCE_REFUSED) {
         if (strcmp(why, c->refused) != 0) {
-            at_log("refusing the master at %s: %s. To move this one to another cluster: --leave", c->addr, why);
+            at_log("refusing the master at %s: %s. To move this one to another cluster: %s", c->addr, why, c->leave ? c->leave : "--leave");
         }
         snprintf(c->refused, sizeof c->refused, "%s", why);
         return 0;
@@ -832,7 +823,7 @@ static void load_instance(at_client *c, const char *path) {
  */
 at_client *at_client_start(at_net *net, const at_client_options *o,
                            const at_client_handlers *h, void *ctx) {
-    if (!o->nmasters || !at_id_valid(o->cluster) || !at_id_valid(o->id)) {
+    if (!o->nmasters || !at_id_valid(o->id)) {
         return NULL;
     }
     if (o->role < AT_ROLE_WORKER || o->role > AT_ROLE_MASTER) {
@@ -854,7 +845,6 @@ at_client *at_client_start(at_net *net, const at_client_options *o,
         strcpy(c->configured[i], o->masters[i]);
     }
     c->nconfigured = o->nmasters;
-    strcpy(c->cluster, o->cluster);
     strcpy(c->id, o->id);
     c->role    = o->role;
     c->epoch   = o->epoch;
@@ -869,6 +859,7 @@ at_client *at_client_start(at_net *net, const at_client_options *o,
     }
     c->first_backoff = c->backoff;
     load_instance(c, o->instance_file);
+    c->leave = o->leave ? strcpy(at_xcalloc(1, strlen(o->leave) + 1), o->leave) : NULL;
     use_masters(c);
     uv_timer_init(at_net_loop(net), &c->timer);
     c->timer.data = c;
@@ -925,6 +916,7 @@ void at_client_free(at_client *c) {
     free(c->masters);
     free(c->configured);
     free(c->instance_file);
+    free(c->leave);
     at_instance_free(&c->instance);
     free(c);
 }

@@ -192,7 +192,7 @@ static void on_signal(uv_signal_t *s, int sig) {
 
 /* ---- starting up ---- */
 
-static const char *const options[] = { "--master", "--cluster", "--tls", "--id", "--listen", "--forward", "--ttl", "--stale", NULL };
+static const char *const options[] = { "--master", "--tls", "--id", "--listen", "--forward", "--ttl", "--stale", NULL };
 
 /**
  * Explains the options and exits.
@@ -200,7 +200,6 @@ static const char *const options[] = { "--master", "--cluster", "--tls", "--id",
 static void usage(void) {
     printf("usage: atlas manager names [FOLDER] [options]\n"
            "       atlas manager names --create-config NAME ADDRESS --forward ADDRESS[,ADDRESS]...\n"
-           "                     [--ca FOLDER] [--master ADDR]... [--cluster NAME]\n"
            "The first starts a DNS server, with the settings in FOLDER. Containers of workers that\n"
            "have its address as \"dns\" find a service at the name SERVICE.services.atlas. The\n"
            "second makes such a folder, to copy to the server that has this ADDRESS.\n"
@@ -211,7 +210,6 @@ static void usage(void) {
            "  --stale SECS      how long to go on without a master; default 3600, 0 = forever\n"
            "  --id ID           tells them apart; default names\n"
            "  --master ADDR     may be repeated; default 127.0.0.1:7400\n"
-           "  --cluster NAME    default atlas\n"
            "  --tls DIR         certificates; default $ATLAS_TLS\n");
     exit(0);
 }
@@ -333,7 +331,7 @@ static void start_server(void) {
 int at_names_main(int argc, char **argv) {
     static const at_client_handlers handlers = { on_ready, on_message, on_down, at_manager_refused };
     const char                    **masters  = at_xcalloc((size_t)argc + 1, sizeof *masters);
-    at_client_options               o        = { .cluster = "atlas" };
+    at_client_options               o        = { 0 };
     parse_args(argc, argv, masters, &o);
     net = at_open_net(tls_dir);
     start_server();

@@ -24,27 +24,27 @@ static const struct {
     const char *parts; /* their letters, see letter_of */
     enum kind   kind;
 } keys[] = {
-    { "name",       "--name",       "mw",    TEXT   },
-    { "id",         "--id",         "son",   TEXT   },
-    { "cluster",    "--cluster",    "mwson", TEXT   },
-    { "tls",        "--tls",        "mwson", PATH   },
-    { "masters",    "--master",     "wson",  LIST   },
-    { "listen",     "--listen",     "mn",    TEXT   },
-    { "address",    "--address",    "mw",    TEXT   },
-    { "journal",    "--journal",    "m",     PATH   },
-    { "lost_after", "--lost-after", "m",     TEXT   },
-    { "docker",     "--docker",     "w",     TEXT   },
-    { "cpu",        "--cpu",        "w",     TEXT   },
-    { "memory",     "--memory",     "w",     TEXT   },
-    { "volumes",    "--volume",     "w",     PAIRS  },
-    { "keep",       "--keep",       "w",     TEXT   },
-    { "standby",    "--standby",    "so",    SWITCH },
-    { "web",        "--web",        "s",     PAGE   },
-    { "dns",        "--dns",        "w",     LIST   },
-    { "forward",    "--forward",    "n",     LIST   },
-    { "ttl",        "--ttl",        "n",     TEXT   },
-    { "stale",      "--stale",      "n",     TEXT   },
-    { "program",    "--program",    "o",     LIST   },
+    { "name",        "--name",        "mw",    TEXT   },
+    { "id",          "--id",          "son",   TEXT   },
+    { "tls",         "--tls",         "mwson", PATH   },
+    { "masters",     "--master",      "wson",  LIST   },
+    { "listen",      "--listen",      "mn",    TEXT   },
+    { "address",     "--address",     "mw",    TEXT   },
+    { "journal",     "--journal",     "m",     PATH   },
+    { "new_cluster", "--new-cluster", "m",     SWITCH },
+    { "lost_after",  "--lost-after",  "m",     TEXT   },
+    { "docker",      "--docker",      "w",     TEXT   },
+    { "cpu",         "--cpu",         "w",     TEXT   },
+    { "memory",      "--memory",      "w",     TEXT   },
+    { "volumes",     "--volume",      "w",     PAIRS  },
+    { "keep",        "--keep",        "w",     TEXT   },
+    { "standby",     "--standby",     "so",    SWITCH },
+    { "web",         "--web",         "s",     PAGE   },
+    { "dns",         "--dns",         "w",     LIST   },
+    { "forward",     "--forward",     "n",     LIST   },
+    { "ttl",         "--ttl",         "n",     TEXT   },
+    { "stale",       "--stale",       "n",     TEXT   },
+    { "program",     "--program",     "o",     LIST   },
 };
 
 /**
@@ -347,7 +347,7 @@ char **at_config_args(const char *part, int *argc, char **argv) {
 /**
  * Tells where the part that runs keeps which instance of the cluster it
  * belongs to: in its folder with settings. A worker without one keeps it in
- * the current directory; a manager without one keeps nothing. See
+ * the current directory; a manager or a master without one keeps nothing. See
  * docs/recovery.md.
  *
  * @param part  the part
