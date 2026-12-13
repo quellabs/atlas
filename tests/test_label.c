@@ -1,5 +1,5 @@
 #include "check.h"
-#include "worker/label.h"
+#include "worker/docker/label.h"
 
 #include <stdlib.h>
 #include <string.h>

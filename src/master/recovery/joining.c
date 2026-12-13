@@ -199,7 +199,7 @@ static void take_record(at_link *l, const at_task_proof *m) {
  * @return       0 if the message is not acceptable
  */
 int at_joining_record(at_link *l, const at_frame *f, at_arena *arena) {
-    at_worker_link *w = &l->worker;
+    at_link_worker *w = &l->worker;
     at_task_proof   m;
     if (f->len > AT_MAX_RECORD || at_decode_task_proof(arena, f->data, f->len, &m) != AT_OK) {
         return 0;
@@ -337,7 +337,7 @@ static at_link *unverified_worker(const char *node, const char **why) {
  * @param out    set to the list; its tasks are to be freed
  */
 static void list_records(const at_link *w, at_arena *arena, at_trust_list *out) {
-    const at_worker_link *k = &w->worker;
+    const at_link_worker *k = &w->worker;
     at_node_report        report;
     out->tasks = at_xcalloc(k->nrecords + 1, sizeof *out->tasks);
     for (size_t i = 0; i < k->nrecords; i++) {

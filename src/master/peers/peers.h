@@ -16,7 +16,7 @@ typedef struct {
     at_buf *records;    /* once asked: the tasks that it sent, each an at_task_proof */
     size_t  nrecords;
     at_buf  report; /* while unverified: its last report */
-} at_worker_link;
+} at_link_worker;
 
 /* What only an admin has. */
 typedef struct {
@@ -24,7 +24,7 @@ typedef struct {
     at_buf   login;                     /* the login that it wants stored, an at_login; or empty */
     uint64_t login_request;             /* what it called that */
     char     login_node[AT_ID_MAX + 1]; /* the node that checks it, or "" */
-} at_admin_link;
+} at_link_admin;
 
 /* A connected peer. */
 typedef struct at_link {
@@ -35,8 +35,8 @@ typedef struct at_link {
     int             watching;               /* it wants to hear of every change: see peers/watch.h */
     int             blocked;                /* it is being disconnected: its certificate does not count any more */
     char            logs_of[AT_ID_MAX + 1]; /* the node it waits for, for the output of a task; or "" */
-    at_worker_link  worker;
-    at_admin_link   admin;
+    at_link_worker  worker;
+    at_link_admin   admin;
 } at_link;
 
 void     at_peers_start(void);

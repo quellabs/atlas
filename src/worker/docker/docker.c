@@ -1,4 +1,4 @@
-#include "worker/docker.h"
+#include "worker/docker/docker.h"
 #include "core/util.h"
 
 #include <llhttp.h>
@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <uv.h>
+#include <yyjson.h>
 
 #define BODY_MAX (16u * 1024u * 1024u)
 #define TAIL     65536u
@@ -311,4 +312,46 @@ void at_docker_request(at_docker *d, const char *method, const char *path, const
  */
 void at_docker_pull(at_docker *d, const char *path, const char *login, uint32_t timeout_ms, at_docker_cb cb, void *ctx) {
     send_request(d, "POST", path, NULL, login, timeout_ms, AT_DOCKER_TAIL, cb, ctx);
+}
+
+/**
+ * Tells what went wrong, from Docker's answer: {"message": "..."}.
+ * @param status  the HTTP status, or 0 if Docker could not be reached
+ * @param body    Docker's response
+ * @param len     its length
+ * @param out     set to the text
+ * @param size    room in out
+ */
+void at_docker_error(int status, const char *body, size_t len, char *out, size_t size) {
+    if (status == 0) {
+        snprintf(out, size, "cannot reach Docker");
+        return;
+    }
+
+    yyjson_doc *doc = yyjson_read(body, len, 0);
+    const char *m   = yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(doc), "message"));
+    if (m) {
+        snprintf(out, size, "%s", m);
+    } else {
+        snprintf(out, size, "Docker returned status %d", status);
+    }
+    yyjson_doc_free(doc);
+}
+
+/**
+ * Encodes text for use in a URL.
+ * @param s  the text
+ * @return   the encoded text, to be freed
+ */
+char *at_docker_encode(const char *s) {
+    char *out = at_xcalloc(strlen(s) * 3 + 1, 1), *p = out;
+    for (; *s; s++) {
+        unsigned char c = (unsigned char)*s;
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || strchr("-_.~", c)) {
+            *p++ = (char)c;
+            continue;
+        }
+        p += sprintf(p, "%%%02X", c);
+    }
+    return out;
 }

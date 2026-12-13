@@ -86,10 +86,19 @@ add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/web_files.c
 
 # One program; src/cli/main.c runs the part that is asked for.
 add_executable(atlas
-  src/worker/docker.c
-  src/worker/login.c
+  src/worker/docker/docker.c
+  src/worker/docker/login.c
   src/worker/main.c
-  src/worker/label.c
+  src/worker/masters.c
+  src/worker/startup.c
+  src/worker/worker.c
+  src/worker/tasks/launch.c
+  src/worker/tasks/output.c
+  src/worker/tasks/poll.c
+  src/worker/tasks/pull.c
+  src/worker/tasks/stop.c
+  src/worker/tasks/tasks.c
+  src/worker/docker/label.c
   src/cli/ask.c
   src/cli/init.c
   src/cli/recover.c
@@ -163,12 +172,12 @@ endforeach()
 
 target_sources(test_census PRIVATE src/master/recovery/census.c)
 target_sources(test_journal PRIVATE src/master/state/journal.c)
-target_sources(test_logins PRIVATE src/cli/files.c src/master/security/logins.c src/worker/login.c)
+target_sources(test_logins PRIVATE src/cli/files.c src/master/security/logins.c src/worker/docker/login.c)
 target_link_libraries(test_logins PRIVATE yyjson)
 target_sources(test_manager PRIVATE src/core/json.c src/manager/lines.c)
 target_link_libraries(test_manager PRIVATE yyjson)
 target_sources(test_names PRIVATE src/names/access.c src/names/dns.c src/names/names.c src/names/server.c)
-target_sources(test_label PRIVATE src/worker/label.c)
+target_sources(test_label PRIVATE src/worker/docker/label.c)
 target_sources(test_services PRIVATE src/core/json.c src/services/plan.c src/services/spec.c src/services/status.c src/cli/progress.c)
 target_link_libraries(test_services PRIVATE yyjson)
 target_sources(test_config PRIVATE src/cli/config.c src/cli/files.c)

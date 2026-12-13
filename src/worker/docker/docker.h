@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define AT_DOCKER_MS 60000 /* how long an ordinary request may take */
+
 struct uv_loop_s;
 typedef struct at_docker at_docker;
 
@@ -20,8 +22,10 @@ enum {
     AT_DOCKER_TAIL = 1
 }; /* keep only the end of a long response */
 
-void at_docker_request(at_docker *d, const char *method, const char *path, const char *body,
-                       uint32_t timeout_ms, int flags, at_docker_cb cb, void *ctx);
-void at_docker_pull(at_docker *d, const char *path, const char *login, uint32_t timeout_ms, at_docker_cb cb, void *ctx);
+void  at_docker_request(at_docker *d, const char *method, const char *path, const char *body,
+                        uint32_t timeout_ms, int flags, at_docker_cb cb, void *ctx);
+void  at_docker_pull(at_docker *d, const char *path, const char *login, uint32_t timeout_ms, at_docker_cb cb, void *ctx);
+void  at_docker_error(int status, const char *body, size_t len, char *out, size_t size);
+char *at_docker_encode(const char *s);
 
 #endif
