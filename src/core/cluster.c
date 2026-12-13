@@ -7,7 +7,6 @@
 
 /**
  * Creates an empty cluster.
- *
  * @param events  what to call when something changes
  * @return        the cluster
  */
@@ -24,7 +23,6 @@ at_cluster *at_cluster_create(const at_cluster_events *events) {
 /**
  * Exits if we cannot read what the masters have saved. Nothing may have been
  * written by then.
- *
  * @param version  the version of it
  */
 void at_cluster_check_version(uint64_t version) {
@@ -38,7 +36,6 @@ void at_cluster_check_version(uint64_t version) {
 
 /**
  * Sets the version of what the masters save. Exits if we do not know it.
- *
  * @param c        the cluster
  * @param version  the version
  */
@@ -49,7 +46,6 @@ void at_cluster_set_version(at_cluster *c, uint64_t version) {
 
 /**
  * Frees a task.
- *
  * @param t  the task
  */
 static void task_free(at_cluster_task *t) {
@@ -59,7 +55,6 @@ static void task_free(at_cluster_task *t) {
 
 /**
  * Frees a cluster.
- *
  * @param c  the cluster
  */
 void at_cluster_free(at_cluster *c) {
@@ -90,7 +85,6 @@ void at_cluster_free(at_cluster *c) {
 
 /**
  * Finds a node.
- *
  * @param c   the cluster
  * @param id  its ID
  * @return    the node, or NULL
@@ -106,7 +100,6 @@ at_node *at_cluster_node(const at_cluster *c, const char *id) {
 
 /**
  * Finds a task.
- *
  * @param c      the cluster
  * @param owner  the manager that owns the task
  * @param id     its ID
@@ -124,7 +117,6 @@ at_cluster_task *at_cluster_find_task(const at_cluster *c, const char *owner, co
 
 /**
  * Tells whoever is listening that a node has changed.
- *
  * @param c  the cluster
  * @param n  the node
  */
@@ -136,7 +128,6 @@ static void node_changed(at_cluster *c, const at_node *n) {
 
 /**
  * Tells whoever is listening that a task has changed.
- *
  * @param c  the cluster
  * @param t  the task
  */
@@ -150,7 +141,6 @@ static void task_changed(at_cluster *c, const at_cluster_task *t) {
 
 /**
  * Returns a task's resources to its node.
- *
  * @param t  the task
  */
 static void release(at_cluster_task *t) {
@@ -162,7 +152,6 @@ static void release(at_cluster_task *t) {
  * Moves a task to another state, and frees its resources if it has ended.
  * Does nothing if it cannot move there. The node is told of first: whoever
  * hears of the end of a task then already knows what that has freed.
- *
  * @param c          the cluster
  * @param t          the task
  * @param state      the new state
@@ -185,7 +174,6 @@ static void set_state(at_cluster *c, at_cluster_task *t, uint8_t state, int32_t 
 
 /**
  * Finds the task that ended first, of those that may be forgotten.
- *
  * @param c     the cluster
  * @param like  look only at the group of this task; or NULL
  * @param n     set to the number of tasks that were looked at
@@ -212,7 +200,6 @@ static at_cluster_task *first_ended(const at_cluster *c, const at_cluster_task *
 
 /**
  * Forgets a task.
- *
  * @param c  the cluster
  * @param t  the task
  */
@@ -229,7 +216,6 @@ static void forget(at_cluster *c, at_cluster_task *t) {
 /**
  * Forgets a task if there are too many that have ended. The order of the tasks
  * stays the same.
- *
  * @param c  the cluster
  * @param t  the task that has been added to those; it may be the one that goes
  */
@@ -247,7 +233,6 @@ static void forget_one(at_cluster *c, const at_cluster_task *t) {
 
 /**
  * Notes that a node has confirmed that a task has ended.
- *
  * @param c  the cluster
  * @param t  the task, which may be gone afterwards
  */
@@ -264,7 +249,6 @@ static void confirm_end(at_cluster *c, at_cluster_task *t) {
 /**
  * Notes that the owner of a task knows how it has ended, unless another
  * instance has taken over from the one that says so.
- *
  * @param c      the cluster
  * @param epoch  the epoch of the owner
  * @param ref    which task
@@ -283,7 +267,6 @@ void at_cluster_task_seen(at_cluster *c, uint64_t epoch, const at_task_ref *ref)
 /**
  * Applies what a node says about a task. Ignored unless the task is on that
  * node and may move to that state.
- *
  * @param c     the cluster
  * @param node  the node's ID
  * @param s     the status
@@ -309,7 +292,6 @@ void at_cluster_task_status(at_cluster *c, const char *node, const at_task_statu
 /**
  * Notes that a task is to be stopped, unless it is a manager that asks for
  * it and another one has taken over from that.
- *
  * @param c      the cluster
  * @param epoch  the epoch of the owner, or 0 if it is not fenced
  * @param ref    which task
@@ -335,7 +317,6 @@ at_cluster_task *at_cluster_task_stop(at_cluster *c, uint64_t epoch, const at_ta
 
 /**
  * Adds a node.
- *
  * @param c     the cluster
  * @param id    the node's ID
  * @param os    its operating system
@@ -355,7 +336,6 @@ at_node *at_cluster_add_node(at_cluster *c, const char *id, const char *os, cons
 
 /**
  * Sets which volumes a node has.
- *
  * @param n         the node
  * @param volumes   their names, which are copied
  * @param nvolumes  how many
@@ -374,7 +354,6 @@ void at_cluster_set_volumes(at_node *n, const char *const *volumes, uint32_t nvo
 
 /**
  * Replaces the chain of the instance by a longer one.
- *
  * @param c      the cluster
  * @param chain  an encoded at_chain, which is copied
  * @param len    its length
@@ -403,7 +382,6 @@ int at_cluster_set_chain(at_cluster *c, const uint8_t *chain, size_t len) {
  * Makes this a new instance of the cluster, which follows the one it was: see
  * docs/recovery.md. Every node has to join it, and claims are refused until
  * the recovery is done. A chain that is not longer than ours changes nothing.
- *
  * @param c      the cluster
  * @param chain  the new instance's chain, an encoded at_chain
  * @param len    its length
@@ -434,7 +412,6 @@ int at_cluster_recover(at_cluster *c, const uint8_t *chain, size_t len) {
  * that has joined has no tasks that we did not give it. Whether the task may
  * be taken over, the leader checked before it recorded this. A cluster that
  * was never recovered takes over nothing.
- *
  * @param c   the cluster
  * @param id  the node's ID
  * @param m   the task, which is copied, and whose proof it had
@@ -462,7 +439,6 @@ void at_cluster_adopt(at_cluster *c, const char *id, const at_adopt *m) {
 /**
  * Checks whether a task was taken over with the proof of a master that has
  * been blocked since: an admin should look at it. See docs/recovery.md.
- *
  * @param c  the cluster
  * @param t  the task
  * @return   nonzero if it was
@@ -474,7 +450,6 @@ int at_cluster_doubtful(const at_cluster *c, const at_cluster_task *t) {
 /**
  * Takes what a node's report says of the node itself, and adds the node if it
  * is new.
- *
  * @param c   the cluster
  * @param id  its ID
  * @param r   its report
@@ -497,7 +472,6 @@ static at_node *describe_node(at_cluster *c, const char *id, const at_node_repor
  * Notes that a node's worker cannot show where its containers come from,
  * after a recovery: it waits for an admin. Its tasks are left as they are,
  * so that managers do not start them again.
- *
  * @param c   the cluster
  * @param id  its ID
  * @param r   its report
@@ -515,7 +489,6 @@ void at_cluster_node_unverified(at_cluster *c, const char *id, const at_node_rep
 /**
  * Notes that an admin trusts an unverified node: its containers are taken
  * over without proof, until it joins.
- *
  * @param c   the cluster
  * @param id  its ID
  * @param by  the admin
@@ -529,7 +502,6 @@ void at_cluster_trust(const at_cluster *c, const char *id, const char *by) {
 
 /**
  * Checks whether a node's report mentions a task.
- *
  * @param r  the report
  * @param t  the task
  * @return   nonzero if it does
@@ -547,7 +519,6 @@ static int mentions(const at_node_report *r, const at_cluster_task *t) {
 /**
  * Notes that a node has connected. Adds it if it is new, and catches up on
  * its tasks.
- *
  * @param c   the cluster
  * @param id  its ID
  * @param r   its report
@@ -578,7 +549,6 @@ void at_cluster_node_up(at_cluster *c, const char *id, const at_node_report *r) 
 
 /**
  * Notes that a node has disconnected.
- *
  * @param c   the cluster
  * @param id  its ID
  */
@@ -593,7 +563,6 @@ void at_cluster_node_down(at_cluster *c, const char *id) {
 
 /**
  * Gives up on a node, if it is still disconnected. Its tasks are lost.
- *
  * @param c   the cluster
  * @param id  its ID
  */
@@ -616,7 +585,6 @@ void at_cluster_node_lost(at_cluster *c, const char *id) {
  * tasks that had not ended are lost. Who owns them does not change, and they
  * are kept: if the node comes back, it is told to stop them, so that nothing
  * runs twice. See docs/setup.md.
- *
  * @param c   the cluster
  * @param id  its ID
  * @return    nonzero if it was removed
@@ -642,7 +610,6 @@ int at_cluster_remove_node(at_cluster *c, const char *id) {
 
 /**
  * Finds a document or a secret.
- *
  * @param c       the cluster
  * @param name    its name
  * @param secret  which of the two
@@ -659,7 +626,6 @@ static const at_stored_document *find_document(const at_cluster *c, const char *
 
 /**
  * Finds a document.
- *
  * @param c     the cluster
  * @param name  its name
  * @return      the document, or NULL
@@ -670,7 +636,6 @@ const at_stored_document *at_cluster_document(const at_cluster *c, const char *n
 
 /**
  * Finds what only one manager may know.
- *
  * @param c     the cluster
  * @param name  the manager's ID
  * @return      the secret, or NULL
@@ -681,7 +646,6 @@ const at_stored_document *at_cluster_secret(const at_cluster *c, const char *nam
 
 /**
  * Stores a document or a secret, in place of any with the same name.
- *
  * @param c       the cluster
  * @param name    its name
  * @param secret  which of the two
@@ -708,7 +672,6 @@ static void store_document(at_cluster *c, const char *name, int secret, const ui
 
 /**
  * Stores a document.
- *
  * @param c     the cluster
  * @param name  its name
  * @param data  what is in it, which is copied
@@ -720,7 +683,6 @@ void at_cluster_set_document(at_cluster *c, const char *name, const uint8_t *dat
 
 /**
  * Stores what only one manager may know.
- *
  * @param c     the cluster
  * @param name  the manager's ID
  * @param data  the secret, which is copied
@@ -734,7 +696,6 @@ void at_cluster_set_secret(at_cluster *c, const char *name, const uint8_t *data,
 
 /**
  * Finds what was last done about the certificates for an ID.
- *
  * @param c   the cluster
  * @param id  the ID
  * @return    the block, which may have been undone, or NULL
@@ -750,7 +711,6 @@ const at_stored_block *at_cluster_find_block(const at_cluster *c, const char *id
 
 /**
  * Counts the IDs for which something was done.
- *
  * @param c  the cluster
  * @return   how many
  */
@@ -764,7 +724,6 @@ size_t at_cluster_count_blocks(const at_cluster *c) {
 
 /**
  * Forgets the certificates that no block names any more.
- *
  * @param c  the cluster
  */
 static void forget_certs(at_cluster *c) {
@@ -790,7 +749,6 @@ static void forget_certs(at_cluster *c) {
 
 /**
  * Forgets the oldest block that has been followed by another for the same ID.
- *
  * @param c  the cluster
  */
 static void forget_block(at_cluster *c) {
@@ -807,7 +765,6 @@ static void forget_block(at_cluster *c) {
 
 /**
  * Finds a certificate that is kept, or keeps it.
- *
  * @param c     the cluster
  * @param cert  the certificate
  * @return      its place
@@ -827,7 +784,6 @@ static size_t keep_cert(at_cluster *c, const at_cert *cert) {
 /**
  * Blocks the certificates for an ID, or undoes that. The time up to which they
  * are blocked never goes back. The caller has checked the block.
- *
  * @param c     the cluster
  * @param info  what it does, and who did it
  * @param b     the block as the admin signed it
@@ -855,7 +811,6 @@ void at_cluster_block(at_cluster *c, const at_block_info *info, const at_block *
 
 /**
  * Forgets all blocks, as a recovery starts from a history of its own.
- *
  * @param c  the cluster
  */
 void at_cluster_clear_blocks(at_cluster *c) {
@@ -875,7 +830,6 @@ void at_cluster_clear_blocks(at_cluster *c) {
 /**
  * Makes the blocks that workers keep: for each ID the last, with the
  * certificates of who signed them.
- *
  * @param c      the cluster
  * @param arena  owns what is decoded
  * @param out    set to the blocks; free its lists with free()
@@ -899,7 +853,6 @@ void at_cluster_block_set(const at_cluster *c, at_arena *arena, at_block_set *ou
 
 /**
  * Checks whether a certificate has been blocked.
- *
  * @param c     the cluster
  * @param id    the ID that it is for
  * @param made  when it was made
@@ -912,7 +865,6 @@ int at_cluster_is_blocked(const at_cluster *c, const char *id, uint64_t made) {
 
 /**
  * Returns a block in the form of a message.
- *
  * @param b  the block, which owns the text
  * @return   the message
  */
@@ -924,7 +876,6 @@ at_block_info at_cluster_show_block(const at_stored_block *b) {
 
 /**
  * Tells what a manager has in the cluster.
- *
  * @param c     the cluster
  * @param id    its ID
  * @param info  set to what it has; whether it is connected is not known here
@@ -952,7 +903,6 @@ int at_cluster_manager(const at_cluster *c, const char *id, at_manager_info *inf
 
 /**
  * Removes the texts of a manager.
- *
  * @param c   the cluster
  * @param id  its ID
  */
@@ -972,7 +922,6 @@ static void remove_documents(at_cluster *c, const char *id) {
  * Removes a manager: its tasks are to be stopped, and its texts and what it
  * has not seen yet are forgotten. An instance that still runs somewhere cannot
  * change anything any more.
- *
  * @param c   the cluster
  * @param id  its ID
  * @return    how many tasks are to be stopped
@@ -1005,7 +954,6 @@ size_t at_cluster_remove_manager(at_cluster *c, const char *id) {
 
 /**
  * Checks whether a node has room for a task.
- *
  * @param n  the node
  * @param t  the task
  * @return   nonzero if it fits
@@ -1020,7 +968,6 @@ static int fits(const at_node *n, const at_task *t) {
 
 /**
  * Compares two ports, for sorting.
- *
  * @param a  one
  * @param b  the other
  * @return   their order, as for qsort
@@ -1032,7 +979,6 @@ static int compare_ports(const void *a, const void *b) {
 
 /**
  * Lists the ports of a node that tasks have.
- *
  * @param c    the cluster
  * @param n    the node
  * @param out  set to the ports, in order; to be freed
@@ -1061,7 +1007,6 @@ size_t at_cluster_taken_ports(const at_cluster *c, const at_node *n, at_taken_po
 
 /**
  * Checks whether a node has the ports free that a task needs.
- *
  * @param c  the cluster
  * @param n  the node
  * @param t  the task
@@ -1092,7 +1037,6 @@ static int has_ports(const at_cluster *c, const at_node *n, const at_task *t) {
 
 /**
  * Checks whether a node has the volumes that a task needs.
- *
  * @param n  the node
  * @param t  the task
  * @return   nonzero if it has
@@ -1112,7 +1056,6 @@ static int has_volumes(const at_node *n, const at_task *t) {
 
 /**
  * Adds a claimed task, and takes its resources from its node.
- *
  * @param c      the cluster
  * @param n      the node
  * @param start  the task, which is copied
@@ -1142,7 +1085,6 @@ at_cluster_task *at_cluster_add_task(at_cluster *c, at_node *n, const at_task_st
 
 /**
  * Sets the state of a task that has just been added, as it was saved.
- *
  * @param t        the task
  * @param state    the state
  * @param message  the reason, or ""
@@ -1157,7 +1099,6 @@ void at_cluster_load_state(at_cluster_task *t, uint8_t state, const char *messag
 
 /**
  * Adds one task of a claim to the cluster.
- *
  * @param c      the cluster
  * @param owner  the manager that owns the task
  * @param epoch  the owner's epoch, or 0 if it is not fenced
@@ -1194,7 +1135,6 @@ static int place(at_cluster *c, const char *owner, uint64_t epoch, uint64_t seq,
 
 /**
  * Checks a condition of a claim.
- *
  * @param c      the cluster
  * @param owner  the manager that owns the task
  * @param k      the condition
@@ -1212,7 +1152,6 @@ static int holds(const at_cluster *c, const char *owner, const at_condition *k) 
 
 /**
  * Checks whether a claim is a repeat of one that was accepted.
- *
  * @param c      the cluster
  * @param owner  the manager that owns the task
  * @param epoch  the owner's epoch, or 0 if it is not fenced
@@ -1232,7 +1171,6 @@ static int already_accepted(const at_cluster *c, const char *owner, uint64_t epo
 /**
  * Checks whether a manager leaves too many tasks that have ended for us to
  * keep.
- *
  * @param c      the cluster
  * @param owner  the manager
  * @return       nonzero if it does
@@ -1249,7 +1187,6 @@ static int leaves_too_many(const at_cluster *c, const char *owner) {
 /**
  * Decides on a claim, all or nothing. Repeating an accepted claim is accepted
  * again, without effect.
- *
  * @param c       the cluster
  * @param owner   the manager that owns the task
  * @param epoch   the owner's epoch, or 0 if it is not fenced

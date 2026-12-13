@@ -65,7 +65,6 @@ typedef struct {
 
 /**
  * Frees a server once nothing uses it.
- *
  * @param s  the server
  */
 static void maybe_free(at_http *s) {
@@ -77,7 +76,6 @@ static void maybe_free(at_http *s) {
 
 /**
  * Called when one of a connection's handles has closed.
- *
  * @param h  the handle
  */
 static void on_part_closed(uv_handle_t *h) {
@@ -101,7 +99,6 @@ static void on_part_closed(uv_handle_t *h) {
 
 /**
  * Closes a connection.
- *
  * @param c  the connection
  */
 static void hang_up(conn *c) {
@@ -119,7 +116,6 @@ static void hang_up(conn *c) {
 
 /**
  * Closes a connection on which nothing happens.
- *
  * @param timer  its timer
  */
 static void on_silence(uv_timer_t *timer) {
@@ -130,7 +126,6 @@ static void on_silence(uv_timer_t *timer) {
 
 /**
  * Called when bytes have been sent.
- *
  * @param req     the write
  * @param status  negative if it failed
  */
@@ -149,7 +144,6 @@ static void on_sent(uv_write_t *req, int status) {
 
 /**
  * Sends bytes as they are.
- *
  * @param c       the connection
  * @param data    the bytes, which are freed
  * @param n       how many
@@ -170,7 +164,6 @@ static void send_raw(conn *c, uint8_t *data, size_t n, int answer) {
 
 /**
  * Sends what TLS has to send.
- *
  * @param c       the connection
  * @param answer  whether it is the end of an answer
  */
@@ -184,7 +177,6 @@ static void send_tls(conn *c, int answer) {
 
 /**
  * Names an HTTP status.
- *
  * @param status  the status
  * @return        its name
  */
@@ -213,7 +205,6 @@ static const char *status_name(int status) {
 
 /**
  * Answers a request.
- *
  * @param r        the request, which is not valid any more after this
  * @param status   the HTTP status
  * @param type     what the body is, as in Content-Type
@@ -250,7 +241,6 @@ void at_http_answer(at_http_request *r, int status, const char *type, const char
 
 /**
  * Adds to a part of a request.
- *
  * @param c     the connection
  * @param out   the part
  * @param size  room in it
@@ -271,7 +261,6 @@ static int add_text(conn *c, char *out, size_t size, const char *at, size_t n) {
 
 /**
  * Called when a request begins.
- *
  * @param p  the parser
  * @return   0, or -1 if the last one has not been answered yet
  */
@@ -290,7 +279,6 @@ static int on_begin(llhttp_t *p) {
 
 /**
  * Called with a piece of the address.
- *
  * @param p   the parser
  * @param at  the piece
  * @param n   its length
@@ -303,7 +291,6 @@ static int on_url(llhttp_t *p, const char *at, size_t n) {
 
 /**
  * Called with a piece of a header's name.
- *
  * @param p   the parser
  * @param at  the piece
  * @param n   its length
@@ -322,7 +309,6 @@ static int on_field(llhttp_t *p, const char *at, size_t n) {
 
 /**
  * Called with a piece of a header's value.
- *
  * @param p   the parser
  * @param at  the piece
  * @param n   its length
@@ -349,7 +335,6 @@ static int on_value(llhttp_t *p, const char *at, size_t n) {
 
 /**
  * Called at the end of a header.
- *
  * @param p  the parser
  * @return   0
  */
@@ -361,7 +346,6 @@ static int on_value_end(llhttp_t *p) {
 
 /**
  * Called with a piece of the body.
- *
  * @param p   the parser
  * @param at  the piece
  * @param n   its length
@@ -382,7 +366,6 @@ static int on_body_part(llhttp_t *p, const char *at, size_t n) {
 
 /**
  * Called when a whole request has arrived.
- *
  * @param p  the parser
  * @return   0
  */
@@ -396,7 +379,6 @@ static int on_end(llhttp_t *p) {
 
 /**
  * Sends a browser that does not use TLS to the address where it does.
- *
  * @param c  the connection
  */
 static void use_tls(conn *c) {
@@ -411,7 +393,6 @@ static void use_tls(conn *c) {
 
 /**
  * Handles bytes of requests.
- *
  * @param c     the connection
  * @param data  the bytes
  * @param n     how many
@@ -444,7 +425,6 @@ static void parse(conn *c, const char *data, size_t n) {
 
 /**
  * Handles encrypted bytes.
- *
  * @param c     the connection
  * @param data  the bytes
  * @param n     how many
@@ -475,7 +455,6 @@ static void decrypt(conn *c, const char *data, size_t n) {
 
 /**
  * Provides room for what a browser sends.
- *
  * @param h     its connection
  * @param size  how much libuv would like
  * @param buf   set to the room
@@ -488,7 +467,6 @@ static void on_room(uv_handle_t *h, size_t size, uv_buf_t *buf) {
 
 /**
  * Called when a browser has sent something.
- *
  * @param s    its connection
  * @param n    how many bytes, or an error
  * @param buf  the bytes
@@ -520,7 +498,6 @@ static void on_bytes(uv_stream_t *s, ssize_t n, const uv_buf_t *buf) {
 
 /**
  * Called when a browser connects.
- *
  * @param listener  the server's socket
  * @param status    negative if it failed
  */
@@ -553,7 +530,6 @@ static void on_visitor(uv_stream_t *listener, int status) {
 
 /**
  * Called when the server's socket has closed.
- *
  * @param h  the socket
  */
 static void on_socket_closed(uv_handle_t *h) {
@@ -564,7 +540,6 @@ static void on_socket_closed(uv_handle_t *h) {
 
 /**
  * Starts a web server.
- *
  * @param loop  the event loop
  * @param host  the address to listen on, such as 0.0.0.0
  * @param port  the port
@@ -598,7 +573,6 @@ at_http *at_http_start(uv_loop_t *loop, const char *host, int port, at_tls *tls,
 /**
  * Stops a web server. It is freed once the event loop has closed its
  * connections.
- *
  * @param s  the server, or NULL
  */
 void at_http_stop(at_http *s) {

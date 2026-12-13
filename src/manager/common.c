@@ -13,7 +13,6 @@ static int     refused;
 
 /**
  * Reads an option that every manager has.
- *
  * @param name     the option
  * @param value    its value, or NULL if it is the last word
  * @param masters  the masters' addresses, to which one is added
@@ -40,7 +39,6 @@ int at_manager_option(const char *name, const char *value, const char **masters,
 
 /**
  * Completes the options of a manager. Exits if the ID is not one for managers.
- *
  * @param help     the command that explains how it is used
  * @param o        the options, with the number of masters
  * @param masters  their addresses; has room for one
@@ -64,7 +62,6 @@ void at_manager_options(const char *help, at_client_options *o, const char **mas
 
 /**
  * Connects to the master. Exits if the options are not valid.
- *
  * @param net       the network
  * @param o         the options
  * @param handlers  what to call
@@ -81,7 +78,6 @@ at_client *at_manager_connect(at_net *net, const at_client_options *o, const at_
 
 /**
  * Called when the master refuses this manager for good: stops.
- *
  * @param c        not used
  * @param code     not used
  * @param message  why
@@ -98,7 +94,6 @@ void at_manager_refused(at_client *c, int code, const char *message, void *ctx) 
 
 /**
  * Tells how a manager ended.
- *
  * @return  the exit status
  */
 int at_manager_status(void) {
@@ -107,7 +102,6 @@ int at_manager_status(void) {
 
 /**
  * Runs until the network is stopped.
- *
  * @param net        the network
  * @param on_tick    called every second
  * @param on_signal  called when we are asked to stop
@@ -132,7 +126,6 @@ void at_manager_loop(at_net *net, uv_timer_cb on_tick, uv_signal_cb on_signal) {
 
 /**
  * Writes down that the connection to the master is lost.
- *
  * @param reason  why, an at_close_reason
  */
 void at_manager_lost(int reason) {

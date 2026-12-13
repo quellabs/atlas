@@ -12,7 +12,6 @@
 /**
  * Leaves out of a task what may be secret, as a container's label has it:
  * the arguments, the environment and the health check.
- *
  * @param start  the task
  */
 void at_task_strip(at_task_start *start) {
@@ -25,7 +24,6 @@ void at_task_strip(at_task_start *start) {
 /**
  * Computes what a master signs of a task: the cluster, the node, and the
  * proof without its signature, of the task as a label has it.
- *
  * @param cluster  the cluster's name
  * @param node     the node that it is for
  * @param p        the proof
@@ -52,7 +50,6 @@ static int proof_hash(const char *cluster, const char *node, const at_task_proof
 
 /**
  * Signs a task with our own key, as the master whose certificate it is.
- *
  * @param p          the proof, with the task and the instance; its master and signature are set
  * @param cluster    the cluster's name
  * @param node       the node that the task is for
@@ -81,7 +78,6 @@ int at_proof_sign(at_task_proof *p, const char *cluster, const char *node, const
  * Checks who signed a task: a master whose certificate our CA made, and whose
  * key made the signature, for this cluster and node. Whether that master may
  * still be trusted is for the caller to decide.
- *
  * @param tls      our certificates
  * @param cluster  our cluster's name
  * @param node     the node that has the task

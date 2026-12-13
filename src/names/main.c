@@ -37,7 +37,6 @@ static uint64_t lost_at; /* when it last was */
 
 /**
  * Checks whether what we know can still be relied upon.
- *
  * @return  nonzero if so
  */
 static int is_fresh(void) {
@@ -47,7 +46,6 @@ static int is_fresh(void) {
 /**
  * Tells whether someone may ask us things: the nodes, where containers are, and
  * whoever is on our own network.
- *
  * @param ip  their address
  * @return    nonzero if so
  */
@@ -57,7 +55,6 @@ static int allowed(const uint8_t ip[4]) {
 
 /**
  * Answers a question.
- *
  * @param out     set to the answer
  * @param packet  the packet with the question
  * @param q       the question
@@ -87,7 +84,6 @@ static size_t answer(uint8_t out[AT_DNS_ANSWER], const uint8_t *packet, const at
 /**
  * Called after every connect: asks for the state of the cluster. Until that is
  * complete, we answer with what we knew.
- *
  * @param c    the session with the master
  * @param ctx  not used
  */
@@ -121,7 +117,6 @@ static void use(void) {
 
 /**
  * Handles a message from the master.
- *
  * @param c    the session with the master
  * @param f    the message
  * @param ctx  not used
@@ -146,7 +141,6 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
 
 /**
  * Called when the connection to the master is lost.
- *
  * @param c       the session with the master
  * @param reason  why, an at_close_reason
  * @param ctx     not used
@@ -163,7 +157,6 @@ static void on_down(at_client *c, int reason, void *ctx) {
 
 /**
  * Does what has to be done now and then.
- *
  * @param timer  the timer
  */
 static void on_tick(uv_timer_t *timer) {
@@ -180,7 +173,6 @@ static void on_tick(uv_timer_t *timer) {
 
 /**
  * Stops.
- *
  * @param s    not used
  * @param sig  not used
  */
@@ -216,7 +208,6 @@ static void usage(void) {
 
 /**
  * Reads an address.
- *
  * @param s    the address, such as 10.0.0.1 or 10.0.0.1:53
  * @param out  set to the address
  */
@@ -238,7 +229,6 @@ static void read_address(const char *s, struct sockaddr_in *out) {
 
 /**
  * Reads a number of seconds.
- *
  * @param s  the text
  * @return   the number
  */
@@ -253,7 +243,6 @@ static uint32_t read_seconds(const char *s) {
 
 /**
  * Reads an option that only we have.
- *
  * @param name   the option
  * @param value  its value
  * @return       nonzero if it is one
@@ -276,7 +265,6 @@ static int read_option(const char *name, const char *value) {
 
 /**
  * Reads the arguments.
- *
  * @param argc     number of arguments
  * @param argv     the arguments
  * @param masters  set to the masters' addresses; has room for argc of them
@@ -323,7 +311,6 @@ static void start_server(void) {
 
 /**
  * Runs the server for names.
- *
  * @param argc  number of arguments
  * @param argv  the arguments
  * @return      the exit status

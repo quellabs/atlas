@@ -6,7 +6,6 @@
 
 /**
  * Saves one node.
- *
  * @param n     the node
  * @param save  called with what to save
  * @param ctx   passed to save
@@ -24,7 +23,6 @@ static void save_node(const at_node *n, at_save_cb save, void *ctx) {
 
 /**
  * Saves one task.
- *
  * @param t     the task
  * @param save  called with what to save
  * @param ctx   passed to save
@@ -41,7 +39,6 @@ static void save_task(const at_cluster_task *t, at_save_cb save, void *ctx) {
 
 /**
  * Saves one block of certificates.
- *
  * @param s     the block
  * @param save  called with what to save
  * @param ctx   passed to save
@@ -60,7 +57,6 @@ static void save_block(const at_stored_block *s, at_save_cb save, void *ctx) {
 
 /**
  * Saves everything in a cluster, as a number of parts.
- *
  * @param c     the cluster
  * @param save  called with each part, in order
  * @param ctx   passed to save
@@ -116,7 +112,6 @@ void at_cluster_save(const at_cluster *c, at_save_cb save, void *ctx) {
 
 /**
  * Loads one node.
- *
  * @param c     the cluster
  * @param data  the saved node
  * @param len   its length
@@ -139,7 +134,6 @@ static int load_node(at_cluster *c, const uint8_t *data, size_t len) {
 
 /**
  * Loads one task, whose node has been loaded already.
- *
  * @param c     the cluster
  * @param data  the saved task
  * @param len   its length
@@ -175,7 +169,6 @@ static int load_task(at_cluster *c, const uint8_t *data, size_t len) {
 
 /**
  * Loads one block of certificates.
- *
  * @param c     the cluster
  * @param data  the saved block
  * @param len   its length
@@ -195,7 +188,6 @@ static int load_block(at_cluster *c, const uint8_t *data, size_t len) {
 
 /**
  * Loads the certificate of an admin who signed a block.
- *
  * @param c      the cluster
  * @param place  where it was
  * @param data   the certificate
@@ -214,7 +206,6 @@ static int load_cert(at_cluster *c, uint64_t place, const uint8_t *data, size_t 
 
 /**
  * Loads that a node has joined since the cluster was recovered.
- *
  * @param c   the cluster
  * @param id  the node
  * @return    nonzero if it is valid
@@ -229,7 +220,6 @@ static int load_joined(const at_cluster *c, const char *id) {
 
 /**
  * Loads that an admin trusts an unverified node.
- *
  * @param c    the cluster
  * @param id   the node
  * @param by   the admin, not ending in a zero
@@ -248,7 +238,6 @@ static int load_trusted(const at_cluster *c, const char *id, const uint8_t *by, 
 
 /**
  * Loads the blocks that the last recovery started from.
- *
  * @param c     the cluster
  * @param data  an encoded at_block_set
  * @param len   its length
@@ -268,7 +257,6 @@ static int load_history(at_cluster *c, const uint8_t *data, size_t len) {
 
 /**
  * Loads a part of a saved cluster.
- *
  * @param c     the cluster, empty before the first part
  * @param kind  the kind of part
  * @param id    its ID

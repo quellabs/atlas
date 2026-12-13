@@ -50,7 +50,6 @@ static int recovering; /* claims are refused until the master says that the reco
 
 /**
  * Returns the time.
- *
  * @return  milliseconds since some moment
  */
 static uint64_t now_ms(void) {
@@ -62,7 +61,6 @@ static uint64_t now_ms(void) {
 /**
  * Replaces the services by those just read. What we remember about a service
  * is kept, if its description has not changed.
- *
  * @param fresh  the new services
  */
 static void replace_services(const at_services *fresh) {
@@ -85,7 +83,6 @@ static void replace_services(const at_services *fresh) {
 /**
  * Uses a description of the services, if it is another one than the last. If it
  * is not valid, the services stay as they were.
- *
  * @param fresh_text  the description, which is freed later
  * @param len         its length
  * @param from        where it comes from, for the log
@@ -114,7 +111,6 @@ static int use_text(char *fresh_text, size_t len, const char *from) {
 
 /**
  * Looks at the file, if there is one.
- *
  * @return  nonzero, unless it cannot be read or is not valid
  */
 static int load(void) {
@@ -129,7 +125,6 @@ static int load(void) {
 /**
  * Handles the description of the services that was deployed to the cluster, or
  * the password of the web page, which is our secret.
- *
  * @param f  the master's message
  */
 static void got_document(const at_frame *f) {
@@ -153,7 +148,6 @@ static void got_document(const at_frame *f) {
 
 /**
  * Asks the master to stop a task.
- *
  * @param t    the task
  * @param why  the reason, for the log
  */
@@ -170,7 +164,6 @@ static void stop(at_view_task *t, const char *why) {
 
 /**
  * Claims resources for another copy of a service.
- *
  * @param s     the service
  * @param node  where to run it
  */
@@ -199,7 +192,6 @@ static void claim_copy(const at_service *s, const char *node) {
 
 /**
  * Starts another copy of a service, unless that has to wait.
- *
  * @param s      the service
  * @param state  what we remember about it
  */
@@ -227,7 +219,6 @@ static void start_copy(const at_service *s, at_service_state *state) {
 /**
  * Tells the master that we know how one of our tasks has ended, so that it may
  * forget that.
- *
  * @param ref  the task
  */
 static void say_seen(const at_task_ref *ref) {
@@ -291,7 +282,6 @@ static void reconcile(void) {
 /**
  * Replaces all copies of a service, one after the other, as if its description
  * had changed.
- *
  * @param service  its name
  */
 static void restart(const char *service) {
@@ -309,7 +299,6 @@ static void restart(const char *service) {
 
 /**
  * Returns the description of the services.
- *
  * @param len  set to its length
  * @return     the description, or NULL
  */
@@ -323,7 +312,6 @@ static const char *description(size_t *len) {
 /**
  * Remembers a task for the web page. Of those that have ended, only the last
  * ones of each group.
- *
  * @param f  the master's message
  */
 static void got_any_task(const at_frame *f) {
@@ -344,7 +332,6 @@ static void got_any_task(const at_frame *f) {
 
 /**
  * Handles the end of one of our tasks.
- *
  * @param t  the task
  */
 static void on_ended(const at_view_task *t) {
@@ -362,7 +349,6 @@ static void on_ended(const at_view_task *t) {
  * Handles what the master says about a task. We remember only tasks that are
  * ours and have not ended, and those lost with a node that may still run them,
  * of a service that must not overlap: see at_plan_holds.
- *
  * @param f  the message
  */
 static void got_task(const at_frame *f) {
@@ -397,7 +383,6 @@ static void got_task(const at_frame *f) {
 /**
  * Handles the answer to our claim. If it was accepted, the task has been
  * announced already.
- *
  * @param r  the answer
  */
 static void on_result(const at_claim_result *r) {
@@ -435,7 +420,6 @@ static void on_result(const at_claim_result *r) {
 
 /**
  * Takes the master's word on whether the cluster is being recovered.
- *
  * @param f  the message
  */
 static void got_recovery(const at_frame *f) {
@@ -457,7 +441,6 @@ static void got_recovery(const at_frame *f) {
 
 /**
  * Called after every connect: asks for the state of the cluster.
- *
  * @param c    the session with the master
  * @param ctx  not used
  */
@@ -474,7 +457,6 @@ static void on_ready(at_client *c, void *ctx) {
 
 /**
  * Handles a message from the master.
- *
  * @param c    the session with the master
  * @param f    the message
  * @param ctx  not used
@@ -519,7 +501,6 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
 /**
  * Called when the connection to the master is lost. Whether a claim got
  * through will show after reconnecting.
- *
  * @param c       the session with the master
  * @param reason  why, an at_close_reason
  * @param ctx     not used
@@ -535,7 +516,6 @@ static void on_down(at_client *c, int reason, void *ctx) {
 
 /**
  * Looks at the file and the services, every second.
- *
  * @param timer  the timer
  */
 static void on_tick(uv_timer_t *timer) {
@@ -550,7 +530,6 @@ static void on_tick(uv_timer_t *timer) {
 
 /**
  * Stops the supervisor. What it started keeps running.
- *
  * @param s    the signal handle
  * @param sig  the signal
  */
@@ -590,7 +569,6 @@ static void usage(void) {
 
 /**
  * Reads the arguments.
- *
  * @param argc     number of arguments
  * @param argv     the arguments
  * @param masters  set to the masters' addresses; has room for argc of them
@@ -622,7 +600,6 @@ static void parse_args(int argc, char **argv, const char **masters, at_client_op
 
 /**
  * Connects to the master, and runs until told to stop.
- *
  * @param o  the client's options
  */
 static void run(const at_client_options *o) {
@@ -644,7 +621,6 @@ static void run(const at_client_options *o) {
 
 /**
  * Runs the supervisor.
- *
  * @param argc  number of arguments
  * @param argv  the arguments
  * @return      the exit status

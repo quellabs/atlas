@@ -17,7 +17,6 @@
 /**
  * Makes the CA of a cluster, unless it is there. Exits if what is there is not
  * the CA of that cluster.
- *
  * @param dir      its folder
  * @param cluster  the name of the cluster
  */
@@ -41,7 +40,6 @@ static void make_ca(const char *dir, const char *cluster) {
 
 /**
  * Makes the identity of an admin, unless it is there.
- *
  * @param ca     the CA's folder
  * @param dir    the folder to make
  * @param admin  the admin's name
@@ -62,7 +60,6 @@ static void make_admin(const char *ca, const char *dir, const char *admin) {
  * Remembers where the CA is. Keeps a copy of the identity if this person has
  * none in that cluster yet: that of another admin is made to be given away.
  * The CA's key is never copied: it would be one more place to steal it from.
- *
  * @param cluster  the name of the cluster
  * @param ca       the CA's folder
  * @param admin    the identity's folder
@@ -95,7 +92,6 @@ static void remember(const char *cluster, const char *ca, const char *admin) {
 
 /**
  * Runs atlas init.
- *
  * @param argc  number of arguments after its name
  * @param argv  "init", and the arguments
  * @return      the exit status

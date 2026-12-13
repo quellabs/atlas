@@ -106,7 +106,6 @@ static size_t               nlog_tasks, log_next;
 
 /**
  * Ends the program.
- *
  * @param code  the exit status
  */
 static void finish(int code) {
@@ -118,7 +117,6 @@ static void finish(int code) {
 
 /**
  * Prints the state a task is in.
- *
  * @param t  the task
  */
 static void print_state(const at_task_info *t) {
@@ -136,7 +134,6 @@ static void print_state(const at_task_info *t) {
 /**
  * Ends the program if that is what it was waiting for: the task to run, or to
  * stop, has got there.
- *
  * @param t  the task
  */
 static void check_task(const at_task_info *t) {
@@ -160,7 +157,6 @@ static void check_task(const at_task_info *t) {
 /**
  * Remembers what the master says about a task, and checks whether it is what
  * we were waiting for.
- *
  * @param f  the message
  */
 static void got_task(const at_frame *f) {
@@ -181,7 +177,6 @@ static void got_task(const at_frame *f) {
 
 /**
  * Prints which ports of a node are taken, as a column.
- *
  * @param n  the node
  */
 static void print_ports(const at_node_info *n) {
@@ -220,7 +215,6 @@ static void print_nodes(void) {
 
 /**
  * Names the health of a task.
- *
  * @param health  an at_health
  * @return        the name, or "" if it has no health check
  */
@@ -264,7 +258,6 @@ static void print_tasks(void) {
 /**
  * Chooses where to run a task: the connected node with the most free memory
  * that has room for it. This is the supervisor.
- *
  * @return  the node's ID, or NULL if it fits nowhere
  */
 static const char *choose_node(void) {
@@ -312,7 +305,6 @@ static void send_claim(void) {
 
 /**
  * Handles the answer to our claim.
- *
  * @param f  the message
  */
 static void got_result(const at_frame *f) {
@@ -348,7 +340,6 @@ static void send_stop(void) {
 
 /**
  * Prints the masters.
- *
  * @param f  the message with the list
  */
 static void print_masters(const at_frame *f) {
@@ -370,7 +361,6 @@ static void print_masters(const at_frame *f) {
 
 /**
  * Reads how something went. Exits if the message is not valid.
- *
  * @param f      the message
  * @param arena  owns what is read
  * @return       how it went
@@ -385,7 +375,6 @@ static at_master_result read_result(const at_frame *f, at_arena *arena) {
 
 /**
  * Handles the answer to that.
- *
  * @param f  the message
  */
 static void got_master_result(const at_frame *f) {
@@ -405,7 +394,6 @@ static void got_master_result(const at_frame *f) {
 /**
  * Sends a message about the services' description. It goes along only when it
  * is to be stored.
- *
  * @param type  the message type
  */
 static void send_document(uint16_t type) {
@@ -431,7 +419,6 @@ static void watch_services(void) {
 
 /**
  * Handles the answer to whether the supervisor is connected.
- *
  * @param f  the message
  */
 static void got_supervisor(const at_frame *f) {
@@ -446,7 +433,6 @@ static void got_supervisor(const at_frame *f) {
 
 /**
  * Looks how the deploy is going, until all is well or something is stuck.
- *
  * @param timer  the timer
  */
 static void on_progress(uv_timer_t *timer) {
@@ -471,7 +457,6 @@ static void on_progress(uv_timer_t *timer) {
 /**
  * Deploys, now that we know what was deployed before: not if someone has
  * changed that on the web page.
- *
  * @param f  the message with it
  */
 static void deploy_over(const at_frame *f) {
@@ -506,7 +491,6 @@ static void start_deploy(void) {
 
 /**
  * Handles the answer to a login, and goes on with the deploy if it was stored.
- *
  * @param f  the message
  */
 static void got_login(const at_frame *f) {
@@ -537,7 +521,6 @@ static void send_password(void) {
 
 /**
  * Handles whether the password has been stored.
- *
  * @param f  the message
  */
 static void got_password(const at_frame *f) {
@@ -580,7 +563,6 @@ static void note_ended(void) {
 
 /**
  * Remembers which services were deployed.
- *
  * @param f  the message with their description
  */
 static void got_services(const at_frame *f) {
@@ -599,7 +581,6 @@ static void got_services(const at_frame *f) {
 
 /**
  * Prints the description of the services, exactly as it was deployed.
- *
  * @param f  the message with it
  */
 static void print_document(const at_frame *f) {
@@ -625,7 +606,6 @@ static void       on_connect_timeout(uv_timer_t *t);
 
 /**
  * Gives up on getting a task's output.
- *
  * @param t  the timer
  */
 static void on_log_timeout(uv_timer_t *t) {
@@ -658,7 +638,6 @@ static void ask_log(void) {
 
 /**
  * Handles the output of a task.
- *
  * @param f  the message
  */
 static void got_log(const at_frame *f) {
@@ -682,7 +661,6 @@ static void got_log(const at_frame *f) {
 /**
  * Checks whether a task is meant by the name that was given: its own, or that
  * of its service.
- *
  * @param t  the task
  * @return   nonzero if it is
  */
@@ -726,7 +704,6 @@ static void start_logs(void) {
 
 /**
  * Asks how the upgrade is going.
- *
  * @param timer  the timer
  */
 static void on_upgrade_timer(uv_timer_t *timer) {
@@ -736,7 +713,6 @@ static void on_upgrade_timer(uv_timer_t *timer) {
 
 /**
  * Goes on with the upgrade, or finishes.
- *
  * @param result  the exit status, or AT_UPGRADE_GOES_ON
  */
 static void upgrade(int result) {
@@ -763,7 +739,6 @@ static void ask_managers(void) {
 
 /**
  * Prints the managers.
- *
  * @param f  the message with the list
  */
 static void print_managers(const at_frame *f) {
@@ -784,7 +759,6 @@ static void print_managers(const at_frame *f) {
 
 /**
  * Handles the answer to whether a manager could be removed.
- *
  * @param f  the message
  */
 static void got_removed(const at_frame *f) {
@@ -807,7 +781,6 @@ static int yes;      /* --yes: do not ask */
 /**
  * Prints what trusting a node takes over, and asks whether to do that; or
  * takes --yes for that. See docs/recovery.md.
- *
  * @param f  the message, an at_trust_list
  */
 static void got_containers(const at_frame *f) {
@@ -845,7 +818,6 @@ static void got_containers(const at_frame *f) {
 
 /**
  * Handles the person's answer.
- *
  * @param line  the line, or NULL at the end of the input
  */
 static void on_answer(const char *line) {
@@ -860,7 +832,6 @@ static void on_answer(const char *line) {
 
 /**
  * Handles the master's answer to trusting a node.
- *
  * @param f  the message
  */
 static void got_trusted(const at_frame *f) {
@@ -881,7 +852,6 @@ static void got_trusted(const at_frame *f) {
  * Signs what is to be blocked with our own key, as the masters check who did
  * it, and workers keep it. Whoever blocks their own ID does not shut out the
  * certificate that they use: only those made before it.
- *
  * @param cert       our certificate
  * @param signature  room for the signature
  */
@@ -941,7 +911,6 @@ static void outwait_block(void) {
 
 /**
  * Handles the answer to whether certificates could be blocked.
- *
  * @param f  the message
  */
 static void got_blocked(const at_frame *f) {
@@ -961,7 +930,6 @@ static void got_blocked(const at_frame *f) {
 
 /**
  * Writes a time.
- *
  * @param out      set to the text
  * @param size     room in out
  * @param seconds  the time, in seconds since 1970
@@ -976,7 +944,6 @@ static void show_time(char *out, size_t size, uint64_t seconds) {
 
 /**
  * Prints what was done about a certificate.
- *
  * @param m  the block
  */
 static void print_block(const at_block_info *m) {
@@ -991,7 +958,6 @@ static void print_block(const at_block_info *m) {
 
 /**
  * Prints the blocked certificates; what was done before only if asked.
- *
  * @param f  the message with the list
  */
 static void print_blocks(const at_frame *f) {
@@ -1020,7 +986,6 @@ static void print_blocks(const at_frame *f) {
 
 /**
  * Called once connected: asks for what the command needs.
- *
  * @param c    the session with the master
  * @param ctx  not used
  */
@@ -1100,7 +1065,6 @@ static void on_synced(void) {
 
 /**
  * Handles a message from the master.
- *
  * @param c    the session with the master
  * @param f    the message
  * @param ctx  not used
@@ -1183,7 +1147,6 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
 
 /**
  * Called when the connection to the master is lost.
- *
  * @param c       the session with the master
  * @param reason  why, an at_close_reason
  * @param ctx     not used
@@ -1210,7 +1173,6 @@ static void on_down(at_client *c, int reason, void *ctx) {
 
 /**
  * Called when the master refuses us.
- *
  * @param c        the session with the master
  * @param code     why, an at_reject_code
  * @param message  the same in words
@@ -1226,7 +1188,6 @@ static void on_fatal(at_client *c, int code, const char *message, void *ctx) {
 
 /**
  * Gives up on reaching the master.
- *
  * @param t  the timer
  */
 static void on_connect_timeout(uv_timer_t *t) {
@@ -1245,7 +1206,6 @@ static void on_connect_timeout(uv_timer_t *t) {
 
 /**
  * Explains the commands.
- *
  * @param out  where to
  */
 static void print_usage(FILE *out) {
@@ -1330,7 +1290,6 @@ static void print_usage(FILE *out) {
 
 /**
  * Adds a port to the task to run.
- *
  * @param s  the port, as HOST:CONTAINER[/udp]
  */
 static void add_port(const char *s) {
@@ -1344,7 +1303,6 @@ static void add_port(const char *s) {
 
 /**
  * Adds a mount to the task to run.
- *
  * @param s  the mount, as VOLUME:PATH[:ro]
  */
 static void add_mount(const char *s) {
@@ -1359,7 +1317,6 @@ static const char *const run_options[] = { "--name", "--node", "--cpu", "--memor
 
 /**
  * Handles an option of the run command that has a value.
- *
  * @param a  the option
  * @param v  its value
  */
@@ -1388,7 +1345,6 @@ static void run_option(const char *a, const char *v) {
 
 /**
  * Reads the options of the run command.
- *
  * @param argc  number of arguments
  * @param argv  the arguments
  * @param i     the first one
@@ -1422,7 +1378,6 @@ static void parse_run(int argc, char **argv, int i) {
 
 /**
  * Adds addresses of masters.
- *
  * @param list  the addresses, separated by commas
  */
 static void add_masters(const char *list) {
@@ -1438,7 +1393,6 @@ static void add_masters(const char *list) {
 
 /**
  * Reads the options before the command.
- *
  * @param argc  number of arguments
  * @param argv  the arguments
  * @return      the index of the command
@@ -1506,7 +1460,6 @@ static void choose_cluster(void) {
  * Remembers where to find the masters of a cluster, with the certificates to
  * use, and makes it the current cluster. Nothing is sent: the commands that
  * need the cluster connect to it, and check it then.
- *
  * @return  the exit status
  */
 static int connect_to(void) {
@@ -1543,7 +1496,6 @@ static int connect_to(void) {
  * Makes the commands forget which instance of a cluster they work on, so that
  * the next master that they reach may lead it, as after a new start. See
  * docs/recovery.md.
- *
  * @param cluster  the cluster
  * @return         the exit status
  */
@@ -1563,7 +1515,6 @@ static int forget_instance(const char *cluster) {
 /**
  * Lists the clusters that this computer knows, or makes one of those the
  * current cluster.
- *
  * @return  the exit status
  */
 static int connect_known(void) {
@@ -1599,7 +1550,6 @@ static int connect_known(void) {
 
 /**
  * Reads the arguments of the stop command.
- *
  * @param name  the task, as OWNER/ID
  */
 static void parse_stop(const char *name) {
@@ -1615,7 +1565,6 @@ static void parse_stop(const char *name) {
 /**
  * Reads the services to deploy. The masters do not look at them, so mistakes
  * have to be found here.
- *
  * @param path  the file they are in
  */
 static void read_services(const char *path) {
@@ -1635,7 +1584,6 @@ static void read_services(const char *path) {
 
 /**
  * Tells an address from the name of a cluster: an address ends in a port.
- *
  * @param s  either
  * @return   nonzero if it is an address
  */
@@ -1646,7 +1594,6 @@ static int is_address(const char *s) {
 
 /**
  * Reads the arguments of the connect command.
- *
  * @param argc  number of arguments after its name
  * @param argv  the name, and the arguments
  * @return      nonzero if they are right
@@ -1687,7 +1634,6 @@ static int parse_connect(int argc, char **argv) {
 
 /**
  * Reads the arguments of the deploy command.
- *
  * @param argc  number of arguments after its name
  * @param argv  the name, and the arguments
  * @return      nonzero if they are right
@@ -1713,7 +1659,6 @@ static int parse_deploy(int argc, char **argv) {
 
 /**
  * Reads the arguments of the logs command.
- *
  * @param argc  number of arguments after its name
  * @param argv  the name, and the arguments
  * @return      nonzero if they are right
@@ -1735,7 +1680,6 @@ static int parse_logs(int argc, char **argv) {
 
 /**
  * Reads a command that changes nothing.
- *
  * @param argc  number of arguments after its name
  * @param argv  the name, and the arguments
  * @return      nonzero if it is one, and its arguments are right
@@ -1767,7 +1711,6 @@ static int parse_look(int argc, char **argv) {
 
 /**
  * Reads a command that changes something.
- *
  * @param argc  number of arguments after its name
  * @param argv  the name, and the arguments
  * @return      nonzero if it is one, and its arguments are right
@@ -1814,7 +1757,6 @@ static int parse_act(int argc, char **argv) {
 
 /**
  * Reads the command.
- *
  * @param argc  number of arguments after its name
  * @param argv  the name, and the arguments
  */
@@ -1867,7 +1809,6 @@ static void run(void) {
 /**
  * Checks whether a part is asked to leave its cluster. What follows "--" is
  * the program that a manager runs, and has its own options.
- *
  * @param argc  number of arguments
  * @param argv  the arguments
  * @return      nonzero if so
@@ -1884,7 +1825,6 @@ static int asks_to_leave(int argc, char **argv) {
 /**
  * Makes a part forget which instance of its cluster it belongs to, so that it
  * can join another. See docs/recovery.md.
- *
  * @param part  the part, whose settings have been read
  * @return      the exit status
  */
@@ -1907,7 +1847,6 @@ static int leave(const char *part) {
 
 /**
  * Runs a manager of one's own.
- *
  * @param argc  number of arguments
  * @param argv  "manager", its name or its folder with settings, and the rest
  * @return      the exit status
@@ -1945,7 +1884,6 @@ static int run_manager(int argc, char **argv) {
 
 /**
  * Runs one of the parts that keep running, if that is what is asked.
- *
  * @param argc  number of arguments
  * @param argv  the arguments
  * @return      the exit status, or -1 if it is another command
@@ -1995,7 +1933,6 @@ static int run_part(int argc, char **argv) {
 
 /**
  * Runs a command.
- *
  * @param argc  number of arguments
  * @param argv  the arguments
  * @return      the exit status

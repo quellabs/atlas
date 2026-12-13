@@ -11,7 +11,6 @@
 
 /**
  * Describes a task as text, with its proof.
- *
  * @param p  the task, as the master sent it, with its proof
  * @return   the text, to be freed
  */
@@ -35,7 +34,6 @@ char *at_label_write(const at_task_proof *p) {
 /**
  * Reads such a text. It is only valid if it is about the task that it should
  * be about.
- *
  * @param text   the text, or NULL
  * @param owner  the manager that owns the task
  * @param id     the task's ID

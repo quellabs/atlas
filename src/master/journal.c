@@ -41,7 +41,6 @@ struct at_journal {
 
 /**
  * Copies text.
- *
  * @param a  the text
  * @param b  more text, to add to the copy
  * @return   the copy, to be freed
@@ -55,7 +54,6 @@ static char *copy_text(const char *a, const char *b) {
 
 /**
  * Computes the checksum of a record.
- *
  * @param p     the bytes
  * @param n     how many
  * @param crc   the checksum so far, or 0
@@ -83,7 +81,6 @@ static uint32_t crc32(const uint8_t *p, size_t n, uint32_t crc, uint16_t type, u
 
 /**
  * Adds a record to the bytes to write.
- *
  * @param b  the bytes
  * @param r  the record
  */
@@ -113,7 +110,6 @@ static void encode(bytes *b, const at_record *r) {
 
 /**
  * Reads a record.
- *
  * @param f   the frame
  * @param r   set to the record
  * @param id  room for its ID
@@ -142,7 +138,6 @@ static int decode(const at_frame *f, at_record *r, char id[256]) {
 
 /**
  * Opens a file.
- *
  * @param path   the file
  * @param flags  how to open it
  * @return       the file, or a negative libuv error
@@ -156,7 +151,6 @@ static int file_open(const char *path, int flags) {
 
 /**
  * Closes a file.
- *
  * @param file  the file
  */
 static void file_close(uv_file file) {
@@ -167,7 +161,6 @@ static void file_close(uv_file file) {
 
 /**
  * Waits until a file is on disk.
- *
  * @param file  the file
  * @return      0, or a negative libuv error
  */
@@ -180,7 +173,6 @@ static int file_sync(uv_file file) {
 
 /**
  * Opens the journal's file for adding to it.
- *
  * @param path  the file
  * @return      the file, or a negative libuv error
  */
@@ -191,7 +183,6 @@ static int open_to_append(const char *path) {
 /**
  * Waits until the name of a file is on disk: on Linux that takes a sync of
  * its directory. Windows has no such thing, and fails to open one.
- *
  * @param path  the file
  */
 static void sync_name(const char *path) {
@@ -214,7 +205,6 @@ static void sync_name(const char *path) {
 /**
  * Writes bytes and waits until they are on disk. Only on a worker thread, or
  * before the loop runs.
- *
  * @param file  the file
  * @param b     the bytes
  * @return      0, or a negative libuv error
@@ -239,7 +229,6 @@ static void compact(at_journal *j);
 
 /**
  * Writes the batch, on a worker thread.
- *
  * @param w  the work request
  */
 static void on_work(uv_work_t *w) {
@@ -251,7 +240,6 @@ static void on_work(uv_work_t *w) {
  * Called when a batch is on disk: reports that, then writes what was added
  * meanwhile. A failed write ends the program, since continuing would
  * mean promising things we cannot remember.
- *
  * @param w       the work request
  * @param status  negative if it was not written
  */
@@ -278,7 +266,6 @@ static void on_work_done(uv_work_t *w, int status) {
 
 /**
  * Starts work on a worker thread.
- *
  * @param j     the journal
  * @param work  called on the worker thread
  * @param done  called on the loop thread afterwards
@@ -293,7 +280,6 @@ static void start_work(at_journal *j, uv_work_cb work, uv_after_work_cb done) {
 
 /**
  * Starts writing what is pending, unless a write is already in progress.
- *
  * @param j  the journal
  */
 static void flush(at_journal *j) {
@@ -311,7 +297,6 @@ static void flush(at_journal *j) {
  * Adds a record. It is copied; the callback runs later, on the loop thread.
  * Records added meanwhile share one disk sync. A disk error exits the
  * program.
- *
  * @param j  the journal
  * @param r  the record
  * @return   its number
@@ -328,7 +313,6 @@ uint64_t at_journal_append(at_journal *j, const at_record *r) {
 /**
  * Replaces the file by the records in writing, on a worker thread. Renaming a
  * complete file over the old one leaves one or the other, whatever happens.
- *
  * @param w  the work request
  */
 static void on_compact(uv_work_t *w) {
@@ -355,7 +339,6 @@ static void on_compact(uv_work_t *w) {
 /**
  * Called when the file has been replaced. If that failed the old one is still
  * complete, so we carry on with it and try again later.
- *
  * @param w       the work request
  * @param status  negative if nothing was done
  */
@@ -392,7 +375,6 @@ static void on_compacted(uv_work_t *w, int status) {
 
 /**
  * Adds the record that a file starts with.
- *
  * @param b  the bytes to write
  */
 static void encode_version(bytes *b) {
@@ -405,7 +387,6 @@ static void encode_version(bytes *b) {
  * and what is added meanwhile goes to the new file. What was waiting does so
  * too, though it is part of what is saved: if this fails, the old file needs
  * it. But if this must not fail it is dropped.
- *
  * @param j  the journal
  */
 static void compact(at_journal *j) {
@@ -424,7 +405,6 @@ static void compact(at_journal *j) {
 /**
  * Replaces everything in the file by what the save callback saves. That may be
  * called at once, or after what is being written now.
- *
  * @param j  the journal
  * @return   the number that will be reported as stored once this is done
  */
@@ -439,7 +419,6 @@ uint64_t at_journal_replace(at_journal *j) {
 
 /**
  * Adds a record to the new file. Only from the save callback.
- *
  * @param j  the journal
  * @param r  the record, which is copied
  */
@@ -449,7 +428,6 @@ void at_journal_save(at_journal *j, const at_record *r) {
 
 /**
  * Has the file replaced by a smaller one soon. If that fails, the old one stays.
- *
  * @param j  the journal
  */
 void at_journal_compact(at_journal *j) {
@@ -466,7 +444,6 @@ typedef struct {
 
 /**
  * Reports a record read at startup.
- *
  * @param f    the frame
  * @param ctx  the replay
  * @return     0 to continue, or 1 if the record is damaged
@@ -493,7 +470,6 @@ static int on_replayed(const at_frame *f, void *ctx) {
 /**
  * Reads a whole file. A file that cannot be opened counts as empty: opening
  * it for writing reports any real problem.
- *
  * @param path  the file
  * @param b     set to its contents
  */
@@ -523,7 +499,6 @@ static void read_file(const char *path, bytes *b) {
  * Cuts damaged records off the end of the file. That is normal after a crash:
  * the last write was cut short, and was never acted on. A copy is kept in case
  * it is something worse.
- *
  * @param j     the journal
  * @param size  size of the file
  * @param keep  how much of it is not damaged
@@ -554,7 +529,6 @@ static void repair(const at_journal *j, size_t size, size_t keep) {
 
 /**
  * Reports the records in the file, and repairs it if needed.
- *
  * @param j  the journal
  * @return   nonzero if the file has records
  */
@@ -578,7 +552,6 @@ static int read_records(at_journal *j) {
 /**
  * Opens a journal, creating it if needed, and loads the records in it
  * before this returns. Exits the program if the journal cannot be used.
- *
  * @param loop  the event loop
  * @param path  the file
  * @param o     the options, which are copied
@@ -616,7 +589,6 @@ at_journal *at_journal_open(uv_loop_t *loop, const char *path, const at_journal_
 /**
  * Commits what is pending, running the loop until that is done, and closes
  * the journal.
- *
  * @param j  the journal
  */
 void at_journal_close(at_journal *j) {

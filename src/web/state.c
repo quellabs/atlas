@@ -11,7 +11,6 @@
 /**
  * Identifies a description of services, so that a change is only made to what
  * the person was looking at: its FNV-1a hash.
- *
  * @param text  the description, or NULL
  * @param len   its length
  * @param out   set to the hash
@@ -26,7 +25,6 @@ void at_web_base(const char *text, size_t len, char out[17]) {
 
 /**
  * Names the health of a copy.
- *
  * @param health  an at_health
  * @return        its name, or ""
  */
@@ -38,7 +36,6 @@ static const char *health_word(int health) {
 
 /**
  * Adds a task.
- *
  * @param doc   the JSON
  * @param list  where to add it
  * @param t     the task
@@ -62,7 +59,6 @@ static void add_task(yyjson_mut_doc *doc, yyjson_mut_val *list, const at_view_ta
 
 /**
  * Adds a service, with its copies.
- *
  * @param s     the state
  * @param doc   the JSON
  * @param list  where to add it
@@ -92,7 +88,6 @@ static void add_service(const at_web_state *s, yyjson_mut_doc *doc, yyjson_mut_v
 
 /**
  * Counts the containers on a machine.
- *
  * @param v     the view
  * @param node  the machine's ID
  * @return      how many have not ended
@@ -107,7 +102,6 @@ static size_t count_tasks(const at_view *v, const char *node) {
 
 /**
  * Adds a machine.
- *
  * @param s     the state
  * @param doc   the JSON
  * @param list  where to add it
@@ -128,7 +122,6 @@ static void add_machine(const at_web_state *s, yyjson_mut_doc *doc, yyjson_mut_v
 
 /**
  * Adds the description of the services, for forms.
- *
  * @param s     the state
  * @param doc   the JSON
  * @param root  where to add it
@@ -146,7 +139,6 @@ static void add_description(const at_web_state *s, yyjson_mut_doc *doc, yyjson_m
 
 /**
  * Describes everything that the page shows.
- *
  * @param s    the state
  * @param len  set to the length of the result
  * @return     the JSON, to be freed; or NULL

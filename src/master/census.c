@@ -9,7 +9,6 @@
 
 /**
  * Notes what a worker said, in place of what it said before.
- *
  * @param h           what was heard
  * @param node        its node
  * @param in          its instance, which is copied
@@ -38,7 +37,6 @@ void at_heard_note(at_heard *h, const char *node, const at_instance *in, uint32_
 
 /**
  * Forgets everything that was heard.
- *
  * @param h  what was heard
  */
 void at_heard_clear(at_heard *h) {
@@ -55,7 +53,6 @@ void at_heard_clear(at_heard *h) {
 
 /**
  * Keeps one block that a worker brought, unless it was brought already.
- *
  * @param h  what was heard
  * @param b  the block
  * @param c  the certificate of who signed it
@@ -81,7 +78,6 @@ static void keep_block(at_heard *h, const at_block *b, const at_cert *c) {
  * cluster signed them. When they count is decided when the history is put
  * together. There is room for twice as many as the masters keep: the rest is
  * left out, and the history then has to do without it.
- *
  * @param h        what was heard
  * @param tls      our certificates
  * @param cluster  our cluster's name
@@ -106,7 +102,6 @@ void at_heard_blocks(at_heard *h, at_tls *tls, const char *cluster, const at_buf
 
 /**
  * Gives the blocks that workers brought.
- *
  * @param h      what was heard
  * @param arena  owns what is decoded
  * @param out    room for h->nblocks sets: set to one for each block
@@ -121,7 +116,6 @@ void at_heard_block_sets(const at_heard *h, at_arena *arena, at_block_set *out) 
 
 /**
  * Checks whether the worker of a node has reported.
- *
  * @param h     what was heard
  * @param node  the node
  * @return      nonzero if it has
@@ -137,7 +131,6 @@ int at_heard_has(const at_heard *h, const char *node) {
 
 /**
  * Finds the newest instance that was heard of: that of the longest chain.
- *
  * @param h        what was heard
  * @param journal  the instance of our journal, or NULL
  * @return         it, or NULL if nobody has one
@@ -156,7 +149,6 @@ static const at_instance *newest(const at_heard *h, const at_instance *journal) 
 /**
  * Finds a worker whose instance is not on a chain: a fork, or a chain that
  * our CA did not sign.
- *
  * @param h       what was heard
  * @param follow  the chain
  * @return        the worker, or NULL if there is none
@@ -175,7 +167,6 @@ static const at_heard_worker *off_chain(const at_heard *h, const at_instance *fo
  * Decides which instance a recovery follows: the newest one, if all instances
  * that were heard of lie on its chain, and the journal has that one. Otherwise
  * a person has to decide.
- *
  * @param h        what was heard
  * @param journal  the instance of our journal, or NULL if we have none
  * @param why      set to the reason, if there is none to follow
@@ -204,7 +195,6 @@ const at_instance *at_heard_follow(const at_heard *h, const at_instance *journal
 /**
  * Tells what a worker's instance has to do with the one that a recovery
  * follows.
- *
  * @param w       the worker
  * @param follow  that instance, or NULL if there is none
  * @return        an at_reported

@@ -8,7 +8,6 @@
 
 /**
  * Finds a node.
- *
  * @param v   the view
  * @param id  its ID
  * @return    the node, or NULL
@@ -24,7 +23,6 @@ at_view_node *at_view_find_node(const at_view *v, const char *id) {
 
 /**
  * Finds a task.
- *
  * @param v      the view
  * @param owner  the manager that owns it
  * @param id     its ID
@@ -42,7 +40,6 @@ at_view_task *at_view_find_task(const at_view *v, const char *owner, const char 
 
 /**
  * Remembers what the master says about a node.
- *
  * @param v  the view
  * @param f  the master's message
  * @return   the node, or NULL if the message is not valid
@@ -70,7 +67,6 @@ at_view_node *at_view_got_node(at_view *v, const at_frame *f) {
 
 /**
  * Names a port.
- *
  * @param p    the port
  * @param out  set to the name, such as 80 or 53/udp
  */
@@ -80,7 +76,6 @@ void at_view_port_name(const at_taken_port *p, char out[AT_PORT_NAME]) {
 
 /**
  * Remembers what the master says about a task.
- *
  * @param v  the view
  * @param f  the master's message
  * @return   the task, or NULL if the message is not valid
@@ -111,7 +106,6 @@ at_view_task *at_view_got_task(at_view *v, const at_frame *f) {
 
 /**
  * Checks whether a node is connected and has a volume.
- *
  * @param n     the node
  * @param name  the volume's name
  * @return      nonzero if it has
@@ -127,7 +121,6 @@ int at_view_has_volume(const at_view_node *n, const char *name) {
 
 /**
  * Checks whether a node is connected and has the volumes that a task needs.
- *
  * @param n  the node
  * @param t  the task
  * @return   nonzero if it has
@@ -144,7 +137,6 @@ int at_view_has_volumes(const at_view_node *n, const at_task *t) {
 /**
  * Checks whether a node has room for a task: it is connected, has enough free
  * resources and has the volumes. Its ports may still be taken.
- *
  * @param n  the node
  * @param t  the task
  * @return   nonzero if it has
@@ -160,7 +152,6 @@ int at_view_has_room(const at_view_node *n, const at_task *t) {
 /**
  * Checks whether a node can run a task: it has room for it, and its ports are
  * free.
- *
  * @param n  the node
  * @param t  the task
  * @return   nonzero if it can
@@ -179,7 +170,6 @@ int at_view_fits(const at_view_node *n, const at_task *t) {
 
 /**
  * Forgets a task.
- *
  * @param v  the view
  * @param t  the task
  */
@@ -195,7 +185,6 @@ void at_view_remove_task(at_view *v, at_view_task *t) {
 
 /**
  * Forgets everything.
- *
  * @param v  the view
  */
 void at_view_clear(at_view *v) {

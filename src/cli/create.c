@@ -28,7 +28,6 @@ typedef struct {
 
 /**
  * Checks whether it is for a certain part.
- *
  * @param j     the job
  * @param part  the part
  * @return      nonzero if it is
@@ -39,7 +38,6 @@ static int is(const job *j, const char *part) {
 
 /**
  * Checks whether it is for a manager, the supervisor or another.
- *
  * @param j  the job
  * @return   nonzero if it is
  */
@@ -50,7 +48,6 @@ static int is_manager(const job *j) {
 /**
  * Returns what the part is called on the server: a manager of your own has a
  * name, as there may be several.
- *
  * @param j  the job
  * @return   the name
  */
@@ -62,7 +59,6 @@ static const char *name_there(const job *j) {
 
 /**
  * Reads an option. Exits if it is not valid.
- *
  * @param j      the job
  * @param name   the option
  * @param value  what follows it, or NULL
@@ -91,7 +87,6 @@ static int read_option(job *j, const char *name, const char *value) {
  * Finds out where a new master can be reached. The one that starts the cluster
  * is where atlas connect was told it would be; one that joins is where it
  * connects from, unless --address says otherwise. Exits if that is not known.
- *
  * @param j  the job
  */
 static void find_address(job *j) {
@@ -116,7 +111,6 @@ static void find_address(job *j) {
 /**
  * Finds the current cluster, with its CA and its masters. Exits if this
  * computer does not know them.
- *
  * @param j  the job
  */
 static void find_cluster(job *j) {
@@ -130,7 +124,6 @@ static void find_cluster(job *j) {
 
 /**
  * Gives an example of a name, and of what else belongs with it.
- *
  * @param j  what is being made
  * @return   the example
  */
@@ -151,7 +144,6 @@ static const char *example(const job *j) {
 
 /**
  * Reads the arguments. Exits if they are not valid.
- *
  * @param j     set to the job
  * @param part  the part to make it for
  * @param argc  number of arguments, at least 1
@@ -199,7 +191,6 @@ static void read_args(job *j, const char *part, int argc, char **argv) {
 
 /**
  * Makes the folder, with a certificate in it. Exits if it cannot.
- *
  * @param j  the job
  */
 static void make_certificate(const job *j) {
@@ -216,7 +207,6 @@ static void make_certificate(const job *j) {
 
 /**
  * Writes a file in the folder. Exits if it cannot.
- *
  * @param j     the job
  * @param name  the file's name
  * @param text  what to write
@@ -232,7 +222,6 @@ static void write_file(const job *j, const char *name, const char *text, int mod
 
 /**
  * Adds what only a master has.
- *
  * @param j     the job
  * @param doc   the JSON document
  * @param root  the settings
@@ -252,7 +241,6 @@ static void add_master(const job *j, yyjson_mut_doc *doc, yyjson_mut_val *root) 
 
 /**
  * Adds a list to the settings.
- *
  * @param doc   the JSON
  * @param root  the settings
  * @param key   its name
@@ -271,7 +259,6 @@ static void add_list(yyjson_mut_doc *doc, yyjson_mut_val *root, const char *key,
 
 /**
  * Writes the settings.
- *
  * @param j  the job
  */
 static void write_settings(const job *j) {
@@ -319,7 +306,6 @@ static void write_settings(const job *j) {
 
 /**
  * Writes the file with which systemd can start it.
- *
  * @param j  the job
  */
 static void write_unit(const job *j) {
@@ -353,7 +339,6 @@ static void write_unit(const job *j) {
 
 /**
  * Says what to do with the folder.
- *
  * @param j  the job
  */
 static void explain(const job *j) {
@@ -378,7 +363,6 @@ static void explain(const job *j) {
 
 /**
  * Makes a folder with all that a part needs to run on some server.
- *
  * @param part  the part: "master", "worker", "supervisor" or "manager"
  * @param argc  number of arguments, at least 1
  * @param argv  "--create-config", and the arguments, with NULL at the end

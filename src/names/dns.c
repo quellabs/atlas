@@ -14,7 +14,6 @@
 
 /**
  * Reads a number of two bytes.
- *
  * @param p  where it is
  * @return   the number
  */
@@ -24,7 +23,6 @@ static uint16_t get16(const uint8_t *p) {
 
 /**
  * Writes a number of two bytes.
- *
  * @param p  where to put it
  * @param v  the number
  */
@@ -35,7 +33,6 @@ static void put16(uint8_t *p, uint32_t v) {
 
 /**
  * Reads a name in a question.
- *
  * @param packet  the packet
  * @param len     its length
  * @param out     set to the name
@@ -65,7 +62,6 @@ static size_t read_name(const uint8_t *packet, size_t len, char out[256]) {
 
 /**
  * Reads a question.
- *
  * @param packet  the packet
  * @param len     its length
  * @param q       set to the question
@@ -86,7 +82,6 @@ int at_dns_read(const uint8_t *packet, size_t len, at_dns_question *q) {
 
 /**
  * Tells how many addresses fit in an answer.
- *
  * @param q  the question
  * @return   how many
  */
@@ -96,7 +91,6 @@ size_t at_dns_room(const at_dns_question *q) {
 
 /**
  * Writes an answer.
- *
  * @param out     set to the packet
  * @param packet  the one with the question
  * @param q       the question

@@ -17,7 +17,6 @@
 
 /**
  * Computes what is signed of a statement: all of it but the signature.
- *
  * @param r     the statement
  * @param hash  set to the hash
  * @return      nonzero on success
@@ -35,7 +34,6 @@ int at_recovery_hash(const at_recovery *r, uint8_t hash[AT_HASH]) {
 
 /**
  * Signs a statement with the CA's key.
- *
  * @param r          the statement; its signature is set
  * @param ca_dir     the CA's directory
  * @param signature  room for the signature, which must stay
@@ -53,7 +51,6 @@ int at_recovery_sign(at_recovery *r, const char *ca_dir, uint8_t signature[AT_MA
 
 /**
  * Checks whether our CA signed a statement.
- *
  * @param tls  our certificates, or NULL if we have none
  * @param r    the statement
  * @return     nonzero if it did
@@ -65,7 +62,6 @@ static int signed_by_ca(at_tls *tls, const at_recovery *r) {
 
 /**
  * Checks whether two statements are the same, signature and all.
- *
  * @param a  one
  * @param b  the other
  * @return   nonzero if they are
@@ -84,7 +80,6 @@ int at_recovery_same(const at_recovery *a, const at_recovery *b) {
  * Checks the chain of an instance: one statement for each generation, each
  * following the one before, signed by our CA, of our cluster, ending in the
  * instance.
- *
  * @param tls         our certificates, or NULL
  * @param cluster     our cluster's name
  * @param instance    the instance
@@ -109,7 +104,6 @@ int at_chain_valid(at_tls *tls, const char *cluster, uint64_t instance, uint64_t
 
 /**
  * Checks a master's own chain.
- *
  * @param tls      our certificates, or NULL
  * @param cluster  our cluster's name
  * @param w        what the master said
@@ -121,7 +115,6 @@ static int valid_chain(at_tls *tls, const char *cluster, const at_welcome *w) {
 
 /**
  * Checks whether a master's chain starts with ours, statement for statement.
- *
  * @param have  what we have
  * @param w     what the master said, with a valid chain at least as long
  * @return      nonzero if it does
@@ -138,7 +131,6 @@ static int same_history(const at_instance *have, const at_welcome *w) {
 /**
  * Checks whether a master's chain leads from our instance to its own: its
  * statement of the next generation follows ours, and up to there it is ours.
- *
  * @param have  what we have
  * @param w     what the master said, with a valid chain
  * @return      nonzero if it does
@@ -149,7 +141,6 @@ static int follows(const at_instance *have, const at_welcome *w) {
 
 /**
  * Decides whether a master may lead us.
- *
  * @param tls      our certificates, or NULL if we have none; then no recovery counts
  * @param cluster  our cluster's name
  * @param have     the instance we belong to
@@ -191,7 +182,6 @@ int at_instance_check(at_tls *tls, const char *cluster, const at_instance *have,
 
 /**
  * Replaces the chain we keep by a copy of another.
- *
  * @param in     what we keep
  * @param chain  the statements
  * @param n      how many
@@ -222,7 +212,6 @@ static int copy_chain(at_instance *in, const at_recovery *chain, uint32_t n) {
 /**
  * Checks whether one instance lies on the chain of another: it is that one, or
  * one that it follows from. Both chains must be valid.
- *
  * @param a  the one
  * @param b  the other
  * @return   nonzero if it does
@@ -241,7 +230,6 @@ int at_instance_on_chain(const at_instance *a, const at_instance *b) {
 
 /**
  * Sets what we keep to an instance and its chain, which is copied.
- *
  * @param in          what we keep
  * @param instance    the instance
  * @param generation  how many recoveries it has had
@@ -260,7 +248,6 @@ void at_instance_set(at_instance *in, uint64_t instance, uint64_t generation, ui
 /**
  * Joins the instance that a master leads, after at_instance_check said so.
  * The one we had becomes where we came from, unless we already came from one.
- *
  * @param have  what we keep, which is changed
  * @param w     what the master said
  */
@@ -277,7 +264,6 @@ void at_instance_take(at_instance *have, const at_welcome *w) {
 
 /**
  * Replaces the blocks that we keep by those that a master sent.
- *
  * @param in    what we keep
  * @param data  an encoded at_block_set
  * @param len   its length
@@ -299,7 +285,6 @@ int at_instance_set_blocks(at_instance *in, const uint8_t *data, size_t len) {
 /**
  * Replaces the masters that we know by the cluster's list. Addresses that are
  * too long for one are left out.
- *
  * @param in    what we keep
  * @param list  the masters
  * @param n     how many
@@ -325,7 +310,6 @@ int at_instance_set_masters(at_instance *in, const at_master *list, uint32_t n) 
 
 /**
  * Reads a number written as 16 hexadecimal digits.
- *
  * @param v    the JSON value, or NULL
  * @param out  set to the number, or 0 if there is none
  * @return     nonzero if it is valid
@@ -348,7 +332,6 @@ static int read_number(yyjson_val *v, uint64_t *out) {
 
 /**
  * Reads the chain, one statement as hexadecimal digits for each generation.
- *
  * @param in    what we keep; its chain is set
  * @param list  the JSON array, or NULL
  * @return      nonzero if it is valid
@@ -382,7 +365,6 @@ static int read_chain(at_instance *in, yyjson_val *list) {
 
 /**
  * Reads the masters' addresses.
- *
  * @param in    what we keep; its masters are set
  * @param list  the JSON array, or NULL
  * @return      nonzero if it is valid
@@ -407,7 +389,6 @@ static int read_masters(at_instance *in, yyjson_val *list) {
 
 /**
  * Reads the blocks that we keep.
- *
  * @param in    what we keep; its blocks are set
  * @param v     the JSON string, or NULL
  * @return      nonzero if they are valid
@@ -427,7 +408,6 @@ static int read_blocks(at_instance *in, yyjson_val *v) {
 
 /**
  * Reads the instance we belong to. A file that is not there is no instance.
- *
  * @param in    set to what we keep; free it with at_instance_free
  * @param path  the file
  * @param why   set to what is wrong, if it is not valid
@@ -462,7 +442,6 @@ int at_instance_load(at_instance *in, const char *path, char *why, size_t size) 
 
 /**
  * Adds a number as 16 hexadecimal digits, unless it is 0.
- *
  * @param doc  the JSON document
  * @param obj  the object
  * @param key  the key
@@ -478,7 +457,6 @@ static void add_number(yyjson_mut_doc *doc, yyjson_mut_val *obj, const char *key
 
 /**
  * Writes the instance we belong to, and waits until it is on disk.
- *
  * @param in    what we keep
  * @param path  the file
  * @return      nonzero on success
@@ -526,7 +504,6 @@ int at_instance_save(const at_instance *in, const char *path) {
 
 /**
  * Frees what at_instance_load or at_instance_take made.
- *
  * @param in  what we keep
  */
 void at_instance_free(at_instance *in) {
@@ -540,7 +517,6 @@ void at_instance_free(at_instance *in) {
 /**
  * Forgets which instance of the cluster we belong to, so that we can join
  * another.
- *
  * @param path  the file
  * @param why   set to what went wrong
  * @param size  room in why

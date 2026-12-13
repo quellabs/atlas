@@ -13,7 +13,6 @@
 
 /**
  * Checks whether a path says by itself where something is.
- *
  * @param path  the path
  * @return      nonzero if it does
  */
@@ -23,7 +22,6 @@ int at_path_absolute(const char *path) {
 
 /**
  * Joins a directory and a name.
- *
  * @param dir   the directory
  * @param name  the name
  * @return      the path, to be freed
@@ -37,7 +35,6 @@ char *at_path_join(const char *dir, const char *name) {
 
 /**
  * Resolves a path.
- *
  * @param path  the path
  * @return      the same without links or relative parts, to be freed; or NULL
  *              if there is nothing there
@@ -55,7 +52,6 @@ char *at_path_resolve(const char *path) {
 
 /**
  * Checks whether there is something at a path.
- *
  * @param path  the path
  * @return      nonzero if there is
  */
@@ -70,7 +66,6 @@ int at_path_exists(const char *path) {
 
 /**
  * Makes a directory, unless it exists.
- *
  * @param path  the directory
  * @param mode  who can use it
  */
@@ -82,7 +77,6 @@ void at_make_folder(const char *path, int mode) {
 
 /**
  * Copies a file. Exits if it cannot.
- *
  * @param from  the file
  * @param to    the copy, which is replaced if it exists
  * @param max   the most it may contain
@@ -102,7 +96,6 @@ static void copy_file(const char *from, const char *to, size_t max, int mode) {
 
 /**
  * Copies the certificates of someone. Exits if it cannot.
- *
  * @param from  the directory they are in
  * @param to    the directory to copy them to, which is made
  */

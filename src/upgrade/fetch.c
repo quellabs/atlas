@@ -19,7 +19,6 @@ struct at_fetch {
 
 /**
  * Sends a message.
- *
  * @param line        where to
  * @param type        the message type
  * @param request_id  the request ID
@@ -35,7 +34,6 @@ void at_line_send(at_line line, uint16_t type, uint64_t request_id, const at_buf
 
 /**
  * Sends how something went.
- *
  * @param line        where to
  * @param type        the message type
  * @param request_id  the request ID
@@ -54,7 +52,6 @@ void at_line_answer(at_line line, uint16_t type, uint64_t request_id, const char
 
 /**
  * Asks for the next piece.
- *
  * @param t  the fetch
  */
 static void ask(const at_fetch *t) {
@@ -69,7 +66,6 @@ static void ask(const at_fetch *t) {
 
 /**
  * Starts getting a program.
- *
  * @param p     the program
  * @param path  where to put it
  * @param line  who has it
@@ -93,7 +89,6 @@ at_fetch *at_fetch_start(const at_program *p, const char *path, at_line line) {
 
 /**
  * Checks a program that has arrived.
- *
  * @param t  the fetch
  * @return   an at_fetch_result
  */
@@ -107,7 +102,6 @@ static int complete(at_fetch *t) {
 
 /**
  * Handles a piece.
- *
  * @param t  the fetch
  * @param f  the message
  * @return   an at_fetch_result
@@ -134,7 +128,6 @@ int at_fetch_got(at_fetch *t, const at_frame *f) {
 
 /**
  * Ends a fetch. What has arrived is removed, unless it is all there.
- *
  * @param t  the fetch, or NULL
  */
 void at_fetch_free(at_fetch *t) {
@@ -155,7 +148,6 @@ void at_fetch_free(at_fetch *t) {
 
 /**
  * Gives the other end a piece that it has asked for, if it is of this program.
- *
  * @param f     its message
  * @param p     the program
  * @param path  the program's file

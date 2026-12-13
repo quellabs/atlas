@@ -49,7 +49,6 @@ static const struct {
 
 /**
  * Returns the command that starts a part.
- *
  * @param part  the part; "manager" is one of your own
  * @return      the command, without "atlas"
  */
@@ -62,7 +61,6 @@ const char *at_part_command(const char *part) {
 
 /**
  * Returns the letter that stands for a part.
- *
  * @param part  the part
  * @return      m for master, w for worker, s for supervisor, o for a manager of
  *              your own
@@ -75,7 +73,6 @@ static char letter_of(const char *part) {
 
 /**
  * Adds an argument.
- *
  * @param c  the arguments
  * @param s  the argument, which is copied
  */
@@ -88,7 +85,6 @@ static void add(at_config *c, const char *s) {
 
 /**
  * Adds an option with a path.
- *
  * @param c       the arguments
  * @param option  the option
  * @param dir     the directory of the file, or ""
@@ -103,7 +99,6 @@ static void add_path(at_config *c, const char *option, const char *dir, const ch
 
 /**
  * Adds an option once for everything in a list or an object.
- *
  * @param c       the arguments
  * @param option  the option
  * @param v       the JSON array or object
@@ -136,7 +131,6 @@ static int add_many(at_config *c, const char *option, yyjson_val *v) {
 
 /**
  * Adds an option with text or a number.
- *
  * @param c       the arguments
  * @param option  the option
  * @param v       the JSON value
@@ -159,7 +153,6 @@ static int add_text(at_config *c, const char *option, yyjson_val *v) {
 
 /**
  * Adds the option for one key.
- *
  * @param c       the arguments
  * @param option  the option
  * @param kind    what its value should be
@@ -199,7 +192,6 @@ static int add_key(at_config *c, const char *option, enum kind kind, const char 
 
 /**
  * Turns everything in a file into options.
- *
  * @param c      where to add them
  * @param part   the part that it is for
  * @param dir    the directory of the file, or ""
@@ -237,7 +229,6 @@ static int read_all(at_config *c, const char *part, const char *dir, yyjson_val 
 
 /**
  * Reads the text of a file with options.
- *
  * @param c      where to add the options; to be freed, also after an error
  * @param part   the part that it is for: "master", "worker" or "supervisor"
  * @param dir    the directory of the file, or ""
@@ -268,7 +259,6 @@ int at_config_parse(at_config *c, const char *part, const char *dir, const char 
 
 /**
  * Reads a file with options. Exits if it is not valid.
- *
  * @param c     where to add the options; to be freed
  * @param part  the part that it is for
  * @param path  the file
@@ -296,7 +286,6 @@ void at_config_load(at_config *c, const char *part, const char *path) {
 
 /**
  * Frees options.
- *
  * @param c  the options
  */
 void at_config_free(at_config *c) {
@@ -314,7 +303,6 @@ static const char *settings_folder; /* of the part that runs, or NULL */
 /**
  * Takes the folder with settings, which is the first argument of a part, and
  * replaces it by the options in there. Exits if those are not valid.
- *
  * @param part  the part
  * @param argc  the number of arguments; updated
  * @param argv  the arguments
@@ -349,7 +337,6 @@ char **at_config_args(const char *part, int *argc, char **argv) {
  * belongs to: in its folder with settings. A worker without one keeps it in
  * the current directory; a manager or a master without one keeps nothing. See
  * docs/recovery.md.
- *
  * @param part  the part
  * @return      the file, which stays; or NULL
  */

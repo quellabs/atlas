@@ -12,7 +12,6 @@ static at_answer_cb answered;
 
 /**
  * Reads one line, on a thread of its own.
- *
  * @param arg  not used
  */
 static void read_line(void *arg) {
@@ -23,7 +22,6 @@ static void read_line(void *arg) {
 
 /**
  * Hands the line that was read to whoever asked, on the loop.
- *
  * @param a  the handle
  */
 static void on_typed(uv_async_t *a) {
@@ -34,7 +32,6 @@ static void on_typed(uv_async_t *a) {
 
 /**
  * Gets ready to ask.
- *
  * @param loop    the loop
  * @param answer  called with each answer
  */

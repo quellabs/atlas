@@ -36,7 +36,6 @@ struct at_tls_session {
 
 /**
  * Copies a part of a certificate's subject, which must occur exactly once.
- *
  * @param cert  the certificate
  * @param oid   which part
  * @param len   length of oid
@@ -60,7 +59,6 @@ static int subject_part(const mbedtls_x509_crt *cert, const char *oid, size_t le
 
 /**
  * Reads the role and ID in a certificate.
- *
  * @param cert  the certificate
  * @param role  set to the role
  * @param id    set to the ID
@@ -72,7 +70,6 @@ static int read_names(const mbedtls_x509_crt *cert, char role[AT_TLS_NAME_MAX + 
 
 /**
  * Converts a time in a certificate.
- *
  * @param t  the time
  * @return   the time, in seconds since 1970
  */
@@ -86,7 +83,6 @@ static int64_t seconds_of(const mbedtls_x509_time *t) {
 
 /**
  * Tells when a certificate was made.
- *
  * @param cert  the certificate
  * @return      the time, in seconds since 1970
  */
@@ -99,7 +95,6 @@ static uint64_t time_made(const mbedtls_x509_crt *cert) {
  * Checks a certificate that comes with something that it signed: our CA made
  * it, and its key made the signature. Whether it was valid at the time that
  * matters is for the caller to decide: the dates are only told.
- *
  * @param t          our certificates
  * @param der        the certificate
  * @param len        its length
@@ -132,7 +127,6 @@ int at_tls_check_signer(at_tls *t, const uint8_t *der, size_t len, const uint8_t
 
 /**
  * Explains what is wrong with a certificate.
- *
  * @param out    set to the explanation
  * @param size   room in out
  * @param flags  mbedTLS's findings
@@ -148,7 +142,6 @@ static void explain(char *out, size_t size, uint32_t flags) {
 
 /**
  * Reads one of the files.
- *
  * @param t     where to put it
  * @param dir   the directory
  * @param name  the file's name
@@ -167,7 +160,6 @@ static int load_file(at_tls *t, const char *dir, const char *name) {
 
 /**
  * Finds the name of a cluster in the certificate of its CA.
- *
  * @param cert  the certificate
  * @param out   set to the name
  * @param size  room in out
@@ -185,7 +177,6 @@ int at_tls_cluster_of(const mbedtls_x509_crt *cert, char *out, size_t size) {
 /**
  * Checks our own certificate, so that a mistake shows at once and not when
  * someone refuses us.
- *
  * @param t      what has been loaded
  * @param error  set to what is wrong
  * @param size   room in error
@@ -225,7 +216,6 @@ static int check_own(at_tls *t, char *error, size_t size) {
 
 /**
  * Prepares one kind of connection.
- *
  * @param t         the certificates
  * @param c         set to the configuration
  * @param endpoint  MBEDTLS_SSL_IS_CLIENT or MBEDTLS_SSL_IS_SERVER
@@ -251,7 +241,6 @@ static int configure(at_tls *t, mbedtls_ssl_config *c, int endpoint) {
 
 /**
  * Makes room for certificates.
- *
  * @return  the room
  */
 static at_tls *make_tls(void) {
@@ -266,7 +255,6 @@ static at_tls *make_tls(void) {
 
 /**
  * Loads the certificate of the web page, as at_cert_make_page has made it.
- *
  * @param dir  the directory it is in
  * @return     the certificate, or NULL if there is none that is good for
  *             another month
@@ -292,7 +280,6 @@ at_tls *at_tls_load_page(const char *dir) {
 
 /**
  * Loads the certificates in a directory.
- *
  * @param dir    the directory
  * @param error  set to what is wrong
  * @param size   room in error
@@ -323,7 +310,6 @@ at_tls *at_tls_load(const char *dir, char *error, size_t size) {
 
 /**
  * Frees certificates. Nothing may be using them.
- *
  * @param t  the certificates, or NULL
  */
 void at_tls_free(at_tls *t) {
@@ -340,7 +326,6 @@ void at_tls_free(at_tls *t) {
 
 /**
  * Tells which cluster the certificates are of.
- *
  * @param t  the certificates
  * @return   the name of the cluster
  */
@@ -350,7 +335,6 @@ const char *at_tls_cluster(const at_tls *t) {
 
 /**
  * Checks whether our CA has signed something.
- *
  * @param t          the certificates
  * @param hash       the SHA-256 hash of what was signed
  * @param signature  the signature
@@ -365,7 +349,6 @@ int at_tls_signed(at_tls *t, const uint8_t hash[32], const uint8_t *signature, s
 
 /**
  * Takes bytes that mbedTLS wants to send.
- *
  * @param ctx   the session
  * @param data  the bytes
  * @param n     how many
@@ -384,7 +367,6 @@ static int on_send(void *ctx, const unsigned char *data, size_t n) {
 
 /**
  * Gives mbedTLS bytes that were received.
- *
  * @param ctx   the session
  * @param buf   where to put them
  * @param size  how many it wants
@@ -404,7 +386,6 @@ static int on_receive(void *ctx, unsigned char *buf, size_t size) {
 
 /**
  * Starts a session.
- *
  * @param t       the certificates, which must outlive it
  * @param server  nonzero for the end that accepted the connection
  * @return        the session, or NULL
@@ -426,7 +407,6 @@ at_tls_session *at_tls_open(at_tls *t, int server) {
 
 /**
  * Frees a session.
- *
  * @param s  the session, or NULL
  */
 void at_tls_close(at_tls_session *s) {
@@ -441,7 +421,6 @@ void at_tls_close(at_tls_session *s) {
 /**
  * Gives a session bytes that were received. They must stay where they are
  * until it has read them all.
- *
  * @param s     the session
  * @param data  the bytes
  * @param n     how many
@@ -453,7 +432,6 @@ void at_tls_feed(at_tls_session *s, const uint8_t *data, size_t n) {
 
 /**
  * Notes why a session failed.
- *
  * @param s  the session
  * @param r  mbedTLS's error
  * @return   AT_TLS_FAIL
@@ -476,7 +454,6 @@ static int failed(at_tls_session *s, int r) {
 
 /**
  * Continues the handshake.
- *
  * @param s  the session
  * @return   1 if it is done, 0 if it needs more bytes, or AT_TLS_FAIL
  */
@@ -503,7 +480,6 @@ int at_tls_handshake(at_tls_session *s) {
 
 /**
  * Reads what the other end wrote.
- *
  * @param s     the session
  * @param buf   where to put it
  * @param size  room in buf
@@ -522,7 +498,6 @@ int at_tls_read(at_tls_session *s, uint8_t *buf, size_t size) {
 
 /**
  * Writes to the other end.
- *
  * @param s     the session
  * @param data  the bytes
  * @param n     how many
@@ -542,7 +517,6 @@ int at_tls_write(at_tls_session *s, const uint8_t *data, size_t n) {
 
 /**
  * Takes the bytes that are to be sent.
- *
  * @param s  the session
  * @param n  set to how many there are
  * @return   the bytes, to be freed, or NULL if there are none
@@ -559,7 +533,6 @@ uint8_t *at_tls_take(at_tls_session *s, size_t *n) {
 
 /**
  * Tells why a session failed.
- *
  * @param s  the session
  * @return   the reason
  */
@@ -569,7 +542,6 @@ const char *at_tls_error(const at_tls_session *s) {
 
 /**
  * Tells the role of the other end, after the handshake.
- *
  * @param s  the session
  * @return   the role
  */
@@ -579,7 +551,6 @@ const char *at_tls_peer_role(const at_tls_session *s) {
 
 /**
  * Tells the ID of the other end, after the handshake.
- *
  * @param s  the session
  * @return   the ID
  */
@@ -589,7 +560,6 @@ const char *at_tls_peer_id(const at_tls_session *s) {
 
 /**
  * Tells when the certificate of the other end was made, after the handshake.
- *
  * @param s  the session
  * @return   the time, in seconds since 1970
  */

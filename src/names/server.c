@@ -59,7 +59,6 @@ static size_t      preferred; /* the server that answered last */
 
 /**
  * Makes room for what arrives.
- *
  * @param handle  not used
  * @param size    not used
  * @param buf     set to the room
@@ -72,7 +71,6 @@ static void on_alloc(uv_handle_t *handle, size_t size, uv_buf_t *buf) {
 
 /**
  * Sends a packet. If that fails it is lost, as any packet may be.
- *
  * @param from  the socket
  * @param to    whom it is for
  * @param data  the packet
@@ -85,7 +83,6 @@ static void send_packet(uv_udp_t *from, const struct sockaddr_in *to, const uint
 
 /**
  * Checks whether two addresses are the same.
- *
  * @param a  one
  * @param b  the other
  * @return   nonzero if they are
@@ -98,7 +95,6 @@ static int same(const struct sockaddr_in *a, const struct sockaddr_in *b) {
 
 /**
  * Called when one of the handles of a lookup has closed.
- *
  * @param h  the handle
  */
 static void on_lookup_closed(uv_handle_t *h) {
@@ -117,7 +113,6 @@ static void on_lookup_closed(uv_handle_t *h) {
 
 /**
  * Ends a lookup.
- *
  * @param l  the lookup
  */
 static void end_lookup(lookup *l) {
@@ -131,7 +126,6 @@ static void end_lookup(lookup *l) {
 /**
  * Asks a server. Called again when it does not answer: then it is the turn of
  * the next one.
- *
  * @param timer  the lookup's timer
  */
 static void on_try(uv_timer_t *timer) {
@@ -151,7 +145,6 @@ static void on_try(uv_timer_t *timer) {
 
 /**
  * Called when a server has answered, or someone pretends to be one.
- *
  * @param handle  the lookup's socket
  * @param nread   how many bytes, or an error if negative
  * @param buf     the bytes
@@ -181,7 +174,6 @@ static void on_answer(uv_udp_t *handle, ssize_t nread, const uv_buf_t *buf, cons
 /**
  * Checks whether a question has come back to us: the server that we passed it
  * on to passes it on to us.
- *
  * @param from  who asks
  * @param q     what
  * @return      nonzero if so
@@ -201,7 +193,6 @@ static int goes_round(const struct sockaddr_in *from, const at_dns_question *q) 
 
 /**
  * Passes on a question that came by UDP.
- *
  * @param from    who asks
  * @param packet  the packet
  * @param len     its length
@@ -245,7 +236,6 @@ static void look_up(const struct sockaddr_in *from, const uint8_t *packet, size_
 
 /**
  * Called when a packet has arrived.
- *
  * @param handle  the socket
  * @param nread   how many bytes, or an error if negative
  * @param buf     the bytes
@@ -276,7 +266,6 @@ static void on_packet(uv_udp_t *handle, ssize_t nread, const uv_buf_t *buf, cons
 
 /**
  * Called when one of the handles of a stream has closed.
- *
  * @param h  the handle
  */
 static void on_stream_closed(uv_handle_t *h) {
@@ -295,7 +284,6 @@ static void on_stream_closed(uv_handle_t *h) {
 
 /**
  * Closes a stream.
- *
  * @param s  the stream
  */
 static void end_stream(stream *s) {
@@ -310,7 +298,6 @@ static void end_stream(stream *s) {
 
 /**
  * Closes a stream that takes too long.
- *
  * @param timer  its timer
  */
 static void on_stream_timer(uv_timer_t *timer) {
@@ -319,7 +306,6 @@ static void on_stream_timer(uv_timer_t *timer) {
 
 /**
  * Called when bytes have been sent, or could not be.
- *
  * @param req     the sending
  * @param status  0, or an error
  */
@@ -334,7 +320,6 @@ static void on_sent(uv_write_t *req, int status) {
 
 /**
  * Sends bytes over a stream.
- *
  * @param s     the stream
  * @param to    its client or its server
  * @param data  the bytes
@@ -357,7 +342,6 @@ static void send_bytes(stream *s, uv_tcp_t *to, const uint8_t *data, size_t len,
 
 /**
  * Called when the server has sent something: it is for the client.
- *
  * @param handle  the server
  * @param nread   how many bytes, or an error if negative
  * @param buf     the bytes
@@ -374,7 +358,6 @@ static void on_server_read(uv_stream_t *handle, ssize_t nread, const uv_buf_t *b
 
 /**
  * Called when connected to a server, or if that failed.
- *
  * @param req     the stream's request
  * @param status  0, or an error
  */
@@ -392,7 +375,6 @@ static void on_server(uv_connect_t *req, int status) {
 
 /**
  * Handles the question of a stream, once it is complete.
- *
  * @param s  the stream
  */
 static void handle_question(stream *s) {
@@ -424,7 +406,6 @@ static void handle_question(stream *s) {
 
 /**
  * Called when the client has sent something.
- *
  * @param handle  the client
  * @param nread   how many bytes, or an error if negative
  * @param buf     the bytes
@@ -445,7 +426,6 @@ static void on_client_read(uv_stream_t *handle, ssize_t nread, const uv_buf_t *b
 
 /**
  * Checks whether a client may ask us things.
- *
  * @param s  the stream
  * @return   nonzero if so
  */
@@ -457,7 +437,6 @@ static int is_allowed(const stream *s) {
 
 /**
  * Called when someone connects.
- *
  * @param server  the socket
  * @param status  0, or an error
  */
@@ -489,7 +468,6 @@ static void on_client(uv_stream_t *server, int status) {
 
 /**
  * Starts the server.
- *
  * @param h  its host
  * @return   0, or an error of libuv's
  */

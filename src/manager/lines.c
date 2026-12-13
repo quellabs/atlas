@@ -13,7 +13,6 @@
 
 /**
  * Begins a line: an object with one key, which says what it is about.
- *
  * @param key  the key
  * @param doc  set to the JSON
  * @return     the object that is its value
@@ -28,7 +27,6 @@ static yyjson_mut_val *begin(const char *key, yyjson_mut_doc **doc) {
 /**
  * Adds a line to a buffer. It is plain ASCII, so that a program need not know
  * which encoding it is in; text that is not valid is replaced.
- *
  * @param out  the buffer
  * @param doc  the JSON, which is freed
  */
@@ -46,7 +44,6 @@ static void add_line(at_buf *out, yyjson_mut_doc *doc) {
 
 /**
  * Says that everything about the cluster follows.
- *
  * @param out      the buffer
  * @param id       the manager's ID
  * @param cluster  the cluster's name
@@ -61,7 +58,6 @@ void at_line_start(at_buf *out, const char *id, const char *cluster) {
 
 /**
  * Says that this was everything; from here on it is what changes.
- *
  * @param out  the buffer
  */
 void at_line_ready(at_buf *out) {
@@ -73,7 +69,6 @@ void at_line_ready(at_buf *out) {
 /**
  * Says whether the cluster, which was recovered, is still being recovered:
  * claims are refused until it is done.
- *
  * @param out  the buffer
  * @param m    the state
  */
@@ -87,7 +82,6 @@ void at_line_recovery(at_buf *out, const at_recovery_state *m) {
 
 /**
  * Adds resources. CPUs are a number such as 0.5, and memory is in bytes.
- *
  * @param doc  the JSON
  * @param o    where to add them
  * @param r    the resources
@@ -99,7 +93,6 @@ static void add_resources(yyjson_mut_doc *doc, yyjson_mut_val *o, const at_resou
 
 /**
  * Tells about a node.
- *
  * @param out  the buffer
  * @param n    the node
  */
@@ -128,7 +121,6 @@ void at_line_node(at_buf *out, const at_node_info *n) {
 
 /**
  * Adds the ports of a task, written as in a claim.
- *
  * @param doc  the JSON
  * @param o    where to add them
  * @param t    the task
@@ -145,7 +137,6 @@ static void add_ports(yyjson_mut_doc *doc, yyjson_mut_val *o, const at_task_info
 
 /**
  * Tells about a task.
- *
  * @param out  the buffer
  * @param t    the task
  */
@@ -183,7 +174,6 @@ void at_line_task(at_buf *out, const at_task_info *t) {
 
 /**
  * Tells a text.
- *
  * @param out   the buffer
  * @param key   what it is
  * @param text  the text
@@ -199,7 +189,6 @@ void at_line_text(at_buf *out, const char *key, const void *text, size_t len) {
 
 /**
  * Tells what a task has written.
- *
  * @param out   the buffer
  * @param task  the task's ID
  * @param ok    whether that is known
@@ -216,7 +205,6 @@ void at_line_log(at_buf *out, const char *task, int ok, const void *text, size_t
 
 /**
  * Tells what became of a claim.
- *
  * @param out      the buffer
  * @param id       the claim's ID, as JSON
  * @param reason   why it was refused, in a word, or NULL if it was accepted
@@ -240,7 +228,6 @@ void at_line_claim(at_buf *out, const char *id, const char *reason, const char *
 
 /**
  * Says in a word why a claim was refused.
- *
  * @param code  an at_claim_code
  * @return      the word, or NULL if it was accepted
  */
@@ -264,7 +251,6 @@ const char *at_claim_reason(int code) {
 
 /**
  * Says what is wrong with a line.
- *
  * @param a     the line
  * @param what  the mistake
  * @return      0
@@ -276,7 +262,6 @@ static int wrong(at_ask *a, const char *what) {
 
 /**
  * Looks for a key in a JSON object that does not belong there.
- *
  * @param v      the JSON value
  * @param known  the keys that do, with NULL at the end
  * @return       the first other key, or NULL
@@ -298,7 +283,6 @@ static const char *other_key(yyjson_val *v, const char *const *known) {
 
 /**
  * Reads a task of a claim.
- *
  * @param a  the claim
  * @param v  the task's JSON value
  * @return   nonzero if it is valid
@@ -329,7 +313,6 @@ static int read_task(at_ask *a, yyjson_val *v) {
 
 /**
  * Reads the conditions of a claim: groups that may have no task on a node.
- *
  * @param a  the claim
  * @param v  the JSON value, or NULL
  * @return   nonzero if they are valid
@@ -357,7 +340,6 @@ static int read_conditions(at_ask *a, yyjson_val *v) {
 
 /**
  * Reads a claim.
- *
  * @param a  the line
  * @param v  the JSON value
  * @return   nonzero if it is valid
@@ -392,7 +374,6 @@ static int read_claim(at_ask *a, yyjson_val *v) {
 
 /**
  * Reads which task something is about.
- *
  * @param a  the line
  * @param v  the JSON value, the task's ID
  * @return   nonzero if it is valid
@@ -404,7 +385,6 @@ static int read_ref(at_ask *a, yyjson_val *v) {
 
 /**
  * Reads a request for what a task has written.
- *
  * @param a  the line
  * @param v  the JSON value
  * @return   nonzero if it is valid
@@ -422,7 +402,6 @@ static int read_log(at_ask *a, yyjson_val *v) {
 
 /**
  * Reads a document to store.
- *
  * @param a  the line
  * @param v  the JSON value, text
  * @return   nonzero if it is valid
@@ -435,7 +414,6 @@ static int read_document(at_ask *a, yyjson_val *v) {
 
 /**
  * Reads a line that a manager has written.
- *
  * @param a     set to what it says; to be freed, also if it is not valid
  * @param text  the line
  * @param len   its length
@@ -477,7 +455,6 @@ int at_ask_parse(at_ask *a, const char *text, size_t len) {
 
 /**
  * Frees a line.
- *
  * @param a  the line
  */
 void at_ask_free(at_ask *a) {

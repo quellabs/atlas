@@ -35,7 +35,6 @@ typedef struct {
 
 /**
  * Reports what is wrong.
- *
  * @param r     where to
  * @param what  what went wrong
  * @param path  with which file
@@ -48,7 +47,6 @@ static int fail(const report *r, const char *what, const char *path) {
 
 /**
  * Makes a key pair.
- *
  * @param pk  set to the key
  * @return    nonzero on success
  */
@@ -68,7 +66,6 @@ static int make_key(mbedtls_pk_context *pk) {
 /**
  * Sets the time between which a certificate is valid. It starts a day early,
  * for the sake of clocks that are behind.
- *
  * @param w     the certificate
  * @param days  for how many days from now
  * @return      nonzero on success
@@ -91,7 +88,6 @@ static int set_validity(mbedtls_x509write_cert *w, int days) {
 /**
  * Sets what a certificate may be used for. Only masters may be connected to,
  * and they also connect to each other.
- *
  * @param w  the certificate
  * @param q  the request
  * @return   nonzero on success
@@ -117,7 +113,6 @@ static int set_usage(mbedtls_x509write_cert *w, const request *q) {
 
 /**
  * Makes a certificate.
- *
  * @param q    the request
  * @param pem  set to the certificate
  * @return     nonzero on success
@@ -151,7 +146,6 @@ static int make_cert(const request *q, unsigned char pem[PEM_MAX]) {
 
 /**
  * Makes a directory that only we can use, unless it exists.
- *
  * @param dir  the directory
  * @param r    where to report what is wrong
  * @return     nonzero on success
@@ -166,7 +160,6 @@ static int make_dir(const char *dir, const report *r) {
 /**
  * Writes a file that only we can read. Never replaces one, which might be a
  * key that cannot be made again.
- *
  * @param dir   the directory
  * @param name  the file's name
  * @param text  its contents
@@ -197,7 +190,6 @@ static int write_file(const char *dir, const char *name, const unsigned char *te
 
 /**
  * Makes a key and a certificate for it, and writes both to files.
- *
  * @param q          the request; without the issuer's key, it signs itself
  * @param dir        the directory
  * @param cert_name  the certificate's file name
@@ -229,7 +221,6 @@ static int make_files(const request *q, const char *dir, const char *cert_name, 
 
 /**
  * Creates the certificate authority of a cluster, which names it.
- *
  * @param dir      the directory to put it in
  * @param cluster  the name of the cluster
  * @param error    set to what is wrong
@@ -253,7 +244,6 @@ int at_cert_create_ca(const char *dir, const char *cluster, char *error, size_t 
 
 /**
  * Tells which cluster a CA is of.
- *
  * @param dir   the CA's directory
  * @param out   set to the name of the cluster
  * @param size  room in out
@@ -271,7 +261,6 @@ int at_cert_ca_cluster(const char *dir, char *out, size_t size) {
 
 /**
  * Makes the certificate of the web page, in place of any that is there.
- *
  * @param dir    the directory to put it in
  * @param error  set to what is wrong
  * @param size   room in error
@@ -295,7 +284,6 @@ int at_cert_make_page(const char *dir, char *error, size_t size) {
 
 /**
  * Reads a CA's certificate and key.
- *
  * @param dir  its directory
  * @param pem   set to the certificate
  * @param name  set to its name, which certificates that it issues name
@@ -329,7 +317,6 @@ static int read_ca(const char *dir, unsigned char pem[PEM_MAX], char name[128], 
 
 /**
  * Checks whether a role is one of those we know.
- *
  * @param role  the role
  * @return      nonzero if it is
  */
@@ -345,7 +332,6 @@ static int role_valid(const char *role) {
 
 /**
  * Issues a certificate.
- *
  * @param ca_dir  the CA's directory
  * @param role    the role it is for
  * @param id      the ID it is for

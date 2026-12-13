@@ -15,7 +15,6 @@
 
 /**
  * Returns the name that a task can be found by.
- *
  * @param t    the task
  * @param out  set to the name
  * @return     0 if it has none: it is not in a group, or there is a dot in
@@ -32,7 +31,6 @@ static int name_of(const at_task_info *t, char out[NAME_MAX_LEN]) {
 
 /**
  * Remembers what the master says about a node.
- *
  * @param names  the names
  * @param f      the message
  * @return       nonzero if it is valid
@@ -44,7 +42,6 @@ int at_names_got_node(at_names *names, const at_frame *f) {
 
 /**
  * Remembers that there is a name.
- *
  * @param names  the names
  * @param name   the name
  */
@@ -60,7 +57,6 @@ static void see(at_names *names, const char *name) {
 /**
  * Remembers what the master says about a task. Of one that has ended, only its
  * name matters.
- *
  * @param names  the names
  * @param f      the message
  * @return       nonzero if it is valid
@@ -84,7 +80,6 @@ int at_names_got_task(at_names *names, const at_frame *f) {
 
 /**
  * Forgets everything.
- *
  * @param names  the names
  */
 void at_names_clear(at_names *names) {
@@ -100,7 +95,6 @@ void at_names_clear(at_names *names) {
 
 /**
  * Checks whether it is up to us to say whether a name exists.
- *
  * @param name  the name
  * @return      nonzero if so
  */
@@ -111,7 +105,6 @@ int at_names_ours(const char *name) {
 
 /**
  * Checks whether a name of ours exists. If so, there may still be no address.
- *
  * @param names  the names
  * @param name   the name
  * @return       nonzero if it does
@@ -134,7 +127,6 @@ int at_names_known(const at_names *names, const char *name) {
 
 /**
  * Checks whether others can use a task.
- *
  * @param t  the task
  * @return   nonzero if so
  */
@@ -155,7 +147,6 @@ static int is_usable(const at_task_info *t) {
 
 /**
  * Checks whether an address is in a list.
- *
  * @param list  the list
  * @param n     how many there are in it
  * @param ip    the address
@@ -172,7 +163,6 @@ static int is_in(const at_ipv4 *list, size_t n, const uint8_t ip[4]) {
 
 /**
  * Finds the nodes with a task that others can use.
- *
  * @param names   the names
  * @param name    the name of the task
  * @param status  look only at nodes with this at_node_status
@@ -199,7 +189,6 @@ static size_t collect(const at_names *names, const char *name, int status, at_ip
 /**
  * Finds where a name is. Nodes that have just lost their connection only count
  * if there are no others: it may be the worker that is being restarted.
- *
  * @param names  the names
  * @param name   the name
  * @param out    set to the addresses, in any order
@@ -225,7 +214,6 @@ size_t at_names_find(const at_names *names, const char *name, at_ipv4 *out, size
 
 /**
  * Checks whether a node has a certain address.
- *
  * @param names  the names
  * @param ip     the address
  * @return       nonzero if one does

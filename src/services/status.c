@@ -19,7 +19,6 @@ typedef struct {
 /**
  * Counts one task of a service. Tasks come in the order in which they were
  * claimed.
- *
  * @param c  the counts
  * @param v  the view
  * @param t  the task
@@ -67,7 +66,6 @@ static void count(counts *c, const at_view *v, const at_view_task *t, const at_s
 
 /**
  * Describes how the last copy of a service failed.
- *
  * @param t    the copy
  * @param out  set to the status
  */
@@ -84,7 +82,6 @@ static void describe_end(const at_task_status *t, at_status *out) {
 
 /**
  * Sets a status.
- *
  * @param out   the status
  * @param kind  an at_status_kind
  * @param text  the same in words
@@ -96,7 +93,6 @@ static void set(at_status *out, int kind, const char *text) {
 
 /**
  * Tells how a service is doing.
- *
  * @param v          the view, including tasks that have ended
  * @param owner      the supervisor that runs the service
  * @param s          the service
@@ -146,7 +142,6 @@ void at_status_of(const at_view *v, const char *owner, const at_service *s, int 
 
 /**
  * Checks whether something still runs of services that are no longer wanted.
- *
  * @param v      the view
  * @param owner  the supervisor that runs the services
  * @param s      the services that are wanted

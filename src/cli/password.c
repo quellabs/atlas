@@ -18,7 +18,6 @@
 
 /**
  * Switches whether what is typed shows on the screen.
- *
  * @param on  whether it does
  */
 static void show_typing(int on) {
@@ -39,7 +38,6 @@ static void show_typing(int on) {
 
 /**
  * Asks for a password. Exits if there is none, or if it is not acceptable.
- *
  * @param question  what to ask; nothing is asked if it does not come from a
  *                  keyboard
  * @param out       set to the password
@@ -69,7 +67,6 @@ static void ask(const char *question, char out[AT_PASSWORD_MAX + 2]) {
 
 /**
  * Asks for a new password, and scrambles it: what was typed goes nowhere.
- *
  * @return  the result, to be freed
  */
 char *at_ask_password(void) {

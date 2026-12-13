@@ -12,7 +12,8 @@ Rules checked (numbers as in CLAUDE.md):
   2  an opening brace is never on a line of its own: it ends the line of the
      function definition (or statement) it belongs to
   3  every function definition has a /** ... */ docblock: a description,
-     @param for each parameter, @return if it returns a value
+     @param for each parameter, @return if it returns a value; no empty
+     line between the description and the tags
 """
 import os
 import re
@@ -194,6 +195,8 @@ def check_docblocks(path, lines):
         text = re.sub(r'/\*\*|\*/|^\s*\*', '', block, flags=re.M)
         if not text.split('@')[0].strip():
             problems.append((start + 1, 'docblock needs a description before its tags'))
+        if re.search(r'^[ \t]*\*[ \t]*\n[ \t]*\*[ \t]*@', block, flags=re.M):
+            problems.append((start + 1, 'docblock has an empty line before its tags'))
         documented = PARAM_TAG.findall(block)
         for p in params:
             if p not in documented:

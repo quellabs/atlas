@@ -27,7 +27,6 @@ struct at_arena_block {
 
 /**
  * Allocates zeroed memory that lives as long as the arena.
- *
  * @param a     the arena
  * @param size  in bytes
  * @return      the memory, or NULL
@@ -44,7 +43,6 @@ static void *arena_alloc(at_arena *a, size_t size) {
 
 /**
  * Frees everything in an arena.
- *
  * @param a  the arena
  */
 void at_arena_free(at_arena *a) {
@@ -57,7 +55,6 @@ void at_arena_free(at_arena *a) {
 
 /**
  * Frees a buffer.
- *
  * @param b  the buffer
  */
 void at_buf_free(at_buf *b) {
@@ -67,7 +64,6 @@ void at_buf_free(at_buf *b) {
 
 /**
  * Notes an error. The first one counts.
- *
  * @param x    the codec
  * @param err  an at_error
  */
@@ -79,7 +75,6 @@ static void fail(codec *x, int err) {
 
 /**
  * Makes room at the end of what is being encoded.
- *
  * @param x  the codec
  * @param n  how many bytes
  * @return   where to write, or NULL on error
@@ -110,7 +105,6 @@ static uint8_t *append(codec *x, size_t n) {
 
 /**
  * Takes bytes from what is being decoded.
- *
  * @param x  the codec
  * @param n  how many bytes
  * @return   where to read, or NULL on error
@@ -130,7 +124,6 @@ static const uint8_t *take(codec *x, size_t n) {
 
 /**
  * Encodes or decodes an integer.
- *
  * @param x      the codec
  * @param v      the value
  * @param bytes  its size
@@ -163,7 +156,6 @@ static uint64_t x_num(codec *x, uint64_t v, size_t bytes) {
 
 /**
  * Encodes or decodes a 16-bit integer.
- *
  * @param x  the codec
  * @param v  the value
  */
@@ -173,7 +165,6 @@ static void x_u16(codec *x, uint16_t *v) {
 
 /**
  * Encodes or decodes a 32-bit integer.
- *
  * @param x  the codec
  * @param v  the value
  */
@@ -183,7 +174,6 @@ static void x_u32(codec *x, uint32_t *v) {
 
 /**
  * Encodes or decodes a 64-bit integer.
- *
  * @param x  the codec
  * @param v  the value
  */
@@ -193,7 +183,6 @@ static void x_u64(codec *x, uint64_t *v) {
 
 /**
  * Encodes or decodes a signed 32-bit integer.
- *
  * @param x  the codec
  * @param v  the value
  */
@@ -206,7 +195,6 @@ static void x_i32(codec *x, int32_t *v) {
 
 /**
  * Encodes or decodes an enum, as one byte.
- *
  * @param x    the codec
  * @param v    the value
  * @param min  the lowest value allowed
@@ -221,7 +209,6 @@ static void x_enum(codec *x, uint8_t *v, uint8_t min, uint8_t max) {
 
 /**
  * Encodes or decodes a string. NULL encodes as "".
- *
  * @param x    the codec
  * @param s    the string
  * @param max  the longest length allowed
@@ -268,7 +255,6 @@ static void x_str(codec *x, const char **s, size_t max) {
 
 /**
  * Encodes or decodes text for people.
- *
  * @param x  the codec
  * @param s  the string
  */
@@ -278,7 +264,6 @@ static void x_text(codec *x, const char **s) {
 
 /**
  * Checks whether text can be used as an ID.
- *
  * @param id  the text, or NULL
  * @return    nonzero if it can
  */
@@ -299,7 +284,6 @@ int at_id_valid(const char *id) {
 
 /**
  * Encodes or decodes an ID.
- *
  * @param x  the codec
  * @param s  the string
  */
@@ -312,7 +296,6 @@ static void x_id(codec *x, const char **s) {
 
 /**
  * Encodes or decodes an ID that may be empty.
- *
  * @param x  the codec
  * @param s  the string
  */
@@ -326,7 +309,6 @@ static void x_optional_id(codec *x, const char **s) {
 /**
  * Encodes or decodes the length of a list, and allocates the items when
  * decoding.
- *
  * @param x      the codec
  * @param items  the items, when encoding
  * @param n      number of items, set to 0 after an error
@@ -367,7 +349,6 @@ static void *x_list(codec *x, void *items, uint32_t *n, uint32_t max, size_t siz
 
 /**
  * Encodes or decodes resources.
- *
  * @param x  the codec
  * @param r  the resources
  */
@@ -378,7 +359,6 @@ static void x_resources(codec *x, at_resources *r) {
 
 /**
  * Encodes or decodes a port.
- *
  * @param x  the codec
  * @param p  the port
  */
@@ -394,7 +374,6 @@ static void x_port(codec *x, at_port *p) {
 
 /**
  * Encodes or decodes a mount.
- *
  * @param x  the codec
  * @param m  the mount
  */
@@ -409,7 +388,6 @@ static void x_mount(codec *x, at_mount *m) {
 
 /**
  * Encodes or decodes a long string, such as an argument.
- *
  * @param x  the codec
  * @param s  the string
  */
@@ -419,7 +397,6 @@ static void x_string(codec *x, const char **s) {
 
 /**
  * Encodes or decodes a reference to a task.
- *
  * @param x  the codec
  * @param t  the reference
  */
@@ -430,7 +407,6 @@ static void x_task_ref(codec *x, at_task_ref *t) {
 
 /**
  * Encodes or decodes a task.
- *
  * @param x  the codec
  * @param t  the task
  */
@@ -466,7 +442,6 @@ static void x_task(codec *x, at_task *t) {
 
 /**
  * Encodes or decodes a placement.
- *
  * @param x  the codec
  * @param p  the placement
  */
@@ -477,7 +452,6 @@ static void x_placement(codec *x, at_placement *p) {
 
 /**
  * Encodes or decodes a condition.
- *
  * @param x  the codec
  * @param c  the condition
  */
@@ -489,7 +463,6 @@ static void x_condition(codec *x, at_condition *c) {
 
 /**
  * Encodes or decodes a hash.
- *
  * @param x     the codec
  * @param hash  the hash
  */
@@ -506,7 +479,6 @@ static void x_block_set(codec *x, at_block_set *m);
 
 /**
  * Encodes or decodes HELLO.
- *
  * @param x  the codec
  * @param m  the message
  */
@@ -549,7 +521,6 @@ static void x_master(codec *x, at_master *m);
 
 /**
  * Encodes or decodes a recovery statement.
- *
  * @param x  the codec
  * @param m  the statement
  */
@@ -568,7 +539,6 @@ static void x_recovery(codec *x, at_recovery *m) {
 
 /**
  * Encodes or decodes a chain of statements.
- *
  * @param x  the codec
  * @param m  the chain
  */
@@ -578,7 +548,6 @@ static void x_chain(codec *x, at_chain *m) {
 
 /**
  * Encodes or decodes WELCOME.
- *
  * @param x  the codec
  * @param m  the message
  */
@@ -596,7 +565,6 @@ static void x_welcome(codec *x, at_welcome *m) {
 
 /**
  * Encodes or decodes REJECT.
- *
  * @param x  the codec
  * @param m  the message
  */
@@ -608,7 +576,6 @@ static void x_reject(codec *x, at_reject *m) {
 
 /**
  * Encodes or decodes TASK_STATUS.
- *
  * @param x  the codec
  * @param m  the message
  */
@@ -622,7 +589,6 @@ static void x_task_status(codec *x, at_task_status *m) {
 
 /**
  * Encodes or decodes the address of a node. It may be empty.
- *
  * @param x  the codec
  * @param s  the address
  */
@@ -635,7 +601,6 @@ static void x_node_address(codec *x, const char **s) {
 
 /**
  * Encodes or decodes NODE_REPORT.
- *
  * @param x  the codec
  * @param m  the message
  */
@@ -650,7 +615,6 @@ static void x_node_report(codec *x, at_node_report *m) {
 
 /**
  * Encodes or decodes TASK_START.
- *
  * @param x  the codec
  * @param m  the message
  */
@@ -661,7 +625,6 @@ static void x_task_start(codec *x, at_task_start *m) {
 
 /**
  * Encodes or decodes a task with its proof.
- *
  * @param x  the codec
  * @param m  the message
  */
@@ -677,7 +640,6 @@ static void x_task_proof(codec *x, at_task_proof *m) {
 
 /**
  * Encodes or decodes R_ADOPT.
- *
  * @param x  the codec
  * @param m  the message
  */
@@ -689,7 +651,6 @@ static void x_adopt(codec *x, at_adopt *m) {
 
 /**
  * Encodes or decodes what trusting a node would take over.
- *
  * @param x  the codec
  * @param m  the message
  */
@@ -701,7 +662,6 @@ static void x_trust_list(codec *x, at_trust_list *m) {
 
 /**
  * Encodes or decodes CLAIM.
- *
  * @param x  the codec
  * @param m  the message
  */
@@ -716,7 +676,6 @@ static void x_claim(codec *x, at_claim *m) {
 
 /**
  * Encodes or decodes CLAIM_RESULT.
- *
  * @param x  the codec
  * @param m  the message
  */
@@ -730,7 +689,6 @@ static void x_claim_result(codec *x, at_claim_result *m) {
 
 /**
  * Encodes or decodes a port that is taken.
- *
  * @param x  the codec
  * @param p  the port
  */
@@ -744,7 +702,6 @@ static void x_taken_port(codec *x, at_taken_port *p) {
 
 /**
  * Encodes or decodes NODE.
- *
  * @param x  the codec
  * @param m  the message
  */
@@ -763,7 +720,6 @@ static void x_node_info(codec *x, at_node_info *m) {
 
 /**
  * Encodes or decodes TASK.
- *
  * @param x  the codec
  * @param m  the message
  */
@@ -782,7 +738,6 @@ static void x_task_info(codec *x, at_task_info *m) {
 
 /**
  * Encodes or decodes SYNCED.
- *
  * @param x  the codec
  * @param m  the message
  */
@@ -792,7 +747,6 @@ static void x_synced(codec *x, at_synced *m) {
 
 /**
  * Encodes or decodes RECOVERY.
- *
  * @param x  the codec
  * @param m  the message
  */
@@ -803,7 +757,6 @@ static void x_recovery_state(codec *x, at_recovery_state *m) {
 
 /**
  * Encodes or decodes a saved task.
- *
  * @param x  the codec
  * @param m  the message
  */
@@ -826,7 +779,6 @@ static void x_saved_task(codec *x, at_saved_task *m) {
 
 /**
  * Encodes or decodes a master.
- *
  * @param x  the codec
  * @param m  the master
  */
@@ -839,7 +791,6 @@ static void x_master(codec *x, at_master *m) {
 
 /**
  * Encodes or decodes a list of masters.
- *
  * @param x  the codec
  * @param m  the message
  */
@@ -850,7 +801,6 @@ static void x_master_list(codec *x, at_master_list *m) {
 
 /**
  * Encodes or decodes JOIN.
- *
  * @param x  the codec
  * @param m  the message
  */
@@ -862,7 +812,6 @@ static void x_join(codec *x, at_join *m) {
 
 /**
  * Encodes or decodes MASTER_RESULT.
- *
  * @param x  the codec
  * @param m  the message
  */
@@ -873,7 +822,6 @@ static void x_master_result(codec *x, at_master_result *m) {
 
 /**
  * Encodes or decodes bytes. Decoded ones stay where they are.
- *
  * @param x     the codec
  * @param data  the bytes
  * @param len   how many
@@ -895,7 +843,6 @@ static void x_bytes(codec *x, const uint8_t **data, uint32_t *len) {
 
 /**
  * Encodes or decodes an entry of Raft's log.
- *
  * @param x  the codec
  * @param e  the entry
  */
@@ -907,7 +854,6 @@ static void x_entry(codec *x, at_entry *e) {
 
 /**
  * Encodes or decodes RAFT.
- *
  * @param x  the codec
  * @param m  the message
  */
@@ -929,7 +875,6 @@ static void x_raft_message(codec *x, at_raft_message *m) {
 
 /**
  * Encodes or decodes a document.
- *
  * @param x  the codec
  * @param m  the message
  */
@@ -943,7 +888,6 @@ static void x_document(codec *x, at_document *m) {
 
 /**
  * Encodes or decodes a request for a task's output.
- *
  * @param x  the codec
  * @param m  the message
  */
@@ -957,7 +901,6 @@ static void x_log_request(codec *x, at_log_request *m) {
 
 /**
  * Encodes or decodes a task's output.
- *
  * @param x  the codec
  * @param m  the message
  */
@@ -971,7 +914,6 @@ static void x_log_lines(codec *x, at_log_lines *m) {
 
 /**
  * Encodes or decodes a program.
- *
  * @param x  the codec
  * @param m  the message
  */
@@ -993,7 +935,6 @@ static void x_program(codec *x, at_program *m) {
 
 /**
  * Encodes or decodes a piece of a program.
- *
  * @param x  the codec
  * @param m  the message
  */
@@ -1008,7 +949,6 @@ static void x_piece(codec *x, at_piece *m) {
 
 /**
  * Encodes or decodes a block of certificates.
- *
  * @param x  the codec
  * @param m  the block
  */
@@ -1027,7 +967,6 @@ static void x_block(codec *x, at_block *m) {
 
 /**
  * Encodes or decodes a certificate.
- *
  * @param x  the codec
  * @param m  the certificate
  */
@@ -1040,7 +979,6 @@ static void x_cert(codec *x, at_cert *m) {
 
 /**
  * Encodes or decodes blocks with the certificates of who signed them.
- *
  * @param x  the codec
  * @param m  the message
  */
@@ -1051,7 +989,6 @@ static void x_block_set(codec *x, at_block_set *m) {
 
 /**
  * Encodes or decodes a block as people see it.
- *
  * @param x  the codec
  * @param m  the block
  */
@@ -1066,7 +1003,6 @@ static void x_block_info(codec *x, at_block_info *m) {
 
 /**
  * Encodes or decodes a list of blocks.
- *
  * @param x  the codec
  * @param m  the message
  */
@@ -1076,7 +1012,6 @@ static void x_block_list(codec *x, at_block_list *m) {
 
 /**
  * Encodes or decodes a block as a master keeps it.
- *
  * @param x  the codec
  * @param m  the block
  */
@@ -1089,7 +1024,6 @@ static void x_saved_block(codec *x, at_saved_block *m) {
 /**
  * Encodes or decodes a worker that reported to a master that has lost its
  * cluster.
- *
  * @param x  the codec
  * @param m  the worker
  */
@@ -1103,7 +1037,6 @@ static void x_census_worker(codec *x, at_census_worker *m) {
 
 /**
  * Encodes or decodes CENSUS.
- *
  * @param x  the codec
  * @param m  the message
  */
@@ -1124,7 +1057,6 @@ static void x_census(codec *x, at_census *m) {
 
 /**
  * Encodes or decodes RECOVER.
- *
  * @param x  the codec
  * @param m  the message
  */
@@ -1135,7 +1067,6 @@ static void x_recover(codec *x, at_recover *m) {
 
 /**
  * Encodes or decodes what the masters record of a recovery.
- *
  * @param x  the codec
  * @param m  the record
  */
@@ -1146,7 +1077,6 @@ static void x_recovered(codec *x, at_recovered *m) {
 
 /**
  * Encodes or decodes a manager in a list.
- *
  * @param x  the codec
  * @param m  the manager
  */
@@ -1159,7 +1089,6 @@ static void x_manager(codec *x, at_manager_info *m) {
 
 /**
  * Encodes or decodes a list of managers.
- *
  * @param x  the codec
  * @param m  the message
  */
@@ -1169,7 +1098,6 @@ static void x_manager_list(codec *x, at_manager_list *m) {
 
 /**
  * Encodes or decodes how a server is doing.
- *
  * @param x  the codec
  * @param m  the server
  */
@@ -1183,7 +1111,6 @@ static void x_server(codec *x, at_server_info *m) {
 
 /**
  * Encodes or decodes a list of servers.
- *
  * @param x  the codec
  * @param m  the message
  */
@@ -1195,7 +1122,6 @@ static void x_server_list(codec *x, at_server_list *m) {
 /**
  * Checks whether text can be the name of a registry: the first part of an
  * image's name, as Docker sees it.
- *
  * @param name  the text
  * @return      nonzero if it can
  */
@@ -1209,7 +1135,6 @@ int at_registry_valid(const char *name) {
 
 /**
  * Encodes or decodes a login for a registry.
- *
  * @param x  the codec
  * @param m  the login
  */

@@ -31,7 +31,6 @@ static void stop_parts(void) {
 
 /**
  * Stops the parts that are still there.
- *
  * @param timer  the timer
  */
 static void on_stop_timer(uv_timer_t *timer) {
@@ -41,7 +40,6 @@ static void on_stop_timer(uv_timer_t *timer) {
 
 /**
  * Stops everything.
- *
  * @param s    the signal handle
  * @param sig  the signal
  */
@@ -59,7 +57,6 @@ static void on_signal(uv_signal_t *s, int sig) {
 
 /**
  * Called when a part has ended. One cannot do without the others.
- *
  * @param p       the part
  * @param status  its exit status
  * @param sig     the signal that ended it, or 0
@@ -78,7 +75,6 @@ static void on_exit_part(uv_process_t *p, int64_t status, int sig) {
 
 /**
  * Starts a part.
- *
  * @param i     its number
  * @param exe   this program
  * @param args  its arguments, with NULL at the end
@@ -105,7 +101,6 @@ static void start_part(int i, const char *exe, char **args) {
 
 /**
  * Starts all parts.
- *
  * @param argc  number of arguments for the worker, plus one
  * @param argv  a name, and those arguments
  */
@@ -136,7 +131,6 @@ static void start_parts(int argc, char **argv) {
 
 /**
  * Runs a cluster on this machine until told to stop.
- *
  * @param argc  number of arguments
  * @param argv  the arguments, which are for the worker
  * @return      the exit status

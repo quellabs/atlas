@@ -8,7 +8,6 @@
 
 /**
  * Adds a record to a buffer.
- *
  * @param out  the buffer
  * @param r    the record
  */
@@ -35,7 +34,6 @@ void at_record_write(at_buf *out, const at_record *r) {
 
 /**
  * Reads a record.
- *
  * @param data  where from; moved to after it
  * @param left  how many bytes there are; lowered
  * @param r     set to the record, whose data stays where it is

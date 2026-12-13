@@ -15,7 +15,6 @@ static const char *log_name; /* what to put before each line, or NULL */
 
 /**
  * Sets the name under which lines are logged.
- *
  * @param name  the name, which must stay
  */
 void at_log_as(const char *name) {
@@ -25,7 +24,6 @@ void at_log_as(const char *name) {
 /**
  * Writes a line with the time to stderr. All at once, since other programs may
  * write there too.
- *
  * @param fmt  as for printf
  * @param ap   the values
  */
@@ -51,7 +49,6 @@ static void log_line(const char *fmt, va_list ap) {
 
 /**
  * Logs a line, with the time, to stderr.
- *
  * @param fmt  as for printf
  */
 void at_log(const char *fmt, ...) {
@@ -63,7 +60,6 @@ void at_log(const char *fmt, ...) {
 
 /**
  * Logs a line and exits with status 1.
- *
  * @param fmt  as for printf
  */
 void at_die(const char *fmt, ...) {
@@ -76,7 +72,6 @@ void at_die(const char *fmt, ...) {
 
 /**
  * Tells a person what is wrong with the arguments, and exits.
- *
  * @param help  the command that explains them
  * @param fmt   as for printf
  */
@@ -91,7 +86,6 @@ void at_misuse(const char *help, const char *fmt, ...) {
 
 /**
  * Tells a person what is wrong with an option, and exits.
- *
  * @param help    the command that explains them
  * @param known   the options there are, with NULL at the end
  * @param option  the option
@@ -115,7 +109,6 @@ void at_bad_option(const char *help, const char *const *known, const char *optio
 /**
  * Allocates zeroed memory. Never returns NULL: the programs cannot continue
  * without memory.
- *
  * @param n     number of items
  * @param size  bytes per item
  * @return      the memory
@@ -130,7 +123,6 @@ void *at_xcalloc(size_t n, size_t size) {
 
 /**
  * Resizes memory. Never returns NULL.
- *
  * @param p     the memory, or NULL
  * @param size  the new size in bytes
  * @return      the memory
@@ -145,7 +137,6 @@ void *at_xrealloc(void *p, size_t size) {
 
 /**
  * Reads a number of CPUs, such as "0.5".
- *
  * @param s  the text
  * @return   thousandths of a CPU, or 0 if the text is not valid
  */
@@ -160,7 +151,6 @@ uint32_t at_parse_cpu(const char *s) {
 
 /**
  * Reads an amount of memory, such as "128m" (with k, m or g).
- *
  * @param s  the text
  * @return   bytes, or 0 if the text is not valid
  */
@@ -198,7 +188,6 @@ uint64_t at_parse_memory(const char *s) {
 
 /**
  * Reads a port, such as "8080:80", "53:53/udp" or "8080:80/local".
- *
  * @param s    the text, as HOST:CONTAINER, with /udp and /local if wanted
  * @param out  set to the port
  * @return     nonzero if the text is valid
@@ -231,7 +220,6 @@ int at_parse_port(const char *s, at_port *out) {
 
 /**
  * Copies part of a text.
- *
  * @param s    where it starts
  * @param len  its length
  * @return     the copy, to be freed
@@ -242,7 +230,6 @@ static char *copy_part(const char *s, size_t len) {
 
 /**
  * Reads a mount, such as "data:/app/storage" or "config:/etc/app:ro".
- *
  * @param s    the text, as VOLUME:PATH[:ro]
  * @param out  set to the mount, to be freed, if the text is valid
  * @return     nonzero if the text is valid
@@ -270,7 +257,6 @@ int at_parse_mount(const char *s, at_mount *out) {
 
 /**
  * Frees mounts that were read from text.
- *
  * @param mounts  the mounts, or NULL
  * @param n       how many
  */
@@ -284,7 +270,6 @@ void at_mounts_free(at_mount *mounts, uint32_t n) {
 
 /**
  * Tells which registry an image comes from.
- *
  * @param image  the image
  * @param out    set to the registry
  */
@@ -300,7 +285,6 @@ void at_image_registry(const char *image, char out[AT_REGISTRY_MAX + 1]) {
 
 /**
  * Reads a file, if it can be read and is not too large.
- *
  * @param path  its path
  * @param max   the largest size allowed
  * @param len   set to its length
@@ -326,7 +310,6 @@ char *at_read_file(const char *path, size_t max, size_t *len) {
 
 /**
  * Makes a random number.
- *
  * @return  the number
  */
 uint64_t at_random64(void) {
@@ -339,7 +322,6 @@ uint64_t at_random64(void) {
 
 /**
  * Adds bytes to a buffer. Unlike a message, it can become any size.
- *
  * @param b     the buffer
  * @param data  the bytes
  * @param len   how many
@@ -357,7 +339,6 @@ void at_buf_add(at_buf *b, const void *data, size_t len) {
 
 /**
  * Creates the network of a program, or exits.
- *
  * @param tls_dir  the directory with its certificates; NULL means the one in
  *                 ATLAS_TLS, if any
  * @return         the network
@@ -384,7 +365,6 @@ at_net *at_open_net(const char *tls_dir) {
 
 /**
  * Writes bytes as hexadecimal digits.
- *
  * @param out   set to the digits
  * @param data  the bytes
  * @param n     how many
@@ -397,7 +377,6 @@ void at_to_hex(char *out, const uint8_t *data, size_t n) {
 
 /**
  * Reads bytes from hexadecimal digits.
- *
  * @param out  set to the bytes
  * @param n    how many there must be
  * @param hex  the digits
@@ -419,7 +398,6 @@ int at_from_hex(uint8_t *out, size_t n, const char *hex) {
 
 /**
  * Writes a new file, and waits until it is on disk.
- *
  * @param path  the file
  * @param text  what to write
  * @param len   its length
@@ -448,7 +426,6 @@ static int write_durably(const char *path, const char *text, size_t len, int mod
 /**
  * Renames a file over another, and waits until that is on disk. Windows
  * cannot flush a directory; this flag does the same for the rename.
- *
  * @param from  the file
  * @param to    its new name
  * @return      nonzero on success
@@ -462,7 +439,6 @@ static int rename_durably(const char *from, const char *to) {
 /**
  * Renames a file over another, and waits until that is on disk: the rename is
  * a change of the directory, which is flushed too.
- *
  * @param from  the file
  * @param to    its new name
  * @return      nonzero on success
@@ -491,7 +467,6 @@ static int rename_durably(const char *from, const char *to) {
  * Writes a file, in place of the one that was there, and waits until it is on
  * disk. Whoever reads it meanwhile sees either the old one or the new one, also
  * after a power cut.
- *
  * @param path  the file
  * @param text  what to write
  * @param len   its length

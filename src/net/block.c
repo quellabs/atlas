@@ -23,7 +23,6 @@ typedef struct {
 
 /**
  * Computes the hash of a certificate, by which a block names it.
- *
  * @param c     the certificate
  * @param hash  set to the hash
  * @return      nonzero on success
@@ -38,7 +37,6 @@ int at_cert_hash(const at_cert *c, uint8_t hash[AT_HASH]) {
 
 /**
  * Reads our own certificate, cert.pem, as DER.
- *
  * @param dir  the directory with it
  * @param out  set to the certificate
  * @return     nonzero on success
@@ -60,7 +58,6 @@ int at_cert_read(const char *dir, at_buf *out) {
 
 /**
  * Computes what an admin signs of a block: all of it but the signature.
- *
  * @param b     the block
  * @param hash  set to the hash
  * @return      nonzero on success
@@ -78,7 +75,6 @@ int at_block_hash(const at_block *b, uint8_t hash[AT_HASH]) {
 
 /**
  * Signs a block with our own key, as the admin whose certificate it is.
- *
  * @param b          the block; its admin and signature are set
  * @param cert       our certificate
  * @param dir        the directory with our key, key.pem
@@ -99,7 +95,6 @@ int at_block_sign(at_block *b, const at_cert *cert, const char *dir, uint8_t sig
 
 /**
  * Finds the certificate of the admin who signed a block.
- *
  * @param s  the blocks with their certificates
  * @param b  one of the blocks
  * @return   the certificate, or NULL if it is not there
@@ -118,7 +113,6 @@ const at_cert *at_block_cert(const at_block_set *s, const at_block *b) {
  * Checks who signed a block: an admin whose certificate our CA made, and whose
  * key made the signature, of our cluster. When that admin may have done so is
  * for the caller to decide.
- *
  * @param tls      our certificates
  * @param cluster  our cluster's name
  * @param b        the block
@@ -139,7 +133,6 @@ int at_block_check(at_tls *tls, const char *cluster, const at_block *b, const at
 /**
  * Checks whether a block history blocks a certificate: the last block for its
  * ID ends at or after the time it was made.
- *
  * @param s     the history, for each ID the last block
  * @param id    the certificate's ID
  * @param made  when it was made
@@ -157,7 +150,6 @@ int at_block_set_blocks(const at_block_set *s, const char *id, uint64_t made) {
 
 /**
  * Computes the hash of a block history, which a recovery statement has.
- *
  * @param s     the history
  * @param hash  set to the hash
  * @return      nonzero on success
@@ -172,7 +164,6 @@ int at_block_set_hash(const at_block_set *s, uint8_t hash[AT_HASH]) {
 /**
  * Tells whether blocks are few enough for workers to keep, and to send in a
  * HELLO.
- *
  * @param s  the blocks
  * @return   nonzero if they are
  */
@@ -185,7 +176,6 @@ int at_block_set_fits(const at_block_set *s) {
 
 /**
  * Frees the lists of a set that at_block_history made; not what they point to.
- *
  * @param s  the set
  */
 void at_block_set_free(at_block_set *s) {
@@ -202,7 +192,6 @@ void at_block_set_free(at_block_set *s) {
  * since; an unblock only if the certificate is still valid, as nothing shows
  * when a signature was made. Neither may be from the future, or block what is
  * made long after it.
- *
  * @param b    the block
  * @param who  who signed it
  * @param now  the time now
@@ -216,7 +205,6 @@ int at_block_in_time(const at_block *b, const at_signer *who, uint64_t now) {
 
 /**
  * Tells whether a block was found already, by the hash of the whole record.
- *
  * @param all   what was found
  * @param n     how many
  * @param hash  the hash
@@ -233,7 +221,6 @@ static int found(const candidate *all, size_t n, const uint8_t hash[AT_HASH]) {
 
 /**
  * Collects the valid blocks of all sets, each once.
- *
  * @param tls      our certificates
  * @param cluster  our cluster's name
  * @param sets     the sets
@@ -268,7 +255,6 @@ static candidate *collect(at_tls *tls, const char *cluster, const at_block_set *
 /**
  * Orders blocks by when they were made, and by their hash where that is the
  * same, so that the order does not depend on who brought them.
- *
  * @param a  one candidate
  * @param b  another
  * @return   less than, equal to or greater than 0
@@ -283,7 +269,6 @@ static int by_time(const void *a, const void *b) {
 
 /**
  * Finds the last block that counted for an ID.
- *
  * @param last  the last that counted, for each ID so far
  * @param n     how many
  * @param id    the ID
@@ -301,7 +286,6 @@ static size_t last_for(const candidate *const *last, size_t n, const char *id) {
 /**
  * Goes through the blocks in order, and keeps for each ID the last that
  * counted. One counts unless the admin who signed it was blocked then.
- *
  * @param all    the blocks, in order
  * @param n      how many
  * @param count  set to how many IDs there are
@@ -326,7 +310,6 @@ static const candidate **decide(const candidate *all, size_t n, size_t *count) {
 
 /**
  * Adds a block, and its certificate unless the set has it already.
- *
  * @param out  the set
  * @param c    the block
  */
@@ -345,7 +328,6 @@ static void add_to(at_block_set *out, const candidate *c) {
  * and a journal brought, in the same way whoever brought which: for each ID
  * the last block that counts, in the order in which they were made. What is
  * not valid is left out. See docs/recovery.md.
- *
  * @param tls      our certificates
  * @param cluster  our cluster's name
  * @param sets     what was brought

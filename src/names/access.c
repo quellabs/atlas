@@ -11,7 +11,6 @@ static size_t  nnetworks;
 /**
  * Checks whether an address cannot be one on the internet (RFC 1918 and 6598,
  * and those of the machine itself).
- *
  * @param ip  the address
  * @return    nonzero if so
  */
@@ -22,7 +21,6 @@ int at_access_private(const uint8_t ip[4]) {
 /**
  * Checks whether an address is in one of our networks, and is not one on the
  * internet.
- *
  * @param ip    the address
  * @param own   our own in that network
  * @param mask  which bits all addresses in it have in common
@@ -58,7 +56,6 @@ void at_access_refresh(void) {
 
 /**
  * Checks whether an address is on one of our own networks.
- *
  * @param ip  the address
  * @return    nonzero if it is
  */

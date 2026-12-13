@@ -48,7 +48,6 @@ static char        address[AT_ADDR_MAX + 1]; /* of the master, to print */
 
 /**
  * Ends the program.
- *
  * @param code  the exit status
  */
 static void finish(int code) {
@@ -59,7 +58,6 @@ static void finish(int code) {
 
 /**
  * Sends a message to the master, if it is there; otherwise on_ready sends it.
- *
  * @param type  the message type
  * @param b     the message
  */
@@ -71,7 +69,6 @@ static void send_now(uint16_t type, const at_buf *b) {
 
 /**
  * Names what a worker's instance has to do with the one to follow.
- *
  * @param w  the worker
  * @return   the words
  */
@@ -82,7 +79,6 @@ static const char *reported_name(const at_census_worker *w) {
 
 /**
  * Prints the workers that reported, in one group.
- *
  * @param m         the census
  * @param reported  which group, an at_reported
  * @param title     what to print above it
@@ -107,7 +103,6 @@ static size_t print_group(const at_census *m, int reported, const char *title) {
 
 /**
  * Prints the machines that have not reported.
- *
  * @param m  the census
  */
 static void print_missing(const at_census *m) {
@@ -127,7 +122,6 @@ static void print_missing(const at_census *m) {
 
 /**
  * Prints what the census found, for a master that no master leads.
- *
  * @param m  the census
  */
 static void print_census(const at_census *m) {
@@ -144,7 +138,6 @@ static void print_census(const at_census *m) {
 /**
  * Makes the statement that a recovery following an instance is, and signs it
  * with the CA's key.
- *
  * @param m  the census
  */
 static void make_statement(const at_census *m) {
@@ -177,7 +170,6 @@ static void send_statement(void) {
 
 /**
  * Prints the blocks that a recovery starts from: which IDs end up blocked.
- *
  * @param m  the census
  */
 static void print_history(const at_census *m) {
@@ -211,7 +203,6 @@ static void confirm(void) {
 
 /**
  * Handles the census of a master that no master leads.
- *
  * @param m  the census
  */
 static void lost(const at_census *m) {
@@ -246,7 +237,6 @@ static void wait_for_enter(void) {
 
 /**
  * Prints a node that is up, with how many tasks it has.
- *
  * @param n  the node
  */
 static void print_up(const at_view_node *n) {
@@ -261,7 +251,6 @@ static void print_up(const at_view_node *n) {
 /**
  * Handles a node or a task that the master tells of. A node is printed when it
  * comes up; those that are up already once all is known.
- *
  * @param f  the message
  */
 static void got_change(const at_frame *f) {
@@ -306,7 +295,6 @@ static void send_done(void) {
 
 /**
  * Handles the master's census.
- *
  * @param f  the message
  */
 static void got_census(const at_frame *f) {
@@ -336,7 +324,6 @@ static void got_census(const at_frame *f) {
 /**
  * Handles the master's answer to the statement, or to the word that the
  * recovery is done.
- *
  * @param f  the message
  */
 static void got_result(const at_frame *f) {
@@ -360,7 +347,6 @@ static void got_result(const at_frame *f) {
 
 /**
  * Handles what the person typed: the answer to the question, or Enter.
- *
  * @param line  the line, or NULL at the end of the input
  */
 static void on_typed(const char *line) {
@@ -381,7 +367,6 @@ static void on_typed(const char *line) {
 
 /**
  * Called after every connect: asks again for what is not known yet.
- *
  * @param c    the session with the master
  * @param ctx  not used
  */
@@ -404,7 +389,6 @@ static void on_ready(at_client *c, void *ctx) {
 
 /**
  * Handles a message from the master.
- *
  * @param c    the session
  * @param f    the message
  * @param ctx  not used
@@ -425,7 +409,6 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
  * Called when the connection is lost: the client connects again, and
  * on_ready asks again. A statement may have been taken already: then the
  * master answers that it leads.
- *
  * @param c       the session
  * @param reason  why
  * @param ctx     not used
@@ -443,7 +426,6 @@ static void on_down(at_client *c, int reason, void *ctx) {
 
 /**
  * Called when the master refuses us.
- *
  * @param c        the session
  * @param code     an at_reject_code
  * @param message  why
@@ -459,7 +441,6 @@ static void on_fatal(at_client *c, int code, const char *message, void *ctx) {
 
 /**
  * Gives up on reaching the master.
- *
  * @param t  the timer
  */
 static void on_connect_timeout(uv_timer_t *t) {
@@ -472,7 +453,6 @@ static void on_connect_timeout(uv_timer_t *t) {
 
 /**
  * Reads the arguments.
- *
  * @param argc  number of arguments after "recover"
  * @param argv  "recover", and the arguments
  * @return      the master's address, or NULL
@@ -498,7 +478,6 @@ static const char *parse(int argc, char **argv) {
 
 /**
  * Connects to the master, and runs until it is done.
- *
  * @param masters   where to look for it
  * @param nmasters  how many
  * @param tls_dir   our certificates
@@ -530,7 +509,6 @@ static void run(const char *const *masters, size_t nmasters, const char *tls_dir
 
 /**
  * Runs atlas recover.
- *
  * @param argc      number of arguments after its name
  * @param argv      "recover", and the arguments
  * @param masters   the masters of the current cluster, for --done

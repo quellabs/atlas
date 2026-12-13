@@ -17,7 +17,6 @@ static at_program self; /* this program */
 
 /**
  * Sets what to tell masters about this program.
- *
  * @param p  the program, which must stay
  */
 void at_session_identify(const at_program *p) {
@@ -64,7 +63,6 @@ struct at_server {
 
 /**
  * Called when a connection is accepted: waits for it to say hello.
- *
  * @param c    the connection
  * @param ctx  the server
  */
@@ -90,7 +88,6 @@ static void srv_open(at_conn *c, void *ctx) {
 /**
  * Checks a peer's hello against its certificate. An admin's ID does not
  * matter: it is different every time.
- *
  * @param c  the connection
  * @param m  the hello
  * @return   nonzero if it may connect
@@ -106,7 +103,6 @@ static int authorized(const at_conn *c, const at_hello *m) {
 
 /**
  * Remembers what a peer has said about itself.
- *
  * @param p  the peer
  * @param m  its hello
  */
@@ -131,7 +127,6 @@ static void note_hello(at_peer *p, const at_hello *m) {
 
 /**
  * Handles the first frame from a peer, which must be HELLO.
- *
  * @param p  the peer
  * @param f  the frame
  */
@@ -158,7 +153,6 @@ static void handle_hello(at_peer *p, const at_frame *f) {
 
 /**
  * Handles a frame from a peer.
- *
  * @param c    the connection
  * @param f    the frame
  * @param ctx  the server
@@ -181,7 +175,6 @@ static void srv_frame(at_conn *c, const at_frame *f, void *ctx) {
 
 /**
  * Called when a peer's connection has closed.
- *
  * @param c       the connection
  * @param reason  why, an at_close_reason
  * @param ctx     the server
@@ -210,7 +203,6 @@ static void srv_close(at_conn *c, int reason, void *ctx) {
 
 /**
  * Starts accepting peers.
- *
  * @param net      the network
  * @param addr  the address to listen on
  * @param h     the callbacks, which are copied
@@ -235,7 +227,6 @@ at_server *at_server_start(at_net *net, const char *addr, const at_server_handle
 
 /**
  * Frees a server. Call it after at_net_destroy.
- *
  * @param s  the server
  */
 void at_server_free(at_server *s) {
@@ -250,7 +241,6 @@ void at_server_free(at_server *s) {
 /**
  * Sets the masters of the cluster, which peers are told when they are
  * accepted. If they changed, those that are accepted already are told now.
- *
  * @param s     the server
  * @param list  the masters, which are copied
  * @param n     how many
@@ -279,7 +269,6 @@ void at_server_set_masters(at_server *s, const at_master *list, uint32_t n) {
 /**
  * Sets the instance of the cluster that peers are told when they are
  * accepted.
- *
  * @param s           the server
  * @param instance    the instance
  * @param generation  how many recoveries it has had
@@ -291,7 +280,6 @@ void at_server_set_instance(at_server *s, uint64_t instance, uint64_t generation
 
 /**
  * Refuses a peer, or ends its session, and tells it why.
- *
  * @param p        the peer
  * @param code     an at_reject_code
  * @param leader   the leader's address, or NULL
@@ -314,7 +302,6 @@ void at_peer_reject(at_peer *p, int code, const char *leader, const char *messag
 /**
  * Accepts a peer that said hello. Disconnects any older session with the same
  * role and ID.
- *
  * @param p      the peer
  * @param epoch  the epoch it is granted
  * @return       AT_OK or an error; AT_ERR_FENCED if a newer instance is
@@ -369,7 +356,6 @@ int at_peer_accept(at_peer *p, uint64_t epoch) {
 
 /**
  * Sends a message to an accepted peer.
- *
  * @param p           the peer
  * @param type        the message type
  * @param request_id  the request ID
@@ -388,7 +374,6 @@ int at_peer_send(at_peer *p, uint16_t type, uint64_t request_id, const at_buf *p
 
 /**
  * Tells what kind of peer this is.
- *
  * @param p  the peer
  * @return   an at_role
  */
@@ -398,7 +383,6 @@ int at_peer_role(const at_peer *p) {
 
 /**
  * Tells a peer's ID.
- *
  * @param p  the peer
  * @return   the ID
  */
@@ -408,7 +392,6 @@ const char *at_peer_id(const at_peer *p) {
 
 /**
  * Tells a peer's epoch.
- *
  * @param p  the peer
  * @return   the epoch, or 0 until it is accepted
  */
@@ -418,7 +401,6 @@ uint64_t at_peer_epoch(const at_peer *p) {
 
 /**
  * Returns the connection of a peer.
- *
  * @param p  the peer
  * @return   the connection
  */
@@ -428,7 +410,6 @@ const at_conn *at_peer_conn(const at_peer *p) {
 
 /**
  * Tells the address of a peer.
- *
  * @param p     the peer
  * @param out   set to the address, without a port
  * @param size  room in out
@@ -439,7 +420,6 @@ void at_peer_address(const at_peer *p, char *out, size_t size) {
 
 /**
  * Tells whether a peer would rather wait than take over from another.
- *
  * @param p  the peer
  * @return   nonzero if so
  */
@@ -449,7 +429,6 @@ int at_peer_standby(const at_peer *p) {
 
 /**
  * Tells which language a peer speaks.
- *
  * @param p  the peer
  * @return   its version
  */
@@ -460,7 +439,6 @@ int at_peer_version(const at_peer *p) {
 /**
  * Tells which instance of the cluster a peer says that it belongs to, and
  * which one it came from. Only its chain has been checked, by nobody.
- *
  * @param p  the peer
  * @return   what it said
  */
@@ -470,7 +448,6 @@ const at_instance *at_peer_instance(const at_peer *p) {
 
 /**
  * Tells how many Atlas containers a worker said that it has.
- *
  * @param p  the peer
  * @return   how many
  */
@@ -480,7 +457,6 @@ uint32_t at_peer_containers(const at_peer *p) {
 
 /**
  * Tells whether an admin has come to recover the cluster.
- *
  * @param p  the peer
  * @return   nonzero if so
  */
@@ -490,7 +466,6 @@ int at_peer_recover(const at_peer *p) {
 
 /**
  * Tells which program a peer runs.
- *
  * @param p  the peer
  * @return   the program, as far as HELLO tells
  */
@@ -500,7 +475,6 @@ const at_program *at_peer_program(const at_peer *p) {
 
 /**
  * Attaches the application's own data to a peer.
- *
  * @param p     the peer
  * @param data  the data
  */
@@ -510,7 +484,6 @@ void at_peer_set_data(at_peer *p, void *data) {
 
 /**
  * Returns the application's own data.
- *
  * @param p  the peer
  * @return   the data, or NULL
  */
@@ -560,7 +533,6 @@ struct at_client {
 
 /**
  * Returns the connection with the master.
- *
  * @param c  the client
  * @return   the connection, or NULL
  */
@@ -570,7 +542,6 @@ const at_conn *at_client_conn(const at_client *c) {
 
 /**
  * Called when connected to a master: says hello.
- *
  * @param conn  the connection
  * @param ctx   the client
  */
@@ -609,7 +580,6 @@ static void cli_open(at_conn *conn, void *ctx) {
 /**
  * Sets the masters to try: those that the cluster told us of, and also those
  * in our options, which may be new ones.
- *
  * @param c  the client
  */
 static void use_masters(at_client *c) {
@@ -637,7 +607,6 @@ static void use_masters(at_client *c) {
  * it on disk with the instance, if that has to be written. Only if we keep an
  * instance: others, such as a master's link to another master, have to stay
  * with the address they were given.
- *
  * @param c     the client
  * @param list  the masters
  * @param n     how many
@@ -662,7 +631,6 @@ static void learn_masters(at_client *c, const at_master *list, uint32_t n) {
  * Decides whether the master that welcomed us leads our instance of the
  * cluster, or one that follows it; then we join that one, and keep it on disk
  * before we go on. Logs why not, once.
- *
  * @param c  the client
  * @param w  the master's WELCOME
  * @return   nonzero if it may lead us
@@ -691,7 +659,6 @@ static int accept_instance(at_client *c, const at_welcome *w) {
 /**
  * Gives a master of an instance that follows ours the blocks that we keep: it
  * may not have had them all when it was recovered. See docs/recovery.md.
- *
  * @param c  the client
  */
 static void bring_blocks(at_client *c) {
@@ -702,7 +669,6 @@ static void bring_blocks(at_client *c) {
 
 /**
  * Handles REJECT: what to do next.
- *
  * @param c  the client
  * @param m  why the master refused
  */
@@ -728,7 +694,6 @@ static void handle_reject(at_client *c, const at_reject *m) {
 
 /**
  * Handles WELCOME, a new list of masters, and REJECT.
- *
  * @param c  the client
  * @param f  the frame
  * @return   nonzero to stay connected
@@ -769,7 +734,6 @@ static int handle_session_frame(at_client *c, const at_frame *f) {
 
 /**
  * Handles a frame from the master.
- *
  * @param conn  the connection
  * @param f     the frame
  * @param ctx   the client
@@ -788,7 +752,6 @@ static void on_dial_timer(uv_timer_t *timer);
 /**
  * Plans the next attempt to connect: at once if redirected, or if the master
  * did not know the language; otherwise after a random delay.
- *
  * @param c  the client
  */
 static void dial_later(at_client *c) {
@@ -814,7 +777,6 @@ static void dial_later(at_client *c) {
 
 /**
  * Called when the connection to the master has closed, or could not be made.
- *
  * @param conn    the connection
  * @param reason  why, an at_close_reason
  * @param ctx     the client
@@ -845,7 +807,6 @@ static void cli_close(at_conn *conn, int reason, void *ctx) {
 
 /**
  * Tries to connect to the next master.
- *
  * @param timer  the client's timer
  */
 static void on_dial_timer(uv_timer_t *timer) {
@@ -863,7 +824,6 @@ static void on_dial_timer(uv_timer_t *timer) {
  * Reads the instance of the cluster that we belong to, if we keep one. Exits
  * if the file is not valid: without it, we cannot tell which master may lead
  * us.
- *
  * @param c     the client
  * @param path  the file, or NULL
  */
@@ -880,7 +840,6 @@ static void load_instance(at_client *c, const char *path) {
 
 /**
  * Connects to a master, and keeps reconnecting.
- *
  * @param net  the network
  * @param o    the options, which are copied
  * @param h    the callbacks, which are copied
@@ -936,7 +895,6 @@ at_client *at_client_start(at_net *net, const at_client_options *o,
 
 /**
  * Called when the timer of a stopped client has been closed.
- *
  * @param timer  the timer
  */
 static void on_client_closed(uv_handle_t *timer) {
@@ -946,7 +904,6 @@ static void on_client_closed(uv_handle_t *timer) {
 
 /**
  * Disconnects. No callbacks follow. Call it before at_net_destroy.
- *
  * @param c  the client
  */
 void at_client_stop(at_client *c) {
@@ -963,7 +920,6 @@ void at_client_stop(at_client *c) {
 /**
  * Checks whether a stopped client can be freed before at_net_destroy. Not in
  * one of its own callbacks.
- *
  * @param c  the client
  * @return   nonzero if so
  */
@@ -973,7 +929,6 @@ int at_client_gone(const at_client *c) {
 
 /**
  * Frees a client. Call it after at_net_destroy, or once at_client_gone.
- *
  * @param c  the client, or NULL
  */
 void at_client_free(at_client *c) {
@@ -990,7 +945,6 @@ void at_client_free(at_client *c) {
 
 /**
  * Sends a message to the master.
- *
  * @param c           the client
  * @param type        the message type
  * @param request_id  the request ID
@@ -1010,7 +964,6 @@ int at_client_send(at_client *c, uint16_t type, uint64_t request_id, const at_bu
 /**
  * Sets how many Atlas containers we have, which the next HELLO tells. A
  * master that has lost its cluster shows that to people.
- *
  * @param c  the client
  * @param n  how many
  */
@@ -1020,7 +973,6 @@ void at_client_set_containers(at_client *c, uint32_t n) {
 
 /**
  * Keeps the blocks that a master sent, on disk too.
- *
  * @param c     the client
  * @param data  an encoded at_block_set
  * @param len   its length
@@ -1034,7 +986,6 @@ void at_client_set_blocks(at_client *c, const uint8_t *data, size_t len) {
 /**
  * Forgets the instance that we came from: the master has taken over our tasks.
  * Keeps that on disk.
- *
  * @param c  the client
  */
 void at_client_joined(at_client *c) {
@@ -1049,7 +1000,6 @@ void at_client_joined(at_client *c) {
 
 /**
  * Tells the epoch the master granted us.
- *
  * @param c  the client
  * @return   the epoch, or 0 before the first connect
  */
@@ -1059,7 +1009,6 @@ uint64_t at_client_epoch(const at_client *c) {
 
 /**
  * Tells which language is spoken with the master.
- *
  * @param c  the client, which must be connected
  * @return   its version
  */
@@ -1069,7 +1018,6 @@ int at_client_version(const at_client *c) {
 
 /**
  * Tells what the master knows of what masters save.
- *
  * @param c  the client, which must be connected
  * @return   the newest version of that
  */
@@ -1079,7 +1027,6 @@ int at_client_state(const at_client *c) {
 
 /**
  * Tells whether we are standing by for another instance.
- *
  * @param c  the client
  * @return   nonzero if so
  */
@@ -1089,7 +1036,6 @@ int at_client_waiting(const at_client *c) {
 
 /**
  * Tells where the instance is that we are waiting for.
- *
  * @param c  the client
  * @return   its address, without a port; or "" if that is not known
  */

@@ -12,7 +12,6 @@
 
 /**
  * Reports that part of a task is not valid.
- *
  * @param r    the reader
  * @param key  the part
  * @return     0
@@ -24,7 +23,6 @@ static int bad(const at_task_reader *r, const char *key) {
 
 /**
  * Reads how much CPU a task needs.
- *
  * @param r  the reader
  * @param v  the JSON value, a number or text
  * @return   nonzero if it is valid
@@ -43,7 +41,6 @@ static int read_cpu(const at_task_reader *r, yyjson_val *v) {
 
 /**
  * Reads the arguments of a task.
- *
  * @param r  the reader
  * @param v  the JSON value, an array of text
  * @return   nonzero if it is valid
@@ -68,7 +65,6 @@ static int read_args(const at_task_reader *r, yyjson_val *v) {
 
 /**
  * Reads the environment of a task.
- *
  * @param r  the reader
  * @param v  the JSON value, an object of text
  * @return   nonzero if it is valid
@@ -98,7 +94,6 @@ static int read_env(const at_task_reader *r, yyjson_val *v) {
 
 /**
  * Reads the ports of a task.
- *
  * @param r  the reader
  * @param v  the JSON value, an array of text
  * @return   nonzero if it is valid
@@ -131,7 +126,6 @@ static int read_ports(const at_task_reader *r, yyjson_val *v) {
 
 /**
  * Reads the mounts of a task.
- *
  * @param r  the reader
  * @param v  the JSON value, an array of text
  * @return   nonzero if it is valid
@@ -161,7 +155,6 @@ static int read_mounts(const at_task_reader *r, yyjson_val *v) {
 
 /**
  * Reads how long a task gets to stop.
- *
  * @param r  the reader
  * @param v  the JSON value, a whole number of seconds
  * @return   nonzero if it is valid
@@ -178,7 +171,6 @@ static int read_stop_timeout(const at_task_reader *r, yyjson_val *v) {
 /**
  * Reads the command of a task's health check: text for a shell, or an array
  * with a program and its arguments.
- *
  * @param r  the reader
  * @param v  the JSON value
  * @return   nonzero if it is valid
@@ -208,7 +200,6 @@ static int read_check(const at_task_reader *r, yyjson_val *v) {
 
 /**
  * Reads the health check of a task.
- *
  * @param r  the reader
  * @param v  the JSON value: the command, or an object
  * @return   nonzero if it is valid
@@ -247,7 +238,6 @@ static int read_health(const at_task_reader *r, yyjson_val *v) {
 
 /**
  * Reads how much memory a task needs.
- *
  * @param r  the reader
  * @param v  the JSON value: text, or a number of bytes
  * @return   nonzero if it is valid
@@ -260,7 +250,6 @@ static int read_memory(const at_task_reader *r, yyjson_val *v) {
 
 /**
  * Reads which image a task runs.
- *
  * @param r  the reader
  * @param v  the JSON value, text
  * @return   nonzero if it is valid
@@ -272,7 +261,6 @@ static int read_image(const at_task_reader *r, yyjson_val *v) {
 
 /**
  * Reads one key of a task.
- *
  * @param r       the reader
  * @param key     the key
  * @param v       its value
@@ -311,7 +299,6 @@ static int read_key(const at_task_reader *r, const char *key, yyjson_val *v, con
 
 /**
  * Checks whether a task can be claimed. Its text may be too long.
- *
  * @param t  the task
  * @return   nonzero if it can
  */
@@ -329,7 +316,6 @@ static int claimable(const at_task *t) {
 /**
  * Reads a task, as people write it. What is read stays in the JSON document,
  * and is to be released, also after an error.
- *
  * @param r       where to; its task has a group, and is empty otherwise
  * @param v       the JSON value, an object
  * @param others  the keys in it that are not for us, with NULL at the end
@@ -364,7 +350,6 @@ int at_task_read(const at_task_reader *r, yyjson_val *v, const char *const *othe
 
 /**
  * Releases what at_task_read has made for a task.
- *
  * @param t  the task
  */
 void at_task_release(at_task *t) {
@@ -382,7 +367,6 @@ void at_task_release(at_task *t) {
 
 /**
  * Names how a node is doing.
- *
  * @param status  an at_node_status
  * @return        its name
  */
@@ -393,7 +377,6 @@ const char *at_node_status_word(int status) {
 
 /**
  * Adds the volumes that a node offers, and its ports that are taken.
- *
  * @param doc  the JSON
  * @param o    where to add them
  * @param n    the node
