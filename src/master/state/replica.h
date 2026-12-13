@@ -4,7 +4,7 @@
 #define ATLAS_REPLICA_H
 
 #include "atlas/session.h"
-#include "master/record.h"
+#include "master/state/record.h"
 #include "raft/raft.h"
 
 typedef struct at_replica at_replica;

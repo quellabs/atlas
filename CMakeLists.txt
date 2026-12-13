@@ -106,12 +106,26 @@ add_executable(atlas
   src/manager/common.c
   src/manager/lines.c
   src/manager/main.c
-  src/master/journal.c
-  src/master/census.c
-  src/master/logins.c
+  src/master/state/journal.c
+  src/master/recovery/census.c
+  src/master/security/logins.c
   src/master/main.c
-  src/master/record.c
-  src/master/replica.c
+  src/master/master.c
+  src/master/members/members.c
+  src/master/members/version.c
+  src/master/peers/admins.c
+  src/master/peers/logs.c
+  src/master/peers/managers.c
+  src/master/peers/peers.c
+  src/master/peers/watch.c
+  src/master/peers/workers.c
+  src/master/recovery/joining.c
+  src/master/recovery/recover.c
+  src/master/security/blocks.c
+  src/master/security/credentials.c
+  src/master/state/apply.c
+  src/master/state/record.c
+  src/master/state/replica.c
   src/names/access.c
   src/names/dns.c
   src/names/main.c
@@ -147,9 +161,9 @@ foreach(name test_block test_census test_cluster test_config test_frame test_ins
   set_tests_properties(${name} PROPERTIES TIMEOUT 60)
 endforeach()
 
-target_sources(test_census PRIVATE src/master/census.c)
-target_sources(test_journal PRIVATE src/master/journal.c)
-target_sources(test_logins PRIVATE src/cli/files.c src/master/logins.c src/worker/login.c)
+target_sources(test_census PRIVATE src/master/recovery/census.c)
+target_sources(test_journal PRIVATE src/master/state/journal.c)
+target_sources(test_logins PRIVATE src/cli/files.c src/master/security/logins.c src/worker/login.c)
 target_link_libraries(test_logins PRIVATE yyjson)
 target_sources(test_manager PRIVATE src/core/json.c src/manager/lines.c)
 target_link_libraries(test_manager PRIVATE yyjson)

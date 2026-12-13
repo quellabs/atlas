@@ -1,4 +1,4 @@
-#include "master/journal.h"
+#include "master/state/journal.h"
 #include "atlas/msg.h"
 #include "core/util.h"
 #include "net/frame.h"
@@ -69,6 +69,8 @@ static uint32_t crc32(const uint8_t *p, size_t n, uint32_t crc, uint16_t type, u
     for (int i = 0; i < 8; i++) {
         head[2 + i] = (uint8_t)(num >> (8 * i));
     }
+
+    /* CRC-32 (IEEE 802.3, reflected) over the head, then the bytes. */
     crc = ~crc;
     for (size_t i = 0; i < sizeof head + n; i++) {
         crc ^= i < sizeof head ? head[i] : p[i - sizeof head];
@@ -93,6 +95,8 @@ static void encode(bytes *b, const at_record *r) {
         b->cap  = (b->len + total) * 2;
         b->data = at_xrealloc(b->data, b->cap);
     }
+
+    /* The checksum goes first, but covers what comes after it. */
     uint8_t *p = b->data + b->len;
     b->len += total;
     at_frame_write_header(p, r->type, r->num, payload);
@@ -102,6 +106,7 @@ static void encode(bytes *b, const at_record *r) {
     if (r->len) {
         memcpy(p + 5 + idlen, r->data, r->len);
     }
+
     uint32_t crc = crc32(p + 4, payload - 4, 0, r->type, r->num);
     for (int i = 0; i < 4; i++) {
         p[i] = (uint8_t)(crc >> (8 * (3 - i)));
@@ -123,14 +128,17 @@ static int decode(const at_frame *f, at_record *r, char id[256]) {
     if (crc != crc32(f->data + 4, f->len - 4, 0, f->type, f->request_id)) {
         return 0;
     }
+
     size_t idlen = f->data[4];
     memcpy(id, f->data + 5, idlen);
     id[idlen] = 0;
-    r->type   = f->type;
-    r->num    = f->request_id;
-    r->id     = id;
-    r->data   = f->data + 5 + idlen;
-    r->len    = f->len - 5 - idlen;
+
+    /* The frame's request ID carries the record's number. */
+    r->type = f->type;
+    r->num  = f->request_id;
+    r->id   = id;
+    r->data = f->data + 5 + idlen;
+    r->len  = f->len - 5 - idlen;
     return 1;
 }
 
@@ -212,6 +220,8 @@ static void sync_name(const char *path) {
 static int write_sync(uv_file file, const bytes *b) {
     size_t  done = 0;
     uv_fs_t req;
+
+    /* A write may take only part of it. */
     while (done < b->len) {
         uv_buf_t buf = uv_buf_init((char *)b->data + done, (unsigned)(b->len - done));
         int      n   = uv_fs_write(NULL, &req, file, &buf, 1, -1, NULL);
@@ -219,6 +229,7 @@ static int write_sync(uv_file file, const bytes *b) {
         if (n <= 0) {
             return n < 0 ? n : UV_EIO;
         }
+
         done += (size_t)n;
     }
     return file_sync(file);
@@ -397,6 +408,7 @@ static void compact(at_journal *j) {
         j->pending.len = 0;
         j->writing_to  = j->appended;
     }
+
     encode_version(&j->writing);
     j->options.save(j, j->options.ctx);
     start_work(j, on_compact, on_compacted);
@@ -455,14 +467,18 @@ static int on_replayed(const at_frame *f, void *ctx) {
     if (!decode(f, &r, id)) {
         return 1;
     }
+
+    /* The first record says which version wrote the file. */
     if (!rp->started) {
         if (r.type != RECORD_VERSION || r.num != FILE_VERSION) {
             at_die("the journal was written by another version of Atlas");
         }
         rp->started = 1;
-    } else {
-        rp->j->options.load(&r, rp->j->options.ctx);
+        rp->valid += AT_FRAME_HEADER + f->len;
+        return 0;
     }
+
+    rp->j->options.load(&r, rp->j->options.ctx);
     rp->valid += AT_FRAME_HEADER + f->len;
     return 0;
 }
@@ -478,11 +494,13 @@ static void read_file(const char *path, bytes *b) {
     if (!f) {
         return; /* opening it for writing reports any real problem */
     }
+
     for (;;) {
         if (b->cap - b->len < 65536) {
             b->cap  = b->cap ? b->cap * 2 : 1 << 17;
             b->data = at_xrealloc(b->data, b->cap);
         }
+
         size_t want = b->cap - b->len, n = fread(b->data + b->len, 1, want, f);
         b->len += n;
         if (n < want) {
@@ -580,6 +598,7 @@ at_journal *at_journal_open(uv_loop_t *loop, const char *path, const at_journal_
     if (r < 0) {
         at_die("cannot write %s: %s", path, uv_strerror(r));
     }
+
     sync_name(path);
     j->size = b.len;
     free(b.data);

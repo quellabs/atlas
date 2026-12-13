@@ -1,8 +1,8 @@
-#include "master/replica.h"
+#include "master/state/replica.h"
 
 #include "atlas/session.h"
 #include "core/util.h"
-#include "master/journal.h"
+#include "master/state/journal.h"
 #include "raft/raft.h"
 
 #include <stdio.h>
@@ -117,6 +117,8 @@ static void on_send(const at_raft_message *m, void *ctx) {
     if (at_encode_raft_message(&b, m) != AT_OK) {
         at_die("cannot encode a message to another master");
     }
+
+    /* It may go once what it speaks of is on disk. */
     if (number <= r->stored) {
         transmit(r, m->to, &b);
         at_buf_free(&b);
@@ -244,12 +246,15 @@ static void save_snapshot(at_replica *r, const at_raft_saved *s) {
 
     size_t done = 0;
     r->h.save(&state, r->ctx);
+
+    /* In pieces, each a record; the last says so. */
     do {
         size_t    n     = state.len - done < PIECE ? state.len - done : PIECE;
         at_record piece = { J_STATE, done + n == state.len, "", state.data + done, n };
         at_journal_save(r->journal, &piece);
         done += n;
     } while (done < state.len);
+
     at_buf_free(&b);
     at_buf_free(&state);
 }
@@ -336,16 +341,20 @@ static void on_load(const at_record *rec, void *ctx) {
     case J_VOTE:
         at_raft_load_vote(r->raft, rec->num, rec->id);
         break;
+
     case J_ENTRY:
         check_entry(r, rec);
         ok = load_entry(r, rec);
         break;
+
     case J_SNAPSHOT:
         ok = rec->len >= 8 && at_raft_load_snapshot(r->raft, rec->num, get_u64(rec->data), rec->data + 8, rec->len - 8);
         break;
+
     case J_STATE:
         load_state(r, rec);
         break;
+
     default:
         ok = 0;
     }
@@ -370,12 +379,17 @@ static void on_apply(uint64_t index, const at_entry *e, void *ctx) {
     size_t         left = e->len;
     if (e->kind == AT_ENTRY_MASTERS) {
         r->h.masters(index, r->ctx);
-    } else if (e->kind == AT_ENTRY_RECORD) {
-        if (!at_record_read(&data, &left, &rec, id)) {
-            at_die("the journal holds a record that is not valid");
-        }
-        r->h.apply(&rec, r->ctx);
+        return;
     }
+
+    /* Other entries are Raft's own. */
+    if (e->kind != AT_ENTRY_RECORD) {
+        return;
+    }
+    if (!at_record_read(&data, &left, &rec, id)) {
+        at_die("the journal holds a record that is not valid");
+    }
+    r->h.apply(&rec, r->ctx);
 }
 
 /**
@@ -445,6 +459,7 @@ static void on_ready(at_client *c, void *ctx) {
         refuse_link(l);
         return;
     }
+
     if (at_client_state(c) < l->replica->h.version(l->replica->ctx)) {
         at_log("master %s cannot read what the others save", l->id);
         l->refused = 1;
@@ -631,12 +646,15 @@ static void on_stored(uint64_t number, void *ctx) {
     if (r->stopping) {
         return;
     }
+
+    /* What waited for these records may go now. */
     for (held **at = &r->held; *at;) {
         held *h = *at;
         if (h->number > number) {
             at = &h->next;
             continue;
         }
+
         *at = h->next;
         if (h->message.len) {
             transmit(r, h->to, &h->message);
@@ -796,6 +814,8 @@ int at_replica_list(const at_replica *r, at_buf *out) {
         items[i].addr           = m->addr;
         items[i].voter          = (uint8_t)m->voter;
         items[i].status         = at_raft_heard(r->raft, m->id) ? AT_MASTER_UP : AT_MASTER_DOWN;
+
+        /* Only the leader describes them. */
         if (strcmp(m->id, r->options.id) == 0) {
             items[i].status = AT_MASTER_LEADER;
         }
@@ -847,22 +867,32 @@ int at_replica_join(at_replica *r, const char *id, const at_join *join, const ch
     char                   addr[AT_ADDR_MAX + 1];
     if (join->instance && join->instance != list->cluster) {
         snprintf(why, size, "it belongs to another instance of the cluster; to move it to this one, delete its journal and its cluster.json");
-    } else if (!m && join->instance) {
-        snprintf(why, size, "it was removed from the cluster; to let it join again, delete its journal and its cluster.json");
-    } else if (!join_address(join, from, addr, sizeof addr) || !at_addr_allowed(r->net, addr)) {
-        snprintf(why, size, "the other masters cannot reach it at %s", *join->addr ? join->addr : from);
-    } else if (!m && list->n == AT_MAX_MASTERS) {
-        snprintf(why, size, "there are too many masters");
-    } else {
-        /* A member that asks has lost its journal. */
-        uint64_t    index = 0;
-        const char *busy  = m ? at_raft_rejoin(r->raft, id, addr, &index) : at_raft_add(r->raft, id, addr, &index);
-        if (!busy && index) {
-            at_log(m ? "master %s has lost its journal; it takes part again at %s, with a vote once it has caught up" : "master %s joins at %s; it gets a vote once it has caught up", id, addr);
-        }
-        return 0;
+        return 1;
     }
-    return 1;
+
+    /* One that had a journal of ours, and is not a member, was removed. */
+    if (!m && join->instance) {
+        snprintf(why, size, "it was removed from the cluster; to let it join again, delete its journal and its cluster.json");
+        return 1;
+    }
+
+    if (!join_address(join, from, addr, sizeof addr) || !at_addr_allowed(r->net, addr)) {
+        snprintf(why, size, "the other masters cannot reach it at %s", *join->addr ? join->addr : from);
+        return 1;
+    }
+    if (!m && list->n == AT_MAX_MASTERS) {
+        snprintf(why, size, "there are too many masters");
+        return 1;
+    }
+
+    /* A member that asks has lost its journal. A change that is busy now is
+     * made when it asks again. */
+    uint64_t    index = 0;
+    const char *busy  = m ? at_raft_rejoin(r->raft, id, addr, &index) : at_raft_add(r->raft, id, addr, &index);
+    if (!busy && index) {
+        at_log(m ? "master %s has lost its journal; it takes part again at %s, with a vote once it has caught up" : "master %s joins at %s; it gets a vote once it has caught up", id, addr);
+    }
+    return 0;
 }
 
 /* ---- starting and stopping ---- */
@@ -975,12 +1005,15 @@ static void check_cluster(at_replica *r) {
     if (at_raft_list(r->raft)->n) {
         return;
     }
-    if (o->instance) {
-        at_log("there is no cluster in the journal %s, but this master belonged to one: it has lost its journal. Asking to take part again", o->path);
-    } else if (o->new_cluster) {
+    if (o->new_cluster && !o->instance) {
         at_log("starting a new cluster");
         at_raft_init(r->raft, at_random64(), o->address);
         return;
+    }
+
+    /* A master that belonged to a cluster must not start another. */
+    if (o->instance) {
+        at_log("there is no cluster in the journal %s, but this master belonged to one: it has lost its journal. Asking to take part again", o->path);
     } else {
         at_log("there is no cluster in the journal %s; asking to join one", o->path);
     }
@@ -1064,12 +1097,14 @@ void at_replica_free(at_replica *r) {
         at_client_free(l->client);
         free(l);
     }
+
     while (r->held) {
         held *h = r->held;
         r->held = h->next;
         at_buf_free(&h->message);
         free(h);
     }
+
     at_client_free(r->joiner);
     at_raft_free(r->raft);
     at_buf_free(&r->loading);

@@ -14,6 +14,9 @@ Rules checked (numbers as in CLAUDE.md):
   3  every function definition has a /** ... */ docblock: a description,
      @param for each parameter, @return if it returns a value; no empty
      line between the description and the tags
+  6  a paragraph inside a function has at most 8 lines of code; lines with
+     only a brace, comments and the lines of an initializer do not count
+  8  no else after a block that ends in return, continue or break
 """
 import os
 import re
@@ -211,6 +214,73 @@ def check_docblocks(path, lines):
     return ['%s:%d: %s' % (path, line, msg) for line, msg in problems]
 
 
+PARAGRAPH_MAX = 8
+BRACES_ONLY = re.compile(r'^[{}();]*$')
+LEAVES = re.compile(r'^(return\b.*;|continue;|break;)$')
+
+
+def code_lines(lines):
+    """Returns the code of each line, without comments, literals and macros."""
+    code, in_comment, macro = [], False, False
+    for line in lines:
+        c, in_comment = code_of(line, in_comment)
+        if macro or line.lstrip().startswith('#'):
+            macro = line.rstrip().endswith(chr(92))
+            c = ''
+        code.append(c)
+    return code
+
+
+def body_of(code, last):
+    """Returns the line numbers of a function body, from the line after the
+    one that opens it to the one before the one that closes it."""
+    depth, i = 0, last
+    while i < len(code):
+        depth += code[i].count('{') - code[i].count('}')
+        if depth <= 0:
+            break
+        i += 1
+    return range(last + 1, i)
+
+
+def check_paragraphs(path, lines):
+    """Rule 6: at most PARAGRAPH_MAX lines of code without a blank line."""
+    code, problems = code_lines(lines), []
+    for _, last, _ in function_definitions(code):
+        run, table = 0, 0
+        for i in body_of(code, last):
+            c = code[i].strip()
+            if not lines[i].strip():
+                run = 0
+                continue
+
+            # An initializer is data: it counts as its first line.
+            if table:
+                table += c.count('{') - c.count('}')
+                continue
+            if re.search(r'=\s*\{', c) and c.count('{') > c.count('}'):
+                table = c.count('{') - c.count('}')
+            if not c or BRACES_ONLY.match(c.replace(' ', '')) or re.fullmatch(r'\}\s*else\s*\{', c):
+                continue
+            run += 1
+            if run == PARAGRAPH_MAX + 1:
+                problems.append((i + 1, 'more than %d lines of code without a blank line: split it into paragraphs' % PARAGRAPH_MAX))
+    return ['%s:%d: %s' % (path, line, msg) for line, msg in problems]
+
+
+def check_early_return(path, lines):
+    """Rule 8: no else after a block that ends in return, continue or break."""
+    code, problems, previous = code_lines(lines), [], ''
+    for i, c in enumerate(code):
+        c = c.strip()
+        if not c:
+            continue
+        if re.match(r'\}\s*else\b', c) and LEAVES.match(previous):
+            problems.append((i + 1, "no 'else' after a block that ends in '%s': return early" % previous.split()[0].rstrip(';')))
+        previous = c
+    return ['%s:%d: %s' % (path, line, msg) for line, msg in problems]
+
+
 def main():
     roots = sys.argv[1:] or ['src']
     problems = []
@@ -223,6 +293,8 @@ def main():
                         lines = f.read().split('\n')
                     problems += check_braces(path, lines)
                     problems += check_docblocks(path, lines)
+                    problems += check_paragraphs(path, lines)
+                    problems += check_early_return(path, lines)
     for p in problems:
         print(p)
     if problems:

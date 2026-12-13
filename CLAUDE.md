@@ -340,18 +340,22 @@ checked in `tests/` and `tools/` too.
    sources in place. clang-format does not add blank lines or comments inside
    functions: rules 6 and 7 are by hand.
 
-6. **Code is written in paragraphs.** Inside a function, a blank line
-   separates the steps: getting and checking the input, doing the work,
-   handing back the result. Local variables go at the top of the paragraph
-   that uses them. A function body is never one unbroken block of more
-   than about 8 lines.
+6. **Code is written in paragraphs** *(checked)*. Inside a function, a
+   blank line separates the steps: getting and checking the input, doing the
+   work, handing back the result. Local variables go at the top of the
+   paragraph that uses them. A paragraph has at most 8 lines of code; lines
+   with only a brace, and comments, do not count. A longer step is split into
+   paragraphs that each do one thing, or moved into a helper.
 
 7. **Every paragraph that is not obvious gets a comment** saying *what* it
    does or *why*, not repeating *how* line by line. The comment sits on its
-   own line(s) above the paragraph. Short trailing comments explain a single
-   value or line (`/* bytes */`). Comments are full sentences in plain
-   English; facts from outside name their source (the spec, Docker's API, the
-   field).
+   own line(s) above the paragraph. Not obvious is anything a reader would
+   have to work out: a condition with more than one part, a loop that looks
+   for something, an order that matters, a value that comes from elsewhere,
+   an error that is ignored on purpose. Short trailing comments explain a
+   single value or line (`/* bytes */`). Comments are full sentences in
+   plain English; facts from outside name their source (the spec, Docker's
+   API, the field).
 
    ```c
    int at_resume(at_conn *c) {
@@ -370,3 +374,40 @@ checked in `tests/` and `tools/` too.
        return AT_OK;
    }
    ```
+
+8. **Return early** *(checked in part)*. Check what makes a function stop
+   first, and return right there, so that the normal case reads straight down
+   without nesting. There is no `else` after a block that ends in `return`,
+   `continue` or `break` *(checked)*. A loop skips what it does not want with
+   `continue` at the top, rather than wrapping its body in an `if`.
+
+   ```c
+   if (!n) {
+       return NULL;
+   }
+   if (n->status != AT_NODE_UP) {
+       return NULL;
+   }
+   return n->tasks;
+   ```
+
+   Not:
+
+   ```c
+   if (n) {
+       if (n->status == AT_NODE_UP) {
+           return n->tasks;
+       }
+   }
+   return NULL;
+   ```
+
+9. **A program is made of modules, each with its own state.** A module is a
+   `.c` file with a short header: the header says what the module is for and
+   declares its functions, named `at_<module>_*`; everything else in the file
+   is `static`, its state too. Other modules reach that state only through
+   those functions, never through globals shared between files. A module that
+   there can be more than one of is a struct with `_create` and `_free`
+   functions, as `at_cluster`. Modules that belong together share a directory,
+   such as `src/master/recovery/`; a program's `main.c` only starts it and
+   hands messages to the module that handles them.

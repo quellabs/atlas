@@ -34,8 +34,8 @@ Practice*.
 | Part | Job |
 |---|---|
 | `src/raft/raft.c`, `log.c` | The algorithm. No input or output, no clock and no randomness of its own |
-| `src/master/replica.c` | Connects it to the journal, the network and the cluster state |
-| `src/master/journal.c` | The file |
+| `src/master/state/replica.c` | Connects it to the journal, the network and the cluster state |
+| `src/master/state/journal.c` | The file |
 
 The algorithm is told "time has passed", "this message arrived", "this is on disk now", and calls
 back to send, store and apply. So a test can be its network, its disks and its clock:

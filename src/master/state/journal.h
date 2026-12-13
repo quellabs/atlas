@@ -3,7 +3,7 @@
 #ifndef ATLAS_JOURNAL_H
 #define ATLAS_JOURNAL_H
 
-#include "master/record.h"
+#include "master/state/record.h"
 
 struct uv_loop_s;
 typedef struct at_journal at_journal;

@@ -1,4 +1,4 @@
-#include "master/record.h"
+#include "master/state/record.h"
 
 #include "core/util.h"
 
@@ -17,6 +17,8 @@ void at_record_write(at_buf *out, const at_record *r) {
     if (id > AT_RECORD_ID_MAX || r->len > UINT32_MAX) {
         at_die("a record is too large");
     }
+
+    /* Big-endian: type, number, length of the ID, length of the data. */
     h[0] = (uint8_t)(r->type >> 8);
     h[1] = (uint8_t)r->type;
     for (int i = 0; i < 8; i++) {
@@ -45,6 +47,7 @@ int at_record_read(const uint8_t **data, size_t *left, at_record *r, char id[AT_
     if (*left < HEADER) {
         return 0;
     }
+
     memset(r, 0, sizeof *r);
     r->type = (uint16_t)(h[0] << 8 | h[1]);
     for (int i = 0; i < 8; i++) {
@@ -53,6 +56,7 @@ int at_record_read(const uint8_t **data, size_t *left, at_record *r, char id[AT_
     for (int i = 0; i < 4; i++) {
         r->len = r->len << 8 | h[11 + i];
     }
+
     size_t idlen = h[10], total = HEADER + idlen + r->len;
     if (*left < total) {
         return 0;

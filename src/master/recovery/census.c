@@ -1,4 +1,4 @@
-#include "master/census.h"
+#include "master/recovery/census.h"
 
 #include "core/util.h"
 #include "net/block.h"
@@ -63,6 +63,8 @@ static void keep_block(at_heard *h, const at_block *b, const at_cert *c) {
     if (at_encode_block_set(&e, &one) != AT_OK) {
         return;
     }
+
+    /* Workers bring the same blocks; each is kept once. */
     for (size_t i = 0; i < h->nblocks; i++) {
         if (h->blocks[i].len == e.len && memcmp(h->blocks[i].data, e.data, e.len) == 0) {
             at_buf_free(&e);
@@ -91,6 +93,7 @@ void at_heard_blocks(at_heard *h, at_tls *tls, const char *cluster, const at_buf
         at_arena_free(&arena);
         return;
     }
+
     for (uint32_t i = 0; i < m.nblocks && h->nblocks < 2 * AT_MAX_BLOCKS; i++) {
         const at_cert *c = at_block_cert(&m, &m.blocks[i]);
         if (at_block_check(tls, cluster, &m.blocks[i], c, &who)) {
@@ -178,18 +181,26 @@ const at_instance *at_heard_follow(const at_heard *h, const at_instance *journal
     const at_heard_worker *off  = best ? off_chain(h, best) : NULL;
     if (!best) {
         snprintf(why, size, "no worker that belongs to an instance of the cluster has reported, and this master has no journal");
-    } else if (off && !off->valid) {
+        return NULL;
+    }
+
+    /* Every instance that was heard of has to lie on its chain. */
+    if (off && !off->valid) {
         snprintf(why, size, "node %s belongs to instance %016llx, whose recoveries this cluster's CA did not sign", off->node, (unsigned long long)off->instance.instance);
-    } else if (off) {
+        return NULL;
+    }
+    if (off) {
         snprintf(why, size, "the cluster has split: node %s belongs to instance %016llx, which is not on the chain of %016llx; decide which one goes on", off->node,
                  (unsigned long long)off->instance.instance, (unsigned long long)best->instance);
-    } else if (journal && journal->instance != best->instance) {
+        return NULL;
+    }
+
+    if (journal && journal->instance != best->instance) {
         snprintf(why, size, "this master's journal is of instance %016llx, and workers belong to the newer %016llx: recovering from it would undo what was done since",
                  (unsigned long long)journal->instance, (unsigned long long)best->instance);
-    } else {
-        return best;
+        return NULL;
     }
-    return NULL;
+    return best;
 }
 
 /**

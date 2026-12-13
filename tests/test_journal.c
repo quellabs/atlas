@@ -1,5 +1,5 @@
 #include "check.h"
-#include "master/journal.h"
+#include "master/state/journal.h"
 
 #include <string.h>
 #include <uv.h>
