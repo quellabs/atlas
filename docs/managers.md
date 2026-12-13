@@ -55,7 +55,7 @@ A node:
           "free": {"cpu": 3.5, "memory": 7000000000}, "volumes": ["data"], "ports": ["8080", "53/udp"], "address": "10.0.0.1"}}
 ```
 
-`status` is `up`, `down`, `lost` or `removed` (a person said that the machine is gone, with `atlas nodes remove`; it is up again if it comes back); tasks can only be placed on a node that is up. `cpu` is in CPUs,
+`status` is `up`, `down`, `lost`, `removed` (a person said that the machine is gone, with `atlas nodes remove`; it is up again if it comes back) or `unverified` (after a recovery its worker cannot show where its containers come from, and an admin has to decide: see [recovery](recovery.md#workers-that-cannot-show-where-they-come-from); its tasks are not lost); tasks can only be placed on a node that is up. `cpu` is in CPUs,
 `memory` in bytes. `volumes` are those that it offers, `ports` those that are taken. `address` is where other
 machines reach it, or empty if that is not known.
 
@@ -69,6 +69,8 @@ A task:
 `owner` is the manager it belongs to. `state` is one of [these](state.md#tasks), and `ended` says
 whether it is one of the last. `stopping` is whether it has been asked to stop. There is an
 `exit_code` if it has exited, and a `health` (`unknown`, `good` or `bad`) if it is checked.
+`doubtful` is there, and true, if it was taken over after a recovery with the proof of a master that
+was blocked later: see [recovery](recovery.md#the-boundary).
 
 ## What it can say
 

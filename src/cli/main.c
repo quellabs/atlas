@@ -4,6 +4,7 @@
 #include "atlas/state.h"
 #include "atlas/tls.h"
 #include "cli/init.h"
+#include "cli/ask.h"
 #include "cli/recover.h"
 #include "cli/config.h"
 #include "cli/create.h"
@@ -13,6 +14,7 @@
 #include "cli/progress.h"
 #include "cli/settings.h"
 #include "cli/upgrade.h"
+#include "core/json.h"
 #include "core/util.h"
 #include "core/view.h"
 #include "net/block.h"
@@ -49,6 +51,7 @@ static enum {
     MASTERS,
     REMOVE_MASTER,
     REMOVE_NODE,
+    TRUST_NODE,
     MANAGERS,
     REMOVE_MANAGER,
     BLOCK,
@@ -112,17 +115,6 @@ static void finish(int code) {
 }
 
 /* ---- what the master told us ---- */
-
-/**
- * Names a node's status.
- *
- * @param s  an at_node_status
- * @return   the name
- */
-static const char *node_status_name(int s) {
-    static const char *const names[] = { "", "up", "down", "lost", "removed" };
-    return s >= AT_NODE_UP && s <= AT_NODE_REMOVED ? names[s] : "";
-}
 
 /**
  * Prints the state a task is in.
@@ -217,7 +209,7 @@ static void print_nodes(void) {
         snprintf(cpu, sizeof cpu, "%.2f / %.2f", n->used.cpu_milli / 1000.0, n->total.cpu_milli / 1000.0);
         snprintf(memory, sizeof memory, "%llu / %llu", (unsigned long long)(n->used.memory >> 20),
                  (unsigned long long)(n->total.memory >> 20));
-        printf("%-20s %-6s %-14s %15s %21s  ", n->id, node_status_name(n->status), platform, cpu, memory);
+        printf("%-20s %-6s %-14s %15s %21s  ", n->id, at_node_status_word(n->status), platform, cpu, memory);
         print_ports(n);
         for (uint32_t k = 0; k < n->nvolumes; k++) {
             printf(" %s", n->volumes[k]);
@@ -251,7 +243,9 @@ static void print_tasks(void) {
         }
         char name[2 * AT_ID_MAX + 2], detail[AT_TEXT_MAX + 32] = "";
         snprintf(name, sizeof name, "%s/%s", t->status.task.owner, t->status.task.id);
-        if (t->status.state == AT_TASK_EXITED) {
+        if (t->doubtful) {
+            snprintf(detail, sizeof detail, "warning: the master that signed it was blocked after the recovery; look at it");
+        } else if (t->status.state == AT_TASK_EXITED) {
             snprintf(detail, sizeof detail, "code %d%s%s", t->status.exit_code, *t->status.message ? ", " : "", t->status.message);
         } else if (t->status.state == AT_TASK_RUNNING) {
             snprintf(detail, sizeof detail, "%s", health_name(t->status.health));
@@ -805,6 +799,82 @@ static void got_removed(const at_frame *f) {
     at_arena_free(&arena);
 }
 
+/* ---- trusting an unverified node ---- */
+
+static int trusting; /* the person said yes */
+static int yes;      /* --yes: do not ask */
+
+/**
+ * Prints what trusting a node takes over, and asks whether to do that; or
+ * takes --yes for that. See docs/recovery.md.
+ *
+ * @param f  the message, an at_trust_list
+ */
+static void got_containers(const at_frame *f) {
+    at_arena      arena = { 0 };
+    at_trust_list m;
+    if (at_decode_trust_list(&arena, f->data, f->len, &m) != AT_OK) {
+        at_die("the master's answer is not valid");
+    }
+    if (*m.why) {
+        fprintf(stderr, "cannot trust %s: %s\n", document.name, m.why);
+        finish(1);
+        at_arena_free(&arena);
+        return;
+    }
+
+    printf("Node %s has these containers, which nothing shows to come from this cluster:\n", document.name);
+    for (uint32_t i = 0; i < m.ntasks; i++) {
+        const at_task_start *t = &m.tasks[i];
+        printf("  %s/%-30s %s\n", t->owner, t->task.id, t->task.image);
+    }
+    if (m.others) {
+        printf("And %u that do not say which task they are: they stay as they are.\n", (unsigned)m.others);
+    }
+    printf("\nTrusting it makes these tasks of this cluster, because you say so. First make sure that\n"
+           "nothing else runs them: the cluster that it came from is not active any more.\n");
+    at_arena_free(&arena);
+    if (yes) {
+        trusting = 1;
+        send_document(AT_MSG_NODE_TRUST);
+        return;
+    }
+    printf("Trust %s? ", document.name);
+    at_ask();
+}
+
+/**
+ * Handles the person's answer.
+ *
+ * @param line  the line, or NULL at the end of the input
+ */
+static void on_answer(const char *line) {
+    if (line && strncmp(line, "yes", 3) == 0) {
+        trusting = 1;
+        send_document(AT_MSG_NODE_TRUST);
+    } else {
+        printf("%sNothing was done.\n", line ? "" : "\n");
+        finish(1);
+    }
+}
+
+/**
+ * Handles the master's answer to trusting a node.
+ *
+ * @param f  the message
+ */
+static void got_trusted(const at_frame *f) {
+    at_arena         arena = { 0 };
+    at_master_result r     = read_result(f, &arena);
+    if (r.ok) {
+        printf("%s is trusted: its containers are taken over, and then it is up\n", document.name);
+    } else {
+        fprintf(stderr, "cannot trust %s: %s\n", document.name, r.message);
+    }
+    finish(!r.ok);
+    at_arena_free(&arena);
+}
+
 /* ---- blocked certificates ---- */
 
 /**
@@ -968,6 +1038,8 @@ static void on_ready(at_client *c, void *ctx) {
         ask_managers();
     } else if (command == REMOVE_NODE) {
         send_document(AT_MSG_NODE_REMOVE);
+    } else if (command == TRUST_NODE) {
+        send_document(trusting ? AT_MSG_NODE_TRUST : AT_MSG_NODE_CONTAINERS);
     } else if (command == DEPLOY && !deployed) {
         start_deploy();
     } else if (command == PASSWORD) {
@@ -1085,6 +1157,12 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
     case AT_MSG_MANAGER_REMOVE:
     case AT_MSG_NODE_REMOVE:
         got_removed(f);
+        break;
+    case AT_MSG_NODE_CONTAINERS:
+        got_containers(f);
+        break;
+    case AT_MSG_NODE_TRUST:
+        got_trusted(f);
         break;
     case AT_MSG_LOGIN_SET:
         got_login(f);
@@ -1213,6 +1291,8 @@ static void print_usage(FILE *out) {
             "The cluster:\n"
             "  nodes                      list the nodes\n"
             "  nodes remove ID            forget a machine that is gone; its tasks are lost\n"
+            "  nodes trust ID [--yes]     take over the containers of an unverified node, after\n"
+            "                             a recovery: see docs/recovery.md\n"
             "  masters                    list the masters\n"
             "  masters remove ID          take a master out; a new one joins by itself\n"
             "  managers                   list the managers, and what they use\n"
@@ -1713,6 +1793,10 @@ static int parse_act(int argc, char **argv) {
     } else if (strcmp(name, "nodes") == 0 && argc == 2 && strcmp(argv[1], "remove") == 0) {
         command       = REMOVE_NODE;
         document.name = argv[2];
+    } else if (strcmp(name, "nodes") == 0 && (argc == 2 || (argc == 3 && strcmp(argv[3], "--yes") == 0)) && strcmp(argv[1], "trust") == 0) {
+        command       = TRUST_NODE;
+        document.name = argv[2];
+        yes           = argc == 3;
     } else if (strcmp(name, "masters") == 0 && argc == 2 && strcmp(argv[1], "remove") == 0) {
         command       = REMOVE_MASTER;
         document.name = argv[2];
@@ -1769,8 +1853,10 @@ static void run(void) {
     uv_timer_init(at_net_loop(net), &connect_timer);
     uv_timer_start(&connect_timer, on_connect_timeout, CONNECT_MS, 0);
     uv_timer_init(at_net_loop(net), &progress_timer);
+    at_ask_open(at_net_loop(net), on_answer);
     at_net_run(net);
 
+    at_ask_close();
     uv_close((uv_handle_t *)&connect_timer, NULL);
     uv_close((uv_handle_t *)&progress_timer, NULL);
     at_client_stop(client);

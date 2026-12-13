@@ -12,6 +12,7 @@ typedef struct {
     const at_view_task *ended;                        /* the last copy, if it ended by itself or was not healthy */
     uint32_t            unchecked;                    /* of those starting, how many wait for their health check */
     const char         *away;                         /* a disconnected node with a copy */
+    const char         *unverified;                   /* an unverified node with a copy */
 } counts;
 
 /**
@@ -35,7 +36,11 @@ static void count(counts *c, const at_view *v, const at_view_task *t, const at_s
         return;
     }
 
-    if (!n || n->info.status != AT_NODE_UP) {
+    /* An unverified node stays so until a person trusts it; one that is
+     * away comes back, or is declared lost and its copies replaced. */
+    if (n && n->info.status == AT_NODE_UNVERIFIED) {
+        c->unverified = t->info.node;
+    } else if (!n || n->info.status != AT_NODE_UP) {
         c->away = t->info.node;
     }
     if (current && sick) {
@@ -103,7 +108,10 @@ void at_status_of(const at_view *v, const char *owner, const at_service *s, int 
     }
 
     out->running = c.running;
-    if (c.away) {
+    if (c.unverified) {
+        out->kind = AT_STATUS_STUCK;
+        snprintf(out->text, sizeof out->text, "node %s is unverified: atlas nodes trust %s", c.unverified, c.unverified);
+    } else if (c.away) {
         out->kind = AT_STATUS_BUSY;
         snprintf(out->text, sizeof out->text, "node %s is not connected", c.away);
     } else if (c.running == s->count && !c.starting && !c.old) {

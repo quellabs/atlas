@@ -4,6 +4,7 @@
  *
  *   census -> the person confirms -> RECOVER -> nodes report -> Enter -> RECOVERED */
 #include "cli/recover.h"
+#include "cli/ask.h"
 
 #include "atlas/session.h"
 #include "core/util.h"
@@ -30,18 +31,14 @@ static enum {
     OVER
 } phase;
 
-static at_net     *net;
-static at_client  *client;
-static uv_timer_t  connect_timer;
-static uv_async_t  typed; /* the person typed a line */
-static uv_thread_t reader;
-static char        line[64];
-static int         line_read; /* 0 at the end of the input */
-static int         yes, done;
-static char       *ca;
-static int         status = 1;
-static at_view     view;
-static int         synced;
+static at_net    *net;
+static at_client *client;
+static uv_timer_t connect_timer;
+static int        yes, done;
+static char      *ca;
+static int        status = 1;
+static at_view    view;
+static int        synced;
 
 static uint8_t     signature[AT_MAX_SIGNATURE];
 static at_recovery statement;
@@ -68,29 +65,6 @@ static void finish(int code) {
  */
 static void send_now(uint16_t type, const at_buf *b) {
     at_client_send(client, type, 0, b);
-}
-
-/* ---- reading what the person types ---- */
-
-/**
- * Reads one line, on a thread of its own: the loop goes on meanwhile.
- *
- * @param arg  not used
- */
-static void read_line(void *arg) {
-    (void)arg;
-    line_read = fgets(line, sizeof line, stdin) != NULL;
-    uv_async_send(&typed);
-}
-
-/**
- * Starts reading a line.
- */
-static void ask_line(void) {
-    fflush(stdout);
-    if (uv_thread_create(&reader, read_line, NULL) != 0) {
-        at_die("cannot read what is typed");
-    }
 }
 
 /* ---- the census ---- */
@@ -232,7 +206,7 @@ static void confirm(void) {
     }
     printf("Is that so? ");
     phase = CONFIRM;
-    ask_line();
+    at_ask();
 }
 
 /**
@@ -267,7 +241,7 @@ static void wait_for_enter(void) {
     printf("Claims are refused until you press Enter. Machines that report now:\n");
     at_buf none = { 0 };
     send_now(AT_MSG_WATCH, &none);
-    ask_line();
+    at_ask();
 }
 
 /**
@@ -387,17 +361,15 @@ static void got_result(const at_frame *f) {
 /**
  * Handles what the person typed: the answer to the question, or Enter.
  *
- * @param a  the handle
+ * @param line  the line, or NULL at the end of the input
  */
-static void on_typed(uv_async_t *a) {
-    (void)a;
-    uv_thread_join(&reader);
-    if (phase == CONFIRM && line_read && strncmp(line, "yes", 3) == 0) {
+static void on_typed(const char *line) {
+    if (phase == CONFIRM && line && strncmp(line, "yes", 3) == 0) {
         send_statement();
     } else if (phase == CONFIRM) {
-        printf("%sNothing was done.\n", line_read ? "" : "\n");
+        printf("%sNothing was done.\n", line ? "" : "\n");
         finish(1);
-    } else if (phase == WATCH && line_read) {
+    } else if (phase == WATCH && line) {
         send_done();
     } else if (phase == WATCH) {
         printf("Claims stay refused until: atlas recover --done\n");
@@ -544,13 +516,13 @@ static void run(const char *const *masters, size_t nmasters, const char *tls_dir
     if (!client) {
         at_die("the master's address is not valid; or the master is on another machine, which takes --tls");
     }
-    uv_async_init(at_net_loop(net), &typed, on_typed);
+    at_ask_open(at_net_loop(net), on_typed);
     uv_timer_init(at_net_loop(net), &connect_timer);
     uv_timer_start(&connect_timer, on_connect_timeout, CONNECT_MS, 0);
     at_net_run(net);
 
     uv_close((uv_handle_t *)&connect_timer, NULL);
-    uv_close((uv_handle_t *)&typed, NULL);
+    at_ask_close();
     at_client_stop(client);
     at_net_destroy(net);
     at_client_free(client);

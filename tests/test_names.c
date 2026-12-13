@@ -97,7 +97,7 @@ static at_task_status state = {
 
 static void task(const char *id, const char *group, const char *on, uint8_t stopping, uint32_t port, uint32_t nports) {
     at_resources r      = { 100, 1 << 26 };
-    at_task_info info   = { 1, state, group, on, "x", r, stopping, ports + port, nports };
+    at_task_info info   = { 1, state, group, on, "x", r, stopping, ports + port, nports, 0 };
     at_buf       b      = { 0 };
     info.status.task.id = id;
     CHECK(at_encode_task_info(&b, &info) == AT_OK);

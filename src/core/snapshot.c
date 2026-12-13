@@ -2,6 +2,7 @@
 #include "core/util.h"
 
 #include <stdio.h>
+#include <string.h>
 
 /**
  * Saves one node.
@@ -29,7 +30,7 @@ static void save_node(const at_node *n, at_save_cb save, void *ctx) {
  * @param ctx   passed to save
  */
 static void save_task(const at_cluster_task *t, at_save_cb save, void *ctx) {
-    at_saved_task m = { t->spec, t->node->id, t->state, t->exit_code, t->message, t->epoch, t->seq, t->ended, (uint8_t)t->stop, t->health, (uint8_t)t->unseen };
+    at_saved_task m = { t->spec, t->node->id, t->state, t->exit_code, t->message, t->epoch, t->seq, t->ended, (uint8_t)t->stop, t->health, (uint8_t)t->unseen, t->by, t->by_made };
     at_buf        b = { 0 };
     if (at_encode_saved_task(&b, &m) != AT_OK) {
         at_die("cannot save task %s/%s", t->spec.owner, t->spec.task.id);
@@ -79,8 +80,12 @@ void at_cluster_save(const at_cluster *c, at_save_cb save, void *ctx) {
         save_node(c->nodes[i], save, ctx);
     }
     for (size_t i = 0; i < c->nnodes; i++) {
-        if (c->nodes[i]->joined) {
-            save(AT_SAVED_JOINED, c->nodes[i]->id, 0, NULL, 0, ctx);
+        const at_node *n = c->nodes[i];
+        if (n->joined) {
+            save(AT_SAVED_JOINED, n->id, 0, NULL, 0, ctx);
+        }
+        if (n->trusted_by[0]) {
+            save(AT_SAVED_TRUSTED, n->id, 0, (const uint8_t *)n->trusted_by, strlen(n->trusted_by), ctx);
         }
     }
     if (c->chain.n) {
@@ -88,6 +93,9 @@ void at_cluster_save(const at_cluster *c, at_save_cb save, void *ctx) {
     }
     if (c->recovering) {
         save(AT_SAVED_RECOVERING, "", 1, NULL, 0, ctx);
+    }
+    if (c->history.len) {
+        save(AT_SAVED_HISTORY, "", 0, c->history.data, c->history.len, ctx);
     }
     for (size_t i = 0; i < c->ntasks; i++) {
         save_task(c->tasks[i], save, ctx);
@@ -157,6 +165,8 @@ static int load_task(at_cluster *c, const uint8_t *data, size_t len) {
     t->stop            = m.stop;
     t->health          = m.health;
     t->unseen          = m.unseen;
+    t->by_made         = m.by_made;
+    snprintf(t->by, sizeof t->by, "%s", m.by);
     at_cluster_load_state(t, m.state, m.message);
     at_arena_free(&arena);
     return 1;
@@ -217,6 +227,45 @@ static int load_joined(const at_cluster *c, const char *id) {
 }
 
 /**
+ * Loads that an admin trusts an unverified node.
+ *
+ * @param c    the cluster
+ * @param id   the node
+ * @param by   the admin, not ending in a zero
+ * @param len  its length
+ * @return     nonzero if it is valid
+ */
+static int load_trusted(const at_cluster *c, const char *id, const uint8_t *by, size_t len) {
+    at_node *n = at_cluster_node(c, id);
+    if (!n || !len || len > AT_ID_MAX) {
+        return 0;
+    }
+    memcpy(n->trusted_by, by, len);
+    n->trusted_by[len] = 0;
+    return 1;
+}
+
+/**
+ * Loads the blocks that the last recovery started from.
+ *
+ * @param c     the cluster
+ * @param data  an encoded at_block_set
+ * @param len   its length
+ * @return      nonzero if it is valid
+ */
+static int load_history(at_cluster *c, const uint8_t *data, size_t len) {
+    at_arena     arena = { 0 };
+    at_block_set m;
+    int          ok = at_decode_block_set(&arena, data, len, &m) == AT_OK;
+    if (ok) {
+        c->history.len = 0;
+        at_buf_add(&c->history, data, len);
+    }
+    at_arena_free(&arena);
+    return ok;
+}
+
+/**
  * Loads a part of a saved cluster.
  *
  * @param c     the cluster, empty before the first part
@@ -262,6 +311,10 @@ int at_cluster_load(at_cluster *c, int kind, const char *id, uint64_t num, const
         return 1;
     case AT_SAVED_JOINED:
         return load_joined(c, id);
+    case AT_SAVED_TRUSTED:
+        return load_trusted(c, id, data, len);
+    case AT_SAVED_HISTORY:
+        return load_history(c, data, len);
     default:
         return 0;
     }

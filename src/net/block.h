@@ -22,6 +22,7 @@ int            at_block_in_time(const at_block *b, const at_signer *who, uint64_
 int            at_block_set_hash(const at_block_set *s, uint8_t hash[AT_HASH]);
 int            at_block_set_fits(const at_block_set *s);
 int            at_block_history(at_tls *tls, const char *cluster, const at_block_set *sets, size_t n, uint64_t now, at_block_set *out, uint32_t *records);
+int            at_block_set_blocks(const at_block_set *s, const char *id, uint64_t made);
 void           at_block_set_free(at_block_set *s);
 
 #endif

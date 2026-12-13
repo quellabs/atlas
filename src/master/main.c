@@ -12,6 +12,7 @@
 #include "master/logins.h"
 #include "master/replica.h"
 #include "net/block.h"
+#include "net/proof.h"
 #include "net/instance.h"
 #include "net/seal.h"
 #include "upgrade/install.h"
@@ -34,24 +35,26 @@
 
 /* Their numbers are saved, so they never change. */
 enum record {
-    R_ADMIT = 2,   /* id; num = requested epoch; data = role, nonce */
-    R_NODE_UP,     /* id; data = node_report */
-    R_NODE_DOWN,   /* id */
-    R_NODE_LOST,   /* id */
-    R_TASK_STATUS, /* id = node; data = task_status */
-    R_CLAIM,       /* id = owner; num = epoch; data = claim */
-    R_TASK_STOP,   /* num = epoch, or 0 if not fenced: an admin; data = task_ref */
-    R_TASK_SEEN,   /* num = epoch; data = task_ref */
-    R_DOCUMENT,    /* id = name; num = nonce; data = the document */
-    R_SECRET,      /* as R_DOCUMENT */
-    R_VERSION,     /* num = the AT_STATE_VERSION of the records after it */
-    R_REMOVE,      /* id = a manager; num = nonce */
-    R_BLOCK,       /* num = nonce; data = block */
-    R_ADOPT,       /* id = node; data = task_start, of a task that it has */
-    R_NODE_REMOVE, /* id; num = nonce */
-    R_RECOVERY,    /* num = the AT_STATE_VERSION from here on; data = the instance's chain: see docs/recovery.md */
-    R_RECOVERED,   /* num = nonce: claims may be made again */
-    R_SAVED = 100  /* this and higher: a part of a snapshot, plus its at_saved_kind */
+    R_ADMIT = 2,       /* id; num = requested epoch; data = role, nonce */
+    R_NODE_UP,         /* id; data = node_report */
+    R_NODE_DOWN,       /* id */
+    R_NODE_LOST,       /* id */
+    R_TASK_STATUS,     /* id = node; data = task_status */
+    R_CLAIM,           /* id = owner; num = epoch; data = claim */
+    R_TASK_STOP,       /* num = epoch, or 0 if not fenced: an admin; data = task_ref */
+    R_TASK_SEEN,       /* num = epoch; data = task_ref */
+    R_DOCUMENT,        /* id = name; num = nonce; data = the document */
+    R_SECRET,          /* as R_DOCUMENT */
+    R_VERSION,         /* num = the AT_STATE_VERSION of the records after it */
+    R_REMOVE,          /* id = a manager; num = nonce */
+    R_BLOCK,           /* num = nonce; data = an at_block_set of the block, with the admin's certificate */
+    R_ADOPT,           /* id = node; data = an at_adopt, of a task that it has */
+    R_NODE_REMOVE,     /* id; num = nonce */
+    R_RECOVERY,        /* num = the AT_STATE_VERSION from here on; data = an at_recovered: see docs/recovery.md */
+    R_RECOVERED,       /* num = nonce: claims may be made again */
+    R_NODE_UNVERIFIED, /* id; data = node_report: it cannot show where its containers come from */
+    R_TRUST,           /* id = an unverified node; num = nonce; data = the admin who trusts it */
+    R_SAVED = 100      /* this and higher: a part of a snapshot, plus its at_saved_kind */
 };
 
 /* A connected peer. */
@@ -59,10 +62,14 @@ typedef struct link {
     struct link *next;
     at_peer     *peer;
     int          role;
-    uint64_t     nonce;    /* matches a pending peer to its R_ADMIT */
-    int          reported; /* worker: sent its node report */
-    int          asked;    /* worker: is to send its tasks, and then that report again */
-    int          held;     /* worker: has containers, and cannot show where they come from */
+    uint64_t     nonce;      /* matches a pending peer to its R_ADMIT */
+    int          reported;   /* worker: sent its node report */
+    int          asked;      /* worker: is to send its tasks, and then that report again */
+    int          unverified; /* worker: cannot show where some of its containers come from */
+    int          trusted;    /* worker: an admin trusts it; its tasks are taken over without proof */
+    at_buf      *records;    /* worker, once asked: the tasks that it sent, each an at_task_proof */
+    size_t       nrecords;
+    at_buf       report; /* worker, while unverified: its last report */
     int          watching;
     int          blocked;                /* it is being disconnected: its certificate does not count any more */
     char         logs_of[AT_ID_MAX + 1]; /* the node it waits for, for the output of a task; or "" */
@@ -174,17 +181,36 @@ static link *find_worker(const char *node) {
 }
 
 /**
- * Tells a task's worker to start it, if the worker is connected.
+ * Tells a task's worker to start it, if the worker is connected, with the
+ * proof that we gave it to that node: see docs/recovery.md. We sign it when
+ * we send it, as a signature differs each time, and every master must apply
+ * the claim alike.
  *
  * @param t  the task
  */
 static void send_start(const at_cluster_task *t) {
-    link  *l = find_worker(t->node->id);
-    at_buf b = { 0 };
-    if (l && at_encode_task_start(&b, &t->spec) == AT_OK) {
+    static uint8_t signature[AT_MAX_SIGNATURE];
+    link          *l = find_worker(t->node->id);
+    at_buf         b = { 0 }, own = { 0 };
+    at_task_proof  m = {
+        t->spec, at_replica_members(replica)->cluster, { NULL, 0 },
+          NULL, 0
+    };
+    if (!l) {
+        return;
+    }
+
+    if (tls_dir && at_cert_read(tls_dir, &own)) {
+        at_cert cert = { own.data, (uint32_t)own.len };
+        if (!at_proof_sign(&m, at_net_cluster(net), t->node->id, &cert, tls_dir, signature)) {
+            at_log("warning: cannot sign task %s/%s with our key: after a recovery it cannot be taken over", t->spec.owner, t->spec.task.id);
+        }
+    }
+    if (at_encode_task_proof(&b, &m) == AT_OK) {
         at_peer_send(l->peer, AT_MSG_TASK_START, 0, &b);
     }
     at_buf_free(&b);
+    at_buf_free(&own);
 }
 
 /**
@@ -295,7 +321,8 @@ static int encode_task(at_buf *b, const at_cluster_task *t) {
         t->spec.task.resources,
         t->stop != 0,
         t->spec.task.ports,
-        t->spec.task.nports
+        t->spec.task.nports,
+        (uint8_t)at_cluster_doubtful(cluster, t)
     };
     return at_encode_task_info(b, &m) == AT_OK;
 }
@@ -603,9 +630,9 @@ static void apply_node_up(const at_record *r) {
  * @param r  the record
  */
 static void apply_adopt(const at_record *r) {
-    at_arena      arena = { 0 };
-    at_task_start m;
-    if (at_decode_task_start(&arena, r->data, r->len, &m) == AT_OK) {
+    at_arena arena = { 0 };
+    at_adopt m;
+    if (at_decode_adopt(&arena, r->data, r->len, &m) == AT_OK) {
         at_cluster_adopt(cluster, r->id, &m);
 
         at_node *n = at_cluster_node(cluster, r->id);
@@ -614,6 +641,43 @@ static void apply_adopt(const at_record *r) {
         }
     }
     at_arena_free(&arena);
+}
+
+static void send_outcome(const link *l, uint16_t type, uint64_t request, int ok, const char *message);
+
+/**
+ * Applies R_NODE_UNVERIFIED: a worker cannot show where its containers come
+ * from, after a recovery. Its node waits for an admin.
+ *
+ * @param r  the record
+ */
+static void apply_unverified(const at_record *r) {
+    at_arena       arena = { 0 };
+    at_node_report report;
+    if (at_decode_node_report(&arena, r->data, r->len, &report) == AT_OK) {
+        at_cluster_node_unverified(cluster, r->id, &report);
+    }
+    at_arena_free(&arena);
+}
+
+/**
+ * Applies R_TRUST: an admin trusts an unverified node, and tells that admin.
+ *
+ * @param r  the record
+ */
+static void apply_trust(const at_record *r) {
+    char by[AT_ID_MAX + 1] = "";
+    if (r->len <= AT_ID_MAX) {
+        memcpy(by, r->data, r->len);
+        by[r->len] = 0;
+    }
+    at_cluster_trust(cluster, r->id, by);
+    at_log("%s trusts node %s: its containers are taken over without proof", by, r->id);
+    for (const link *l = links; l; l = l->next) {
+        if (l->nonce == r->num) {
+            send_outcome(l, AT_MSG_NODE_TRUST, 0, 1, "");
+        }
+    }
 }
 
 /**
@@ -832,6 +896,27 @@ static int read_block(const uint8_t *data, size_t len, at_arena *arena, at_block
 }
 
 /**
+ * Tells watchers of the tasks that were taken over with the proof of a master
+ * that is blocked now, and warns about them: an admin should look at them.
+ * They stay: see docs/recovery.md.
+ *
+ * @param id  the ID that was blocked or unblocked
+ */
+static void doubt_tasks(const char *id) {
+    int leading = replica && at_replica_leading(replica);
+    for (size_t i = 0; i < cluster->ntasks; i++) {
+        const at_cluster_task *t = cluster->tasks[i];
+        if (strcmp(t->by, id) != 0) {
+            continue;
+        }
+        on_task_changed(t, NULL);
+        if (leading && at_cluster_doubtful(cluster, t) && !at_task_final(t->state)) {
+            at_log("warning: task %s/%s was taken over with the proof of master %s, which is blocked now: look at it", t->spec.owner, t->spec.task.id, id);
+        }
+    }
+}
+
+/**
  * Applies R_BLOCK: blocks certificates, or undoes that, and tells whoever
  * wanted it. From here on they are of no use, also to those who are connected.
  *
@@ -848,6 +933,7 @@ static void apply_block(const at_record *r) {
         return;
     }
     at_cluster_block(cluster, &m, &set.blocks[0], &set.certs[0]);
+    doubt_tasks(m.id);
     size_t n = disconnect_blocked();
     if (r->num == blocking) {
         blocking = 0;
@@ -873,12 +959,16 @@ static void apply_block(const at_record *r) {
 }
 
 /**
- * Replaces the blocks by the history that a recovery starts from. Every master
- * finds the same in it: what is valid depends on the CA alone.
+ * Replaces the blocks by the history that a recovery starts from, and keeps
+ * that: task proofs are checked against it. Every master finds the same in it:
+ * what is valid depends on the CA alone.
  *
  * @param history  the history
  */
 static void start_history(const at_block_set *history) {
+    if (at_encode_block_set(&cluster->history, history) != AT_OK) {
+        at_die("the journal holds a block history that is not valid");
+    }
     at_cluster_clear_blocks(cluster);
     for (uint32_t i = 0; i < history->nblocks; i++) {
         const at_block *b    = &history->blocks[i];
@@ -1065,6 +1155,12 @@ static void on_commit(const at_record *r, void *ctx) {
     case R_ADOPT:
         apply_adopt(r);
         break;
+    case R_NODE_UNVERIFIED:
+        apply_unverified(r);
+        break;
+    case R_TRUST:
+        apply_trust(r);
+        break;
     case R_NODE_DOWN:
         at_cluster_node_down(cluster, r->id);
         if ((n = at_cluster_node(cluster, r->id)) != NULL) {
@@ -1206,32 +1302,216 @@ static void ask_records(link *l) {
 }
 
 /**
+ * Forgets what a worker sent of its tasks, and its report.
+ *
+ * @param l  its link
+ */
+static void forget_records(link *l) {
+    for (size_t i = 0; i < l->nrecords; i++) {
+        at_buf_free(&l->records[i]);
+    }
+    free(l->records);
+    l->records  = NULL;
+    l->nrecords = 0;
+    at_buf_free(&l->report);
+}
+
+/**
  * Decides whether a worker's report has to wait: its node has containers, and
- * has not joined this instance since it was recovered. One that comes from an
- * instance before ours is asked for its tasks first. One that cannot show
- * where it comes from is not taken over: anyone with a worker's certificate
- * could make up tasks of any manager. Nor does it count as up, or managers
- * would see its tasks as gone.
+ * has not joined this instance since it was recovered. It is asked for its
+ * tasks first, and reports again after them.
  *
  * @param l  its link
  * @param m  its report
- * @return   nonzero if it has to; it may report again
+ * @return   nonzero if it has to
  */
 static int must_wait(link *l, const at_node_report *m) {
-    const char        *id = at_peer_id(l->peer);
-    const at_node     *n  = at_cluster_node(cluster, id);
-    const at_instance *in = at_peer_instance(l->peer);
+    const char    *id = at_peer_id(l->peer);
+    const at_node *n  = at_cluster_node(cluster, id);
     if (!cluster->chain.n || (n && n->joined) || l->asked || !m->ntasks) {
         return 0;
     }
-    if (is_before(in->instance) || is_before(in->from)) {
-        at_log("node %s has %u containers; taking them over", id, (unsigned)m->ntasks);
-        ask_records(l);
-    } else if (!l->held) {
-        at_log("warning: node %s has %u containers, and cannot show that they come from this cluster: they are not taken over, and the node is not up", id,
-               (unsigned)m->ntasks);
-        l->held = 1;
+    at_log("node %s has %u containers; taking them over", id, (unsigned)m->ntasks);
+    ask_records(l);
+    return 1;
+}
+
+/**
+ * Says why a task that a worker sent cannot be taken over: see
+ * docs/recovery.md. The worker must come from an instance before ours, and the
+ * task must have the proof of a master of this cluster, made for this node.
+ * That master's certificate must be valid now, and not blocked by the history
+ * that the recovery started from; blocks that came after do not count.
+ *
+ * @param l    the worker's link
+ * @param m    the task
+ * @param who  set to the master that signed it
+ * @return     NULL, or why not
+ */
+static const char *check_record(const link *l, const at_task_proof *m, at_signer *who) {
+    const at_instance *in      = at_peer_instance(l->peer);
+    uint64_t           current = at_replica_members(replica)->cluster;
+    at_arena           arena   = { 0 };
+    at_block_set       history = { 0 };
+    const char        *why     = NULL;
+    if (!is_before(in->instance) && !is_before(in->from)) {
+        why = "its worker cannot show that it comes from an instance of this cluster";
+    } else if (!at_proof_check(at_net_tls(net), at_net_cluster(net), at_peer_id(l->peer), m, who)) {
+        why = "it has no valid proof that a master of this cluster gave it to this node";
+    } else if ((uint64_t)time(NULL) > who->expires) {
+        why = "the certificate of the master that signed it has expired";
+    } else if (m->instance != current && !is_before(m->instance)) {
+        why = "a master of another instance signed it";
+    } else if (at_decode_block_set(&arena, cluster->history.data, cluster->history.len, &history) == AT_OK && at_block_set_blocks(&history, who->id, who->made)) {
+        why = "the master that signed it was blocked when the cluster was recovered";
     }
+    at_arena_free(&arena);
+    return why;
+}
+
+/**
+ * Records that a node has a task, which is taken over.
+ *
+ * @param node  the node
+ * @param m     the task, and whose proof it had
+ */
+static void commit_adopt(const char *node, const at_adopt *m) {
+    at_buf b = { 0 };
+    if (at_encode_adopt(&b, m) == AT_OK) {
+        commit(R_ADOPT, node, 0, b.data, b.len);
+    }
+    at_buf_free(&b);
+}
+
+/**
+ * Takes over a task that a worker sent, if it may be. One that cannot be makes
+ * its node unverified, unless an admin trusts it. One that is known already
+ * is left alone.
+ *
+ * @param l  the worker's link
+ * @param m  the task
+ */
+static void take_record(link *l, const at_task_proof *m) {
+    const char            *node  = at_peer_id(l->peer);
+    const at_node         *n     = at_cluster_node(cluster, node);
+    const at_cluster_task *known = at_cluster_find_task(cluster, m->start.owner, m->start.task.id);
+    at_adopt               a     = { m->start, "", 0 };
+    at_signer              who;
+    if (known) {
+        if (strcmp(known->node->id, node) != 0) {
+            at_log("warning: node %s has a container of task %s/%s, which node %s has: it is left alone", node, m->start.owner, m->start.task.id, known->node->id);
+        }
+        return;
+    }
+    if (l->trusted || (n && n->trusted_by[0])) {
+        commit_adopt(node, &a);
+        return;
+    }
+
+    const char *why = check_record(l, m, &who);
+    if (why) {
+        at_log("warning: task %s/%s on node %s is not taken over: %s", m->start.owner, m->start.task.id, node, why);
+        l->unverified = 1;
+        return;
+    }
+    a.by      = who.id;
+    a.by_made = who.made;
+    if (at_cluster_is_blocked(cluster, who.id, who.made)) {
+        at_log("warning: task %s/%s on node %s is taken over, but master %s, which signed it, was blocked after the recovery: look at it", m->start.owner, m->start.task.id, node, who.id);
+    }
+    commit_adopt(node, &a);
+}
+
+/**
+ * Handles a task that a worker sent after we asked, and keeps it in case an
+ * admin trusts the node.
+ *
+ * @param l      the worker's link
+ * @param f      the message, an at_task_proof
+ * @param arena  owns what is decoded
+ * @return       0 if the message is not acceptable
+ */
+static int got_record(link *l, const at_frame *f, at_arena *arena) {
+    at_task_proof m;
+    if (f->len > AT_MAX_RECORD || at_decode_task_proof(arena, f->data, f->len, &m) != AT_OK) {
+        return 0;
+    }
+    /* After the report it is the answer to a question that we asked twice. */
+    if (l->reported) {
+        return 1;
+    }
+    if (l->nrecords < AT_MAX_REPORTED_TASKS) {
+        l->records = at_xrealloc(l->records, (l->nrecords + 1) * sizeof *l->records);
+        at_buf *b  = &l->records[l->nrecords++];
+        *b         = (at_buf){ 0 };
+        at_buf_add(b, f->data, f->len);
+    }
+    take_record(l, &m);
+    return 1;
+}
+
+/**
+ * Checks whether a worker sent a task for a container.
+ *
+ * @param l      its link
+ * @param s      a container, from its report
+ * @param arena  owns what is decoded
+ * @return       nonzero if it did
+ */
+static int has_record(const link *l, const at_task_status *s, at_arena *arena) {
+    for (size_t i = 0; i < l->nrecords; i++) {
+        at_task_proof m;
+        if (at_decode_task_proof(arena, l->records[i].data, l->records[i].len, &m) == AT_OK && strcmp(m.start.owner, s->task.owner) == 0 && strcmp(m.start.task.id, s->task.id) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/**
+ * Counts the containers that run and do not say which task they are: their
+ * label is missing, or of an older version. Managers would see them as gone
+ * if the node were up.
+ *
+ * @param l  the worker's link
+ * @param m  its report
+ * @return   how many
+ */
+static uint32_t count_unknown(const link *l, const at_node_report *m) {
+    at_arena arena = { 0 };
+    uint32_t n     = 0;
+    for (uint32_t i = 0; i < m->ntasks; i++) {
+        const at_task_status *s = &m->tasks[i];
+        if (s->state == AT_TASK_RUNNING && !at_cluster_find_task(cluster, s->task.owner, s->task.id) && !has_record(l, s, &arena)) {
+            n++;
+        }
+    }
+    at_arena_free(&arena);
+    return n;
+}
+
+/**
+ * Decides, after a worker sent its tasks and reported again, whether its node
+ * waits for an admin: it cannot show where some of its containers come from.
+ * If so, records that. See docs/recovery.md.
+ *
+ * @param l  its link
+ * @param f  its report
+ * @param m  that, decoded
+ * @return   nonzero if it waits
+ */
+static int hold(link *l, const at_frame *f, const at_node_report *m) {
+    const char    *id = at_peer_id(l->peer);
+    const at_node *n  = at_cluster_node(cluster, id);
+    if (!l->asked || l->trusted || (n && n->trusted_by[0]) || (!l->unverified && !count_unknown(l, m))) {
+        return 0;
+    }
+
+    at_log("warning: node %s cannot show where all its containers come from; it is unverified until an admin decides: atlas nodes trust %s", id, id);
+    l->unverified = 1;
+    l->report.len = 0;
+    at_buf_add(&l->report, f->data, f->len);
+    commit(R_NODE_UNVERIFIED, id, 0, f->data, f->len);
     return 1;
 }
 
@@ -1837,6 +2117,109 @@ static int remove_node(const link *l, const at_frame *f, at_arena *arena) {
 }
 
 /**
+ * Finds the worker of an unverified node, which says what it has.
+ *
+ * @param node  the node
+ * @param why   set to why there is none
+ * @return      its link, or NULL
+ */
+static link *unverified_worker(const char *node, const char **why) {
+    const at_node *n = at_cluster_node(cluster, node);
+    link          *w = find_worker(node);
+    if (!n || n->status != AT_NODE_UNVERIFIED) {
+        *why = "the node is not unverified";
+    } else if (!w || !w->unverified || !w->report.len) {
+        *why = "its worker is not connected; it has to be, to say what it has";
+    }
+    return *why ? NULL : w;
+}
+
+/**
+ * Lists the tasks that trusting a node would take over: those that its
+ * worker sent, and that we do not know yet.
+ *
+ * @param w      the worker's link
+ * @param arena  owns what is decoded
+ * @param out    set to the list; its tasks are to be freed
+ */
+static void list_records(const link *w, at_arena *arena, at_trust_list *out) {
+    at_node_report report;
+    out->tasks = at_xcalloc(w->nrecords + 1, sizeof *out->tasks);
+    for (size_t i = 0; i < w->nrecords; i++) {
+        at_task_proof m;
+        if (at_decode_task_proof(arena, w->records[i].data, w->records[i].len, &m) == AT_OK && !at_cluster_find_task(cluster, m.start.owner, m.start.task.id)) {
+            out->tasks[out->ntasks++] = m.start;
+        }
+    }
+    if (at_decode_node_report(arena, w->report.data, w->report.len, &report) == AT_OK) {
+        out->others = count_unknown(w, &report);
+    }
+}
+
+/**
+ * Tells an admin which containers trusting a node would take over.
+ *
+ * @param l      the admin's link
+ * @param f      the message, an at_document named after the node
+ * @param arena  owns what is decoded
+ * @return       0 if the message is not acceptable
+ */
+static int list_containers(const link *l, const at_frame *f, at_arena *arena) {
+    at_document   m;
+    at_trust_list list = { "", NULL, 0, 0 };
+    const char   *why  = NULL;
+    if (at_decode_document(arena, f->data, f->len, &m) != AT_OK) {
+        return 0;
+    }
+
+    const link *w = unverified_worker(m.name, &why);
+    if (w) {
+        list_records(w, arena, &list);
+    } else {
+        list.why = why;
+    }
+    at_buf b = { 0 };
+    if (at_encode_trust_list(&b, &list) == AT_OK) {
+        at_peer_send(l->peer, AT_MSG_NODE_CONTAINERS, f->request_id, &b);
+    }
+    at_buf_free(&b);
+    free(list.tasks);
+    return 1;
+}
+
+/**
+ * Trusts an unverified node, as an admin says: its containers become tasks of
+ * this cluster without proof, and the node is up. See docs/recovery.md. The
+ * worker is asked again, so that what is taken over is what it has now.
+ *
+ * @param l      the admin's link
+ * @param f      the message, an at_document named after the node
+ * @param arena  owns what is decoded
+ * @return       0 if the message is not acceptable
+ */
+static int trust_node(const link *l, const at_frame *f, at_arena *arena) {
+    at_document m;
+    const char *why = NULL;
+    const char *by  = at_peer_id(l->peer);
+    if (at_decode_document(arena, f->data, f->len, &m) != AT_OK) {
+        return 0;
+    }
+    link *w = unverified_worker(m.name, &why);
+    if (!w) {
+        send_outcome(l, AT_MSG_NODE_TRUST, f->request_id, 0, why);
+        return 1;
+    }
+
+    /* Recorded first, so that a leader that takes over after a crash still knows. */
+    commit(R_TRUST, m.name, l->nonce, by, strlen(by));
+    w->trusted    = 1;
+    w->unverified = 0;
+    forget_records(w);
+    ask_records(w);
+    return 1;
+}
+
+/**
  * Tells someone why they do not get the output of a task.
  *
  * @param l    the link of who asked for it
@@ -2374,6 +2757,12 @@ static int from_admin(link *l, const at_frame *f, at_arena *arena) {
     if (f->type == AT_MSG_NODE_REMOVE) {
         return remove_node(l, f, arena);
     }
+    if (f->type == AT_MSG_NODE_CONTAINERS) {
+        return list_containers(l, f, arena);
+    }
+    if (f->type == AT_MSG_NODE_TRUST) {
+        return trust_node(l, f, arena);
+    }
     if (f->type == AT_MSG_LOGIN_SET) {
         return set_login(l, f, arena);
     }
@@ -2510,6 +2899,7 @@ static void on_close(at_peer *p, int reason, void *ctx) {
     if (l->role == AT_ROLE_WORKER) {
         stop_login_checks(at_peer_id(p));
     }
+    forget_records(l);
     at_buf_free(&l->login);
     free(l);
 }
@@ -2530,28 +2920,21 @@ static int from_worker(link *l, const at_frame *f, at_arena *arena) {
         if (f->len > AT_MAX_RECORD || at_decode_node_report(arena, f->data, f->len, &m) != AT_OK) {
             return 0;
         }
-        if (!must_wait(l, &m)) {
+        if (!must_wait(l, &m) && !hold(l, f, &m)) {
             l->reported = 1;
+            forget_records(l);
             commit(R_NODE_UP, id, 0, f->data, f->len);
         }
         return 1;
     }
     if (f->type == AT_MSG_TASK_RECORD && l->asked) {
-        at_task_start m;
-        if (f->len > AT_MAX_RECORD || at_decode_task_start(arena, f->data, f->len, &m) != AT_OK) {
-            return 0;
-        }
-        /* After the report it is the answer to a question that we asked twice. */
-        if (!l->reported) {
-            commit(R_ADOPT, id, 0, f->data, f->len);
-        }
-        return 1;
+        return got_record(l, f, arena);
     }
     if (f->type == AT_MSG_BLOCK_SET) {
         take_late_blocks(l, f);
         return 1;
     }
-    if (f->type == AT_MSG_TASK_STATUS && (l->asked || l->held) && !l->reported) {
+    if (f->type == AT_MSG_TASK_STATUS && l->asked && !l->reported) {
         return 1; /* its next report tells */
     }
     if (f->type == AT_MSG_TASK_STATUS && l->reported) {

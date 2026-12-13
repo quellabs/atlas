@@ -58,7 +58,7 @@ static at_view_task *copy(const char *hash, const char *name, const char *on, ui
     at_resources   r      = { 100, 64 * MB };
     at_task_ref    ref    = { "services", id };
     at_task_status status = { ref, task_state, 0, "", health };
-    at_task_info   info   = { 1, status, "web", on, "nginx", r, 0, NULL, 0 };
+    at_task_info   info   = { 1, status, "web", on, "nginx", r, 0, NULL, 0, 0 };
     at_buf         b      = { 0 };
     CHECK(at_encode_task_info(&b, &info) == AT_OK);
     at_frame      f = { AT_MSG_TASK, 0, 0, b.data, b.len };
@@ -447,6 +447,8 @@ static void test_status(void) {
     CHECK(status_is(AT_STATUS_WELL, 2, "running"));
     node("n2", AT_NODE_DOWN, 0);
     CHECK(status_is(AT_STATUS_BUSY, 2, "node n2"));
+    node("n2", AT_NODE_UNVERIFIED, 0);
+    CHECK(status_is(AT_STATUS_STUCK, 2, "node n2 is unverified: atlas nodes trust n2"));
     node("n2", AT_NODE_UP, 0);
 
     /* One fails, and is not made good by the next that merely starts. */

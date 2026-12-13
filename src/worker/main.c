@@ -1073,15 +1073,15 @@ static void on_ready(at_client *c, void *ctx) {
  */
 static void handle_start(const at_frame *f) {
     at_arena      arena = { 0 };
-    at_task_start m;
-    if (at_decode_task_start(&arena, f->data, f->len, &m) != AT_OK) {
+    at_task_proof m;
+    if (at_decode_task_proof(&arena, f->data, f->len, &m) != AT_OK) {
         at_log("ignoring a bad start message");
         at_arena_free(&arena);
         return;
     }
-    task *t = find_task(m.owner, m.task.id);
+    task *t = find_task(m.start.owner, m.start.task.id);
     if (!t) {
-        t = add_task(m.owner, m.task.id);
+        t = add_task(m.start.owner, m.start.task.id);
     }
     if (t->state == AT_TASK_CLAIMED || t->busy || at_task_final(t->state) || t->state == AT_TASK_RUNNING) {
         at_arena_free(&arena); /* already handled; our report says where it is */
@@ -1090,9 +1090,9 @@ static void handle_start(const at_frame *f) {
     /* New, or created by a previous run of this worker but never started. */
     at_arena_free(&t->arena);
     t->arena = arena;
-    t->spec  = m.task;
+    t->spec  = m.start.task;
     free(t->record);
-    t->record = at_label_write(t->owner, &t->spec);
+    t->record = at_label_write(&m);
     if (!t->state) {
         t->state = AT_TASK_CLAIMED;
     }

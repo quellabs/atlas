@@ -54,6 +54,7 @@ add_library(atlas_net STATIC
   src/core/util.c
   src/core/view.c
   src/net/block.c
+  src/net/proof.c
   src/net/cert.c
   src/net/frame.c
   src/net/instance.c
@@ -89,6 +90,7 @@ add_executable(atlas
   src/worker/login.c
   src/worker/main.c
   src/worker/label.c
+  src/cli/ask.c
   src/cli/init.c
   src/cli/recover.c
   src/cli/config.c

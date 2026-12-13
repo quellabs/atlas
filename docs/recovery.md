@@ -1,12 +1,7 @@
 # Recovery
 
-This is a design, of which part is built: the census, the statement, `RECOVERY` and `RECOVERED`,
-refusing claims while recovering, taking over the containers of workers that lie on the chain
-([how](worker.md#when-the-masters-have-lost-everything)), and [signed blocks](#blocks) with the block
-history. Not built yet: task proofs, unverified nodes and `atlas nodes trust`, which for now leave a
-worker that cannot show where it comes from held: not up, and nothing taken over; and
-[what managers are told](#what-managers-are-told), so the supervisor claims again every second while
-claims are refused.
+This is a design, of which all is built except [what managers are told](#what-managers-are-told):
+for now the supervisor claims again every second while claims are refused.
 
 If most masters are lost for good, the cluster cannot decide anything any more. Recovery makes one
 master lead again, as a new **instance** of the same cluster. The containers keep running all the time.
@@ -260,20 +255,25 @@ So in an instance that was recovered (generation 1 or higher), a node that has n
 instance, and whose worker cannot show where it comes from, becomes **unverified** if it has any Atlas
 containers:
 
-- Its containers are not taken over.
+- The containers that it cannot show are not taken over. Those with a valid proof are.
 - It is not up: managers see it as `unverified`, and its tasks as unknown, never as absent. Nothing can be
-  placed there.
-- An admin decides: `atlas nodes trust NODE`, or the machine is switched off, or its containers are
-  removed and it is re-enrolled with `--leave`.
+  placed there. `atlas status` says that a service with a copy there is stuck until a person decides,
+  so `atlas deploy` does not wait for it.
+- An admin decides: `atlas nodes trust NODE`, or the machine is switched off and removed with
+  `atlas nodes remove NODE`, or its containers are removed and it is re-enrolled with `--leave`.
+- It stays unverified when its worker disconnects: it is never declared lost, so its tasks are not.
 
 `atlas nodes trust NODE` first shows every container that the worker reports, with its owner and task,
+and how many do not say which task they are (those stay as they are, and run on unmanaged),
 and says what trusting means: **these containers become tasks of this cluster, because you say so.**
 Nothing shows that they belong to its history. A worker from another chain may bring tasks of a forked
 cluster; one whose `cluster.json` was lost has lost exactly what would have fenced it off from its old
 instance. So first make sure that the other side is not active any more, and that these containers may
-run here. After you confirm, the master records that you trust it (`TRUST`, with your name), and takes
-over its containers as in step 4, without the proof of the next section: your word takes its place. Every
-other check is made, and a task that is known already is left alone. Then the node is up.
+run here. After you confirm (or with `--yes`), the master records that you trust it (`TRUST`, with your name),
+and takes over its containers as in step 4, without the proof of the next section: your word takes its
+place. Every other check is made, and a task that is known already is left alone. Then the node is up.
+Its worker must be connected, as only it says what it has. What is taken over is what it reports when
+you confirm, which may differ from what was shown if containers ended in between.
 
 A node without any Atlas containers is up as usual. That is a choice about what a worker's certificate
 is trusted with, and it is the same as now: a worker is trusted to say **what Docker has on its own
@@ -310,9 +310,11 @@ What is signed, in the same way as the recovery statement:
 The master checks every `TASK_RECORD` before it records `ADOPT`:
 
 - It decodes, as every message must: a valid task description, valid IDs for the task and its owner.
-- The certificate in `master` is signed by the CA, has the role `master`, and is not blocked, by the
-  blocks of the **recovery history**: those in `RECOVERY`, see [below](#the-boundary). Not by blocks that
-  arrived later. The signature is valid for that certificate.
+- The certificate in `master` is signed by the CA, has the role `master`, is valid now, and is not
+  blocked, by the blocks of the **recovery history**: those in `RECOVERY`, see [below](#the-boundary).
+  Not by blocks that arrived later. The signature is valid for that certificate. A signature does not
+  show when it was made, so a proof from a certificate that has expired is refused: its key could
+  otherwise make up proofs. The tasks that such a master started wait for an admin, as below.
 - `cluster` is this cluster, `instance` is in the chain at or before the current instance, and `node` is
   the reporting worker's, the ID in its certificate.
 - No task with that owner and ID is known yet. If one is, on any node, the record changes nothing. If it
@@ -321,7 +323,9 @@ The master checks every `TASK_RECORD` before it records `ADOPT`:
 
 A record that fails any of these is not taken over, and its worker's node becomes
 [unverified](#workers-that-cannot-show-where-they-come-from), so that its manager sees the task as
-unknown rather than absent. Someone with a stolen worker certificate can then still say that a container
+unknown rather than absent. So does a running container that sends no record: its label is missing,
+or of a version before the proofs. Containers that have ended, or never started, do not make a node
+unverified: nothing of them runs. Someone with a stolen worker certificate can then still say that a container
 exists, but not make it a task of any manager: that takes a master's key. The leader signs when it sends,
 not when the claim is applied: a signature differs each time, and the state of all masters must be the
 same.

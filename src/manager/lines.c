@@ -150,6 +150,9 @@ void at_line_task(at_buf *out, const at_task_info *t) {
     yyjson_mut_obj_add_str(doc, o, "state", at_task_state_name(t->status.state));
     yyjson_mut_obj_add_bool(doc, o, "ended", at_task_final(t->status.state));
     yyjson_mut_obj_add_bool(doc, o, "stopping", t->stopping);
+    if (t->doubtful) {
+        yyjson_mut_obj_add_bool(doc, o, "doubtful", 1);
+    }
     if (t->status.state == AT_TASK_EXITED) {
         yyjson_mut_obj_add_int(doc, o, "exit_code", t->status.exit_code);
     }

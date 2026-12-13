@@ -52,7 +52,7 @@ static void test_telling(void) {
     at_task_info task = {
         1, { { "batch", "j1" }, AT_TASK_RUNNING, 0, "", AT_HEALTH_GOOD },
          "g", "n1", "nginx", { 100, 64 },
-         0, open, 2
+         0, open, 2, 0
     };
     at_line_task(&out, &task);
     CHECK(told("{\"task\":{\"id\":\"j1\",\"owner\":\"batch\",\"group\":\"g\",\"node\":\"n1\",\"image\":\"nginx\",\"cpu\":0.1,\"memory\":64,\"ports\":[\"8080:80\",\"53:53/udp/local\"],"

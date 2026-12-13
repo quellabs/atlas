@@ -81,6 +81,7 @@ void at_cluster_free(at_cluster *c) {
     free(c->documents);
     at_arena_free(&c->chain_arena);
     at_buf_free(&c->chain_data);
+    at_buf_free(&c->history);
     free(c->nodes);
     free(c->tasks);
     at_fence_free(c->fence);
@@ -416,8 +417,9 @@ int at_cluster_recover(at_cluster *c, const uint8_t *chain, size_t len) {
 
     /* No node has joined the new instance yet. */
     for (size_t i = 0; i < c->nnodes; i++) {
-        at_node *n = c->nodes[i];
-        n->joined  = 0;
+        at_node *n       = c->nodes[i];
+        n->joined        = 0;
+        n->trusted_by[0] = 0;
         if (n->status == AT_NODE_UP) {
             n->status = AT_NODE_DOWN;
             node_changed(c, n);
@@ -429,17 +431,17 @@ int at_cluster_recover(at_cluster *c, const uint8_t *chain, size_t len) {
 /**
  * Adds a task that a node already has, before the node has joined an instance
  * that was recovered: see docs/recovery.md. Only then, and only once: a node
- * that has joined has no tasks that we did not give it, and someone with a
- * stolen certificate could make up tasks of any manager. A cluster that was
- * never recovered takes over nothing.
+ * that has joined has no tasks that we did not give it. Whether the task may
+ * be taken over, the leader checked before it recorded this. A cluster that
+ * was never recovered takes over nothing.
  *
- * @param c      the cluster
- * @param id     the node's ID
- * @param start  the task, which is copied
+ * @param c   the cluster
+ * @param id  the node's ID
+ * @param m   the task, which is copied, and whose proof it had
  */
-void at_cluster_adopt(at_cluster *c, const char *id, const at_task_start *start) {
+void at_cluster_adopt(at_cluster *c, const char *id, const at_adopt *m) {
     at_node *n = at_cluster_node(c, id);
-    if (!c->chain.n || (n && n->joined) || at_cluster_find_task(c, start->owner, start->task.id)) {
+    if (!c->chain.n || (n && n->joined) || at_cluster_find_task(c, m->start.owner, m->start.task.id)) {
         return;
     }
 
@@ -447,11 +449,81 @@ void at_cluster_adopt(at_cluster *c, const char *id, const at_task_start *start)
         n         = at_cluster_add_node(c, id, "unknown", "unknown");
         n->status = AT_NODE_DOWN;
     }
-    at_cluster_task *t = at_cluster_add_task(c, n, start);
+    at_cluster_task *t = at_cluster_add_task(c, n, &m->start);
     t->state           = AT_TASK_RUNNING; /* never to be started: we do not know all of it */
-    t->unseen          = strcmp(start->owner, AT_ADMIN_OWNER) != 0;
+    t->unseen          = strcmp(m->start.owner, AT_ADMIN_OWNER) != 0;
+    t->by_made         = m->by_made;
+    snprintf(t->by, sizeof t->by, "%s", m->by);
     task_changed(c, t);
     node_changed(c, n);
+}
+
+/**
+ * Checks whether a task was taken over with the proof of a master that has
+ * been blocked since: an admin should look at it. See docs/recovery.md.
+ *
+ * @param c  the cluster
+ * @param t  the task
+ * @return   nonzero if it was
+ */
+int at_cluster_doubtful(const at_cluster *c, const at_cluster_task *t) {
+    return t->by[0] && at_cluster_is_blocked(c, t->by, t->by_made);
+}
+
+/**
+ * Takes what a node's report says of the node itself, and adds the node if it
+ * is new.
+ *
+ * @param c   the cluster
+ * @param id  its ID
+ * @param r   its report
+ * @return    the node
+ */
+static at_node *describe_node(at_cluster *c, const char *id, const at_node_report *r) {
+    at_node *n = at_cluster_node(c, id);
+    if (!n) {
+        n = at_cluster_add_node(c, id, r->os, r->arch);
+    }
+    snprintf(n->os, sizeof n->os, "%s", r->os);
+    snprintf(n->arch, sizeof n->arch, "%s", r->arch);
+    at_cluster_set_volumes(n, r->volumes, r->nvolumes);
+    snprintf(n->address, sizeof n->address, "%s", r->address ? r->address : "");
+    n->total = r->total;
+    return n;
+}
+
+/**
+ * Notes that a node's worker cannot show where its containers come from,
+ * after a recovery: it waits for an admin. Its tasks are left as they are,
+ * so that managers do not start them again.
+ *
+ * @param c   the cluster
+ * @param id  its ID
+ * @param r   its report
+ */
+void at_cluster_node_unverified(at_cluster *c, const char *id, const at_node_report *r) {
+    const at_node *known = at_cluster_node(c, id);
+    if (known && known->joined) {
+        return;
+    }
+    at_node *n = describe_node(c, id, r);
+    n->status  = AT_NODE_UNVERIFIED;
+    node_changed(c, n);
+}
+
+/**
+ * Notes that an admin trusts an unverified node: its containers are taken
+ * over without proof, until it joins.
+ *
+ * @param c   the cluster
+ * @param id  its ID
+ * @param by  the admin
+ */
+void at_cluster_trust(const at_cluster *c, const char *id, const char *by) {
+    at_node *n = at_cluster_node(c, id);
+    if (n && n->status == AT_NODE_UNVERIFIED) {
+        snprintf(n->trusted_by, sizeof n->trusted_by, "%s", by);
+    }
 }
 
 /**
@@ -480,17 +552,10 @@ static int mentions(const at_node_report *r, const at_cluster_task *t) {
  * @param r   its report
  */
 void at_cluster_node_up(at_cluster *c, const char *id, const at_node_report *r) {
-    at_node *n = at_cluster_node(c, id);
-    if (!n) {
-        n = at_cluster_add_node(c, id, r->os, r->arch);
-    }
-    snprintf(n->os, sizeof n->os, "%s", r->os);
-    snprintf(n->arch, sizeof n->arch, "%s", r->arch);
-    at_cluster_set_volumes(n, r->volumes, r->nvolumes);
-    snprintf(n->address, sizeof n->address, "%s", r->address ? r->address : "");
-    n->total  = r->total;
-    n->status = AT_NODE_UP;
-    n->joined = 1;
+    at_node *n       = describe_node(c, id, r);
+    n->status        = AT_NODE_UP;
+    n->joined        = 1;
+    n->trusted_by[0] = 0;
     node_changed(c, n);
 
     for (uint32_t i = 0; i < r->ntasks; i++) {
@@ -557,11 +622,12 @@ void at_cluster_node_lost(at_cluster *c, const char *id) {
  */
 int at_cluster_remove_node(at_cluster *c, const char *id) {
     at_node *n = at_cluster_node(c, id);
-    if (!n || (n->status != AT_NODE_DOWN && n->status != AT_NODE_LOST)) {
+    if (!n || (n->status != AT_NODE_DOWN && n->status != AT_NODE_LOST && n->status != AT_NODE_UNVERIFIED)) {
         return 0;
     }
 
-    n->status = AT_NODE_REMOVED;
+    n->status        = AT_NODE_REMOVED;
+    n->trusted_by[0] = 0;
     for (size_t i = 0; i < c->ntasks; i++) {
         if (c->tasks[i]->node == n) {
             set_state(c, c->tasks[i], AT_TASK_LOST, -1, "the node was removed");

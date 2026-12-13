@@ -660,6 +660,46 @@ static void x_task_start(codec *x, at_task_start *m) {
 }
 
 /**
+ * Encodes or decodes a task with its proof.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
+static void x_task_proof(codec *x, at_task_proof *m) {
+    x_task_start(x, &m->start);
+    x_u64(x, &m->instance);
+    x_bytes(x, &m->master.data, &m->master.len);
+    x_bytes(x, &m->signature, &m->signature_len);
+    if (!x->err && (m->master.len > AT_MAX_CERT || m->signature_len > AT_MAX_SIGNATURE)) {
+        fail(x, AT_ERR_INVALID);
+    }
+}
+
+/**
+ * Encodes or decodes R_ADOPT.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
+static void x_adopt(codec *x, at_adopt *m) {
+    x_task_start(x, &m->start);
+    x_optional_id(x, &m->by);
+    x_u64(x, &m->by_made);
+}
+
+/**
+ * Encodes or decodes what trusting a node would take over.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
+static void x_trust_list(codec *x, at_trust_list *m) {
+    x_text(x, &m->why);
+    X_LIST(x, m, tasks, ntasks, AT_MAX_REPORTED_TASKS, x_task_start);
+    x_u32(x, &m->others);
+}
+
+/**
  * Encodes or decodes CLAIM.
  *
  * @param x  the codec
@@ -711,7 +751,7 @@ static void x_taken_port(codec *x, at_taken_port *p) {
 static void x_node_info(codec *x, at_node_info *m) {
     x_u64(x, &m->revision);
     x_id(x, &m->id);
-    x_enum(x, &m->status, AT_NODE_UP, AT_NODE_REMOVED);
+    x_enum(x, &m->status, AT_NODE_UP, AT_NODE_UNVERIFIED);
     x_id(x, &m->os);
     x_id(x, &m->arch);
     x_resources(x, &m->total);
@@ -736,6 +776,7 @@ static void x_task_info(codec *x, at_task_info *m) {
     x_resources(x, &m->resources);
     x_enum(x, &m->stopping, 0, 1);
     X_LIST(x, m, ports, nports, AT_MAX_PORTS, x_port);
+    x_enum(x, &m->doubtful, 0, 1);
 }
 
 /**
@@ -766,6 +807,8 @@ static void x_saved_task(codec *x, at_saved_task *m) {
     x_enum(x, &m->stop, 0, 1);
     x_enum(x, &m->unseen, 0, 1);
     x_enum(x, &m->health, AT_HEALTH_UNCHECKED, AT_HEALTH_BAD);
+    x_optional_id(x, &m->by);
+    x_u64(x, &m->by_made);
 }
 
 /**
@@ -1225,3 +1268,6 @@ DEFINE_MESSAGE(block_set)
 DEFINE_MESSAGE(block_list)
 DEFINE_MESSAGE(saved_block)
 DEFINE_MESSAGE(login)
+DEFINE_MESSAGE(task_proof)
+DEFINE_MESSAGE(adopt)
+DEFINE_MESSAGE(trust_list)

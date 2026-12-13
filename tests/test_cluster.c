@@ -385,11 +385,32 @@ static void recover(void) {
     at_buf_free(&b);
 }
 
+static const uint8_t der[] = { 1, 2, 3 }, der2[] = { 4, 5 }; /* certificates; the state does not check them */
+
+static void block_by(const char *id, int blocked, uint64_t until, const uint8_t *cert, size_t len) {
+    at_block      b    = { "prod", id, (uint8_t)blocked, blocked ? until : 0, 6, { 0 }, NULL, 0 };
+    at_block_info info = { id, (uint8_t)blocked, until, "alice", 5, 6 };
+    at_cert       who  = { cert, (uint32_t)len };
+    at_cluster_block(c, &info, &b, &who);
+}
+
+static void block(const char *id, int blocked, uint64_t until) {
+    block_by(id, blocked, until, der, sizeof der);
+}
+
+static void copy_to(int kind, const char *id, uint64_t num, const uint8_t *data, size_t len, void *ctx) {
+    CHECK(at_cluster_load(ctx, kind, id, num, data, len));
+}
+
 static void test_adopting(void) {
     setup();
-    at_placement   p     = place("n3", "a", 500, GB);
-    at_task_start  start = { "web", p.task };
-    at_task_status s     = {
+    at_placement p     = place("n3", "a", 500, GB);
+    at_adopt     start = {
+        { "web", p.task },
+        "m1",
+        7
+    };
+    at_task_status s = {
         { "web", "a" },
         AT_TASK_RUNNING,
         0,
@@ -427,8 +448,14 @@ static void test_adopting(void) {
     CHECK(n->joined && n->status == AT_NODE_UP && n->used_cpu == 500 && n->used_memory == GB);
     CHECK(state("a") == AT_TASK_RUNNING && at_cluster_find_task(c, "web", "a")->unseen);
 
+    /* Who signed its proof is kept; when that master is blocked, it is in doubt. */
+    const at_cluster_task *t = at_cluster_find_task(c, "web", "a");
+    CHECK(!strcmp(t->by, "m1") && t->by_made == 7 && !at_cluster_doubtful(c, t));
+    block("m1", 1, 7);
+    CHECK(at_cluster_doubtful(c, t));
+
     /* One that had ended already. */
-    start.task.id = "e";
+    start.start.task.id = "e";
     at_cluster_adopt(c, "n4", &start);
     s.task.id = "e";
     s.state   = AT_TASK_EXITED;
@@ -436,10 +463,37 @@ static void test_adopting(void) {
     CHECK(state("e") == AT_TASK_EXITED && at_cluster_find_task(c, "web", "e")->ended && at_cluster_node(c, "n4")->used_cpu == 0);
 
     /* One whose container has gone meanwhile. */
-    start.task.id = "g";
+    start.start.task.id = "g";
     at_cluster_adopt(c, "n5", &start);
     up("n5", NULL, 0);
     CHECK(state("g") == AT_TASK_LOST && at_cluster_node(c, "n5")->used_cpu == 0);
+
+    /* A node that cannot show where its containers come from waits, and its tasks stay. */
+    start.start.task.id = "u";
+    at_cluster_adopt(c, "n6", &start);
+    at_node_report report = {
+        "linux", "amd64", { 1000, GB },
+          NULL, 0, NULL, 0, ""
+    };
+    at_cluster_node_unverified(c, "n6", &report);
+    n = at_cluster_node(c, "n6");
+    CHECK(n->status == AT_NODE_UNVERIFIED && !n->joined && state("u") == AT_TASK_RUNNING);
+    CHECK(claim1(3, "n6", "b", 100, GB) == AT_CLAIM_UNKNOWN_NODE);
+
+    /* An admin trusts it until it joins. That is saved. */
+    at_cluster_trust(c, "n6", "alice");
+    at_cluster_events e    = { on_node, on_task, NULL };
+    at_cluster       *copy = at_cluster_create(&e);
+    at_cluster_save(c, copy_to, copy);
+    CHECK(!strcmp(at_cluster_node(copy, "n6")->trusted_by, "alice") && at_cluster_node(copy, "n6")->status == AT_NODE_UNVERIFIED);
+    CHECK(!strcmp(at_cluster_find_task(copy, "web", "a")->by, "m1") && at_cluster_find_task(copy, "web", "a")->by_made == 7);
+    at_cluster_free(copy);
+    up("n6", NULL, 0);
+    CHECK(!n->trusted_by[0] && n->status == AT_NODE_UP);
+
+    /* One that is unverified can be removed. */
+    at_cluster_node_unverified(c, "n7", &report);
+    CHECK(at_cluster_remove_node(c, "n7") && at_cluster_node(c, "n7")->status == AT_NODE_REMOVED);
 }
 
 static void test_forgetting(void) {
@@ -509,23 +563,6 @@ static void test_forgetting(void) {
 static void seen(uint64_t epoch, const char *id) {
     at_task_ref ref = { "web", id };
     at_cluster_task_seen(c, epoch, &ref);
-}
-
-static const uint8_t der[] = { 1, 2, 3 }, der2[] = { 4, 5 }; /* certificates; the state does not check them */
-
-static void block_by(const char *id, int blocked, uint64_t until, const uint8_t *cert, size_t len) {
-    at_block      b    = { "prod", id, (uint8_t)blocked, blocked ? until : 0, 6, { 0 }, NULL, 0 };
-    at_block_info info = { id, (uint8_t)blocked, until, "alice", 5, 6 };
-    at_cert       who  = { cert, (uint32_t)len };
-    at_cluster_block(c, &info, &b, &who);
-}
-
-static void block(const char *id, int blocked, uint64_t until) {
-    block_by(id, blocked, until, der, sizeof der);
-}
-
-static void copy_to(int kind, const char *id, uint64_t num, const uint8_t *data, size_t len, void *ctx) {
-    CHECK(at_cluster_load(ctx, kind, id, num, data, len));
 }
 
 static void test_blocks(void) {

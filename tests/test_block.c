@@ -1,8 +1,10 @@
-/* Blocks that admins sign, and the block history that a recovery starts from. */
+/* Blocks that admins sign, the block history that a recovery starts from, and the proofs of
+ * tasks that masters sign. */
 #include "certs.h"
 #include "check.h"
 #include "core/util.h"
 #include "net/block.h"
+#include "net/proof.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -10,7 +12,7 @@
 
 #define HOUR 3600
 
-static const char *const dirs[] = { "blk-ca", "blk-alice", "blk-bob", "blk-node" };
+static const char *const dirs[] = { "blk-ca", "blk-alice", "blk-bob", "blk-node", "blk-master" };
 
 static at_tls  *tls;
 static at_buf   alice, bob, node; /* certificates */
@@ -27,6 +29,7 @@ static void setup(void) {
     CHECK(at_cert_issue("blk-ca", "admin", "alice", "blk-alice", 10, error, sizeof error));
     CHECK(at_cert_issue("blk-ca", "admin", "bob", "blk-bob", 10, error, sizeof error));
     CHECK(at_cert_issue("blk-ca", "worker", "node-1", "blk-node", 10, error, sizeof error));
+    CHECK(at_cert_issue("blk-ca", "master", "m1", "blk-master", 10, error, sizeof error));
     tls = at_tls_load("blk-alice", error, sizeof error);
     CHECK(tls && at_cert_read("blk-alice", &alice) && at_cert_read("blk-bob", &bob) && at_cert_read("blk-node", &node));
     now = (uint64_t)time(NULL);
@@ -133,8 +136,51 @@ static void test_time(void) {
     at_buf_free(&e);
 }
 
+static void test_proofs(void) {
+    static uint8_t signature[AT_MAX_SIGNATURE];
+    const char    *args[] = { "--secret" };
+    at_buf         master = { 0 };
+    at_signer      who;
+    at_task        task = {
+        .id = "web.1", .image = "nginx", .resources = { 100, 1 << 26 },
+                .args = args, .nargs = 1
+    };
+    at_task_proof p = {
+        { "services", task },
+        42,
+        { NULL,       0    },
+        NULL,
+        0
+    };
+    CHECK(at_cert_read("blk-master", &master));
+    at_cert cert = { master.data, (uint32_t)master.len };
+    CHECK(at_proof_sign(&p, "prod", "node-1", &cert, "blk-master", signature));
+    CHECK(at_proof_check(tls, "prod", "node-1", &p, &who) && !strcmp(who.id, "m1") && !strcmp(who.role, "master"));
+
+    /* What a label leaves out is not signed: the worker keeps the rest. */
+    at_task_strip(&p.start);
+    CHECK(at_proof_check(tls, "prod", "node-1", &p, &who));
+
+    /* Not for another node, cluster, instance or task. */
+    CHECK(!at_proof_check(tls, "prod", "node-2", &p, &who) && !at_proof_check(tls, "other", "node-1", &p, &who));
+    p.instance = 43;
+    CHECK(!at_proof_check(tls, "prod", "node-1", &p, &who));
+    p.instance         = 42;
+    p.start.task.image = "evil";
+    CHECK(!at_proof_check(tls, "prod", "node-1", &p, &who));
+    p.start.task.image = "nginx";
+
+    /* Only a master's key makes a proof. */
+    at_cert admin = { alice.data, (uint32_t)alice.len };
+    CHECK(at_proof_sign(&p, "prod", "node-1", &admin, "blk-alice", signature) && !at_proof_check(tls, "prod", "node-1", &p, &who));
+    p.master = (at_cert){ NULL, 0 };
+    CHECK(!at_proof_check(tls, "prod", "node-1", &p, &who));
+    at_buf_free(&master);
+}
+
 int main(void) {
     setup();
+    test_proofs();
     test_signing();
     test_order();
     test_blocked_admin();

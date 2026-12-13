@@ -154,9 +154,9 @@ static void test_round_trips(void) {
     node.address = "x/y";
     CHECK(at_encode_node_info(&bad, &node) != AT_OK);
     at_buf_free(&bad);
-    at_task_info info = { 8, statuses[1], "web", "node-1", "nginx", used, 1, open, 1 }, info2;
+    at_task_info info = { 8, statuses[1], "web", "node-1", "nginx", used, 1, open, 1, 1 }, info2;
     ROUND_TRIP(task_info, &info, &info2);
-    CHECK(!strcmp(info2.status.message, "out of memory") && !strcmp(info2.node, "node-1") && info2.stopping);
+    CHECK(!strcmp(info2.status.message, "out of memory") && !strcmp(info2.node, "node-1") && info2.stopping && info2.doubtful);
     at_document doc = { "services", (const uint8_t *)"{\0}", 3 }, doc2;
     ROUND_TRIP(document, &doc, &doc2);
     CHECK(doc2.len == 3);

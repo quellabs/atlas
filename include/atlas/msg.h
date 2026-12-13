@@ -71,7 +71,7 @@ enum at_msg_type {
     AT_MSG_APP_FIRST = 0x0200,
     /* Workers */
     AT_MSG_NODE_REPORT = 0x0200, /* worker -> master, after every connect */
-    AT_MSG_TASK_START  = 0x0201, /* master -> worker */
+    AT_MSG_TASK_START  = 0x0201, /* master -> worker: an at_task_proof */
     AT_MSG_TASK_STOP   = 0x0202, /* manager -> master -> worker */
     AT_MSG_TASK_STATUS = 0x0203, /* worker -> master */
     AT_MSG_TASK_FORGET = 0x0204, /* master -> worker: its end is recorded; an at_task_ref */
@@ -84,7 +84,7 @@ enum at_msg_type {
     /* What a worker has that the masters do not know, if they have lost everything: it sends all
      * its tasks, and then its report again. */
     AT_MSG_RECORDS     = 0x0209, /* master -> worker (empty) */
-    AT_MSG_TASK_RECORD = 0x020a, /* worker -> master: an at_task_start, without what may be secret */
+    AT_MSG_TASK_RECORD = 0x020a, /* worker -> master: an at_task_proof, without what may be secret */
     /* After a recovery: the worker's tasks have been taken over, and its node is up. It forgets
      * the instance it came from. Empty. */
     AT_MSG_JOINED = 0x020b, /* master -> worker */
@@ -138,6 +138,10 @@ enum at_msg_type {
     AT_MSG_RECOVER   = 0x0410, /* admin -> master: an at_recover; and an at_master_result back */
     AT_MSG_RECOVERED = 0x0411, /* admin -> master (empty): claims may be made again; and an
                                 * at_master_result back */
+    /* A node that is unverified: its worker cannot show that its containers come from this
+     * cluster. An at_document without data, named after the node. */
+    AT_MSG_NODE_CONTAINERS = 0x0412, /* admin -> master; and an at_trust_list back */
+    AT_MSG_NODE_TRUST      = 0x0413, /* admin -> master: take them over; and an at_master_result back */
     /* Masters */
     AT_MSG_RAFT = 0x0500, /* an at_raft_message */
     AT_MSG_KEY  = 0x0501, /* the leader -> the others: the key of the logins */
@@ -403,6 +407,33 @@ typedef struct {
     at_task     task;
 } at_task_start;
 
+/* A task with the proof that a master of this cluster gave it to the node: see docs/recovery.md.
+ * The master signs the task as a container's label has it, without the arguments, the
+ * environment and the health check; the node and the cluster are signed, not sent. In
+ * TASK_START the task is whole, in TASK_RECORD it is what is signed. */
+typedef struct {
+    at_task_start  start;
+    uint64_t       instance; /* that of the master that signed it */
+    at_cert        master;   /* its certificate; empty, with no signature, without TLS */
+    const uint8_t *signature;
+    uint32_t       signature_len;
+} at_task_proof;
+
+/* R_ADOPT: a task that a worker has, which is taken over after a recovery. */
+typedef struct {
+    at_task_start start;
+    const char   *by;      /* the master that signed its proof; "" if an admin trusted the node */
+    uint64_t      by_made; /* when the certificate of that master was made */
+} at_adopt;
+
+/* What trusting an unverified node would take over. */
+typedef struct {
+    const char    *why; /* "", or why the node cannot be trusted */
+    at_task_start *tasks;
+    uint32_t       ntasks;
+    uint32_t       others; /* containers that do not say which task they are */
+} at_trust_list;
+
 /* ---- claims ---- */
 
 typedef struct {
@@ -455,9 +486,11 @@ typedef struct {
 
 enum at_node_status {
     AT_NODE_UP = 1,
-    AT_NODE_DOWN,   /* disconnected; its tasks may still be running */
-    AT_NODE_LOST,   /* disconnected for too long; its tasks are lost */
-    AT_NODE_REMOVED /* a person said that it is gone; its tasks are lost. If it comes back, it is up again */
+    AT_NODE_DOWN,      /* disconnected; its tasks may still be running */
+    AT_NODE_LOST,      /* disconnected for too long; its tasks are lost */
+    AT_NODE_REMOVED,   /* a person said that it is gone; its tasks are lost. If it comes back, it is up again */
+    AT_NODE_UNVERIFIED /* after a recovery, its worker cannot show where its containers come from; it waits
+                        * for an admin. Its tasks are not lost */
 };
 
 typedef struct {
@@ -486,6 +519,8 @@ typedef struct {
     uint8_t        stopping; /* its manager wants it stopped */
     at_port       *ports;
     uint32_t       nports;
+    uint8_t        doubtful; /* it was taken over with the proof of a master whose certificate was blocked
+                              * later: see docs/recovery.md */
 } at_task_info;
 
 typedef struct {
@@ -571,6 +606,8 @@ typedef struct {
     const char   *message;
     uint64_t      epoch, seq, ended;
     uint8_t       stop, health, unseen;
+    const char   *by; /* see at_adopt; "" for a task that was not taken over */
+    uint64_t      by_made;
 } at_saved_task;
 
 /* Text for a manager, which the masters keep without knowing what it means. */
@@ -729,6 +766,9 @@ AT_DECLARE_MESSAGE(welcome)
 AT_DECLARE_MESSAGE(reject)
 AT_DECLARE_MESSAGE(node_report)
 AT_DECLARE_MESSAGE(task_start)
+AT_DECLARE_MESSAGE(task_proof)
+AT_DECLARE_MESSAGE(adopt)
+AT_DECLARE_MESSAGE(trust_list)
 AT_DECLARE_MESSAGE(task_ref)
 AT_DECLARE_MESSAGE(task_status)
 AT_DECLARE_MESSAGE(claim)

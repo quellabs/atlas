@@ -22,6 +22,11 @@ So a stolen worker certificate cannot be used to run anything, and only masters 
 pose as one. This is checked twice: a certificate that is not a master's does not
 allow being a TLS server at all, and the session looks at the role.
 
+Nor can it make up tasks after a [recovery](recovery.md#what-a-task-record-proves): the leading master
+signs every task that it sends to a worker with its own key, for that node, and a task is only taken
+over with such a signature, from a master certificate that is valid now. Without one, the node waits
+for an admin.
+
 Only TLS 1.3 is used, with ECDSA P-256 keys. Session resumption is left out, and so
 is everything in mbedTLS that Atlas does not need (`cmake/mbedtls_config.h`).
 
@@ -34,7 +39,7 @@ uses TLS too, with a certificate that the supervisor has signed itself.
 
 ## Logins for registries
 
-The [logins for private images](../README.md#private-images) go from `atlas deploy` to the masters,
+The [logins for private images](guide.md#private-images) go from `atlas deploy` to the masters,
 who keep them as one of their documents. It is encrypted, with AES-256-GCM.
 
 **The key** is in a file next to the journal, `atlas.journal.key`, which on Linux only its owner can

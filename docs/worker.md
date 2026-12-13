@@ -14,7 +14,7 @@ limits, its environment and its ports, and these labels:
 | `atlas.node` | The node |
 | `atlas.owner`, `atlas.task` | The task |
 | `atlas.check` | It has a health check |
-| `atlas.record` | What the task is: its group, image, resources, ports and volumes. See [below](#when-the-masters-have-lost-everything) |
+| `atlas.record` | What the task is: its group, image, resources, ports and volumes; with the proof that a master gave it to this node. See [below](#when-the-masters-have-lost-everything) |
 
 A worker that starts looks for containers with its cluster and node in their labels, and
 takes them over. So the worker can be stopped, upgraded or crash without a task noticing.
@@ -127,19 +127,23 @@ When most masters are lost for good, an admin makes one master lead a new instan
 takes over what runs:
 
 1. The worker reaches the master, and keeps the new instance, with the old one as `from`.
-2. If `from`, or the instance it had, lies on the chain before the new one, the master answers the
-   worker's report with `RECORDS`.
+2. If its node has containers and has not joined the new instance, the master answers the worker's
+   report with `RECORDS`.
 3. The worker sends a `TASK_RECORD` for every task, from the label `atlas.record` of its container,
    and reports again. Docker stores that label when it creates the container, so every container
-   that Atlas made has it. It is Atlas's own description of the task, not Docker's of the container.
-   A container without one that can be read is left alone, with a warning.
-4. The master adds the tasks, with the ID and the owner that they had. Only then the node is up. It
-   tells the worker `JOINED`, and the worker forgets `from`.
+   that Atlas made has it. It is Atlas's own description of the task, not Docker's of the container,
+   with the signature of the master that sent the task. A container without one that can be read
+   sends nothing, with a warning.
+4. The master adds the tasks whose [proof](recovery.md#what-a-task-record-proves) holds, with the ID
+   and the owner that they had. Only then the node is up. It tells the worker `JOINED`, and the worker
+   forgets `from`.
 
-A worker that cannot show where it comes from (it has no instance, or one off the chain) and has
-containers is held: its node is not up, and nothing is taken over. Nothing is asked of a node that has
-joined the instance already: what it has too many is left alone. Otherwise someone with a stolen
-certificate of a worker could make up tasks of any manager.
+A worker that cannot show where it comes from (it has no instance, or one off the chain), or that has
+a running container whose task it cannot prove, makes its node
+[unverified](recovery.md#workers-that-cannot-show-where-they-come-from): not up, and its tasks not
+lost, until an admin decides with `atlas nodes trust NODE`. Nothing is asked of a node that has joined
+the instance already: what it has too many is left alone. Otherwise someone with a stolen certificate
+of a worker could make up tasks of any manager.
 
 What this does not do:
 

@@ -25,9 +25,10 @@ typedef struct {
     uint64_t     used_cpu, used_memory;
     const char **volumes; /* names, owned by the node */
     uint32_t     nvolumes;
-    char         address[AT_ADDR_MAX + 1]; /* see at_node_report */
-    int          joined;                   /* it has been up since the cluster was last recovered */
-    uint64_t     down_since;               /* the master's own clock; not part of the state */
+    char         address[AT_ADDR_MAX + 1];  /* see at_node_report */
+    int          joined;                    /* it has been up since the cluster was last recovered */
+    char         trusted_by[AT_ID_MAX + 1]; /* the admin who trusts it while it is unverified; or "" */
+    uint64_t     down_since;                /* the master's own clock; not part of the state */
 } at_node;
 
 typedef struct {
@@ -37,11 +38,13 @@ typedef struct {
     uint8_t       state; /* enum at_task_state */
     int32_t       exit_code;
     char          message[256];
-    uint64_t      epoch, seq; /* the claim that created it */
-    uint8_t       health;     /* enum at_health */
-    int           stop;       /* its manager wants it stopped */
-    uint64_t      ended;      /* its node confirmed the end; a later end has a higher number */
-    int           unseen;     /* its owner is to say so when it knows of the end, and has not yet */
+    uint64_t      epoch, seq;        /* the claim that created it */
+    uint8_t       health;            /* enum at_health */
+    int           stop;              /* its manager wants it stopped */
+    uint64_t      ended;             /* its node confirmed the end; a later end has a higher number */
+    int           unseen;            /* its owner is to say so when it knows of the end, and has not yet */
+    char          by[AT_ID_MAX + 1]; /* taken over with the proof of this master; or "" */
+    uint64_t      by_made;           /* when that master's certificate was made */
 } at_cluster_task;
 
 typedef struct {
@@ -86,6 +89,7 @@ typedef struct {
     at_arena          chain_arena;
     at_buf            chain_data;
     int               recovering; /* claims are refused until it is done */
+    at_buf            history;    /* the blocks that the last recovery started from, an encoded at_block_set */
     at_cluster_events events;
 } at_cluster;
 
@@ -97,7 +101,10 @@ at_cluster_task *at_cluster_find_task(const at_cluster *c, const char *owner, co
 size_t           at_cluster_taken_ports(const at_cluster *c, const at_node *n, at_taken_port **out);
 
 int  at_cluster_recover(at_cluster *c, const uint8_t *chain, size_t len);
-void at_cluster_adopt(at_cluster *c, const char *id, const at_task_start *start);
+void at_cluster_adopt(at_cluster *c, const char *id, const at_adopt *m);
+int  at_cluster_doubtful(const at_cluster *c, const at_cluster_task *t);
+void at_cluster_node_unverified(at_cluster *c, const char *id, const at_node_report *report);
+void at_cluster_trust(const at_cluster *c, const char *id, const char *by);
 void at_cluster_node_up(at_cluster *c, const char *id, const at_node_report *report);
 void at_cluster_node_down(at_cluster *c, const char *id);
 void at_cluster_node_lost(at_cluster *c, const char *id);
@@ -145,7 +152,9 @@ enum at_saved_kind {
     AT_SAVED_CHAIN,      /* data = an at_chain */
     AT_SAVED_RECOVERING, /* the cluster is recovering */
     AT_SAVED_JOINED,     /* id = a node that has joined since; after the nodes */
-    AT_SAVED_CERT        /* num = its place; data = the certificate of an admin who signed a block */
+    AT_SAVED_CERT,       /* num = its place; data = the certificate of an admin who signed a block */
+    AT_SAVED_TRUSTED,    /* id = an unverified node; data = the admin who trusts it; after the nodes */
+    AT_SAVED_HISTORY     /* data = the blocks that the last recovery started from */
 };
 
 typedef void (*at_save_cb)(int kind, const char *id, uint64_t num, const uint8_t *data, size_t len, void *ctx);

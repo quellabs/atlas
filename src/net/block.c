@@ -137,6 +137,25 @@ int at_block_check(at_tls *tls, const char *cluster, const at_block *b, const at
 /* ---- sets ---- */
 
 /**
+ * Checks whether a block history blocks a certificate: the last block for its
+ * ID ends at or after the time it was made.
+ *
+ * @param s     the history, for each ID the last block
+ * @param id    the certificate's ID
+ * @param made  when it was made
+ * @return      nonzero if it is blocked
+ */
+int at_block_set_blocks(const at_block_set *s, const char *id, uint64_t made) {
+    const at_block *last = NULL;
+    for (uint32_t i = 0; i < s->nblocks; i++) {
+        if (strcmp(s->blocks[i].id, id) == 0) {
+            last = &s->blocks[i];
+        }
+    }
+    return last && last->blocked && last->until >= made;
+}
+
+/**
  * Computes the hash of a block history, which a recovery statement has.
  *
  * @param s     the history

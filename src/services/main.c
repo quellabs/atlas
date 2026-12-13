@@ -46,7 +46,8 @@ static struct {
     char     node[AT_ID_MAX + 1];
 } claimed;
 
-static int recovering; /* claims are refused while the cluster is recovered */
+static int      recovering;  /* claims are refused while the cluster is recovered */
+static uint64_t claim_after; /* then no claim before this time */
 
 /**
  * Returns the time.
@@ -205,7 +206,7 @@ static void claim_copy(const at_service *s, const char *node) {
  */
 static void start_copy(const at_service *s, at_service_state *state) {
     uint64_t now = now_ms();
-    if (claimed.seq || now < state->next_start) {
+    if (claimed.seq || now < state->next_start || now < claim_after) {
         return;
     }
     if (now >= state->avoid_until) {
@@ -392,13 +393,15 @@ static void on_result(const at_claim_result *r) {
         return;
     }
 
-    /* Every node refuses until the recovery is done; the next tick claims
-     * again. Not being told when it is done costs a refused claim a second. */
+    /* Every node refuses until the recovery is done, so claim again in a
+     * second, not at the next message. Not being told when it is done costs
+     * a refused claim a second. */
     if (r->code == AT_CLAIM_RECOVERING) {
         if (!recovering) {
             at_log("claims wait until the cluster is recovered");
         }
-        recovering = 1;
+        recovering  = 1;
+        claim_after = now_ms() + 1000;
         return;
     }
 
