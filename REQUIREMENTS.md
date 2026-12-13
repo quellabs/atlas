@@ -98,10 +98,6 @@ takes its whole stop time. This needs no setting.
 Not covered: a server that was declared lost may still be running the old copy.
 Quelize's billing is safe in that case by itself.
 
-## Upgrading
-
-The protocol version is now 4. Everything must be upgraded together, and the masters' journals made anew.
-
 ## Left for Quelize to do
 
 - A `Dockerfile`, and `deploy/cron-loop.sh`. The script must pass SIGTERM on,
@@ -114,6 +110,5 @@ The protocol version is now 4. Everything must be upgraded together, and the mas
 
 ## Not needed yet
 
-- TLS and registry logins, until there is a second server. (TLS is there.)
-- Health checks (They are there.)
-- Deploys without downtime
+- Updating without a gap, by starting the new copy first. Atlas does not do
+  that yet: see [docs/guide.md](docs/guide.md#what-it-does-not-do-yet).
