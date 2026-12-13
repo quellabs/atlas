@@ -98,10 +98,12 @@ static const char *state_text(const at_server_info *s, int stopped) {
         return "up to date";
     case AT_SERVER_WAITS:
         return stopped ? "not upgraded" : "waits for its turn";
+
     case AT_SERVER_BUSY:
         return "is being upgraded";
     case AT_SERVER_AWAY:
         return "not connected; it is upgraded once it is back";
+
     default:
         return "has another program; if it is Atlas, upgrade with one for its kind of machine, or by hand";
     }
@@ -127,6 +129,8 @@ static seen *remember(const at_server_info *s) {
             return &servers[i];
         }
     }
+
+    /* A server that we hear of for the first time. */
     servers = at_xrealloc(servers, (nservers + 1) * sizeof *servers);
     seen *n = &servers[nservers++];
     memset(n, 0, sizeof *n);
@@ -174,6 +178,8 @@ static int follow(const at_server_list *m) {
     if (going || (away && quiet < AWAY_SECONDS)) {
         return AT_UPGRADE_GOES_ON;
     }
+
+    /* It is over: show the servers that are not up to date. */
     for (uint32_t i = 0; i < m->nservers; i++) {
         if (m->servers[i].state != AT_SERVER_DONE) {
             print_server(&m->servers[i], 0);
@@ -207,6 +213,9 @@ static int got_servers(const at_frame *f) {
             printf("\nThe upgrade has stopped. %s\n", m.stopped);
         }
     }
+
+    /* The message is done with; what we know of the servers too, once the
+     * upgrade is over. */
     at_arena_free(&arena);
     if (result != AT_UPGRADE_GOES_ON) {
         free(servers);
@@ -240,11 +249,15 @@ int at_upgrade_connected(at_client *c) {
         at_upgrade_tick(c);
         return AT_UPGRADE_GOES_ON;
     }
+
+    /* Each leader that we connect to gets the program; we say so until one
+     * has taken it. */
     if (!sent) {
         printf("Sending Atlas %s for %s.\n", program.info.release, program.info.platform);
         fflush(stdout);
     }
-    sent     = 0;
+    sent = 0;
+
     at_buf b = { 0 };
     if (at_encode_program(&b, &program.info) == AT_OK) {
         at_client_send(c, AT_MSG_UPGRADE, 0, &b);
@@ -265,6 +278,7 @@ static int got_result(at_client *c, const at_frame *f) {
     if (at_decode_master_result(&arena, f->data, f->len, &m) != AT_OK) {
         at_die("bad message from the master");
     }
+
     int ok = m.ok;
     if (ok) {
         sent = 1;
@@ -285,9 +299,12 @@ static int got_result(at_client *c, const at_frame *f) {
 int at_upgrade_message(at_client *c, const at_frame *f) {
     if (f->type == AT_MSG_PIECE_GET && path) {
         at_fetch_give(f, &program.info, path, (at_line){ c, NULL });
-    } else if (f->type == AT_MSG_UPGRADE_RESULT) {
+        return AT_UPGRADE_GOES_ON;
+    }
+    if (f->type == AT_MSG_UPGRADE_RESULT) {
         return got_result(c, f);
-    } else if (f->type == AT_MSG_SERVERS) {
+    }
+    if (f->type == AT_MSG_SERVERS) {
         return got_servers(f);
     }
     return AT_UPGRADE_GOES_ON;

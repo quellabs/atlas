@@ -179,6 +179,8 @@ static size_t collect(const at_names *names, const char *name, int status, at_ip
         if (!node || node->info.status != status || !is_usable(t) || !name_of(t, its) || strcmp(its, name) != 0) {
             continue;
         }
+
+        /* Each node once, and only if it has an IPv4 address. */
         if (uv_inet_pton(AF_INET, node->info.address, ip) == 0 && !is_in(list, n, ip)) {
             memcpy(list[n++].bytes, ip, 4);
         }

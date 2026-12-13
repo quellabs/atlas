@@ -44,12 +44,15 @@ void at_access_refresh(void) {
     if (uv_interface_addresses(&all, &n) != 0) {
         return;
     }
+
+    /* Keep the address and netmask of every IPv4 interface. */
     nnetworks = 0;
     for (int i = 0; i < n && nnetworks < NETWORKS_MAX; i++) {
-        if (all[i].address.address4.sin_family == AF_INET) {
-            memcpy(networks[nnetworks][0], &all[i].address.address4.sin_addr, 4);
-            memcpy(networks[nnetworks++][1], &all[i].netmask.netmask4.sin_addr, 4);
+        if (all[i].address.address4.sin_family != AF_INET) {
+            continue;
         }
+        memcpy(networks[nnetworks][0], &all[i].address.address4.sin_addr, 4);
+        memcpy(networks[nnetworks++][1], &all[i].netmask.netmask4.sin_addr, 4);
     }
     uv_free_interface_addresses(all, n);
 }

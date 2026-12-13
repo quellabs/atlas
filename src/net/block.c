@@ -243,8 +243,11 @@ static candidate *collect(at_tls *tls, const char *cluster, const at_block_set *
             at_buf     e = { 0 };
             c->block     = &sets[i].blocks[k];
             c->cert      = at_block_cert(&sets[i], c->block);
-            int ok       = at_encode_block(&e, c->block) == AT_OK && at_ca_hash("", &e, c->hash);
-            ok           = ok && !found(all, *count, c->hash) && at_block_check(tls, cluster, c->block, c->cert, &c->who) && at_block_in_time(c->block, &c->who, now);
+
+            /* A block counts once, if it is valid and of its time; one that
+             * does not count is overwritten by the next. */
+            int ok = at_encode_block(&e, c->block) == AT_OK && at_ca_hash("", &e, c->hash);
+            ok     = ok && !found(all, *count, c->hash) && at_block_check(tls, cluster, c->block, c->cert, &c->who) && at_block_in_time(c->block, &c->who, now);
             *count += ok ? 1 : 0;
             at_buf_free(&e);
         }

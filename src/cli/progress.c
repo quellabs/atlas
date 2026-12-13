@@ -20,6 +20,7 @@
 int at_progress_print(const at_view *v, const char *owner, const at_services *s, int supervisor) {
     int well = supervisor;
     printf("%-20s %-10s %s\n", "SERVICE", "RUNNING", "STATUS");
+
     for (size_t i = 0; i < s->n; i++) {
         at_status status;
         char      running[32];
@@ -51,6 +52,8 @@ static void print_change(char **last, const at_service *s, const at_status *st) 
     if (*last && strcmp(*last, line) == 0) {
         return;
     }
+
+    /* Print it, and remember it for next time. */
     printf("%s\n", line);
     fflush(stdout);
     size_t size = strlen(line) + 1;
@@ -95,6 +98,7 @@ int at_progress_step(at_progress *p, const at_view *v, const char *owner, const 
         p->leftovers = 1;
         printf("stopping services that were removed\n");
     }
+
     for (size_t i = 0; i < s->n; i++) {
         at_status st;
         at_status_of(v, owner, &s->items[i], supervisor, &st);

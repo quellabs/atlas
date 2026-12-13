@@ -85,11 +85,14 @@ static uint8_t *append(codec *x, size_t n) {
         fail(x, AT_ERR_INVALID);
         return NULL;
     }
+
+    /* The buffer doubles until it has room. */
     if (b->len + n > b->cap) {
         size_t cap = b->cap ? b->cap : 256;
         while (cap < b->len + n) {
             cap *= 2;
         }
+
         uint8_t *data = realloc(b->data, cap);
         if (!data) {
             fail(x, AT_ERR_NOMEM);
@@ -98,6 +101,7 @@ static uint8_t *append(codec *x, size_t n) {
         b->data = data;
         b->cap  = cap;
     }
+
     uint8_t *p = b->data + b->len;
     b->len += n;
     return p;
@@ -133,6 +137,8 @@ static uint64_t x_num(codec *x, uint64_t v, size_t bytes) {
     if (x->err) {
         return v;
     }
+
+    /* Integers are big-endian. */
     if (x->decoding) {
         const uint8_t *p = take(x, bytes);
         if (!p) {
@@ -142,14 +148,15 @@ static uint64_t x_num(codec *x, uint64_t v, size_t bytes) {
         for (size_t i = 0; i < bytes; i++) {
             v = (v << 8) | p[i];
         }
-    } else {
-        uint8_t *p = append(x, bytes);
-        if (!p) {
-            return v;
-        }
-        for (size_t i = 0; i < bytes; i++) {
-            p[i] = (uint8_t)(v >> (8 * (bytes - 1 - i)));
-        }
+        return v;
+    }
+
+    uint8_t *p = append(x, bytes);
+    if (!p) {
+        return v;
+    }
+    for (size_t i = 0; i < bytes; i++) {
+        p[i] = (uint8_t)(v >> (8 * (bytes - 1 - i)));
     }
     return v;
 }
@@ -208,6 +215,34 @@ static void x_enum(codec *x, uint8_t *v, uint8_t min, uint8_t max) {
 }
 
 /**
+ * Decodes the bytes of a string, after its length, into the arena.
+ * @param x    the codec
+ * @param s    set to the string
+ * @param len  its length
+ * @param max  the longest length allowed
+ */
+static void str_decode(codec *x, const char **s, size_t len, size_t max) {
+    /* It may not hold a zero byte. */
+    const uint8_t *p = take(x, len);
+    if (!p) {
+        return;
+    }
+    if (len > max || (len && memchr(p, 0, len))) {
+        fail(x, AT_ERR_INVALID);
+        return;
+    }
+
+    /* The arena's memory is zeroed, which ends the copy. */
+    char *copy = arena_alloc(x->arena, len + 1);
+    if (!copy) {
+        fail(x, AT_ERR_NOMEM);
+        return;
+    }
+    memcpy(copy, p, len);
+    *s = copy;
+}
+
+/**
  * Encodes or decodes a string. NULL encodes as "".
  * @param x    the codec
  * @param s    the string
@@ -217,6 +252,7 @@ static void x_str(codec *x, const char **s, size_t max) {
     if (x->err) {
         return;
     }
+
     size_t len = 0;
     if (!x->decoding) {
         len = *s ? strlen(*s) : 0;
@@ -225,32 +261,22 @@ static void x_str(codec *x, const char **s, size_t max) {
             return;
         }
     }
+
+    /* The length comes first, in two bytes. */
     len = (size_t)x_num(x, len, 2);
     if (x->err) {
         return;
     }
-    if (!x->decoding) {
-        uint8_t *p = append(x, len);
-        if (p && *s) {
-            memcpy(p, *s, len);
-        }
+
+    /* Then the bytes, without a zero at the end. */
+    if (x->decoding) {
+        str_decode(x, s, len, max);
         return;
     }
-    const uint8_t *p = take(x, len);
-    if (!p) {
-        return;
+    uint8_t *p = append(x, len);
+    if (p && *s) {
+        memcpy(p, *s, len);
     }
-    if (len > max || (len && memchr(p, 0, len))) {
-        fail(x, AT_ERR_INVALID);
-        return;
-    }
-    char *copy = arena_alloc(x->arena, len + 1);
-    if (!copy) {
-        fail(x, AT_ERR_NOMEM);
-        return;
-    }
-    memcpy(copy, p, len);
-    *s = copy;
 }
 
 /**
@@ -271,6 +297,9 @@ int at_id_valid(const char *id) {
     if (!id) {
         return 0;
     }
+
+    /* Lower-case letters and digits, and after the first character also
+     * dots, underscores and dashes. */
     size_t n = 0;
     for (; id[n]; n++) {
         char c     = id[n];
@@ -322,6 +351,7 @@ static void *x_list(codec *x, void *items, uint32_t *n, uint32_t max, size_t siz
         fail(x, AT_ERR_INVALID);
     }
     count = (uint32_t)x_num(x, count, 2);
+
     /* Every item takes at least a byte, so a short message cannot cause a large
      * allocation. */
     if (x->decoding && !x->err) {
@@ -411,17 +441,21 @@ static void x_task_ref(codec *x, at_task_ref *t) {
  * @param t  the task
  */
 static void x_task(codec *x, at_task *t) {
+    /* Which task it is, and the image it runs, which it must have. */
     x_id(x, &t->id);
     x_optional_id(x, &t->group);
     x_str(x, &t->image, IMAGE_MAX);
     if (!x->err && (!t->image || !*t->image)) {
         fail(x, AT_ERR_INVALID);
     }
-    x_resources(x, &t->resources);
+
     /* Docker reads zero as "unlimited". */
+    x_resources(x, &t->resources);
     if (!x->err && (!t->resources.cpu_milli || t->resources.memory < AT_MIN_MEMORY)) {
         fail(x, AT_ERR_INVALID);
     }
+
+    /* How its container is made, and stopped. */
     X_LIST(x, t, args, nargs, AT_MAX_ARGS, x_string);
     X_LIST(x, t, env, nenv, AT_MAX_ENV, x_string);
     X_LIST(x, t, ports, nports, AT_MAX_PORTS, x_port);
@@ -431,6 +465,7 @@ static void x_task(codec *x, at_task *t) {
         fail(x, AT_ERR_INVALID);
     }
 
+    /* The health check; its times count only if there is one. */
     X_LIST(x, t, check, ncheck, AT_MAX_ARGS, x_string);
     x_u32(x, &t->check_ms);
     x_u32(x, &t->grace_ms);
@@ -491,26 +526,40 @@ static void x_hello(codec *x, at_hello *m) {
     if (!x->err && magic != MAGIC) {
         fail(x, AT_ERR_INVALID);
     }
+
+    /* Only the versions of the protocol that we speak. */
     m->version = version;
     if (!x->err && (version < AT_PROTOCOL_OLDEST || version > AT_PROTOCOL_VERSION)) {
         fail(x, AT_ERR_VERSION);
     }
+
+    /* Who the peer is, and how it means to connect. */
     x_enum(x, &m->role, AT_ROLE_WORKER, AT_ROLE_MASTER);
     x_id(x, &m->id);
     x_u64(x, &m->epoch);
     x_enum(x, &m->standby, 0, 1);
+
+    /* The program it runs. */
     x_optional_id(x, &m->program.release);
     x_optional_id(x, &m->program.platform);
     x_hash(x, m->program.hash);
     x_u64(x, &m->program.made);
     x_u16(x, &m->program.state);
+
+    /* The instance of the cluster that it belongs to, with a statement for
+     * each generation. */
     x_u64(x, &m->instance);
     x_u64(x, &m->generation);
     x_u64(x, &m->from);
     X_LIST(x, m, chain, nchain, AT_MAX_CHAIN, x_recovery);
+
+    /* What a worker or an admin adds. */
     x_u32(x, &m->containers);
     x_enum(x, &m->recover, 0, 1);
     x_block_set(x, &m->blocks);
+
+    /* The chain has a statement for each generation, and there are none
+     * without an instance. */
     if (!x->err && (m->nchain != m->generation || (!m->instance && m->generation))) {
         fail(x, AT_ERR_INVALID);
     }
@@ -532,6 +581,7 @@ static void x_recovery(codec *x, at_recovery *m) {
     x_hash(x, m->blocks);
     x_u64(x, &m->made);
     x_bytes(x, &m->signature, &m->signature_len);
+
     if (!x->err && (!m->generation || !m->instance || !m->previous || m->signature_len > AT_MAX_SIGNATURE)) {
         fail(x, AT_ERR_INVALID);
     }
@@ -711,6 +761,8 @@ static void x_node_info(codec *x, at_node_info *m) {
     x_enum(x, &m->status, AT_NODE_UP, AT_NODE_UNVERIFIED);
     x_id(x, &m->os);
     x_id(x, &m->arch);
+
+    /* What it has, and what tasks have of it. */
     x_resources(x, &m->total);
     x_resources(x, &m->used);
     X_LIST(x, m, volumes, nvolumes, AT_MAX_VOLUMES, x_id);
@@ -732,6 +784,8 @@ static void x_task_info(codec *x, at_task_info *m) {
     x_resources(x, &m->resources);
     x_enum(x, &m->stopping, 0, 1);
     X_LIST(x, m, ports, nports, AT_MAX_PORTS, x_port);
+
+    /* Whether a recovery took it over, and with what proof. */
     x_enum(x, &m->doubtful, 0, 1);
     x_enum(x, &m->taken_over, 0, 1);
 }
@@ -761,17 +815,22 @@ static void x_recovery_state(codec *x, at_recovery_state *m) {
  * @param m  the message
  */
 static void x_saved_task(codec *x, at_saved_task *m) {
+    /* The task, where it runs and how it is doing. */
     x_task_start(x, &m->start);
     x_id(x, &m->node);
     x_enum(x, &m->state, AT_TASK_CLAIMED, AT_TASK_LOST);
     x_i32(x, &m->exit_code);
     x_text(x, &m->message);
+
+    /* The claim it came from, and what has happened to it since. */
     x_u64(x, &m->epoch);
     x_u64(x, &m->seq);
     x_u64(x, &m->ended);
     x_enum(x, &m->stop, 0, 1);
     x_enum(x, &m->unseen, 0, 1);
     x_enum(x, &m->health, AT_HEALTH_UNCHECKED, AT_HEALTH_BAD);
+
+    /* Whether a recovery took it over, and with whose proof. */
     x_optional_id(x, &m->by);
     x_u64(x, &m->by_made);
     x_enum(x, &m->taken_over, 0, 1);
@@ -831,6 +890,8 @@ static void x_bytes(codec *x, const uint8_t **data, uint32_t *len) {
     if (x->err) {
         return;
     }
+
+    /* Then the bytes, which a decoded message points into. */
     if (x->decoding) {
         *data = take(x, *len);
         return;
@@ -862,11 +923,16 @@ static void x_raft_message(codec *x, at_raft_message *m) {
     x_id(x, &m->to);
     x_u64(x, &m->cluster);
     x_u64(x, &m->term);
+
+    /* The fields of all kinds, each of which uses some of them. First the
+     * places in the log and in a snapshot. */
     x_u64(x, &m->index);
     x_u64(x, &m->log_term);
     x_u64(x, &m->commit);
     x_u64(x, &m->offset);
     x_u64(x, &m->total);
+
+    /* Then the flags, and what it carries: entries, or a snapshot's data. */
     x_enum(x, &m->ok, 0, 1);
     x_enum(x, &m->voter, 0, 1);
     X_LIST(x, m, entries, nentries, AT_MAX_ENTRIES, x_entry);
@@ -922,10 +988,14 @@ static void x_program(codec *x, at_program *m) {
     x_id(x, &m->platform);
     x_hash(x, m->hash);
     x_u64(x, &m->made);
+
+    /* The versions of what masters save, and of the protocol, that it
+     * knows. */
     x_u16(x, &m->state);
     x_u16(x, &m->state_oldest);
     x_u16(x, &m->protocol);
     x_u16(x, &m->oldest);
+
     x_u32(x, &m->size);
     x_bytes(x, &m->signature, &m->signature_len);
     if (!x->err && m->signature_len > AT_MAX_SIGNATURE) {
@@ -960,6 +1030,8 @@ static void x_block(codec *x, at_block *m) {
     x_u64(x, &m->at);
     x_hash(x, m->admin);
     x_bytes(x, &m->signature, &m->signature_len);
+
+    /* An unblock has no time until which it holds. */
     if (!x->err && (m->signature_len > AT_MAX_SIGNATURE || (!m->blocked && m->until))) {
         fail(x, AT_ERR_INVALID);
     }
@@ -1046,6 +1118,9 @@ static void x_census(codec *x, at_census *m) {
     x_enum(x, &m->journal, 0, 1);
     x_u64(x, &m->instance);
     x_u64(x, &m->generation);
+
+    /* For a recovery: what it would follow or why it cannot, which nodes
+     * have reported and which have not, and the blocks it would start from. */
     x_u64(x, &m->follow);
     x_u64(x, &m->follow_generation);
     x_text(x, &m->why);

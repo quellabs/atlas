@@ -143,6 +143,9 @@ static void check_task(const at_task_info *t) {
         return;
     }
     print_state(t);
+
+    /* End with what the command waited for: a stop that is done, a task that
+     * has ended, or one that runs when we need not wait for its end. */
     if (command == STOP) {
         finish(0);
     } else if (s->state == AT_TASK_EXITED) {
@@ -194,16 +197,20 @@ static void print_ports(const at_node_info *n) {
  */
 static void print_nodes(void) {
     printf("%-20s %-6s %-14s %15s %21s  %-18s %s\n", "NODE", "STATUS", "PLATFORM", "CPU USED", "MEMORY USED (MiB)", "PORTS USED", "VOLUMES");
+
     for (size_t i = 0; i < view.nnodes; i++) {
         const at_node_info *n = &view.nodes[i]->info;
         char                platform[2 * AT_ID_MAX + 2], cpu[32], memory[48];
         if (n->status == AT_NODE_REMOVED) {
             continue;
         }
+
+        /* CPU in cores and memory in MiB, each as used / total. */
         snprintf(platform, sizeof platform, "%s/%s", n->os, n->arch);
         snprintf(cpu, sizeof cpu, "%.2f / %.2f", n->used.cpu_milli / 1000.0, n->total.cpu_milli / 1000.0);
         snprintf(memory, sizeof memory, "%llu / %llu", (unsigned long long)(n->used.memory >> 20),
                  (unsigned long long)(n->total.memory >> 20));
+
         printf("%-20s %-6s %-14s %15s %21s  ", n->id, at_node_status_word(n->status), platform, cpu, memory);
         print_ports(n);
         for (uint32_t k = 0; k < n->nvolumes; k++) {
@@ -228,6 +235,7 @@ static const char *health_name(int health) {
  */
 static void print_tasks(void) {
     printf("%-36s %-16s %-10s %-20s %s\n", "TASK", "NODE", "STATE", "IMAGE", "DETAIL");
+
     size_t hidden = 0;
     for (size_t i = 0; i < view.ntasks; i++) {
         const at_task_info *t = &view.tasks[i]->info;
@@ -235,8 +243,9 @@ static void print_tasks(void) {
             hidden++;
             continue;
         }
-        char name[2 * AT_ID_MAX + 2], detail[AT_TEXT_MAX + 32] = "";
-        snprintf(name, sizeof name, "%s/%s", t->status.task.owner, t->status.task.id);
+
+        /* What to say besides the state: a warning, or what fits the state. */
+        char detail[AT_TEXT_MAX + 32] = "";
         if (t->doubtful) {
             snprintf(detail, sizeof detail, "warning: the master that signed it was blocked after the recovery; look at it");
         } else if (t->status.state == AT_TASK_EXITED) {
@@ -246,9 +255,13 @@ static void print_tasks(void) {
         } else {
             snprintf(detail, sizeof detail, "%s", t->status.message);
         }
+
+        char name[2 * AT_ID_MAX + 2];
+        snprintf(name, sizeof name, "%s/%s", t->status.task.owner, t->status.task.id);
         const char *state = t->stopping && !at_task_final(t->status.state) ? "stopping" : at_task_state_name(t->status.state);
         printf("%-36s %-16s %-10s %-20s %s\n", name, t->node, state, t->image, detail);
     }
+
     if (hidden) {
         fflush(stdout);
         fprintf(stderr, "%zu that have ended are not shown; see atlas tasks --all\n", hidden);
@@ -263,6 +276,7 @@ static void print_tasks(void) {
 static const char *choose_node(void) {
     const char *best = NULL;
     uint64_t    most = 0;
+
     for (size_t i = 0; i < view.nnodes; i++) {
         const at_node_info *n           = &view.nodes[i]->info;
         uint64_t            free_memory = n->total.memory - n->used.memory;
@@ -286,14 +300,19 @@ static void send_claim(void) {
         finish(1);
         return;
     }
+
     if (node != chosen) {
         snprintf(chosen, sizeof chosen, "%s", node);
         on_node = chosen; /* the view it came from may go */
     }
+
+    /* The sequence number is chosen once, so that every send is the same
+     * claim. */
     at_placement p = { chosen, spec };
     seq            = seq ? seq : at_random64() | 1;
     at_claim claim = { seq, &p, NULL, 1, 0 };
-    at_buf   b     = { 0 };
+
+    at_buf b = { 0 };
     if (at_encode_claim(&b, &claim) != AT_OK) {
         fprintf(stderr, "the task is not valid\n");
         finish(2);
@@ -330,6 +349,7 @@ static void send_stop(void) {
         finish(1);
         return;
     }
+
     at_task_ref m = { stop_owner, stop_id };
     at_buf      b = { 0 };
     if (at_encode_task_ref(&b, &m) == AT_OK) {
@@ -348,6 +368,7 @@ static void print_masters(const at_frame *f) {
     if (at_decode_master_list(&arena, f->data, f->len, &list) != AT_OK) {
         at_die("bad message from the master");
     }
+
     printf("%-20s %-24s %-7s %s\n", "MASTER", "ADDRESS", "STATUS", "VOTES");
     for (uint32_t i = 0; i < list.nmasters; i++) {
         const at_master *m     = &list.masters[i];
@@ -455,6 +476,17 @@ static void on_progress(uv_timer_t *timer) {
 }
 
 /**
+ * Reads the description of the services that a message has.
+ * @param f      the message
+ * @param arena  owns what is decoded
+ * @param m      set to it
+ * @return       nonzero if there is one, and it is not empty
+ */
+static int read_document(const at_frame *f, at_arena *arena, at_document *m) {
+    return at_decode_document(arena, f->data, f->len, m) == AT_OK && m->len;
+}
+
+/**
  * Deploys, now that we know what was deployed before: not if someone has
  * changed that on the web page.
  * @param f  the message with it
@@ -462,7 +494,10 @@ static void on_progress(uv_timer_t *timer) {
 static void deploy_over(const at_frame *f) {
     at_arena    arena = { 0 };
     at_document m;
-    int         some = at_decode_document(&arena, f->data, f->len, &m) == AT_OK && m.len;
+    int         some = read_document(f, &arena, &m);
+
+    /* It would undo changes made on the web page: say which, and deploy
+     * nothing. */
     if (some && at_edit_undone(stderr, (const char *)m.data, m.len, (const char *)document.data, document.len)) {
         fprintf(stderr, "Nothing has been deployed. To get the services as they are now: atlas services > FILE\n");
         fprintf(stderr, "To deploy this file all the same: atlas deploy --replace FILE\n");
@@ -482,6 +517,7 @@ static void start_deploy(void) {
         send_document(replace ? AT_MSG_DOCUMENT_SET : AT_MSG_DOCUMENT_GET);
         return;
     }
+
     at_buf b = { 0 };
     if (at_encode_login(&b, &settings.logins[logins_done]) == AT_OK) {
         at_client_send(client, AT_MSG_LOGIN_SET, 1, &b);
@@ -506,6 +542,8 @@ static void got_login(const at_frame *f) {
             printf("%s\n", r.message);
             fflush(stdout);
         }
+
+        /* On to the next login, or to the deploy itself. */
         logins_done++;
         start_deploy();
     }
@@ -569,7 +607,8 @@ static void got_services(const at_frame *f) {
     at_arena    arena = { 0 };
     at_document m;
     char        error[256];
-    if (at_decode_document(&arena, f->data, f->len, &m) != AT_OK || !m.len) {
+
+    if (!read_document(f, &arena, &m)) {
         fprintf(stderr, "nothing has been deployed; see atlas deploy\n");
         finish(1);
     } else if (!at_services_parse(&services, (const char *)m.data, m.len, error, sizeof error)) {
@@ -586,7 +625,10 @@ static void got_services(const at_frame *f) {
 static void print_document(const at_frame *f) {
     at_arena    arena = { 0 };
     at_document m;
-    int         some = at_decode_document(&arena, f->data, f->len, &m) == AT_OK && m.len;
+    int         some = read_document(f, &arena, &m);
+
+    /* Byte for byte: Windows would otherwise turn each newline into two
+     * characters. */
     if (some) {
 #ifdef _WIN32
         _setmode(_fileno(stdout), _O_BINARY);
@@ -646,6 +688,7 @@ static void got_log(const at_frame *f) {
     if (at_decode_log_lines(&arena, f->data, f->len, &m) != AT_OK) {
         at_die("bad message from the master");
     }
+
     uv_timer_stop(&connect_timer);
     if (m.ok) {
         fwrite(m.data, 1, m.len, stdout);
@@ -677,6 +720,7 @@ static int log_wanted(const at_task_info *t) {
 static void start_logs(void) {
     const at_view_task *ended = NULL;
     log_tasks                 = at_xcalloc(view.ntasks + 1, sizeof *log_tasks);
+
     for (size_t i = 0; i < view.ntasks; i++) {
         const at_view_task *t = view.tasks[i];
         if (!log_wanted(&t->info)) {
@@ -789,6 +833,7 @@ static void got_containers(const at_frame *f) {
     if (at_decode_trust_list(&arena, f->data, f->len, &m) != AT_OK) {
         at_die("the master's answer is not valid");
     }
+
     if (*m.why) {
         fprintf(stderr, "cannot trust %s: %s\n", document.name, m.why);
         finish(1);
@@ -801,12 +846,14 @@ static void got_containers(const at_frame *f) {
         const at_task_start *t = &m.tasks[i];
         printf("  %s/%-30s %s\n", t->owner, t->task.id, t->task.image);
     }
+
     if (m.others) {
         printf("And %u that do not say which task they are: they stay as they are.\n", (unsigned)m.others);
     }
     printf("\nTrusting it makes these tasks of this cluster, because you say so. First make sure that\n"
            "nothing else runs them: the cluster that it came from is not active any more.\n");
     at_arena_free(&arena);
+
     if (yes) {
         trusting = 1;
         send_document(AT_MSG_NODE_TRUST);
@@ -861,6 +908,9 @@ static void sign_block(const at_cert *cert, uint8_t signature[AT_MAX_SIGNATURE])
     block.cluster = at_net_cluster(net);
     block.at      = now;
     block.until   = block.blocked ? now : 0;
+
+    /* If that would shut out the certificate that signed it, block only
+     * those made before it, and sign again. */
     for (int again = 0; again < 2; again++) {
         if (!at_block_sign(&block, cert, tls_dir, signature) || !at_block_check(at_net_tls(net), block.cluster, &block, cert, &who)) {
             at_die("cannot sign with your key in %s", tls_dir);
@@ -916,6 +966,7 @@ static void outwait_block(void) {
 static void got_blocked(const at_frame *f) {
     at_arena         arena = { 0 };
     at_master_result r     = read_result(f, &arena);
+
     if (r.ok) {
         if (block.blocked) {
             outwait_block();
@@ -969,6 +1020,8 @@ static void print_blocks(const at_frame *f) {
 
     printf("Times are in UTC.\n");
     printf("%-20s %-10s %-20s %-20s %-20s %s\n", "ID", "", "IF MADE UNTIL", "DONE AT", "BY", "WITH A CERTIFICATE MADE AT");
+
+    /* Only the last thing done about an ID counts, unless all is asked. */
     for (uint32_t i = 0; i < list.nblocks; i++) {
         int last = 1;
         for (uint32_t k = i + 1; k < list.nblocks; k++) {
@@ -993,31 +1046,55 @@ static void on_ready(at_client *c, void *ctx) {
     (void)ctx;
     at_buf empty = { 0 };
     uv_timer_stop(&connect_timer);
-    if (command == UPGRADE) {
+
+    switch (command) {
+    case UPGRADE:
         upgrade(at_upgrade_connected(c));
-    } else if (command == REMOVE_MASTER) {
+        break;
+    case REMOVE_MASTER:
         send_document(AT_MSG_MASTER_REMOVE);
-    } else if (command == BLOCK || command == BLOCKED) {
+        break;
+
+    case BLOCK:
+    case BLOCKED:
         ask_blocks();
-    } else if (command == MANAGERS || command == REMOVE_MANAGER) {
+        break;
+    case MANAGERS:
+    case REMOVE_MANAGER:
         ask_managers();
-    } else if (command == REMOVE_NODE) {
+        break;
+
+    case REMOVE_NODE:
         send_document(AT_MSG_NODE_REMOVE);
-    } else if (command == TRUST_NODE) {
+        break;
+    case TRUST_NODE:
         send_document(trusting ? AT_MSG_NODE_TRUST : AT_MSG_NODE_CONTAINERS);
-    } else if (command == DEPLOY && !deployed) {
-        start_deploy();
-    } else if (command == PASSWORD) {
+        break;
+
+    case PASSWORD:
         send_password();
-    } else if (command == SERVICES) {
+        break;
+    case SERVICES:
         send_document(AT_MSG_DOCUMENT_GET);
-    } else if (command == DEPLOY || command == STATUS) {
-        if (command == STATUS) {
-            send_document(AT_MSG_DOCUMENT_GET);
+        break;
+
+    /* Once deployed, a new connection only watches how it goes. */
+    case DEPLOY:
+        if (deployed) {
+            watch_services();
+        } else {
+            start_deploy();
         }
+        break;
+
+    /* The rest look at the state of the cluster, or at the masters. */
+    case STATUS:
+        send_document(AT_MSG_DOCUMENT_GET);
         watch_services();
-    } else {
+        break;
+    default:
         at_client_send(c, command == MASTERS ? AT_MSG_MASTERS : AT_MSG_WATCH, 0, &empty);
+        break;
     }
 }
 
@@ -1050,13 +1127,16 @@ static void on_synced(void) {
     } else if (command == LOGS) {
         start_logs();
     }
+
     if (command == NODES) {
         print_nodes();
         finish(0);
     } else if (command == TASKS) {
         print_tasks();
         finish(0);
-    } else if (command == RUN) {
+    }
+
+    if (command == RUN) {
         run_task();
     } else if (command == STOP) {
         send_stop();
@@ -1077,6 +1157,8 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
     case AT_MSG_SERVERS:
         upgrade(at_upgrade_message(c, f));
         break;
+
+    /* The state of the cluster. */
     case AT_MSG_NODE:
         if (!at_view_got_node(&view, f)) {
             at_die("bad message from the master");
@@ -1085,18 +1167,21 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
     case AT_MSG_TASK:
         got_task(f);
         break;
+
     case AT_MSG_CLAIM_RESULT:
         got_result(f);
         break;
     case AT_MSG_SYNCED:
         on_synced();
         break;
+
     case AT_MSG_DOCUMENT_SET:
         on_deployed();
         break;
     case AT_MSG_SECRET_SET:
         got_password(f);
         break;
+
     case AT_MSG_DOCUMENT_GET:
         if (command == STATUS) {
             got_services(f);
@@ -1106,34 +1191,40 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
             print_document(f);
         }
         break;
-    case AT_MSG_MANAGER:
-        got_supervisor(f);
-        break;
+
     case AT_MSG_BLOCK:
         got_blocked(f);
         break;
     case AT_MSG_BLOCKS:
         print_blocks(f);
         break;
+
+    case AT_MSG_MANAGER:
+        got_supervisor(f);
+        break;
     case AT_MSG_MANAGERS:
         print_managers(f);
         break;
+
     case AT_MSG_MANAGER_REMOVE:
     case AT_MSG_NODE_REMOVE:
         got_removed(f);
         break;
+
     case AT_MSG_NODE_CONTAINERS:
         got_containers(f);
         break;
     case AT_MSG_NODE_TRUST:
         got_trusted(f);
         break;
+
     case AT_MSG_LOGIN_SET:
         got_login(f);
         break;
     case AT_MSG_LOG:
         got_log(f);
         break;
+
     case AT_MSG_MASTERS:
         print_masters(f);
         break;
@@ -1157,6 +1248,7 @@ static void on_down(at_client *c, int reason, void *ctx) {
     if (reason == AT_CLOSE_SHUTDOWN) {
         return;
     }
+
     if (command == UPGRADE) { /* the leader has its turn too; or else another leads now */
         uv_timer_start(&connect_timer, on_connect_timeout, UPGRADE_MS, 0);
         return;
@@ -1167,6 +1259,7 @@ static void on_down(at_client *c, int reason, void *ctx) {
         fprintf(stderr, "lost the master; reconnecting\n");
         return;
     }
+
     fprintf(stderr, "lost the master; the request may or may not have taken effect\n");
     finish(1);
 }
@@ -1209,83 +1302,95 @@ static void on_connect_timeout(uv_timer_t *t) {
  * @param out  where to
  */
 static void print_usage(FILE *out) {
-    fprintf(out,
-            "usage: atlas [--master ADDR]... [--tls DIR] COMMAND\n"
-            "\n"
-            "Clusters, on your own computer:\n"
-            "  init NAME YOU              make the CA of the cluster NAME, and your identity in it;\n"
-            "                             again with another YOU, an identity for another admin\n"
-            "  connect ADDR NAME [--tls DIR]\n"
-            "                             the masters of NAME are at ADDR: make it the current\n"
-            "                             cluster, which all commands work on. DIR has your\n"
-            "                             certificate, if atlas init made it elsewhere\n"
-            "  connect NAME               make another cluster that you know the current one\n"
-            "  connect NAME --leave       forget which instance of NAME it is, after a new start\n"
-            "  connect                    which clusters you know, and which is current\n"
-            "\n"
-            "Services, which keep running:\n"
-            "  deploy [--no-wait] [--replace] FILE [ID]\n"
-            "                             run these services and no others, and wait until they\n"
-            "                             do; ID is their supervisor's, default services; with\n"
-            "                             --replace even if they were changed on the web page\n"
-            "  password [ID]              set the password of the web page; ID as for services\n"
-            "  status [ID]                how the services are doing\n"
-            "  logs [--lines N] NAME      what a service or task has written; default 100 lines\n"
-            "  services [ID]              print what was deployed\n"
-            "\n"
-            "Tasks, which run once:\n"
-            "  run [options] IMAGE [ARG]...\n"
-            "      --name ID              default: random\n"
-            "      --node NODE            default: the one with the most free memory\n"
-            "      --cpu N                default 0.1\n"
-            "      --memory SIZE          default 64m\n"
-            "      --port HOST:CONTAINER[/udp][/local]\n"
-            "                             local: only that machine can reach it\n"
-            "      --mount VOLUME:PATH[:ro]\n"
-            "      --stop-timeout SECS    default 10\n"
-            "      --env NAME=VALUE\n"
-            "      --wait                 until it has ended, and exit with its code\n"
-            "  stop TASK                  as shown by atlas tasks\n"
-            "  tasks [--all]              list the tasks; with --all also those that ended\n"
-            "\n"
-            "The cluster:\n"
-            "  nodes                      list the nodes\n"
-            "  nodes remove ID            forget a machine that is gone; its tasks are lost\n"
-            "  nodes trust ID [--yes]     take over the containers of an unverified node, after\n"
-            "                             a recovery: see docs/recovery.md\n"
-            "  masters                    list the masters\n"
-            "  masters remove ID          take a master out; a new one joins by itself\n"
-            "  managers                   list the managers, and what they use\n"
-            "  managers remove ID         stop the tasks of a manager that is gone, and forget it\n"
-            "  cert block ID              one was lost or stolen: none that was made for ID until\n"
-            "                             now works any more; a new one does\n"
-            "  cert unblock ID\n"
-            "  cert blocked [--all]       which are; with --all everything that was done\n"
-            "  upgrade FILE               replace Atlas on all servers by the program FILE, one\n"
-            "                             server at a time, signed with the cluster's CA\n"
-            "  upgrade                    which Atlas every server has\n"
-            "  recover ADDR [--yes]       the masters are lost: make the one at ADDR lead the\n"
-            "                             cluster again, with the CA's key; see docs/recovery.md\n"
-            "  recover [ADDR] --done      the recovery is done: accept claims again\n"
-            "  version                    which Atlas this is\n"
-            "\n"
-            "These keep running, on servers:\n"
-            "  master FOLDER              keeps the state of the cluster\n"
-            "  worker FOLDER              runs containers\n"
-            "  manager supervisor FOLDER  keeps the services running\n"
-            "  manager names FOLDER       lets services find each other by name\n"
-            "  manager NAME -- PROGRAM    a manager of your own, see atlas manager --help\n"
-            "The FOLDER has its settings. These make one of the current cluster, to copy to the\n"
-            "server:\n"
-            "  master --create-config NAME [--new-cluster] [--address ADDR]\n"
-            "  worker --create-config NAME\n"
-            "  manager supervisor --create-config services\n"
-            "  manager names --create-config names-1 ADDRESS --forward ADDRESS\n"
-            "For their options: atlas worker --help, and so on. All three, to try Atlas on this\n"
-            "machine, without a FOLDER: atlas dev [WORKER OPTION]...\n"
-            "\n"
-            "For scripts: --master and --tls, or ATLAS_MASTER (separated by commas) and ATLAS_TLS,\n"
-            "go before the current cluster.\n");
+    fprintf(out, "usage: atlas [--master ADDR]... [--tls DIR] COMMAND\n");
+
+    fprintf(out, "\n"
+                 "Clusters, on your own computer:\n"
+                 "  init NAME YOU              make the CA of the cluster NAME, and your identity in it;\n"
+                 "                             again with another YOU, an identity for another admin\n"
+                 "  connect ADDR NAME [--tls DIR]\n"
+                 "                             the masters of NAME are at ADDR: make it the current\n"
+                 "                             cluster, which all commands work on. DIR has your\n"
+                 "                             certificate, if atlas init made it elsewhere\n");
+
+    fprintf(out, "  connect NAME               make another cluster that you know the current one\n"
+                 "  connect NAME --leave       forget which instance of NAME it is, after a new start\n"
+                 "  connect                    which clusters you know, and which is current\n");
+
+    fprintf(out, "\n"
+                 "Services, which keep running:\n"
+                 "  deploy [--no-wait] [--replace] FILE [ID]\n"
+                 "                             run these services and no others, and wait until they\n"
+                 "                             do; ID is their supervisor's, default services; with\n"
+                 "                             --replace even if they were changed on the web page\n");
+
+    fprintf(out, "  password [ID]              set the password of the web page; ID as for services\n"
+                 "  status [ID]                how the services are doing\n"
+                 "  logs [--lines N] NAME      what a service or task has written; default 100 lines\n"
+                 "  services [ID]              print what was deployed\n");
+
+    fprintf(out, "\n"
+                 "Tasks, which run once:\n"
+                 "  run [options] IMAGE [ARG]...\n"
+                 "      --name ID              default: random\n"
+                 "      --node NODE            default: the one with the most free memory\n");
+
+    fprintf(out, "      --cpu N                default 0.1\n"
+                 "      --memory SIZE          default 64m\n"
+                 "      --port HOST:CONTAINER[/udp][/local]\n"
+                 "                             local: only that machine can reach it\n"
+                 "      --mount VOLUME:PATH[:ro]\n"
+                 "      --stop-timeout SECS    default 10\n"
+                 "      --env NAME=VALUE\n"
+                 "      --wait                 until it has ended, and exit with its code\n");
+
+    fprintf(out, "  stop TASK                  as shown by atlas tasks\n"
+                 "  tasks [--all]              list the tasks; with --all also those that ended\n");
+
+    fprintf(out, "\n"
+                 "The cluster:\n"
+                 "  nodes                      list the nodes\n"
+                 "  nodes remove ID            forget a machine that is gone; its tasks are lost\n"
+                 "  nodes trust ID [--yes]     take over the containers of an unverified node, after\n"
+                 "                             a recovery: see docs/recovery.md\n");
+
+    fprintf(out, "  masters                    list the masters\n"
+                 "  masters remove ID          take a master out; a new one joins by itself\n"
+                 "  managers                   list the managers, and what they use\n"
+                 "  managers remove ID         stop the tasks of a manager that is gone, and forget it\n"
+                 "  cert block ID              one was lost or stolen: none that was made for ID until\n"
+                 "                             now works any more; a new one does\n"
+                 "  cert unblock ID\n"
+                 "  cert blocked [--all]       which are; with --all everything that was done\n");
+
+    fprintf(out, "  upgrade FILE               replace Atlas on all servers by the program FILE, one\n"
+                 "                             server at a time, signed with the cluster's CA\n"
+                 "  upgrade                    which Atlas every server has\n"
+                 "  recover ADDR [--yes]       the masters are lost: make the one at ADDR lead the\n"
+                 "                             cluster again, with the CA's key; see docs/recovery.md\n"
+                 "  recover [ADDR] --done      the recovery is done: accept claims again\n"
+                 "  version                    which Atlas this is\n");
+
+    fprintf(out, "\n"
+                 "These keep running, on servers:\n"
+                 "  master FOLDER              keeps the state of the cluster\n"
+                 "  worker FOLDER              runs containers\n"
+                 "  manager supervisor FOLDER  keeps the services running\n"
+                 "  manager names FOLDER       lets services find each other by name\n"
+                 "  manager NAME -- PROGRAM    a manager of your own, see atlas manager --help\n");
+
+    fprintf(out, "The FOLDER has its settings. These make one of the current cluster, to copy to the\n"
+                 "server:\n"
+                 "  master --create-config NAME [--new-cluster] [--address ADDR]\n"
+                 "  worker --create-config NAME\n"
+                 "  manager supervisor --create-config services\n"
+                 "  manager names --create-config names-1 ADDRESS --forward ADDRESS\n");
+
+    fprintf(out, "For their options: atlas worker --help, and so on. All three, to try Atlas on this\n"
+                 "machine, without a FOLDER: atlas dev [WORKER OPTION]...\n"
+                 "\n"
+                 "For scripts: --master and --tls, or ATLAS_MASTER (separated by commas) and ATLAS_TLS,\n"
+                 "go before the current cluster.\n");
 }
 
 /**
@@ -1323,24 +1428,41 @@ static const char *const run_options[] = { "--name", "--node", "--cpu", "--memor
 static void run_option(const char *a, const char *v) {
     if (strcmp(a, "--name") == 0 && at_id_valid(v)) {
         spec.id = v;
-    } else if (strcmp(a, "--node") == 0 && at_id_valid(v)) {
+        return;
+    }
+    if (strcmp(a, "--node") == 0 && at_id_valid(v)) {
         on_node = v;
-    } else if (strcmp(a, "--cpu") == 0 && at_parse_cpu(v)) {
+        return;
+    }
+
+    if (strcmp(a, "--cpu") == 0 && at_parse_cpu(v)) {
         spec.resources.cpu_milli = at_parse_cpu(v);
-    } else if (strcmp(a, "--memory") == 0 && at_parse_memory(v) >= AT_MIN_MEMORY) {
+        return;
+    }
+    if (strcmp(a, "--memory") == 0 && at_parse_memory(v) >= AT_MIN_MEMORY) {
         spec.resources.memory = at_parse_memory(v);
-    } else if (strcmp(a, "--port") == 0) {
+        return;
+    }
+
+    if (strcmp(a, "--port") == 0) {
         add_port(v);
-    } else if (strcmp(a, "--mount") == 0) {
+        return;
+    }
+    if (strcmp(a, "--mount") == 0) {
         add_mount(v);
-    } else if (strcmp(a, "--stop-timeout") == 0 && atoi(v) > 0 && atoi(v) <= (int)(AT_MAX_STOP_MS / 1000)) {
+        return;
+    }
+
+    if (strcmp(a, "--stop-timeout") == 0 && atoi(v) > 0 && atoi(v) <= (int)(AT_MAX_STOP_MS / 1000)) {
         spec.stop_ms = (uint32_t)atoi(v) * 1000;
-    } else if (strcmp(a, "--env") == 0 && strchr(v, '=')) {
+        return;
+    }
+    if (strcmp(a, "--env") == 0 && strchr(v, '=')) {
         spec.env              = at_xrealloc(spec.env, (spec.nenv + 1) * sizeof *spec.env);
         spec.env[spec.nenv++] = v;
-    } else {
-        at_bad_option(HELP, run_options, a, v);
+        return;
     }
+    at_bad_option(HELP, run_options, a, v);
 }
 
 /**
@@ -1355,6 +1477,7 @@ static void parse_run(int argc, char **argv, int i) {
     spec.id                  = name;
     spec.resources.cpu_milli = 100;
     spec.resources.memory    = 64u << 20;
+
     while (i < argc && argv[i][0] == '-') {
         if (strcmp(argv[i], "--wait") == 0) {
             until_end = 1;
@@ -1366,6 +1489,8 @@ static void parse_run(int argc, char **argv, int i) {
             at_bad_option(HELP, run_options, argv[i], NULL);
         }
     }
+
+    /* Then the image; what follows it are its arguments. */
     if (i >= argc) {
         at_misuse(HELP, "atlas run needs an image, such as nginx:1.29");
     }
@@ -1404,7 +1529,9 @@ static int parse_options(int argc, char **argv) {
         if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
             print_usage(stdout);
             exit(0);
-        } else if (i + 1 == argc) {
+        }
+
+        if (i + 1 == argc) {
             at_bad_option(HELP, options, argv[i], NULL);
         } else if (strcmp(argv[i], "--master") == 0) {
             add_masters(argv[i + 1]);
@@ -1414,6 +1541,7 @@ static int parse_options(int argc, char **argv) {
             at_bad_option(HELP, options, argv[i], argv[i + 1]);
         }
     }
+
     if (i >= argc) {
         print_usage(stderr);
         exit(2);
@@ -1505,6 +1633,7 @@ static int forget_instance(const char *cluster) {
     if (!at_instance_leave(path, why, sizeof why)) {
         at_die("%s", why);
     }
+
     printf("Commands no longer know which instance of %s it is. The next master that they reach\n"
            "may lead it.\n",
            cluster);
@@ -1519,6 +1648,8 @@ static int forget_instance(const char *cluster) {
  */
 static int connect_known(void) {
     at_settings_read(&settings);
+
+    /* A cluster that was named becomes the current one. */
     if (connect_name) {
         known = at_settings_find(&settings, connect_name);
         if (!known) {
@@ -1529,6 +1660,7 @@ static int connect_known(void) {
             at_die("cannot write the settings in your home directory");
         }
     }
+
     if (connect_leave) {
         return forget_instance(known->name);
     }
@@ -1536,6 +1668,8 @@ static int connect_known(void) {
     if (!settings.nclusters) {
         printf("This computer knows no cluster. To make one: atlas init NAME YOUR-NAME\n");
     }
+
+    /* The current one is marked with a star. */
     for (size_t i = 0; i < settings.nclusters; i++) {
         const at_known_cluster *k       = &settings.clusters[i];
         int                     current = k == at_settings_current(&settings);
@@ -1574,6 +1708,7 @@ static void read_services(const char *path) {
     if (!text) {
         at_die("cannot read %s, or it is too large", path);
     }
+
     if (!at_services_parse(&services, text, len, error, sizeof error)) {
         fprintf(stderr, "%s: %s\n", path, error);
         exit(1);
@@ -1601,17 +1736,27 @@ static int is_address(const char *s) {
 static int parse_connect(int argc, char **argv) {
     static const char *const options[] = { "--tls", "--leave", NULL };
     command                            = CONNECT;
+
     for (int i = 1; i <= argc; i++) {
         const char *value = i < argc ? argv[i + 1] : NULL;
         if (strcmp(argv[i], "--leave") == 0) {
             connect_leave = 1;
-        } else if (argv[i][0] == '-') {
+            continue;
+        }
+
+        /* The only other option is --tls, which has a value. */
+        if (argv[i][0] == '-') {
             if (!value || strcmp(argv[i], "--tls") != 0) {
                 at_bad_option(HELP, options, argv[i], value);
             }
             tls_dir = value;
             i++;
-        } else if (is_address(argv[i]) && !connect_addr) {
+            continue;
+        }
+
+        /* An address, if it looks like one and there is none yet; or else
+         * the name. */
+        if (is_address(argv[i]) && !connect_addr) {
             connect_addr = argv[i];
         } else if (!connect_name) {
             connect_name = argv[i];
@@ -1648,6 +1793,7 @@ static int parse_deploy(int argc, char **argv) {
             return 0;
         }
     }
+
     if (argc != 1 && argc != 2) {
         return 0;
     }
@@ -1674,6 +1820,7 @@ static int parse_logs(int argc, char **argv) {
         argc -= 2;
         argv += 2;
     }
+
     logs_name = argv[argc];
     return argc == 1;
 }
@@ -1688,25 +1835,79 @@ static int parse_look(int argc, char **argv) {
     const char *name = argv[0];
     if (strcmp(name, "nodes") == 0 && argc == 0) {
         command = NODES;
-    } else if (strcmp(name, "tasks") == 0 && (argc == 0 || (argc == 1 && strcmp(argv[1], "--all") == 0))) {
+        return 1;
+    }
+    if (strcmp(name, "tasks") == 0 && (argc == 0 || (argc == 1 && strcmp(argv[1], "--all") == 0))) {
         command  = TASKS;
         show_all = argc;
-    } else if (strcmp(name, "masters") == 0 && argc == 0) {
+        return 1;
+    }
+
+    if (strcmp(name, "masters") == 0 && argc == 0) {
         command = MASTERS;
-    } else if (strcmp(name, "cert") == 0 && argc && strcmp(argv[1], "blocked") == 0 && (argc == 1 || (argc == 2 && strcmp(argv[2], "--all") == 0))) {
+        return 1;
+    }
+    if (strcmp(name, "cert") == 0 && argc && strcmp(argv[1], "blocked") == 0 && (argc == 1 || (argc == 2 && strcmp(argv[2], "--all") == 0))) {
         command  = BLOCKED;
         show_all = argc == 2;
-    } else if (strcmp(name, "managers") == 0 && argc == 0) {
+        return 1;
+    }
+
+    if (strcmp(name, "managers") == 0 && argc == 0) {
         command = MANAGERS;
-    } else if ((strcmp(name, "services") == 0 || strcmp(name, "status") == 0) && argc <= 1) {
+        return 1;
+    }
+    if ((strcmp(name, "services") == 0 || strcmp(name, "status") == 0) && argc <= 1) {
         command       = name[1] == 'e' ? SERVICES : STATUS;
         document.name = argc ? argv[1] : "services";
-    } else if (strcmp(name, "connect") == 0) {
-        return parse_connect(argc, argv);
-    } else {
-        return strcmp(name, "logs") == 0 && parse_logs(argc, argv);
+        return 1;
     }
-    return 1;
+
+    if (strcmp(name, "connect") == 0) {
+        return parse_connect(argc, argv);
+    }
+    return strcmp(name, "logs") == 0 && parse_logs(argc, argv);
+}
+
+/**
+ * Reads a command that changes who belongs to the cluster: its nodes,
+ * masters and managers, and which certificates are blocked.
+ * @param argc  number of arguments after its name
+ * @param argv  the name, and the arguments
+ * @return      nonzero if it is one, and its arguments are right
+ */
+static int parse_members(int argc, char **argv) {
+    const char *name = argv[0];
+    if (strcmp(name, "nodes") == 0 && argc == 2 && strcmp(argv[1], "remove") == 0) {
+        command       = REMOVE_NODE;
+        document.name = argv[2];
+        return 1;
+    }
+
+    if (strcmp(name, "nodes") == 0 && (argc == 2 || (argc == 3 && strcmp(argv[3], "--yes") == 0)) && strcmp(argv[1], "trust") == 0) {
+        command       = TRUST_NODE;
+        document.name = argv[2];
+        yes           = argc == 3;
+        return 1;
+    }
+
+    if (strcmp(name, "masters") == 0 && argc == 2 && strcmp(argv[1], "remove") == 0) {
+        command       = REMOVE_MASTER;
+        document.name = argv[2];
+        return 1;
+    }
+    if (strcmp(name, "cert") == 0 && argc == 2 && (strcmp(argv[1], "block") == 0 || strcmp(argv[1], "unblock") == 0)) {
+        command = BLOCK;
+        block   = (at_block){ .id = argv[2], .blocked = argv[1][0] == 'b' };
+        return 1;
+    }
+
+    if (strcmp(name, "managers") == 0 && argc == 2 && strcmp(argv[1], "remove") == 0) {
+        command       = REMOVE_MANAGER;
+        document.name = argv[2];
+        return 1;
+    }
+    return 0;
 }
 
 /**
@@ -1720,7 +1921,11 @@ static int parse_act(int argc, char **argv) {
     if (strcmp(name, "upgrade") == 0) {
         command = UPGRADE;
         at_upgrade_args(argc, argv);
-    } else if (strcmp(name, "password") == 0 && argc <= 1) {
+        return 1;
+    }
+
+    /* The password is asked for now, before anything is sent. */
+    if (strcmp(name, "password") == 0 && argc <= 1) {
         command       = PASSWORD;
         document.name = argc ? argv[1] : "services";
         if (!at_id_valid(document.name)) {
@@ -1728,31 +1933,23 @@ static int parse_act(int argc, char **argv) {
         }
         document.data = (const uint8_t *)at_ask_password();
         document.len  = (uint32_t)strlen((const char *)document.data);
-    } else if (strcmp(name, "run") == 0) {
+        return 1;
+    }
+
+    if (strcmp(name, "run") == 0) {
         command = RUN;
         parse_run(argc + 1, argv, 1);
-    } else if (strcmp(name, "stop") == 0 && argc == 1) {
-        parse_stop(argv[1]);
-    } else if (strcmp(name, "nodes") == 0 && argc == 2 && strcmp(argv[1], "remove") == 0) {
-        command       = REMOVE_NODE;
-        document.name = argv[2];
-    } else if (strcmp(name, "nodes") == 0 && (argc == 2 || (argc == 3 && strcmp(argv[3], "--yes") == 0)) && strcmp(argv[1], "trust") == 0) {
-        command       = TRUST_NODE;
-        document.name = argv[2];
-        yes           = argc == 3;
-    } else if (strcmp(name, "masters") == 0 && argc == 2 && strcmp(argv[1], "remove") == 0) {
-        command       = REMOVE_MASTER;
-        document.name = argv[2];
-    } else if (strcmp(name, "cert") == 0 && argc == 2 && (strcmp(argv[1], "block") == 0 || strcmp(argv[1], "unblock") == 0)) {
-        command = BLOCK;
-        block   = (at_block){ .id = argv[2], .blocked = argv[1][0] == 'b' };
-    } else if (strcmp(name, "managers") == 0 && argc == 2 && strcmp(argv[1], "remove") == 0) {
-        command       = REMOVE_MANAGER;
-        document.name = argv[2];
-    } else {
-        return strcmp(name, "deploy") == 0 && parse_deploy(argc, argv);
+        return 1;
     }
-    return 1;
+    if (strcmp(name, "stop") == 0 && argc == 1) {
+        parse_stop(argv[1]);
+        return 1;
+    }
+
+    if (strcmp(name, "deploy") == 0) {
+        return parse_deploy(argc, argv);
+    }
+    return parse_members(argc, argv);
 }
 
 /**
@@ -1769,6 +1966,8 @@ static void parse_command(int argc, char **argv) {
     if (parse_look(argc, argv) || parse_act(argc, argv)) {
         return;
     }
+
+    /* Not valid: say whether the command exists at all. */
     for (size_t i = 0; i < sizeof commands / sizeof *commands; i++) {
         if (strcmp(argv[0], commands[i]) == 0) {
             at_misuse(HELP, "that is not how to use atlas %s", argv[0]);
@@ -1870,6 +2069,7 @@ static int run_manager(int argc, char **argv) {
     if (folder) {
         argv = at_config_args("manager", &argc, argv);
     }
+
     if (asks_to_leave(argc, argv)) {
         return leave("manager");
     }
@@ -1882,6 +2082,42 @@ static int run_manager(int argc, char **argv) {
     return at_manager_main(argc, argv, folder);
 }
 
+/* The main function of a part. */
+typedef int part_main(int argc, char **argv);
+
+/* A part that keeps running, and how to start it. */
+typedef struct {
+    const char *name;
+    part_main  *run;
+    int         manager; /* its name follows "atlas manager" */
+} part_entry;
+
+/**
+ * Starts one of the parts that keep running, or makes a folder with settings
+ * for it. Only atlas dev has no such folder.
+ * @param name     the part
+ * @param main_of  its own main function
+ * @param argc     number of arguments
+ * @param argv     the part's name, and its arguments
+ * @return         the exit status
+ */
+static int start_part(const char *name, part_main *main_of, int argc, char **argv) {
+    if (main_of == at_dev_main) {
+        return main_of(argc, argv);
+    }
+    if (argc > 1 && strcmp(argv[1], "--create-config") == 0) {
+        return at_create_command(name, argc - 1, argv + 1);
+    }
+
+    argv = at_config_args(name, &argc, argv);
+    if (asks_to_leave(argc, argv)) {
+        return leave(name);
+    }
+    at_install_start();
+    at_keeper_child();
+    return main_of(argc, argv);
+}
+
 /**
  * Runs one of the parts that keep running, if that is what is asked.
  * @param argc  number of arguments
@@ -1889,11 +2125,7 @@ static int run_manager(int argc, char **argv) {
  * @return      the exit status, or -1 if it is another command
  */
 static int run_part(int argc, char **argv) {
-    static const struct {
-        const char *name;
-        int         (*run)(int argc, char **argv);
-        int         manager;
-    } parts[] = {
+    static const part_entry parts[] = {
         { "master",     at_master_main,     0 },
         { "worker",     at_worker_main,     0 },
         { "supervisor", at_supervisor_main, 1 },
@@ -1909,24 +2141,13 @@ static int run_part(int argc, char **argv) {
     if (manager && (argc < 2 || (strcmp(argv[1], "supervisor") != 0 && strcmp(argv[1], "names") != 0))) {
         return run_manager(argc, argv);
     }
+
     for (size_t i = 0; argc > 1 && i < sizeof parts / sizeof *parts; i++) {
-        if (strcmp(argv[1], parts[i].name) == 0 && manager == parts[i].manager) {
-            at_log_as(parts[i].name);
-            argc--;
-            argv++;
-            if (argc > 1 && strcmp(argv[1], "--create-config") == 0 && parts[i].run != at_dev_main) {
-                return at_create_command(parts[i].name, argc - 1, argv + 1);
-            }
-            if (parts[i].run != at_dev_main) {
-                argv = at_config_args(parts[i].name, &argc, argv);
-                if (asks_to_leave(argc, argv)) {
-                    return leave(parts[i].name);
-                }
-                at_install_start();
-                at_keeper_child();
-            }
-            return parts[i].run(argc, argv);
+        if (strcmp(argv[1], parts[i].name) != 0 || manager != parts[i].manager) {
+            continue;
         }
+        at_log_as(parts[i].name);
+        return start_part(parts[i].name, parts[i].run, argc - 1, argv + 1);
     }
     return -1;
 }
@@ -1947,6 +2168,7 @@ int main(int argc, char **argv) {
     if (strcmp(argv[i], "init") == 0) {
         return at_init_command(argc - i - 1, argv + i);
     }
+
     if (strcmp(argv[i], "version") == 0) {
         at_program_file p;
         at_program_describe(&p);
@@ -1957,6 +2179,9 @@ int main(int argc, char **argv) {
         choose_cluster();
         return at_recover_command(argc - i - 1, argv + i, masters, nmasters, tls_dir);
     }
+
+    /* The other commands: connect only changes the settings on this computer,
+     * the rest talk to the masters. */
     parse_command(argc - i - 1, argv + i);
     if (command == CONNECT) {
         return connect_addr ? connect_to() : connect_known();
@@ -1968,6 +2193,7 @@ int main(int argc, char **argv) {
     at_progress_free(&progress, &services);
     at_services_free(&services);
     at_settings_free(&settings);
+
     free(log_tasks);
     free((char *)(uintptr_t)document.data);
     free(spec.ports);

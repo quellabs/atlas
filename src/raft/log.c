@@ -48,6 +48,8 @@ void at_raft_log_add(at_raft_log *l, const at_entry *e) {
         l->cap   = l->cap ? l->cap * 2 : 64;
         l->items = at_xrealloc(l->items, l->cap * sizeof *l->items);
     }
+
+    /* The log keeps its own copy of the data. */
     at_entry *copy = &l->items[l->n++];
     uint8_t  *data = at_xcalloc(1, e->len + 1u);
     if (e->len) {

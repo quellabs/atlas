@@ -364,6 +364,8 @@ static void receive_tls(at_conn *c, const uint8_t *data, size_t n) {
         } else if (r == AT_TLS_END) {
             conn_close(c, AT_CLOSE_PEER);
         }
+
+        /* Without plain text, it waits for more bytes. */
         if (r <= 0) {
             break;
         }
@@ -407,12 +409,17 @@ uint64_t at_conn_peer_made(const at_conn *c) {
  */
 static void on_read(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf) {
     at_conn *c = stream->data;
+
+    /* A connection that is flushing waits for the peer to close, and reads
+     * nothing else. */
     if (c->state == FLUSHING && nread < 0) {
         conn_close(c, AT_CLOSE_LOCAL);
     }
     if ((c->state != OPEN && c->state != HANDSHAKING) || nread == 0) {
         return;
     }
+
+    /* The peer has closed the connection, or it failed. */
     if (nread < 0 && c->state == HANDSHAKING) {
         conn_insecure(c, "the other side closed the connection; perhaps it does not use TLS");
         return;
@@ -454,6 +461,8 @@ int at_resume(at_conn *c) {
     if (!c->paused) {
         return AT_OK;
     }
+
+    /* The silence while we were not reading was our own doing. */
     c->paused  = 0;
     c->last_rx = uv_now(&c->net->loop);
     if (uv_read_start((uv_stream_t *)&c->tcp, on_alloc, on_read) != 0) {
@@ -526,6 +535,7 @@ static int send_frame(at_conn *c, uint16_t type, uint64_t id, const void *data, 
         memcpy(bytes + AT_FRAME_HEADER, data, len);
     }
 
+    /* With TLS, what is sent is what encrypting the frame makes. */
     if (!c->tls) {
         send_bytes(c, bytes, total);
     } else {
@@ -537,6 +547,7 @@ static int send_frame(at_conn *c, uint16_t type, uint64_t id, const void *data, 
             flush_tls(c);
         }
     }
+
     c->last_tx = uv_now(&c->net->loop);
     return c->state == OPEN ? AT_OK : AT_ERR_IO;
 }
@@ -577,6 +588,7 @@ static int parse_addr(const char *addr, struct sockaddr_storage *out) {
         return AT_ERR_INVALID;
     }
 
+    /* An IPv6 address is in brackets. */
     const char *start = addr;
     size_t      len   = (size_t)(colon - addr);
     int         v6    = len >= 2 && addr[0] == '[' && colon[-1] == ']';
@@ -584,6 +596,8 @@ static int parse_addr(const char *addr, struct sockaddr_storage *out) {
         start++;
         len -= 2;
     }
+
+    /* libuv wants the host on its own, ending in a zero. */
     char host[64];
     if (len >= sizeof host) {
         return AT_ERR_INVALID;
@@ -649,13 +663,16 @@ static at_conn *conn_new(at_net *net, const at_handlers *h, void *ctx) {
         free(c);
         return NULL;
     }
+
     c->tcp.data = c;
     c->net      = net;
     c->h        = *h;
     c->ctx      = ctx;
     c->state    = CONNECTING;
     c->last_rx = c->last_tx = uv_now(&net->loop);
-    c->next                 = net->conns;
+
+    /* It goes first in the list of connections. */
+    c->next = net->conns;
     if (c->next) {
         c->next->prev = c;
     }
@@ -676,6 +693,8 @@ static int conn_start(at_conn *c, int server) {
     if (uv_read_start((uv_stream_t *)&c->tcp, on_alloc, on_read) != 0) {
         return 0;
     }
+
+    /* Without TLS it is open at once. */
     c->last_rx = c->last_tx = uv_now(&c->net->loop);
     c->deadline             = 0;
     if (!c->net->opt.tls) {
@@ -687,6 +706,8 @@ static int conn_start(at_conn *c, int server) {
     if (!c->tls) {
         return 0;
     }
+
+    /* The handshake has HANDSHAKE_MS; the client starts it. */
     c->state  = HANDSHAKING;
     c->silent = server; /* the application does not know of it yet */
     at_set_deadline(c, HANDSHAKE_MS);
@@ -747,6 +768,9 @@ int at_dial(at_net *net, const char *addr, const at_handlers *h, void *ctx) {
     if (!c) {
         return AT_ERR_NOMEM;
     }
+
+    /* The caller hears of a failure here from what this returns, not from
+     * on_close. */
     at_set_deadline(c, CONNECT_MS);
     if (uv_tcp_connect(&c->connect_req, &c->tcp, (const struct sockaddr *)&sa, on_connected) != 0) {
         c->silent = 1;
@@ -770,6 +794,8 @@ static void on_connection(uv_stream_t *server, int status) {
     if (!c) {
         return;
     }
+
+    /* The application never heard of a connection that fails here. */
     if (uv_accept(server, (uv_stream_t *)&c->tcp) != 0 || !conn_start(c, 1)) {
         c->silent = 1;
         conn_close(c, AT_CLOSE_ERROR);
@@ -808,6 +834,7 @@ int at_listen(at_net *net, const char *addr, const at_handlers *h, void *ctx) {
     if (r != AT_OK) {
         return r;
     }
+
     listener *l = calloc(1, sizeof *l);
     if (!l) {
         return AT_ERR_NOMEM;
@@ -816,11 +843,14 @@ int at_listen(at_net *net, const char *addr, const at_handlers *h, void *ctx) {
         free(l);
         return AT_ERR_IO;
     }
+
     l->tcp.data = l;
     l->net      = net;
     l->h        = *h;
     l->ctx      = ctx;
-    l->next     = net->listeners;
+
+    /* It goes first in the list of listeners. */
+    l->next = net->listeners;
     if (l->next) {
         l->next->prev = l;
     }
@@ -876,6 +906,9 @@ static void on_sweep(uv_timer_t *timer) {
         if (stalled) {
             c->last_rx = now;
         }
+
+        /* What has run out closes it, except after a stall; a peer that has
+         * not heard from us for a while gets a ping. */
         if (c->deadline && !stalled && now >= c->deadline) {
             conn_close(c, c->state == FLUSHING ? AT_CLOSE_LOCAL : c->state == CONNECTING ? AT_CLOSE_CONNECT_FAILED
                                                                                          : AT_CLOSE_TIMEOUT);
@@ -929,9 +962,12 @@ at_net *at_net_create(const at_net_options *options) {
         free(net);
         return NULL;
     }
+
 #ifndef _WIN32
     signal(SIGPIPE, SIG_IGN); /* a vanished peer must not kill the process */
 #endif
+
+    /* The sweep looks after the connections from time to time. */
     net->sweep_ms   = sweep_interval(&net->opt);
     net->last_sweep = uv_now(&net->loop);
     uv_timer_init(&net->loop, &net->sweep);
@@ -986,6 +1022,7 @@ void at_net_stop(at_net *net) {
     if (net->stopping) {
         return;
     }
+
     net->stopping = 1;
     for (at_conn *c = net->conns; c; c = c->next) {
         conn_close(c, AT_CLOSE_SHUTDOWN);
@@ -1008,10 +1045,13 @@ void at_net_destroy(at_net *net) {
     if (!net) {
         return;
     }
+    /* Once libuv has closed all of our handles, every on_close has been
+     * called. */
     at_net_stop(net);
     while (net->handles > 0) {
         uv_run(&net->loop, UV_RUN_ONCE);
     }
+
     /* Let the caller's own closing handles finish. */
     while (uv_loop_close(&net->loop) == UV_EBUSY) {
         uv_run(&net->loop, UV_RUN_NOWAIT);

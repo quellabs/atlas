@@ -46,10 +46,12 @@ char *at_login_header(const at_login *l) {
     for (size_t i = 0; i < len; i += 3) {
         unsigned second = i + 1 < len ? in[i + 1] : 0, third = i + 2 < len ? in[i + 2] : 0;
         unsigned bits = (unsigned)in[i] << 16 | second << 8 | third;
-        *p++          = digits[bits >> 18];
-        *p++          = digits[bits >> 12 & 63];
-        *p++          = i + 1 < len ? digits[bits >> 6 & 63] : '=';
-        *p++          = i + 2 < len ? digits[bits & 63] : '=';
+
+        /* Where the bytes run out, '=' fills up the four. */
+        *p++ = digits[bits >> 18];
+        *p++ = digits[bits >> 12 & 63];
+        *p++ = i + 1 < len ? digits[bits >> 6 & 63] : '=';
+        *p++ = i + 2 < len ? digits[bits & 63] : '=';
     }
     free(json);
     return out;

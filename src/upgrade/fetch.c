@@ -76,6 +76,7 @@ at_fetch *at_fetch_start(const at_program *p, const char *path, at_line line) {
     if (!file) {
         return NULL;
     }
+
     at_fetch *t = at_xcalloc(1, sizeof *t);
     t->line     = line;
     t->file     = file;
@@ -83,6 +84,7 @@ at_fetch *at_fetch_start(const at_program *p, const char *path, at_line line) {
     t->path     = at_xcalloc(1, strlen(path) + 1);
     strcpy(t->path, path);
     memcpy(t->hash, p->hash, AT_HASH);
+
     ask(t);
     return t;
 }
@@ -101,6 +103,32 @@ static int complete(at_fetch *t) {
 }
 
 /**
+ * Writes a piece of this program and asks for the next one, or checks the
+ * program once it is all there.
+ * @param t  the fetch
+ * @param m  the piece
+ * @return   an at_fetch_result
+ */
+static int write_piece(at_fetch *t, const at_piece *m) {
+    /* Not the one we asked for: an answer to an earlier fetch. */
+    if (m->offset != t->offset) {
+        return AT_FETCH_MORE;
+    }
+
+    /* A piece that runs past the end of the program, or that cannot be
+     * written, ends the fetch. */
+    if (m->len > t->size - t->offset || fwrite(m->data, 1, m->len, t->file) != m->len) {
+        return AT_FETCH_FAILED;
+    }
+    t->offset += m->len;
+    if (t->offset == t->size) {
+        return complete(t);
+    }
+    ask(t);
+    return AT_FETCH_MORE;
+}
+
+/**
  * Handles a piece.
  * @param t  the fetch
  * @param f  the message
@@ -110,17 +138,10 @@ int at_fetch_got(at_fetch *t, const at_frame *f) {
     at_arena arena  = { 0 };
     at_piece m      = { 0 };
     int      result = AT_FETCH_FAILED;
+
+    /* Only a piece of this program, with something in it, counts. */
     if (at_decode_piece(&arena, f->data, f->len, &m) == AT_OK && m.len && memcmp(m.hash, t->hash, AT_HASH) == 0) {
-        /* Not the one we asked for: an answer to an earlier fetch. */
-        if (m.offset != t->offset) {
-            result = AT_FETCH_MORE;
-        } else if (m.len <= t->size - t->offset && fwrite(m.data, 1, m.len, t->file) == m.len) {
-            t->offset += m.len;
-            result = t->offset == t->size ? complete(t) : AT_FETCH_MORE;
-            if (result == AT_FETCH_MORE) {
-                ask(t);
-            }
-        }
+        result = write_piece(t, &m);
     }
     at_arena_free(&arena);
     return result;
@@ -160,6 +181,9 @@ int at_fetch_give(const at_frame *f, const at_program *p, const char *path, at_l
     at_piece m;
     uint8_t *data = at_xcalloc(1, AT_MAX_PIECE);
     FILE    *file = NULL;
+
+    /* Open the program only for a piece of it that lies within it, and
+     * read nothing when that fails. */
     if (at_decode_piece(&arena, f->data, f->len, &m) == AT_OK && memcmp(m.hash, p->hash, AT_HASH) == 0 && m.offset < p->size) {
         file = fopen(path, "rb");
     }
@@ -174,6 +198,7 @@ int at_fetch_give(const at_frame *f, const at_program *p, const char *path, at_l
     if (done) {
         at_line_send(line, AT_MSG_PIECE, 0, &b);
     }
+
     if (file) {
         fclose(file);
     }

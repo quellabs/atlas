@@ -37,11 +37,12 @@ static unsigned window_guesses;
  * @param len   its length
  */
 void at_lock_set(const char *hash, size_t len) {
-    if (len < sizeof password && (strlen(password) != len || memcmp(password, hash, len) != 0)) {
-        memcpy(password, hash, len);
-        password[len] = '\0';
-        memset(logins, 0, sizeof logins);
+    if (len >= sizeof password || (strlen(password) == len && memcmp(password, hash, len) == 0)) {
+        return;
     }
+    memcpy(password, hash, len);
+    password[len] = '\0';
+    memset(logins, 0, sizeof logins);
 }
 
 /**
@@ -147,10 +148,13 @@ int at_lock_open(const char *who, const char *typed, uint64_t now, char token[AT
         return AT_LOCK_WRONG;
     }
 
+    /* They know the password: their wrong guesses are forgotten. */
     size_t guesser = find_guesser(who);
     if (strcmp(guessers[guesser].who, who) == 0) {
         memset(&guessers[guesser], 0, sizeof guessers[guesser]);
     }
+
+    /* They get a random token, which logs them in from now on. */
     for (size_t i = 0; i < AT_TOKEN_LEN; i += 16) {
         snprintf(token + i, 17, "%016llx", (unsigned long long)at_random64());
     }
@@ -169,10 +173,12 @@ int at_lock_open(const char *who, const char *typed, uint64_t now, char token[AT
  * @return       nonzero if they are
  */
 int at_lock_check(const char *token, uint64_t now) {
-    int found = 0;
     if (strlen(token) != AT_TOKEN_LEN) {
         return 0;
     }
+
+    /* Using a login keeps it from running out. */
+    int found = 0;
     for (size_t i = 0; i < LOGINS_MAX; i++) {
         unsigned differs = 0; /* as with passwords: all of it is looked at */
         for (size_t k = 0; k < AT_TOKEN_LEN; k++) {
@@ -183,6 +189,7 @@ int at_lock_check(const char *token, uint64_t now) {
             found          = 1;
         }
     }
+
     return found;
 }
 

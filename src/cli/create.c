@@ -159,6 +159,8 @@ static void read_args(job *j, const char *part, int argc, char **argv) {
             j->program = argv + i + 1;
             break;
         }
+
+        /* An option; or else the name, and for names the address after it. */
         if (argv[i][0] == '-') {
             i += read_option(j, argv[i], argv[i + 1]);
         } else if (!j->name) {
@@ -267,16 +269,18 @@ static void write_settings(const job *j) {
     yyjson_mut_doc_set_root(doc, root);
     yyjson_mut_obj_add_str(doc, root, is_manager(j) ? "id" : "name", j->name);
     yyjson_mut_obj_add_str(doc, root, "tls", ".");
-
     if (is(j, "master")) {
         add_master(j, doc, root);
     }
+
+    /* The masters to connect to, as this computer knows them. */
     if (j->cluster->nmasters) {
         yyjson_mut_val *list = yyjson_mut_obj_add_arr(doc, root, "masters");
         for (size_t i = 0; i < j->cluster->nmasters; i++) {
             yyjson_mut_arr_add_str(doc, list, j->cluster->masters[i]);
         }
     }
+
     if (is(j, "worker")) {
         yyjson_mut_obj_add_obj(doc, root, "volumes"); /* to be filled in */
         add_list(doc, root, "dns", j->dns);
@@ -304,6 +308,25 @@ static void write_settings(const job *j) {
     yyjson_mut_doc_free(doc);
 }
 
+/* The file with which systemd starts a part; write_unit fills it in. */
+#define UNIT_FILE                                                         \
+    "# Starts atlas %s whenever this server starts. Put the program in\n" \
+    "# /usr/local/bin and this folder in /etc/atlas/%s, and then:\n"      \
+    "#   sudo systemctl enable --now /etc/atlas/%s/%s\n"                  \
+    "[Unit]\n"                                                            \
+    "Description=Atlas %s\n"                                              \
+    "After=network-online.target docker.service\n"                        \
+    "Wants=network-online.target\n"                                       \
+    "StartLimitIntervalSec=0\n"                                           \
+    "\n"                                                                  \
+    "[Service]\n"                                                         \
+    "ExecStart=/usr/local/bin/atlas %s /etc/atlas/%s\n"                   \
+    "Restart=%s\n"                                                        \
+    "RestartSec=2\n"                                                      \
+    "\n"                                                                  \
+    "[Install]\n"                                                         \
+    "WantedBy=multi-user.target\n"
+
 /**
  * Writes the file with which systemd can start it.
  * @param j  the job
@@ -316,24 +339,7 @@ static void write_unit(const job *j) {
 
     /* systemd should never give up: a master may be away for long. But a
      * manager of your own may be done. */
-    snprintf(text, sizeof text,
-             "# Starts atlas %s whenever this server starts. Put the program in\n"
-             "# /usr/local/bin and this folder in /etc/atlas/%s, and then:\n"
-             "#   sudo systemctl enable --now /etc/atlas/%s/%s\n"
-             "[Unit]\n"
-             "Description=Atlas %s\n"
-             "After=network-online.target docker.service\n"
-             "Wants=network-online.target\n"
-             "StartLimitIntervalSec=0\n"
-             "\n"
-             "[Service]\n"
-             "ExecStart=/usr/local/bin/atlas %s /etc/atlas/%s\n"
-             "Restart=%s\n"
-             "RestartSec=2\n"
-             "\n"
-             "[Install]\n"
-             "WantedBy=multi-user.target\n",
-             command, there, there, name, there, command, there, is(j, "manager") ? "on-failure" : "always");
+    snprintf(text, sizeof text, UNIT_FILE, command, there, there, name, there, command, there, is(j, "manager") ? "on-failure" : "always");
     write_file(j, name, text, AT_PUBLIC);
 }
 
@@ -346,16 +352,21 @@ static void explain(const job *j) {
     printf("Copy it to %s, with the atlas program, and start it there:\n", j->host ? j->host : "the server");
     printf("  atlas %s %s\n", at_part_command(j->part), j->name);
 
+    /* What else to know, which depends on the part. */
     if (is(j, "master") && !j->new_cluster) {
         printf("\nIt asks the masters to let it join. atlas masters shows it once it is in, and\n");
         printf("that it has a vote once it has caught up.\n");
-    } else if (is(j, "names")) {
+    }
+    if (is(j, "names")) {
         printf("\nContainers use it if their worker's config.json says so: \"dns\": [\"%s\"]\n", j->host);
         printf("Run two of these, on different machines: without them, containers cannot look up any name.\n");
-    } else if (is(j, "manager") && !(j->program && *j->program)) {
+    }
+
+    if (is(j, "manager") && !(j->program && *j->program)) {
         printf("\nFirst say which program it is, in its config.json: \"program\": [\"python\", \"batch.py\"]\n");
         printf("It is started in that folder, so it can be put there too.\n");
-    } else if (is(j, "supervisor") && strcmp(j->name, "services") != 0) {
+    }
+    if (is(j, "supervisor") && strcmp(j->name, "services") != 0) {
         printf("\nIts name is not \"services\", so deploy to it by name:\n");
         printf("  atlas deploy FILE %s\n", j->name);
     }
@@ -375,6 +386,7 @@ int at_create_command(const char *part, int argc, char **argv) {
     write_settings(&j);
     write_unit(&j);
     explain(&j);
+
     free(j.ca);
     at_settings_free(&j.from);
     return 0;

@@ -91,6 +91,7 @@ static size_t print_group(const at_census *m, int reported, const char *title) {
         if (w->reported != reported) {
             continue;
         }
+
         printf("%s", n++ ? "" : title);
         if (w->instance) {
             printf("  %-20s instance %016llx, generation %llu   %u containers\n", w->node, (unsigned long long)w->instance, (unsigned long long)w->generation, (unsigned)w->containers);
@@ -145,9 +146,13 @@ static void make_statement(const at_census *m) {
     statement.generation = m->follow_generation + 1;
     statement.previous   = m->follow;
     statement.made       = (uint64_t)time(NULL);
+
+    /* A random instance, never 0 nor the one it follows. */
     do {
         statement.instance = at_random64();
     } while (!statement.instance || statement.instance == m->follow);
+
+    /* The statement holds a hash of the blocks, and the CA signs it. */
     if (!at_block_set_hash(&m->history, statement.blocks) || !at_recovery_sign(&statement, ca, signature)) {
         at_die("cannot sign with the CA's key in %s", ca);
     }
@@ -196,6 +201,7 @@ static void confirm(void) {
         send_statement();
         return;
     }
+
     printf("Is that so? ");
     phase = CONFIRM;
     at_ask();
@@ -211,12 +217,14 @@ static void lost(const at_census *m) {
         finish(1);
         return;
     }
+
     print_census(m);
     if (!m->follow) {
         printf("\nNo recovery is possible: %s.\n", m->why);
         finish(1);
         return;
     }
+
     print_history(m);
     make_statement(m);
     confirm();
@@ -258,6 +266,8 @@ static void got_change(const at_frame *f) {
         at_view_got_task(&view, f);
         return;
     }
+
+    /* Now all is known: print the nodes that are up already. */
     if (f->type == AT_MSG_SYNCED) {
         synced = 1;
         for (size_t i = 0; i < view.nnodes; i++) {
@@ -267,6 +277,8 @@ static void got_change(const at_frame *f) {
         }
         return;
     }
+
+    /* A node: whether it was up before this message. */
     const at_view_node *before = NULL;
     at_arena            arena  = { 0 };
     at_node_info        m;
@@ -294,6 +306,37 @@ static void send_done(void) {
 /* ---- the master's answers ---- */
 
 /**
+ * Goes on as the master's census says: with a recovery if the cluster is
+ * lost, or with the one that it is in.
+ * @param m  the census
+ */
+static void follow_census(const at_census *m) {
+    if (m->state == AT_CENSUS_LOST) {
+        lost(m);
+        return;
+    }
+    if (m->state == AT_CENSUS_FOLLOWS) {
+        printf("%s follows the master that leads%s%s: the cluster is not lost.\n", address, *m->leader ? ", at " : "", m->leader);
+        finish(1);
+        return;
+    }
+
+    if (m->state == AT_CENSUS_LEADS) {
+        printf("%s leads instance %016llx, generation %llu, and is not recovering: there is nothing to do.\n", address, (unsigned long long)m->instance, (unsigned long long)m->generation);
+        finish(done ? 0 : 1);
+        return;
+    }
+
+    /* It leads an instance that is being recovered. */
+    if (done) {
+        send_done();
+        return;
+    }
+    printf("%s leads instance %016llx of cluster %s, generation %llu, which is recovering.\n", address, (unsigned long long)m->instance, cluster_name, (unsigned long long)m->generation);
+    wait_for_enter();
+}
+
+/**
  * Handles the master's census.
  * @param f  the message
  */
@@ -303,21 +346,9 @@ static void got_census(const at_frame *f) {
     if (at_decode_census(&arena, f->data, f->len, &m) != AT_OK) {
         at_die("the master's answer is not valid");
     }
+
     uv_timer_stop(&connect_timer);
-    if (m.state == AT_CENSUS_LOST) {
-        lost(&m);
-    } else if (m.state == AT_CENSUS_FOLLOWS) {
-        printf("%s follows the master that leads%s%s: the cluster is not lost.\n", address, *m.leader ? ", at " : "", m.leader);
-        finish(1);
-    } else if (m.state == AT_CENSUS_LEADS) {
-        printf("%s leads instance %016llx, generation %llu, and is not recovering: there is nothing to do.\n", address, (unsigned long long)m.instance, (unsigned long long)m.generation);
-        finish(done ? 0 : 1);
-    } else if (done) {
-        send_done();
-    } else {
-        printf("%s leads instance %016llx of cluster %s, generation %llu, which is recovering.\n", address, (unsigned long long)m.instance, cluster_name, (unsigned long long)m.generation);
-        wait_for_enter();
-    }
+    follow_census(&m);
     at_arena_free(&arena);
 }
 
@@ -332,6 +363,7 @@ static void got_result(const at_frame *f) {
     if (at_decode_master_result(&arena, f->data, f->len, &m) != AT_OK) {
         at_die("the master's answer is not valid");
     }
+
     if (!m.ok) {
         printf("%s refused: %s\n", address, m.message);
         finish(1);
@@ -342,6 +374,7 @@ static void got_result(const at_frame *f) {
         printf("%s leads instance %016llx of cluster %s, generation %llu.\n", address, (unsigned long long)statement.instance, cluster_name, (unsigned long long)statement.generation);
         wait_for_enter();
     }
+
     at_arena_free(&arena);
 }
 
@@ -352,12 +385,20 @@ static void got_result(const at_frame *f) {
 static void on_typed(const char *line) {
     if (phase == CONFIRM && line && strncmp(line, "yes", 3) == 0) {
         send_statement();
-    } else if (phase == CONFIRM) {
+        return;
+    }
+    if (phase == CONFIRM) {
         printf("%sNothing was done.\n", line ? "" : "\n");
         finish(1);
-    } else if (phase == WATCH && line) {
+        return;
+    }
+
+    /* Enter ends the recovery; the end of the input leaves it as it is. */
+    if (phase == WATCH && line) {
         send_done();
-    } else if (phase == WATCH) {
+        return;
+    }
+    if (phase == WATCH) {
         printf("Claims stay refused until: atlas recover --done\n");
         finish(0);
     }
@@ -374,15 +415,24 @@ static void on_ready(at_client *c, void *ctx) {
     (void)c;
     (void)ctx;
     at_buf none = { 0 };
+
     if (phase == CENSUS) {
         send_now(AT_MSG_CENSUS, &none);
-    } else if (phase == RECOVER) {
+        return;
+    }
+    if (phase == RECOVER) {
         send_statement();
-    } else if (phase == WATCH) {
+        return;
+    }
+
+    /* The master tells all again, so the view starts empty. */
+    if (phase == WATCH) {
         at_view_clear(&view);
         synced = 0;
         send_now(AT_MSG_WATCH, &none);
-    } else if (phase == RECOVERED) {
+        return;
+    }
+    if (phase == RECOVERED) {
         send_done();
     }
 }
@@ -459,6 +509,7 @@ static void on_connect_timeout(uv_timer_t *t) {
  */
 static const char *parse(int argc, char **argv) {
     const char *addr = NULL;
+
     for (int i = 1; i <= argc; i++) {
         if (strcmp(argv[i], "--yes") == 0) {
             yes = 1;
@@ -470,6 +521,7 @@ static const char *parse(int argc, char **argv) {
             at_misuse(HELP, "atlas recover takes the address of the master to lead, such as: atlas recover 10.0.0.5:7400");
         }
     }
+
     if (!addr && !done) {
         at_misuse(HELP, "which master is to lead? Such as: atlas recover 10.0.0.5:7400");
     }
@@ -523,12 +575,16 @@ int at_recover_command(int argc, char **argv, const char *const *masters, size_t
     if (!done) {
         ca = at_settings_ca(&settings, HELP);
     }
+
+    /* The master that was named; without one, those of the current
+     * cluster. */
     snprintf(address, sizeof address, "%s", addr ? addr : "the master");
     if (addr) {
         masters  = &addr;
         nmasters = 1;
     }
     run(masters, nmasters, tls_dir);
+
     at_view_clear(&view);
     at_buf_free(&recover_msg);
     at_settings_free(&settings);

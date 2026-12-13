@@ -25,16 +25,21 @@ int at_manager_option(const char *name, const char *value, const char **masters,
     if (!value) {
         return 0;
     }
+
     if (strcmp(name, "--master") == 0) {
         masters[o->nmasters++] = value;
-    } else if (strcmp(name, "--tls") == 0) {
-        *tls_dir = value;
-    } else if (strcmp(name, "--id") == 0) {
-        *id = value;
-    } else {
-        return 0;
+        return 1;
     }
-    return 1;
+    if (strcmp(name, "--tls") == 0) {
+        *tls_dir = value;
+        return 1;
+    }
+
+    if (strcmp(name, "--id") == 0) {
+        *id = value;
+        return 1;
+    }
+    return 0;
 }
 
 /**
@@ -113,10 +118,13 @@ void at_manager_loop(at_net *net, uv_timer_cb on_tick, uv_signal_cb on_signal) {
     uv_loop_t         *loop = at_net_loop(net);
     uv_timer_init(loop, &tick);
     uv_timer_start(&tick, on_tick, TICK_MS, TICK_MS);
+
+    /* Ctrl-C and SIGTERM ask us to stop. */
     for (int i = 0; i < 2; i++) {
         uv_signal_init(loop, &signals[i]);
         uv_signal_start(&signals[i], on_signal, i ? SIGTERM : SIGINT);
     }
+
     at_net_run(net);
 
     uv_close((uv_handle_t *)&tick, NULL);

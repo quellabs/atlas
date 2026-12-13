@@ -43,12 +43,14 @@ static void show_typing(int on) {
  * @param out       set to the password
  */
 static void ask(const char *question, char out[AT_PASSWORD_MAX + 2]) {
+    /* Ask only someone at a keyboard, and hide what they type. */
     int keyboard = isatty(fileno(stdin));
     if (keyboard) {
         printf("%s", question);
         fflush(stdout);
         show_typing(0);
     }
+
     const char *got = fgets(out, AT_PASSWORD_MAX + 2, stdin);
     if (keyboard) {
         show_typing(1);

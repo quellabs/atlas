@@ -43,15 +43,18 @@ static uint32_t hash_more(uint32_t hash, const at_task *t) {
             hash = hash_text(hash, number);
         }
     }
+
     for (uint32_t i = 0; i < t->nmounts; i++) {
         const at_mount *m = &t->mounts[i];
         hash              = hash_text(hash, m->read_only ? "mount read-only" : "mount");
         hash              = hash_text(hash_text(hash, m->volume), m->path);
     }
+
     if (t->stop_ms) {
         snprintf(number, sizeof number, "stop %u", (unsigned)t->stop_ms);
         hash = hash_text(hash, number);
     }
+
     for (uint32_t i = 0; i < t->ncheck; i++) {
         hash = hash_text(hash_text(hash, "check"), t->check[i]);
     }
@@ -85,6 +88,8 @@ static void hash_task(at_service *s) {
         snprintf(number, sizeof number, "port %u:%u/%u", (unsigned)p->host, (unsigned)p->container, (unsigned)p->protocol);
         hash = hash_text(hash, number);
     }
+
+    /* Then the parts that came later, and the hash as text. */
     hash = hash_more(hash, t);
     snprintf(s->hash, sizeof s->hash, "%08x", (unsigned)hash);
 }
@@ -167,12 +172,29 @@ static int read_services(at_services *out, char *error, size_t size) {
         if (!read_service(&r, name, value)) {
             return 0;
         }
+
+        /* If yyjson finds another value under this name, it is there twice. */
         if (yyjson_obj_get(list, name) != value) {
             snprintf(error, size, "service \"%s\" is there twice", name);
             return 0;
         }
     }
     return 1;
+}
+
+/**
+ * Finds the line that a position in a text is on.
+ * @param text  the text
+ * @param len   its length
+ * @param pos   the position, in bytes
+ * @return      the line, counted from 1
+ */
+static size_t line_at(const char *text, size_t len, size_t pos) {
+    size_t line = 1;
+    for (size_t i = 0; i < pos && i < len; i++) {
+        line += text[i] == '\n';
+    }
+    return line;
 }
 
 /**
@@ -198,11 +220,7 @@ int at_services_parse(at_services *out, const char *text, size_t len, char *erro
     yyjson_read_err  e;
     out->doc = yyjson_read_opts((char *)(uintptr_t)text, len, flags, NULL, &e);
     if (!out->doc) {
-        size_t line = 1;
-        for (size_t i = 0; i < e.pos && i < len; i++) {
-            line += text[i] == '\n';
-        }
-        snprintf(error, size, "line %zu: %s", line, e.msg);
+        snprintf(error, size, "line %zu: %s", line_at(text, len, e.pos), e.msg);
         return 0;
     }
 

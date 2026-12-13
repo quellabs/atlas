@@ -48,6 +48,8 @@ static void add_task(yyjson_mut_doc *doc, yyjson_mut_val *list, const at_view_ta
     yyjson_mut_obj_add_str(doc, o, "id", s->task.id);
     yyjson_mut_obj_add_str(doc, o, "machine", t->info.node);
     yyjson_mut_obj_add_str(doc, o, "image", t->info.image);
+
+    /* How it is doing. */
     yyjson_mut_obj_add_str(doc, o, "state", t->stopping && !ended ? "stopping" : at_task_state_name(s->state));
     yyjson_mut_obj_add_str(doc, o, "health", health_word(s->health));
     yyjson_mut_obj_add_str(doc, o, "message", s->message);

@@ -117,11 +117,12 @@ static void tell_mistake(const char *what) {
  */
 static void tell_log(int ok, const void *text, size_t len) {
     at_buf b = { 0 };
-    if (asked_log[0]) {
-        at_line_log(&b, asked_log, ok, text, len);
-        asked_log[0] = 0;
-        tell_program(b);
+    if (!asked_log[0]) {
+        return;
     }
+    at_line_log(&b, asked_log, ok, text, len);
+    asked_log[0] = 0;
+    tell_program(b);
 }
 
 /* ---- claims ---- */
@@ -191,24 +192,34 @@ static const char *task_in(const at_claim_result *r, const at_claim *claim) {
 }
 
 /**
+ * Tells the program what became of one of its claims, and forgets the claim.
+ * @param i  the claim's number
+ * @param r  the answer
+ */
+static void tell_answer(size_t i, const at_claim_result *r) {
+    at_arena arena = { 0 };
+    at_claim claim;
+    at_buf   b = { 0 };
+    if (at_decode_claim(&arena, claims[i].message.data, claims[i].message.len, &claim) == AT_OK) {
+        at_line_claim(&b, claims[i].id, at_claim_reason(r->code), task_in(r, &claim), r->message);
+        tell_program(b);
+    }
+    at_arena_free(&arena);
+    forget_claim(i);
+}
+
+/**
  * Handles the answer to a claim.
  * @param r  the answer
  */
 static void on_result(const at_claim_result *r) {
+    /* Find the claim that it answers, if we still have it. */
     size_t i = 0;
     while (i < nclaims && claims[i].seq != r->seq) {
         i++;
     }
     if (i < nclaims) {
-        at_arena arena = { 0 };
-        at_claim claim;
-        at_buf   b = { 0 };
-        if (at_decode_claim(&arena, claims[i].message.data, claims[i].message.len, &claim) == AT_OK) {
-            at_line_claim(&b, claims[i].id, at_claim_reason(r->code), task_in(r, &claim), r->message);
-            tell_program(b);
-        }
-        at_arena_free(&arena);
-        forget_claim(i);
+        tell_answer(i, r);
     }
 
     if (r->code == AT_CLAIM_FENCED) {
@@ -280,12 +291,14 @@ static void carry_out(at_ask *a) {
     case AT_ASK_CLAIM:
         send_claim(a);
         break;
+
     case AT_ASK_STOP:
         send_ref(AT_MSG_TASK_STOP, a->text);
         break;
     case AT_ASK_SEEN:
         send_ref(AT_MSG_TASK_SEEN, a->text);
         break;
+
     case AT_ASK_LOG:
         ask_log(a);
         break;
@@ -449,17 +462,20 @@ static void stop(int status) {
  * Starts the program. Exits if it cannot.
  */
 static void start_program(void) {
-    uv_loop_t           *loop     = at_net_loop(net);
-    uv_stdio_container_t stdio[3] = { 0 };
+    uv_loop_t *loop = at_net_loop(net);
     uv_pipe_init(loop, &to_program, 0);
     uv_pipe_init(loop, &from_program, 0);
     uv_timer_init(loop, &stop_timer);
-    stdio[0].flags       = UV_CREATE_PIPE | UV_READABLE_PIPE;
-    stdio[0].data.stream = (uv_stream_t *)&to_program;
-    stdio[1].flags       = UV_CREATE_PIPE | UV_WRITABLE_PIPE;
-    stdio[1].data.stream = (uv_stream_t *)&from_program;
-    stdio[2].flags       = UV_INHERIT_FD;
-    stdio[2].data.fd     = 2;
+
+    /* The program reads what we tell it on its input, writes to us on its
+     * output, and shares our errors. */
+    uv_stdio_container_t stdio[3] = { 0 };
+    stdio[0].flags                = UV_CREATE_PIPE | UV_READABLE_PIPE;
+    stdio[0].data.stream          = (uv_stream_t *)&to_program;
+    stdio[1].flags                = UV_CREATE_PIPE | UV_WRITABLE_PIPE;
+    stdio[1].data.stream          = (uv_stream_t *)&from_program;
+    stdio[2].flags                = UV_INHERIT_FD;
+    stdio[2].data.fd              = 2;
 
     /* Otherwise Python would keep what it prints to itself for a while. */
     uv_os_setenv("PYTHONUNBUFFERED", "1");
@@ -500,29 +516,38 @@ static void on_ready(at_client *c, void *ctx) {
  * @return       nonzero if the message is valid
  */
 static int pass_on(const at_frame *f, at_arena *arena) {
-    at_buf            b = { 0 };
-    at_node_info      node;
-    at_task_info      task;
-    at_recovery_state recovery;
+    at_buf b = { 0 };
     if (f->type == AT_MSG_RECOVERY) {
+        at_recovery_state recovery;
         if (at_decode_recovery_state(arena, f->data, f->len, &recovery) != AT_OK) {
             return 0;
         }
         at_line_recovery(&b, &recovery);
         tell_program(b);
-    } else if (f->type == AT_MSG_NODE) {
+        return 1;
+    }
+
+    if (f->type == AT_MSG_NODE) {
+        at_node_info node;
         if (at_decode_node_info(arena, f->data, f->len, &node) != AT_OK) {
             return 0;
         }
         at_line_node(&b, &node);
         tell_program(b);
-    } else if (f->type == AT_MSG_TASK) {
+        return 1;
+    }
+
+    if (f->type == AT_MSG_TASK) {
+        at_task_info task;
         if (at_decode_task_info(arena, f->data, f->len, &task) != AT_OK) {
             return 0;
         }
         at_line_task(&b, &task);
         tell_program(b);
+        return 1;
     }
+
+    /* The program need not know of the other messages. */
     return 1;
 }
 
@@ -567,6 +592,21 @@ static void on_synced(void) {
 }
 
 /**
+ * Handles the answer to a claim.
+ * @param f      the message
+ * @param arena  owns what is decoded
+ * @return       nonzero if the message is valid
+ */
+static int got_claim_result(const at_frame *f, at_arena *arena) {
+    at_claim_result result;
+    if (at_decode_claim_result(arena, f->data, f->len, &result) != AT_OK) {
+        return 0;
+    }
+    on_result(&result);
+    return 1;
+}
+
+/**
  * Handles a message from the master.
  * @param c    the session with the master
  * @param f    the message
@@ -579,16 +619,13 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
         return;
     }
 
-    at_arena        arena = { 0 };
-    at_claim_result result;
-    int             ok = 1;
+    at_arena arena = { 0 };
+    int      ok    = 1;
+
     if (f->type == AT_MSG_SYNCED) {
         on_synced();
     } else if (f->type == AT_MSG_CLAIM_RESULT) {
-        ok = at_decode_claim_result(&arena, f->data, f->len, &result) == AT_OK;
-        if (ok) {
-            on_result(&result);
-        }
+        ok = got_claim_result(f, &arena);
     } else if (f->type == AT_MSG_DOCUMENT || f->type == AT_MSG_SECRET || f->type == AT_MSG_LOG) {
         ok = pass_on_text(f, &arena);
     } else {
@@ -675,13 +712,15 @@ static void usage(void) {
            "       atlas manager --create-config NAME\n"
            "                     [-- PROGRAM [ARGUMENT]...]\n"
            "       atlas manager FOLDER\n"
-           "       atlas manager supervisor ...   the one for services, that comes with Atlas\n"
-           "The first starts a manager of your own: a program, in any language, that decides what\n"
+           "       atlas manager supervisor ...   the one for services, that comes with Atlas\n");
+
+    printf("The first starts a manager of your own: a program, in any language, that decides what\n"
            "runs. It is told what is in the cluster, and asks for things, in lines of JSON: see\n"
            "docs/managers.md. The second makes a folder with a certificate and settings, to copy to\n"
            "a server; the third starts what is in there.\n"
-           "\n"
-           "  --master ADDR     may be repeated; default 127.0.0.1:7400\n"
+           "\n");
+
+    printf("  --master ADDR     may be repeated; default 127.0.0.1:7400\n"
            "  --tls DIR         certificates; default $ATLAS_TLS\n"
            "  --id ID           tells managers apart; default NAME. One that starts with an ID that\n"
            "                    is in use takes over from the other\n"
@@ -700,16 +739,24 @@ static void read_option(const char *name, char *value, const char **masters, at_
     static const char *const known[] = { "--master", "--tls", "--id", NULL };
     if (value && strcmp(name, "--master") == 0) {
         masters[o->nmasters++] = value;
-    } else if (value && strcmp(name, "--tls") == 0) {
+        return;
+    }
+    if (value && strcmp(name, "--tls") == 0) {
         tls_dir = value;
-    } else if (value && strcmp(name, "--id") == 0) {
+        return;
+    }
+
+    if (value && strcmp(name, "--id") == 0) {
         id = value;
-    } else if (value && strcmp(name, "--program") == 0) { /* from the settings */
+        return;
+    }
+    if (value && strcmp(name, "--program") == 0) { /* from the settings */
         static int n;
         command[n++] = value;
-    } else {
-        at_bad_option(HELP, known, name, value);
+        return;
     }
+
+    at_bad_option(HELP, known, name, value);
 }
 
 /**
@@ -726,12 +773,13 @@ static void parse_args(int argc, char **argv, const char **masters, at_client_op
             memcpy(command, argv + i + 1, (size_t)(argc - i) * sizeof *command);
             break;
         }
+
         if (strcmp(argv[i], "--standby") == 0) {
             o->standby = 1;
-        } else {
-            read_option(argv[i], argv[i + 1], masters, o);
-            i++;
+            continue;
         }
+        read_option(argv[i], argv[i + 1], masters, o);
+        i++;
     }
 
     if (!id || !command[0]) {

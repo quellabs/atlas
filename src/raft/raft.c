@@ -99,10 +99,13 @@ static int read_list(at_raft_members *l, const uint8_t *data, size_t len) {
     at_arena       arena = { 0 };
     at_master_list m;
     int            ok = at_decode_master_list(&arena, data, len, &m) == AT_OK && m.nmasters && m.cluster;
+
+    /* The list keeps copies: what was decoded goes with the arena. */
     if (ok) {
         memset(l, 0, sizeof *l);
         l->cluster = m.cluster;
         l->n       = m.nmasters;
+
         for (size_t i = 0; i < l->n; i++) {
             at_raft_member *to = &l->members[i];
             snprintf(to->id, sizeof to->id, "%s", m.masters[i].id);
@@ -168,6 +171,8 @@ static void use_list(at_raft *r) {
         p->seen = r->now;
         p->next = at_raft_log_last(&r->log);
         memcpy(p->id, r->list.members[i].id, sizeof p->id);
+
+        /* What we knew of it before is kept. */
         for (size_t k = 0; k < nold; k++) {
             if (strcmp(old[k].id, p->id) == 0) {
                 *p = old[k];
@@ -175,6 +180,8 @@ static void use_list(at_raft *r) {
             }
         }
     }
+
+    /* What is left is of masters that are not in the list any more. */
     for (size_t k = 0; k < nold; k++) {
         at_buf_free(&old[k].snapshot);
     }
@@ -273,13 +280,18 @@ static void wait_for_leader(at_raft *r) {
  * @param leader  the leader, or "" if it is not known
  */
 static void follow(at_raft *r, uint64_t term, const char *leader) {
+    /* In a new term we have not voted yet, and a snapshot that we were
+     * receiving is dropped. */
     if (term > r->term) {
         set_vote(r, term, "");
         at_buf_free(&r->incoming);
     }
+
+    /* A follower sends no snapshots. */
     for (size_t i = 0; i < r->list.n; i++) {
         at_buf_free(&r->peers[i].snapshot);
     }
+
     if (r->role == LEADER) {
         wait_for_leader(r);
     }
@@ -337,10 +349,13 @@ static void send_piece(const at_raft *r, peer *p, at_raft_message *m) {
     m->kind     = AT_RAFT_SNAPSHOT;
     m->index    = p->snapshot_index;
     m->log_term = p->snapshot_term;
-    m->offset   = p->offset;
-    m->total    = p->snapshot.len;
-    m->data     = p->snapshot.data + p->offset;
-    m->len      = (uint32_t)(left < PIECE ? left : PIECE);
+
+    /* The piece starts after what the master has received, and is at most
+     * PIECE long. */
+    m->offset = p->offset;
+    m->total  = p->snapshot.len;
+    m->data   = p->snapshot.data + p->offset;
+    m->len    = (uint32_t)(left < PIECE ? left : PIECE);
     send_message(r, m);
 }
 
@@ -379,6 +394,8 @@ static void send_entries(const at_raft *r, peer *p, at_raft_message *m) {
     m->index    = p->next - 1;
     m->log_term = at_raft_log_term(&r->log, m->index);
     m->entries  = &r->log.items[p->next - r->log.base - 1];
+
+    /* As many as fit in BATCH, up to AT_MAX_ENTRIES; the first always goes. */
     while (p->next + m->nentries <= at_raft_log_last(&r->log) && m->nentries < AT_MAX_ENTRIES) {
         size += m->entries[m->nentries].len + 32u;
         if (m->nentries && size > BATCH) {
@@ -426,22 +443,31 @@ static void send_to(const at_raft *r, peer *p, int voter, int beat) {
     at_raft_message m = message(r, AT_RAFT_APPEND, p->id);
     m.commit          = r->commit;
     m.voter           = (uint8_t)voter;
-    if (is_behind(r, p) && !p->busy) {
-        p->busy      = 1;
-        p->busy_from = r->now;
-        if (!p->snapshot.data && (is_new(p) || p->next <= r->log.base)) {
-            make_snapshot(r, p);
-            p->sent = p->snapshot_index;
+
+    /* With nothing to send, or while we wait for an answer, it gets a
+     * heartbeat if one is due. */
+    if (!is_behind(r, p) || p->busy) {
+        if (beat) {
+            m.log_term = at_raft_log_term(&r->log, p->match);
+            m.index    = m.log_term ? p->match : 0;
+            send_message(r, &m);
         }
-        if (p->snapshot.data) {
-            send_piece(r, p, &m);
-        } else {
-            send_entries(r, p, &m);
-        }
-    } else if (beat) {
-        m.log_term = at_raft_log_term(&r->log, p->match);
-        m.index    = m.log_term ? p->match : 0;
-        send_message(r, &m);
+        return;
+    }
+
+    /* From now on we wait for its answer. A master that is new, or needs
+     * entries that are no longer in the log, gets a snapshot. */
+    p->busy      = 1;
+    p->busy_from = r->now;
+    if (!p->snapshot.data && (is_new(p) || p->next <= r->log.base)) {
+        make_snapshot(r, p);
+        p->sent = p->snapshot_index;
+    }
+
+    if (p->snapshot.data) {
+        send_piece(r, p, &m);
+    } else {
+        send_entries(r, p, &m);
     }
 }
 
@@ -472,10 +498,12 @@ static void send_to_all(at_raft *r, int beat) {
 static void commit(at_raft *r) {
     size_t need = majority(&r->list);
     for (uint64_t n = at_raft_log_last(&r->log); n > r->commit && at_raft_log_term(&r->log, n) == r->term; n--) {
+        /* The voters that have it; we have it once it is on our disk. */
         size_t have = 0;
         for (size_t i = 0; i < r->list.n; i++) {
             have += r->list.members[i].voter && (is_self(r, i) ? r->stored : r->peers[i].match) >= n;
         }
+
         if (have >= need) {
             r->commit = n;
             apply(r);
@@ -511,6 +539,8 @@ static uint64_t lead_with(at_raft *r, int kind, const uint8_t *data, size_t len)
 static void lead(at_raft *r) {
     r->role = LEADER;
     memcpy(r->leader, r->id, sizeof r->leader);
+
+    /* We know nothing yet of what the others have. */
     for (size_t i = 0; i < r->list.n; i++) {
         peer *p = &r->peers[i];
         at_buf_free(&p->snapshot);
@@ -520,6 +550,9 @@ static void lead(at_raft *r) {
         p->busy  = 0;
         p->sent  = 0;
     }
+
+    /* The term starts with an empty entry of its own, with which those of
+     * earlier terms are committed (Raft, section 8). */
     r->beat  = r->now + BEAT;
     r->first = at_raft_log_last(&r->log) + 1;
     lead_with(r, AT_ENTRY_EMPTY, NULL, 0);
@@ -556,6 +589,9 @@ static void stand(at_raft *r, enum role role) {
         if (!r->list.members[i].voter || is_self(r, i)) {
             continue;
         }
+
+        /* A candidate asks for votes in its new term; asking is about the
+         * next one. */
         at_raft_message m = message(r, role == CANDIDATE ? AT_RAFT_VOTE : AT_RAFT_ASK, r->peers[i].id);
         m.term            = role == CANDIDATE ? r->term : r->term + 1;
         m.index           = at_raft_log_last(&r->log);
@@ -589,11 +625,16 @@ static void on_vote(at_raft *r, const char *from, const at_raft_message *m) {
     int             ask    = m->kind == AT_RAFT_ASK;
     at_raft_message answer = message(r, ask ? AT_RAFT_ASK_REPLY : AT_RAFT_VOTE_REPLY, from);
     answer.ok              = m->log_term > term || (m->log_term == term && m->index >= last);
+
+    /* Asking changes nothing. A vote goes to one master in a term. */
     if (ask) {
         answer.ok   = answer.ok && m->term > r->term && !has_leader(r);
         answer.term = answer.ok ? m->term : r->term;
     } else {
         answer.ok = answer.ok && (!*r->vote || strcmp(r->vote, from) == 0);
+
+        /* We note our vote, and give the candidate time to win before we
+         * stand ourselves. */
         if (answer.ok && !*r->vote) {
             set_vote(r, r->term, from);
         }
@@ -615,10 +656,13 @@ static void take_entries(at_raft *r, const at_raft_message *m) {
     int changed = 0;
     for (uint32_t i = 0; i < m->nentries; i++) {
         uint64_t index = m->index + 1 + i;
+        if (index <= at_raft_log_last(&r->log) && at_raft_log_term(&r->log, index) == m->entries[i].term) {
+            continue;
+        }
+
+        /* An entry of another term goes, with all after it, and what we
+         * stored of them no longer counts. */
         if (index <= at_raft_log_last(&r->log)) {
-            if (at_raft_log_term(&r->log, index) == m->entries[i].term) {
-                continue;
-            }
             at_raft_log_cut(&r->log, index);
             r->stored = r->stored < index ? r->stored : index - 1;
             changed   = 1;
@@ -626,6 +670,8 @@ static void take_entries(at_raft *r, const at_raft_message *m) {
         add_entry(r, &m->entries[i]);
         changed = changed || m->entries[i].kind == AT_ENTRY_MASTERS;
     }
+
+    /* The list of masters may be another now. */
     if (changed) {
         use_list(r);
     }
@@ -651,6 +697,28 @@ static uint64_t guess(const at_raft *r, uint64_t index) {
 }
 
 /**
+ * Takes a leader's entries, which follow on one that we have, and applies
+ * what it has committed of them.
+ * @param r  the raft
+ * @param m  the leader's message
+ * @return   the number of the last entry that we have as the leader does
+ */
+static uint64_t take_append(at_raft *r, const at_raft_message *m) {
+    uint64_t last = m->index, known;
+    if (r->list.n) { /* else we need a snapshot first */
+        take_entries(r, m);
+        last += m->nentries;
+    }
+
+    known = m->commit < last ? m->commit : last;
+    if (known > r->commit) {
+        r->commit = known;
+        apply(r);
+    }
+    return last;
+}
+
+/**
  * Handles entries, or a heartbeat, from the leader.
  * @param r     the raft
  * @param from  the leader
@@ -658,6 +726,9 @@ static uint64_t guess(const at_raft *r, uint64_t index) {
  */
 static void on_append(at_raft *r, const char *from, const at_raft_message *m) {
     at_raft_message answer = message(r, AT_RAFT_APPEND_REPLY, from);
+
+    /* The entry that they follow on must be ours; if it is not, the leader
+     * tries further back. */
     if (m->index < r->commit) {
         answer.ok    = 1; /* any leader has what is committed */
         answer.index = r->commit;
@@ -665,19 +736,11 @@ static void on_append(at_raft *r, const char *from, const at_raft_message *m) {
         answer.index  = m->index;
         answer.offset = guess(r, m->index);
     } else {
-        uint64_t last = m->index, known;
-        if (r->list.n) { /* else we need a snapshot first */
-            take_entries(r, m);
-            last += m->nentries;
-        }
-        known        = m->commit < last ? m->commit : last;
         answer.ok    = 1;
-        answer.index = last;
-        if (known > r->commit) {
-            r->commit = known;
-            apply(r);
-        }
+        answer.index = take_append(r, m);
     }
+
+    /* The entries may have brought a list of masters, with the cluster. */
     answer.cluster = r->list.cluster;
     send_message(r, &answer);
 }
@@ -736,6 +799,43 @@ static void on_snapshot(at_raft *r, const char *from, const at_raft_message *m) 
 /* ---- leading: the others' answers ---- */
 
 /**
+ * Notes that a master has our entries up to one.
+ * @param p      the master
+ * @param index  the last entry that it has as we do
+ */
+static void note_match(peer *p, uint64_t index) {
+    /* An answer that is not an old one ends the wait. */
+    if (index > p->match || index >= p->sent) {
+        p->busy = 0;
+    }
+    if (index > p->match) {
+        p->match = index;
+    }
+
+    /* It needs what comes after; a snapshot that it has whole is done. */
+    if (p->next <= p->match) {
+        p->next = p->match + 1;
+    }
+    if (p->snapshot.data && p->match >= p->snapshot_index) {
+        at_buf_free(&p->snapshot);
+    }
+}
+
+/**
+ * Moves back where a master's entries start, after it did not have the one
+ * that they followed on; but not back into what it has.
+ * @param p  the master
+ * @param m  its answer: index is that entry, offset where to try next
+ */
+static void step_back(peer *p, const at_raft_message *m) {
+    p->next = m->offset + 1 < m->index ? m->offset + 1 : m->index;
+    if (p->next <= p->match) {
+        p->next = p->match + 1;
+    }
+    p->busy = 0;
+}
+
+/**
  * Handles the answer to entries, or to a whole snapshot.
  * @param r  the raft
  * @param i  the place in the list of the master it is from
@@ -744,24 +844,9 @@ static void on_snapshot(at_raft *r, const char *from, const at_raft_message *m) 
 static void on_append_reply(at_raft *r, size_t i, const at_raft_message *m) {
     peer *p = &r->peers[i];
     if (m->ok && m->index <= at_raft_log_last(&r->log)) {
-        if (m->index > p->match || m->index >= p->sent) {
-            p->busy = 0;
-        }
-        if (m->index > p->match) {
-            p->match = m->index;
-        }
-        if (p->next <= p->match) {
-            p->next = p->match + 1;
-        }
-        if (p->snapshot.data && p->match >= p->snapshot_index) {
-            at_buf_free(&p->snapshot);
-        }
+        note_match(p, m->index);
     } else if (!m->ok && p->busy && !p->snapshot.data && m->index == p->next - 1 && m->offset >= p->match) {
-        p->next = m->offset + 1 < m->index ? m->offset + 1 : m->index;
-        if (p->next <= p->match) {
-            p->next = p->match + 1;
-        }
-        p->busy = 0;
+        step_back(p, m);
     }
 
     send_to(r, p, r->list.members[i].voter, 0);
@@ -802,10 +887,12 @@ static void refuse(const at_raft *r, const char *from, const at_raft_message *m)
         [AT_RAFT_SNAPSHOT] = AT_RAFT_APPEND_REPLY,
     };
     int kind = m->kind < sizeof answers ? answers[m->kind] : 0;
-    if (kind) {
-        at_raft_message answer = message(r, kind, from);
-        send_message(r, &answer);
+    if (!kind) {
+        return;
     }
+
+    at_raft_message answer = message(r, kind, from);
+    send_message(r, &answer);
 }
 
 /**
@@ -859,7 +946,11 @@ static void handle(at_raft *r, const char *from, int i, const at_raft_message *m
     int is_reply = i >= 0 && (m->kind == AT_RAFT_ASK_REPLY || m->kind == AT_RAFT_VOTE_REPLY);
     if (m->kind == AT_RAFT_ASK || m->kind == AT_RAFT_VOTE) {
         on_vote(r, from, m);
-    } else if ((m->kind == AT_RAFT_APPEND || m->kind == AT_RAFT_SNAPSHOT) && r->role != LEADER) {
+        return;
+    }
+
+    /* Entries or a snapshot come from the leader of this term: we follow it. */
+    if ((m->kind == AT_RAFT_APPEND || m->kind == AT_RAFT_SNAPSHOT) && r->role != LEADER) {
         follow(r, r->term, from);
         r->heard = r->now;
         wait_for_leader(r);
@@ -868,12 +959,21 @@ static void handle(at_raft *r, const char *from, int i, const at_raft_message *m
         } else {
             on_snapshot(r, from, m);
         }
-    } else if (is_reply && m->ok && r->role == (m->kind == AT_RAFT_ASK_REPLY ? ASKING : CANDIDATE)) {
+        return;
+    }
+
+    /* A vote, or the promise of one, counts if it is for the round we are in. */
+    if (is_reply && m->ok && r->role == (m->kind == AT_RAFT_ASK_REPLY ? ASKING : CANDIDATE)) {
         r->peers[i].voted = m->term == (r->role == ASKING ? r->term + 1 : r->term);
         count_votes(r);
-    } else if (i >= 0 && r->role == LEADER && m->kind == AT_RAFT_APPEND_REPLY) {
+        return;
+    }
+
+    if (i >= 0 && r->role == LEADER && m->kind == AT_RAFT_APPEND_REPLY) {
         on_append_reply(r, (size_t)i, m);
-    } else if (i >= 0 && r->role == LEADER && m->kind == AT_RAFT_SNAPSHOT_REPLY) {
+        return;
+    }
+    if (i >= 0 && r->role == LEADER && m->kind == AT_RAFT_SNAPSHOT_REPLY) {
         on_snapshot_reply(r, &r->peers[i], r->list.members[i].voter, m);
     }
 }
@@ -910,11 +1010,14 @@ static void promote(at_raft *r) {
     if (!at_raft_leading(r) || r->list_index > r->commit) {
         return;
     }
+
     for (size_t i = 0; i < r->list.n; i++) {
         const peer *p = &r->peers[i];
         if (r->list.members[i].voter || p->match < r->commit || !at_raft_heard(r, p->id)) {
             continue;
         }
+
+        /* The first that qualifies gets its vote in a new list. */
         at_raft_members list  = r->list;
         at_buf          b     = { 0 };
         list.members[i].voter = 1;
@@ -938,24 +1041,39 @@ static int can_stand(const at_raft *r) {
 }
 
 /**
+ * Notes, as the leader, that time has passed.
+ * @param r  the raft
+ */
+static void tick_leader(at_raft *r) {
+    /* A leader that does not reach a majority steps down. */
+    if (!reaches_majority(r, &r->list)) {
+        follow(r, r->term, "");
+        return;
+    }
+    if (r->now < r->beat) {
+        return;
+    }
+
+    /* Every BEAT ticks the others hear from us, and a master that has caught
+     * up may get a vote. */
+    r->beat = r->now + BEAT;
+    send_to_all(r, 1);
+    promote(r);
+}
+
+/**
  * Notes that time has passed: AT_RAFT_TICK_MS.
  * @param r  the raft
  */
 void at_raft_tick(at_raft *r) {
     r->now++;
     if (r->role == LEADER) {
-        if (!reaches_majority(r, &r->list)) {
-            follow(r, r->term, "");
-            return;
-        }
-        if (r->now >= r->beat) {
-            r->beat = r->now + BEAT;
-            send_to_all(r, 1);
-            promote(r);
-        }
+        tick_leader(r);
         return;
     }
 
+    /* Without a leader for long enough we stand; at once if ours is the only
+     * vote. */
     int i = find(&r->list, r->id), alone = i >= 0 && majority(&r->list) == 1;
     if (can_stand(r) && (alone || r->now - r->since >= r->timeout)) {
         stand(r, ASKING);
@@ -970,11 +1088,12 @@ void at_raft_tick(at_raft *r) {
  * @param term   its term; it may have been replaced since
  */
 void at_raft_stored(at_raft *r, uint64_t index, uint64_t term) {
-    if (index > r->stored && index <= at_raft_log_last(&r->log) && at_raft_log_term(&r->log, index) == term) {
-        r->stored = index;
-        if (r->role == LEADER) {
-            commit(r);
-        }
+    if (index <= r->stored || index > at_raft_log_last(&r->log) || at_raft_log_term(&r->log, index) != term) {
+        return;
+    }
+    r->stored = index;
+    if (r->role == LEADER) {
+        commit(r);
     }
 }
 
@@ -1210,6 +1329,8 @@ int at_raft_load_entry(at_raft *r, uint64_t index, const at_entry *e) {
     if (index > at_raft_log_last(&r->log) + 1) {
         return 0;
     }
+
+    /* An entry that is there already is replaced, with all after it. */
     int cut = index <= at_raft_log_last(&r->log);
     at_raft_log_cut(&r->log, index);
     at_raft_log_add(&r->log, e);
@@ -1302,6 +1423,8 @@ void at_raft_save(const at_raft *r, at_raft_saved *s) {
     s->index      = r->applied;
     s->index_term = at_raft_log_term(&r->log, r->applied);
     s->last       = at_raft_log_last(&r->log);
+
+    /* The list of masters as of the last entry that was applied. */
     list_at(r, r->applied, &list);
     if (list.n) {
         write_list(&list, &s->members);

@@ -113,6 +113,7 @@ void at_line_node(at_buf *out, const at_node_info *n) {
     if (n->used.memory < n->total.memory) {
         left.memory = n->total.memory - n->used.memory;
     }
+
     add_resources(doc, yyjson_mut_obj_add_obj(doc, o, "free"), &left);
     at_json_add_offers(doc, o, n);
     yyjson_mut_obj_add_str(doc, o, "address", n->address);
@@ -145,6 +146,8 @@ void at_line_task(at_buf *out, const at_task_info *t) {
 
     yyjson_mut_doc *doc;
     yyjson_mut_val *o = begin("task", &doc);
+
+    /* What it is. */
     yyjson_mut_obj_add_str(doc, o, "id", t->status.task.id);
     yyjson_mut_obj_add_str(doc, o, "owner", t->status.task.owner);
     yyjson_mut_obj_add_str(doc, o, "group", t->group);
@@ -153,6 +156,7 @@ void at_line_task(at_buf *out, const at_task_info *t) {
     add_resources(doc, o, &t->resources);
     add_ports(doc, o, t);
 
+    /* How it is doing. Some fields are there only when they say something. */
     yyjson_mut_obj_add_str(doc, o, "state", at_task_state_name(t->status.state));
     yyjson_mut_obj_add_bool(doc, o, "ended", at_task_final(t->status.state));
     yyjson_mut_obj_add_bool(doc, o, "stopping", t->stopping);
@@ -162,6 +166,7 @@ void at_line_task(at_buf *out, const at_task_info *t) {
     if (t->taken_over) {
         yyjson_mut_obj_add_bool(doc, o, "taken_over", 1);
     }
+
     if (t->status.state == AT_TASK_EXITED) {
         yyjson_mut_obj_add_int(doc, o, "exit_code", t->status.exit_code);
     }
@@ -216,6 +221,8 @@ void at_line_claim(at_buf *out, const char *id, const char *reason, const char *
     yyjson_mut_val *o = begin("claim", &doc);
     yyjson_mut_obj_add_val(doc, o, "id", yyjson_mut_rawcpy(doc, id));
     yyjson_mut_obj_add_bool(doc, o, "accepted", !reason);
+
+    /* Only a refusal has a reason, and perhaps a task that it is about. */
     if (reason) {
         yyjson_mut_obj_add_str(doc, o, "reason", reason);
         yyjson_mut_obj_add_str(doc, o, "message", message);
@@ -269,6 +276,8 @@ static int wrong(at_ask *a, const char *what) {
 static const char *other_key(yyjson_val *v, const char *const *known) {
     size_t      i, n;
     yyjson_val *key, *value;
+
+    /* Look each key up among those that are known. */
     yyjson_obj_foreach(v, i, n, key, value) {
         size_t k = 0;
         while (known[k] && strcmp(known[k], yyjson_get_str(key)) != 0) {
@@ -331,6 +340,8 @@ static int read_conditions(at_ask *a, yyjson_val *v) {
         c->kind         = AT_IF_GROUP_ABSENT;
         c->node         = yyjson_get_str(yyjson_obj_get(item, "node"));
         c->group        = yyjson_get_str(yyjson_obj_get(item, "group"));
+
+        /* It needs a valid node and group, and nothing else. */
         if (!c->node || !at_id_valid(c->node) || !c->group || !at_id_valid(c->group) || other_key(item, known)) {
             return wrong(a, "\"unless\" takes a \"node\" and a \"group\"");
         }
@@ -412,6 +423,13 @@ static int read_document(at_ask *a, yyjson_val *v) {
     return a->text && a->len && a->len <= AT_MAX_DOCUMENT ? 1 : wrong(a, "a document is a text, not empty or too long");
 }
 
+/* A kind of line, by the key that it has, and how to read it. */
+typedef struct {
+    const char *key;
+    int         kind;
+    int         (*read)(at_ask *a, yyjson_val *v);
+} ask_kind;
+
 /**
  * Reads a line that a manager has written.
  * @param a     set to what it says; to be freed, also if it is not valid
@@ -420,11 +438,7 @@ static int read_document(at_ask *a, yyjson_val *v) {
  * @return      nonzero if it is valid
  */
 int at_ask_parse(at_ask *a, const char *text, size_t len) {
-    static const struct {
-        const char *key;
-        int         kind;
-        int         (*read)(at_ask *a, yyjson_val *v);
-    } kinds[] = {
+    static const ask_kind kinds[] = {
         { "claim",    AT_ASK_CLAIM,    read_claim    },
         { "stop",     AT_ASK_STOP,     read_ref      },
         { "seen",     AT_ASK_SEEN,     read_ref      },
@@ -445,10 +459,11 @@ int at_ask_parse(at_ask *a, const char *text, size_t len) {
 
     for (size_t i = 0; i < sizeof kinds / sizeof *kinds; i++) {
         yyjson_val *v = yyjson_obj_get(root, kinds[i].key);
-        if (v) {
-            a->kind = kinds[i].kind;
-            return kinds[i].read(a, v);
+        if (!v) {
+            continue;
         }
+        a->kind = kinds[i].kind;
+        return kinds[i].read(a, v);
     }
     return wrong(a, "there is claim, stop, seen, log and document, and no other");
 }

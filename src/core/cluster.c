@@ -61,6 +61,8 @@ void at_cluster_free(at_cluster *c) {
     if (!c) {
         return;
     }
+
+    /* What each node, task and document owns. */
     for (size_t i = 0; i < c->nnodes; i++) {
         at_cluster_set_volumes(c->nodes[i], NULL, 0);
         free(c->nodes[i]->volumes);
@@ -72,8 +74,10 @@ void at_cluster_free(at_cluster *c) {
     for (size_t i = 0; i < c->ndocuments; i++) {
         free(c->documents[i].data);
     }
+
     at_cluster_clear_blocks(c);
     free(c->documents);
+
     at_arena_free(&c->chain_arena);
     at_buf_free(&c->chain_data);
     at_buf_free(&c->history);
@@ -162,6 +166,7 @@ static void set_state(at_cluster *c, at_cluster_task *t, uint8_t state, int32_t 
     if (at_task_transition(t->state, state) != AT_TRANSITION_CHANGED) {
         return;
     }
+
     t->state     = state;
     t->exit_code = exit_code;
     snprintf(t->message, sizeof t->message, "%s", message);
@@ -183,13 +188,17 @@ static at_cluster_task *first_ended(const at_cluster *c, const at_cluster_task *
     at_cluster_task *first = NULL;
     *n                     = 0;
     for (size_t i = 0; i < c->ntasks; i++) {
+        /* Only tasks whose end is confirmed and known to their owner count. */
         at_cluster_task *t = c->tasks[i];
         if (!t->ended || t->unseen) {
             continue;
         }
+
+        /* A group is a group of one owner. */
         if (like && (strcmp(t->spec.owner, like->spec.owner) != 0 || strcmp(t->spec.task.group, like->spec.task.group) != 0)) {
             continue;
         }
+
         (*n)++;
         if (!first || t->ended < first->ended) {
             first = t;
@@ -273,19 +282,24 @@ void at_cluster_task_seen(at_cluster *c, uint64_t epoch, const at_task_ref *ref)
  */
 void at_cluster_task_status(at_cluster *c, const char *node, const at_task_status *s) {
     at_cluster_task *t = at_cluster_find_task(c, s->task.owner, s->task.id);
-    if (t && strcmp(t->node->id, node) == 0) {
-        int other = t->health != s->health && !at_task_final(t->state);
-        int later = t->state != s->state; /* then set_state tells */
-        if (other) {
-            t->health = s->health;
-        }
-        set_state(c, t, s->state, s->exit_code, s->message);
-        if (other && !later) {
-            task_changed(c, t);
-        }
-        if (at_task_final(s->state)) {
-            confirm_end(c, t);
-        }
+    if (!t || strcmp(t->node->id, node) != 0) {
+        return;
+    }
+
+    /* The health of a task that has ended no longer changes. A new health is
+     * told here only if the state is the same; otherwise set_state tells. */
+    int other = t->health != s->health && !at_task_final(t->state);
+    int later = t->state != s->state; /* then set_state tells */
+    if (other) {
+        t->health = s->health;
+    }
+    set_state(c, t, s->state, s->exit_code, s->message);
+    if (other && !later) {
+        task_changed(c, t);
+    }
+
+    if (at_task_final(s->state)) {
+        confirm_end(c, t);
     }
 }
 
@@ -426,6 +440,7 @@ void at_cluster_adopt(at_cluster *c, const char *id, const at_adopt *m) {
         n         = at_cluster_add_node(c, id, "unknown", "unknown");
         n->status = AT_NODE_DOWN;
     }
+
     at_cluster_task *t = at_cluster_add_task(c, n, &m->start);
     t->state           = AT_TASK_RUNNING; /* never to be started: we do not know all of it */
     t->unseen          = strcmp(m->start.owner, AT_ADMIN_OWNER) != 0;
@@ -460,6 +475,7 @@ static at_node *describe_node(at_cluster *c, const char *id, const at_node_repor
     if (!n) {
         n = at_cluster_add_node(c, id, r->os, r->arch);
     }
+
     snprintf(n->os, sizeof n->os, "%s", r->os);
     snprintf(n->arch, sizeof n->arch, "%s", r->arch);
     at_cluster_set_volumes(n, r->volumes, r->nvolumes);
@@ -820,6 +836,7 @@ void at_cluster_clear_blocks(at_cluster *c) {
     for (size_t i = 0; i < c->ncerts; i++) {
         at_buf_free(&c->certs[i]);
     }
+
     free(c->blocks);
     free(c->certs);
     c->blocks  = NULL;
@@ -885,18 +902,23 @@ at_block_info at_cluster_show_block(const at_stored_block *b) {
 int at_cluster_manager(const at_cluster *c, const char *id, at_manager_info *info) {
     int some = at_cluster_document(c, id) || at_cluster_secret(c, id);
     *info    = (at_manager_info){ .id = id };
+
     for (size_t i = 0; i < c->ntasks; i++) {
         const at_cluster_task *t = c->tasks[i];
         if (strcmp(t->spec.owner, id) != 0) {
             continue;
         }
+
+        /* A task that has ended counts only while its end is unseen, and uses
+         * nothing any more. */
         some |= t->unseen;
-        if (!at_task_final(t->state)) {
-            some = 1;
-            info->ntasks++;
-            info->used.cpu_milli += t->spec.task.resources.cpu_milli;
-            info->used.memory += t->spec.task.resources.memory;
+        if (at_task_final(t->state)) {
+            continue;
         }
+        some = 1;
+        info->ntasks++;
+        info->used.cpu_milli += t->spec.task.resources.cpu_milli;
+        info->used.memory += t->spec.task.resources.memory;
     }
     return some;
 }
@@ -938,6 +960,9 @@ size_t at_cluster_remove_manager(at_cluster *c, const char *id) {
         if (strcmp(t->spec.owner, id) != 0) {
             continue;
         }
+
+        /* A task whose end its node has confirmed is forgotten; one that has
+         * not ended is to be stopped. */
         t->unseen = 0;
         if (t->ended) {
             forget(c, t);
@@ -992,6 +1017,7 @@ size_t at_cluster_taken_ports(const at_cluster *c, const at_node *n, at_taken_po
         if (t->node != n || at_task_final(t->state)) {
             continue;
         }
+
         for (uint32_t k = 0; k < t->spec.task.nports; k++) {
             const at_port *p = &t->spec.task.ports[k];
             *out             = at_xrealloc(*out, (count + 1) * sizeof **out);
@@ -1014,12 +1040,15 @@ size_t at_cluster_taken_ports(const at_cluster *c, const at_node *n, at_taken_po
  */
 static int has_ports(const at_cluster *c, const at_node *n, const at_task *t) {
     for (uint32_t i = 0; i < t->nports; i++) {
+        /* The task may not ask for the same port twice. */
         const at_port *p = &t->ports[i];
         for (uint32_t k = 0; k < i; k++) {
             if (t->ports[k].host == p->host && t->ports[k].protocol == p->protocol) {
                 return 0;
             }
         }
+
+        /* No task on the node that has not ended may have it. */
         for (size_t k = 0; k < c->ntasks; k++) {
             const at_cluster_task *o = c->tasks[k];
             if (o->node != n || at_task_final(o->state)) {
@@ -1115,6 +1144,9 @@ static int place(at_cluster *c, const char *owner, uint64_t epoch, uint64_t seq,
     if (at_cluster_find_task(c, owner, p->task.id)) {
         return AT_CLAIM_DUPLICATE;
     }
+
+    /* The node must have what the task needs; the first thing it lacks is the
+     * answer. */
     if (!has_volumes(n, &p->task)) {
         return AT_CLAIM_NO_VOLUME;
     }
@@ -1185,6 +1217,52 @@ static int leaves_too_many(const at_cluster *c, const char *owner) {
 }
 
 /**
+ * Decides on a claim that is not a repeat, and adds its tasks one by one, up
+ * to the first that does not fit.
+ * @param c       the cluster
+ * @param owner   the manager that owns the task
+ * @param epoch   the owner's epoch, or 0 if it is not fenced
+ * @param claim   the claim
+ * @param keep    whether to keep the ends of its tasks until the owner has seen them
+ * @param result  its index is set to the condition or placement that failed
+ * @return        an at_claim_code
+ */
+static int decide(at_cluster *c, const char *owner, uint64_t epoch, const at_claim *claim, int keep, at_claim_result *result) {
+    if (keep && leaves_too_many(c, owner)) {
+        return AT_CLAIM_UNSEEN;
+    }
+
+    for (uint32_t i = 0; i < claim->nconditions; i++) {
+        result->index = i;
+        if (!holds(c, owner, &claim->conditions[i])) {
+            return AT_CLAIM_CONDITION;
+        }
+    }
+
+    for (uint32_t i = 0; i < claim->nplacements; i++) {
+        result->index = i;
+        int code      = place(c, owner, epoch, claim->seq, keep, &claim->placements[i]);
+        if (code != AT_CLAIM_ACCEPTED) {
+            return code;
+        }
+    }
+    return AT_CLAIM_ACCEPTED;
+}
+
+/**
+ * Takes back the tasks that a refused claim added, the last first.
+ * @param c      the cluster
+ * @param first  how many tasks there were before the claim
+ */
+static void undo_claim(at_cluster *c, size_t first) {
+    while (c->ntasks > first) {
+        at_cluster_task *t = c->tasks[--c->ntasks];
+        release(t);
+        task_free(t);
+    }
+}
+
+/**
  * Decides on a claim, all or nothing. Repeating an accepted claim is accepted
  * again, without effect.
  * @param c       the cluster
@@ -1213,6 +1291,8 @@ void at_cluster_claim(at_cluster *c, const char *owner, uint64_t epoch, const at
     result->seq      = claim->seq;
     result->revision = c->revision;
 
+    /* An instance that has been replaced, or a cluster that is being recovered,
+     * claims nothing. A repeat of an accepted claim is accepted again as it is. */
     int    code  = AT_CLAIM_ACCEPTED;
     size_t first = c->ntasks;
     if (epoch && !at_fence_current(c->fence, AT_ROLE_MANAGER, owner, epoch)) {
@@ -1220,25 +1300,12 @@ void at_cluster_claim(at_cluster *c, const char *owner, uint64_t epoch, const at
     } else if (c->recovering) {
         code = AT_CLAIM_RECOVERING;
     } else if (!already_accepted(c, owner, epoch, claim)) {
-        code = keep && leaves_too_many(c, owner) ? AT_CLAIM_UNSEEN : AT_CLAIM_ACCEPTED;
-        for (uint32_t i = 0; i < claim->nconditions && code == AT_CLAIM_ACCEPTED; i++) {
-            result->index = i;
-            if (!holds(c, owner, &claim->conditions[i])) {
-                code = AT_CLAIM_CONDITION;
-            }
-        }
-        for (uint32_t i = 0; i < claim->nplacements && code == AT_CLAIM_ACCEPTED; i++) {
-            result->index = i;
-            code          = place(c, owner, epoch, claim->seq, keep, &claim->placements[i]);
-        }
+        code = decide(c, owner, epoch, claim, keep, result);
     }
 
+    /* Only an accepted claim leaves its tasks, and only then is anyone told. */
     if (code != AT_CLAIM_ACCEPTED) {
-        while (c->ntasks > first) { /* undo the part that did fit */
-            at_cluster_task *t = c->tasks[--c->ntasks];
-            release(t);
-            task_free(t);
-        }
+        undo_claim(c, first);
     } else {
         result->index = 0;
         for (size_t i = first; i < c->ntasks; i++) {
@@ -1246,6 +1313,7 @@ void at_cluster_claim(at_cluster *c, const char *owner, uint64_t epoch, const at
             node_changed(c, c->tasks[i]->node);
         }
     }
+
     result->code    = (uint8_t)code;
     result->message = messages[code];
 }

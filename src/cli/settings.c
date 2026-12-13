@@ -44,9 +44,12 @@ static int read_masters(at_known_cluster *k, yyjson_val *v) {
 static int read_cluster(at_known_cluster *k, yyjson_val *v, char *error, size_t size) {
     size_t      i, n;
     yyjson_val *key, *value;
+
     yyjson_obj_foreach(v, i, n, key, value) {
         const char *name = yyjson_get_str(key), *text = yyjson_get_str(value);
         int         ok = text && *text;
+
+        /* The masters are a list; the CA is text that is not empty. */
         if (strcmp(name, "masters") == 0) {
             ok = read_masters(k, value);
         } else if (strcmp(name, "ca") == 0) {
@@ -75,12 +78,14 @@ static int read_cluster(at_known_cluster *k, yyjson_val *v, char *error, size_t 
 static int read_clusters(at_settings *s, yyjson_val *v, char *error, size_t size) {
     size_t      i, n;
     yyjson_val *key, *value;
+
     yyjson_obj_foreach(v, i, n, key, value) {
         const char *name = yyjson_get_str(key);
         if (!at_id_valid(name) || s->nclusters == AT_MAX_KNOWN) {
             snprintf(error, size, "\"%s\" is not the name of a cluster, or there are too many", name);
             return 0;
         }
+
         at_known_cluster *k = &s->clusters[s->nclusters++];
         k->name             = name;
         if (!read_cluster(k, value, error, size)) {
@@ -118,6 +123,7 @@ static int read_login(at_settings *s, const char *name, yyjson_val *v, char *err
         snprintf(error, size, "\"%s\" needs a \"username\" and a \"password\", and nothing else", name);
         return 0;
     }
+
     s->logins[s->nlogins++] = (at_login){ name, remove ? "" : username, remove ? "" : password };
     return 1;
 }
@@ -142,9 +148,35 @@ static int read_logins(at_settings *s, yyjson_val *v, char *error, size_t size) 
 }
 
 /**
+ * Reads one setting.
+ * @param s      where to put it
+ * @param name   its name
+ * @param value  the JSON value
+ * @param error  set to what is wrong, if it is a setting that does not exist
+ *               or something in it
+ * @param size   room in error
+ * @return       nonzero if it is valid
+ */
+static int read_setting(at_settings *s, const char *name, yyjson_val *value, char *error, size_t size) {
+    if (strcmp(name, "current") == 0) {
+        s->current = yyjson_get_str(value);
+        return s->current != NULL;
+    }
+    if (strcmp(name, "clusters") == 0) {
+        return read_clusters(s, value, error, size);
+    }
+    if (strcmp(name, "registries") == 0) {
+        return read_logins(s, value, error, size);
+    }
+
+    snprintf(error, size, "there is no setting \"%s\"", name);
+    return 0;
+}
+
+/**
  * Reads what was parsed.
  * @param s      the settings, of which the document has been parsed
- * @param error  set to what is wrong
+ * @param error  set to what is wrong; empty when called
  * @param size   room in error
  * @return       nonzero if it is valid
  */
@@ -156,27 +188,16 @@ static int read_all(at_settings *s, char *error, size_t size) {
         return 0;
     }
 
+    /* What is wrong is said as precisely as is known. */
     yyjson_obj_foreach(root, i, n, key, value) {
         const char *name = yyjson_get_str(key);
-        int         ok   = 1;
-        if (strcmp(name, "current") == 0) {
-            s->current = yyjson_get_str(value);
-            ok         = s->current != NULL;
-        } else if (strcmp(name, "clusters") == 0) {
-            ok = read_clusters(s, value, error, size);
-        } else if (strcmp(name, "registries") == 0) {
-            ok = read_logins(s, value, error, size);
-        } else {
-            snprintf(error, size, "there is no setting \"%s\"", name);
-            return 0;
+        if (read_setting(s, name, value, error, size)) {
+            continue;
         }
-
-        if (!ok) {
-            if (!*error) {
-                snprintf(error, size, "\"%s\" is not valid", name);
-            }
-            return 0;
+        if (!*error) {
+            snprintf(error, size, "\"%s\" is not valid", name);
         }
+        return 0;
     }
 
     if (s->current && !at_settings_current(s)) {

@@ -42,6 +42,8 @@ static void log_line(const char *fmt, va_list ap) {
     if (len > 0) {
         n += (size_t)len < max - n ? (size_t)len : max - n - 1;
     }
+
+    /* The line ends in a newline, also when it was cut short. */
     line[n++] = '\n';
     fwrite(line, 1, n, stderr);
     fflush(stderr);
@@ -159,6 +161,8 @@ uint64_t at_parse_memory(const char *s) {
     if (*s < '0' || *s > '9') {
         return 0;
     }
+
+    /* The unit after the number is a power of 1024. */
     unsigned long long v     = strtoull(s, &end, 10);
     int                shift = 0;
     switch (*end) {
@@ -167,19 +171,24 @@ uint64_t at_parse_memory(const char *s) {
         shift = 10;
         end++;
         break;
+
     case 'm':
     case 'M':
         shift = 20;
         end++;
         break;
+
     case 'g':
     case 'G':
         shift = 30;
         end++;
         break;
+
     default:
         break;
     }
+
+    /* Nothing may follow the unit, and the amount is at most 2^50 bytes. */
     if (*end || v > (1ull << 50 >> shift)) {
         return 0;
     }
@@ -207,6 +216,8 @@ int at_parse_port(const char *s, at_port *out) {
     out->host      = (uint16_t)host;
     out->container = (uint16_t)container;
     s += digits;
+
+    /* What may follow the numbers, in this order: a protocol, then /local. */
     if (strncmp(s, "/tcp", 4) == 0 || strncmp(s, "/udp", 4) == 0) {
         out->protocol = s[1] == 'u' ? AT_UDP : AT_TCP;
         s += 4;
@@ -448,9 +459,13 @@ static int rename_durably(const char *from, const char *to) {
     int     ok = uv_fs_rename(NULL, &req, from, to, NULL) == 0;
     uv_fs_req_cleanup(&req);
 
+    /* The directory that holds the file: "/" for one at the root, "." for a
+     * file without a directory. */
     char        dir[1024];
     const char *slash = strrchr(to, '/');
     snprintf(dir, sizeof dir, "%.*s", slash ? (int)(slash - to) + (slash == to) : 1, slash ? to : ".");
+
+    /* Flushing it makes the rename last. */
     uv_file file = ok ? uv_fs_open(NULL, &req, dir, UV_FS_O_RDONLY, 0, NULL) : -1;
     uv_fs_req_cleanup(&req);
     if (file >= 0) {

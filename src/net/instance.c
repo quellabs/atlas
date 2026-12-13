@@ -158,6 +158,9 @@ int at_instance_check(at_tls *tls, const char *cluster, const at_instance *have,
         snprintf(why, size, "it keeps no instance of the cluster, and we belong to %016llx", ours);
         return AT_INSTANCE_REFUSED;
     }
+
+    /* Its chain must hold before anything else counts; with it, an instance
+     * we do not have yet is one to join. */
     if (!valid_chain(tls, cluster, w)) {
         snprintf(why, size, "the recoveries of its instance %016llx are not signed by our CA, or do not follow each other", its);
         return AT_INSTANCE_REFUSED;
@@ -173,6 +176,8 @@ int at_instance_check(at_tls *tls, const char *cluster, const at_instance *have,
         snprintf(why, size, "it tells another history of our instance %016llx", ours);
         return AT_INSTANCE_REFUSED;
     }
+
+    /* Another instance counts only if it was recovered from ours. */
     if (follows(have, w)) {
         return AT_INSTANCE_NEW;
     }
@@ -277,6 +282,7 @@ int at_instance_set_blocks(at_instance *in, const uint8_t *data, size_t len) {
     if (!ok || (len == in->blocks.len && (!len || memcmp(data, in->blocks.data, len) == 0))) {
         return 0;
     }
+
     in->blocks.len = 0;
     at_buf_add(&in->blocks, data, len);
     return 1;
@@ -324,6 +330,7 @@ static int read_number(yyjson_val *v, uint64_t *out) {
     if (!s || !at_from_hex(bytes, sizeof bytes, s)) {
         return 0;
     }
+
     for (size_t i = 0; i < sizeof bytes; i++) {
         *out = *out << 8 | bytes[i];
     }
@@ -342,6 +349,9 @@ static int read_chain(at_instance *in, yyjson_val *list) {
     uint8_t    **bytes = at_xcalloc(n + 1, sizeof *bytes); /* which the signatures point into */
     at_arena     arena = { 0 };
     int          ok    = n == in->generation && n <= AT_MAX_CHAIN && (list ? yyjson_is_arr(list) : !n);
+
+    /* Decodes each statement into a temporary arena; copy_chain then makes
+     * the copy that we keep. */
     if (ok && list) {
         size_t      i, max;
         yyjson_val *v;
@@ -377,6 +387,7 @@ static int read_masters(at_instance *in, yyjson_val *list) {
     if (list && (!yyjson_is_arr(list) || yyjson_arr_size(list) > AT_MAX_MASTERS)) {
         return 0;
     }
+
     yyjson_arr_foreach(list, i, max, v) {
         all[n].addr = yyjson_get_str(v);
         if (!all[n++].addr) {
@@ -398,6 +409,9 @@ static int read_blocks(at_instance *in, yyjson_val *v) {
     if (!v) {
         return 1;
     }
+
+    /* at_instance_set_blocks also says no when they are those we keep
+     * already. */
     size_t   len  = hex ? strlen(hex) / 2 : 0;
     uint8_t *data = at_xcalloc(len + 1, 1);
     int      ok   = hex && at_from_hex(data, len, hex);
@@ -427,12 +441,16 @@ int at_instance_load(at_instance *in, const char *path, char *why, size_t size) 
     yyjson_val *gen  = yyjson_obj_get(root, "generation");
     in->generation   = yyjson_get_uint(gen);
     int ok           = yyjson_is_obj(root) && (!gen || yyjson_is_uint(gen));
-    ok               = ok && read_number(yyjson_obj_get(root, "instance"), &in->instance) && read_number(yyjson_obj_get(root, "from"), &in->from);
-    ok               = ok && (in->instance || !in->generation) && read_chain(in, yyjson_obj_get(root, "chain"));
-    ok               = ok && read_masters(in, yyjson_obj_get(root, "masters"));
-    ok               = ok && read_blocks(in, yyjson_obj_get(root, "blocks"));
+
+    /* Every part must be valid; the chain is read after the generation,
+     * which says how long it must be. */
+    ok = ok && read_number(yyjson_obj_get(root, "instance"), &in->instance) && read_number(yyjson_obj_get(root, "from"), &in->from);
+    ok = ok && (in->instance || !in->generation) && read_chain(in, yyjson_obj_get(root, "chain"));
+    ok = ok && read_masters(in, yyjson_obj_get(root, "masters"));
+    ok = ok && read_blocks(in, yyjson_obj_get(root, "blocks"));
     yyjson_doc_free(doc);
     free(text);
+
     if (!ok) {
         snprintf(why, size, "%s is not valid; it was written by Atlas, and should not have been changed", path);
         at_instance_free(in);
@@ -448,11 +466,13 @@ int at_instance_load(at_instance *in, const char *path, char *why, size_t size) 
  * @param v    the number
  */
 static void add_number(yyjson_mut_doc *doc, yyjson_mut_val *obj, const char *key, uint64_t v) {
-    if (v) {
-        char text[17];
-        snprintf(text, sizeof text, "%016llx", (unsigned long long)v);
-        yyjson_mut_obj_add_strcpy(doc, obj, key, text);
+    if (!v) {
+        return;
     }
+
+    char text[17];
+    snprintf(text, sizeof text, "%016llx", (unsigned long long)v);
+    yyjson_mut_obj_add_strcpy(doc, obj, key, text);
 }
 
 /**
@@ -485,6 +505,7 @@ int at_instance_save(const at_instance *in, const char *path) {
     for (uint32_t i = 0; i < in->nchain; i++) {
         at_buf b   = { 0 };
         char  *hex = NULL;
+
         if (at_encode_recovery(&b, &in->chain[i]) == AT_OK) {
             hex = at_xcalloc(2 * b.len + 1, 1);
             at_to_hex(hex, b.data, b.len);

@@ -103,6 +103,7 @@ static int use_text(char *fresh_text, size_t len, const char *from) {
         at_log("%s: %s", from, error);
         return 0;
     }
+
     replace_services(&fresh);
     described = 1;
     at_log("%s: %zu services", from, services.n);
@@ -133,6 +134,7 @@ static void got_document(const at_frame *f) {
     if (at_decode_document(&arena, f->data, f->len, &m) != AT_OK) {
         at_die("bad message from the master");
     }
+
     if (f->type == AT_MSG_SECRET) {
         at_web_password(&m);
     } else if (!path) { /* otherwise the file counts */
@@ -208,12 +210,17 @@ static void start_copy(const at_service *s, at_service_state *state) {
     if (node) {
         state->waiting = 0;
         claim_copy(s, node);
-    } else if (!state->waiting) {
-        char why[256];
-        state->waiting = 1;
-        at_plan_why_waiting(&view, s, why, sizeof why);
-        at_log("%s is %s", s->task.group, why);
+        return;
     }
+
+    /* Say why it waits once, not every time we look. */
+    if (state->waiting) {
+        return;
+    }
+    char why[256];
+    state->waiting = 1;
+    at_plan_why_waiting(&view, s, why, sizeof why);
+    at_log("%s is %s", s->task.group, why);
 }
 
 /**
@@ -265,10 +272,15 @@ static void reconcile(void) {
     for (size_t i = 0; i < services.n; i++) {
         const at_service *s    = &services.items[i];
         at_plan           plan = at_plan_service(&view, id, s, now_ms());
+
+        /* Each copy that is stopped changes the plan. */
         while (plan.stop) {
             stop(plan.stop, at_plan_is_current(plan.stop, s) ? "there are too many copies" : "it is out of date");
             plan = at_plan_service(&view, id, s, now_ms());
         }
+
+        /* A copy that fails its health check is stopped only if no copy is
+         * missing, or if the missing one has no place anyway. */
         if (plan.sick && (!plan.start || states[i].waiting)) {
             at_plan_ended(&states[i], plan.sick, now_ms());
             stop(plan.sick, "it fails its health check");
@@ -287,12 +299,15 @@ static void reconcile(void) {
 static void restart(const char *service) {
     for (size_t i = 0; i < view.ntasks; i++) {
         at_view_task *t = view.tasks[i];
-        if (strcmp(t->info.group, service) == 0) {
-            at_view_task *same = at_view_find_task(&whole, id, t->info.status.task.id);
-            t->outdated        = 1;
-            if (same) {
-                same->outdated = 1;
-            }
+        if (strcmp(t->info.group, service) != 0) {
+            continue;
+        }
+
+        /* The web page shows it too. */
+        at_view_task *same = at_view_find_task(&whole, id, t->info.status.task.id);
+        t->outdated        = 1;
+        if (same) {
+            same->outdated = 1;
         }
     }
 }
@@ -315,9 +330,12 @@ static const char *description(size_t *len) {
  * @param f  the master's message
  */
 static void got_any_task(const at_frame *f) {
-    const at_view_task *t     = at_view_got_task(&whole, f);
-    at_view_task       *first = NULL;
-    size_t              n     = 0;
+    const at_view_task *t = at_view_got_task(&whole, f);
+
+    /* Count the tasks of its group and owner that have ended, and find the
+     * first of them. */
+    at_view_task *first = NULL;
+    size_t        n     = 0;
     for (size_t i = 0; t && i < whole.ntasks; i++) {
         at_view_task *o = whole.tasks[i];
         if (at_task_final(o->info.status.state) && strcmp(o->info.group, t->info.group) == 0 && strcmp(o->info.status.task.owner, t->info.status.task.owner) == 0) {
@@ -325,6 +343,7 @@ static void got_any_task(const at_frame *f) {
             n++;
         }
     }
+
     if (n > ENDED_MAX) {
         at_view_remove_task(&whole, first);
     }
@@ -390,6 +409,8 @@ static void on_result(const at_claim_result *r) {
         return;
     }
     claimed.seq = 0;
+
+    /* A newer instance with our ID has taken over. */
     if (r->code == AT_CLAIM_FENCED) {
         if (standby) {
             return; /* we are about to be disconnected, and will wait */
@@ -428,6 +449,8 @@ static void got_recovery(const at_frame *f) {
     if (at_decode_recovery_state(&arena, f->data, f->len, &m) != AT_OK) {
         at_die("bad message from the master");
     }
+
+    /* Log only a change. */
     if (m.recovering && !recovering) {
         at_log("claims wait until the cluster is recovered");
     } else if (!m.recovering && recovering) {
@@ -435,6 +458,40 @@ static void got_recovery(const at_frame *f) {
     }
     recovering = m.recovering;
     at_arena_free(&arena);
+}
+
+/**
+ * Handles the answer to our claim.
+ * @param f  the message
+ */
+static void got_claim_result(const at_frame *f) {
+    at_arena        arena = { 0 };
+    at_claim_result result;
+    if (at_decode_claim_result(&arena, f->data, f->len, &result) != AT_OK) {
+        at_die("bad message from the master");
+    }
+    on_result(&result);
+    at_arena_free(&arena);
+}
+
+/**
+ * Takes note of a node, for the supervisor and for the web page.
+ * @param f  the message
+ */
+static void got_node(const at_frame *f) {
+    if (!at_view_got_node(&view, f) || !at_view_got_node(&whole, f)) {
+        at_die("bad message from the master");
+    }
+}
+
+/**
+ * Handles the master's word that we know the whole cluster now.
+ */
+static void got_synced(void) {
+    synced = 1;
+    if (!described) {
+        at_log("no services have been deployed yet: atlas deploy FILE");
+    }
 }
 
 /* ---- session ---- */
@@ -468,33 +525,36 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
         return;
     }
 
-    at_arena        arena = { 0 };
-    at_claim_result result;
-    if (f->type == AT_MSG_NODE) {
-        if (!at_view_got_node(&view, f) || !at_view_got_node(&whole, f)) {
-            at_die("bad message from the master");
-        }
-    } else if (f->type == AT_MSG_TASK) {
+    switch (f->type) {
+    case AT_MSG_NODE:
+        got_node(f);
+        break;
+    case AT_MSG_TASK:
         got_any_task(f);
         got_task(f);
-    } else if (f->type == AT_MSG_LOG) {
+        break;
+
+    case AT_MSG_LOG:
         at_web_log(f);
-    } else if (f->type == AT_MSG_SYNCED) {
-        synced = 1;
-        if (!described) {
-            at_log("no services have been deployed yet: atlas deploy FILE");
-        }
-    } else if (f->type == AT_MSG_DOCUMENT || f->type == AT_MSG_SECRET) {
+        break;
+    case AT_MSG_SYNCED:
+        got_synced();
+        break;
+
+    case AT_MSG_DOCUMENT:
+    case AT_MSG_SECRET:
         got_document(f);
-    } else if (f->type == AT_MSG_RECOVERY) {
+        break;
+    case AT_MSG_RECOVERY:
         got_recovery(f);
-    } else if (f->type == AT_MSG_CLAIM_RESULT) {
-        if (at_decode_claim_result(&arena, f->data, f->len, &result) != AT_OK) {
-            at_die("bad message from the master");
-        }
-        on_result(&result);
-        at_arena_free(&arena);
+        break;
+
+    case AT_MSG_CLAIM_RESULT:
+        got_claim_result(f);
+        break;
     }
+
+    /* Whatever changed may call for starting or stopping copies. */
     reconcile();
 }
 
@@ -553,13 +613,15 @@ static void usage(void) {
            "       atlas manager supervisor --create-config services\n"
            "The first starts a supervisor, with the settings in FOLDER: it keeps the services running\n"
            "that were deployed with atlas deploy. The second makes such a folder, to copy to a server.\n"
-           "\n"
-           "  --master ADDR     may be repeated; default 127.0.0.1:7400\n"
+           "\n");
+
+    printf("  --master ADDR     may be repeated; default 127.0.0.1:7400\n"
            "  --tls DIR         certificates; default $ATLAS_TLS\n"
            "  --id ID           tells supervisors apart; default services. One that starts with an\n"
            "                    ID that is in use takes over from the other\n"
-           "  --standby         instead, wait until the other is gone\n"
-           "  --services FILE   run the services in FILE, and follow changes to it, instead of\n"
+           "  --standby         instead, wait until the other is gone\n");
+
+    printf("  --services FILE   run the services in FILE, and follow changes to it, instead of\n"
            "                    those that were deployed\n"
            "  --web ADDR        where the web page is; default port 7480, on 127.0.0.1 without\n"
            "                    certificates, and otherwise on all addresses of this machine\n"
@@ -579,13 +641,20 @@ static void parse_args(int argc, char **argv, const char **masters, at_client_op
         if (strcmp(argv[i], "--help") == 0) {
             usage();
         }
+
+        /* These take no value, so the next argument is another option. */
         if (strcmp(argv[i], "--standby") == 0) {
             standby = 1;
             i--;
-        } else if (strcmp(argv[i], "--no-web") == 0) {
+            continue;
+        }
+        if (strcmp(argv[i], "--no-web") == 0) {
             no_web = 1;
             i--;
-        } else if (i + 1 < argc && strcmp(argv[i], "--web") == 0) {
+            continue;
+        }
+
+        if (i + 1 < argc && strcmp(argv[i], "--web") == 0) {
             web_addr = argv[i + 1];
         } else if (i + 1 < argc && strcmp(argv[i], "--services") == 0) {
             path = argv[i + 1];
@@ -636,6 +705,7 @@ int at_supervisor_main(int argc, char **argv) {
 
     at_view_clear(&view);
     at_view_clear(&whole);
+
     for (size_t i = 0; i < services.n; i++) {
         free(states[i].avoid);
     }

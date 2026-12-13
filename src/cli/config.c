@@ -107,6 +107,8 @@ static void add_path(at_config *c, const char *option, const char *dir, const ch
 static int add_many(at_config *c, const char *option, yyjson_val *v) {
     size_t      i, n;
     yyjson_val *key, *item;
+
+    /* A list: the option once for every item. */
     yyjson_arr_foreach(v, i, n, item) {
         if (!yyjson_is_str(item)) {
             return 0;
@@ -115,10 +117,12 @@ static int add_many(at_config *c, const char *option, yyjson_val *v) {
         add(c, yyjson_get_str(item));
     }
 
+    /* An object: the option once for every pair, as KEY=VALUE. */
     yyjson_obj_foreach(v, i, n, key, item) {
         if (!yyjson_is_str(item)) {
             return 0;
         }
+
         size_t size = yyjson_get_len(key) + yyjson_get_len(item) + 2;
         char  *pair = at_xcalloc(1, size);
         snprintf(pair, size, "%s=%s", yyjson_get_str(key), yyjson_get_str(item));
@@ -169,15 +173,18 @@ static int add_key(at_config *c, const char *option, enum kind kind, const char 
             add_path(c, option, dir, yyjson_get_str(v));
         }
         return yyjson_is_str(v);
+
     case SWITCH:
         if (yyjson_is_true(v)) {
             add(c, option);
         }
         return yyjson_is_bool(v);
+
     case LIST:
         return yyjson_is_arr(v) && add_many(c, option, v);
     case PAIRS:
         return yyjson_is_obj(v) && add_many(c, option, v);
+
     case PAGE:
         if (yyjson_is_false(v)) {
             add(c, "--no-web");
@@ -204,9 +211,12 @@ static int read_all(at_config *c, const char *part, const char *dir, yyjson_val 
     const size_t nkeys = sizeof keys / sizeof *keys;
     size_t       i, n;
     yyjson_val  *key, *value;
+
     yyjson_obj_foreach(root, i, n, key, value) {
         const char *name = yyjson_get_str(key);
         size_t      k    = 0;
+
+        /* Find the key among those of this part. */
         while (k < nkeys && (strcmp(keys[k].key, name) != 0 || !strchr(keys[k].parts, letter_of(part)))) {
             k++;
         }

@@ -45,13 +45,17 @@ static int read_record(const char *suffix, at_arena *arena, at_program *p) {
     size_t len  = 0;
     char  *file = at_install_file(suffix), *data = at_read_file(file, RECORD_MAX, &len);
     int    ok = data && at_decode_program(arena, data, len, p) == AT_OK;
+
+    /* The signature points into the data, which is freed below: it gets a
+     * copy of its own. */
     if (!ok) {
         memset(p, 0, sizeof *p);
-    } else { /* it points into the data */
+    } else {
         uint8_t *copy = at_xcalloc(1, p->signature_len + 1);
         memcpy(copy, p->signature, p->signature_len);
         p->signature = copy;
     }
+
     free(data);
     free(file);
     return ok;
@@ -167,9 +171,12 @@ int at_install_make_runnable(const char *file) {
     char                 word[] = "version";
     char                *args[] = { (char *)(uintptr_t)file, word, NULL };
     uv_process_options_t o      = { .exit_cb = on_trial_exit, .file = file, .args = args };
+
     uv_fs_chmod(NULL, &req, file, 0755, NULL);
     uv_fs_req_cleanup(&req);
 
+    /* Run it once, on a loop of its own, and kill it if it takes too long;
+     * it works if it ends well. */
     uv_loop_init(&loop);
     uv_timer_init(&loop, &t.timer);
     t.process.data = t.timer.data = &t;
@@ -179,6 +186,7 @@ int at_install_make_runnable(const char *file) {
         uv_close((uv_handle_t *)&t.process, NULL);
         uv_close((uv_handle_t *)&t.timer, NULL);
     }
+
     uv_run(&loop, UV_RUN_DEFAULT);
     uv_loop_close(&loop);
     return t.status == 0;

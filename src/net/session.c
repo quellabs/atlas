@@ -73,6 +73,8 @@ static void srv_open(at_conn *c, void *ctx) {
         at_close(c);
         return;
     }
+
+    /* It goes first in the list of peers. */
     p->server = s;
     p->conn   = c;
     p->next   = s->peers;
@@ -80,6 +82,8 @@ static void srv_open(at_conn *c, void *ctx) {
         p->next->prev = p;
     }
     s->peers = p;
+
+    /* It has HANDSHAKE_MS to say hello. */
     at_conn_set_data(c, p);
     at_set_deadline(c, HANDSHAKE_MS);
     at_set_max_payload(c, HANDSHAKE_PAYLOAD);
@@ -112,17 +116,54 @@ static void note_hello(at_peer *p, const at_hello *m) {
     p->version = m->version;
     p->program = m->program;
     snprintf(p->id, sizeof p->id, "%s", m->id);
+
+    /* The hello's text lives only as long as its arena: the peer keeps
+     * copies. */
     snprintf(p->release, sizeof p->release, "%s", m->program.release ? m->program.release : "");
     snprintf(p->platform, sizeof p->platform, "%s", m->program.platform ? m->program.platform : "");
     p->program.release  = p->release;
     p->program.platform = p->platform;
-    p->containers       = m->containers;
-    p->recover          = m->recover;
+
+    p->containers = m->containers;
+    p->recover    = m->recover;
     at_instance_set(&p->instance, m->instance, m->generation, m->from, m->chain);
+
+    /* Its blocks are kept encoded; none if they cannot be. */
     p->instance.blocks.len = 0;
     if (m->blocks.nblocks && at_encode_block_set(&p->instance.blocks, &m->blocks) != AT_OK) {
         p->instance.blocks.len = 0;
     }
+}
+
+/**
+ * Answers a peer's hello: refuses it, or lets the server decide whether to
+ * accept it.
+ * @param p  the peer
+ * @param r  how decoding the hello went: AT_OK or an error
+ * @param m  the hello, if r is AT_OK
+ */
+static void answer_hello(at_peer *p, int r, const at_hello *m) {
+    at_server *s = p->server;
+    if (r == AT_ERR_VERSION) {
+        at_peer_reject(p, AT_REJECT_VERSION, NULL, "this Atlas and that master have versions that cannot work together");
+        return;
+    }
+
+    /* A frame that is not a valid hello gets no answer. */
+    if (r != AT_OK) {
+        p->state = P_DONE;
+        at_close(p->conn);
+        return;
+    }
+    if (!authorized(p->conn, m)) {
+        at_peer_reject(p, AT_REJECT_DENIED, NULL, "the certificate is for another role or ID");
+        return;
+    }
+
+    p->state     = P_PENDING;
+    p->announced = 1;
+    note_hello(p, m);
+    s->h.on_hello(p, m->epoch, s->ctx);
 }
 
 /**
@@ -131,23 +172,10 @@ static void note_hello(at_peer *p, const at_hello *m) {
  * @param f  the frame
  */
 static void handle_hello(at_peer *p, const at_frame *f) {
-    at_server *s     = p->server;
-    at_arena   arena = { 0 };
-    at_hello   m;
-    int        r = f->type == AT_MSG_HELLO ? at_decode_hello(&arena, f->data, f->len, &m) : AT_ERR_INVALID;
-    if (r == AT_ERR_VERSION) {
-        at_peer_reject(p, AT_REJECT_VERSION, NULL, "this Atlas and that master have versions that cannot work together");
-    } else if (r != AT_OK) {
-        p->state = P_DONE;
-        at_close(p->conn);
-    } else if (!authorized(p->conn, &m)) {
-        at_peer_reject(p, AT_REJECT_DENIED, NULL, "the certificate is for another role or ID");
-    } else {
-        p->state     = P_PENDING;
-        p->announced = 1;
-        note_hello(p, &m);
-        s->h.on_hello(p, m.epoch, s->ctx);
-    }
+    at_arena arena = { 0 };
+    at_hello m;
+    int      r = f->type == AT_MSG_HELLO ? at_decode_hello(&arena, f->data, f->len, &m) : AT_ERR_INVALID;
+    answer_hello(p, r, &m);
     at_arena_free(&arena);
 }
 
@@ -162,15 +190,19 @@ static void srv_frame(at_conn *c, const at_frame *f, void *ctx) {
     if (!p) {
         return;
     }
+
     if (p->state == P_HELLO) {
         handle_hello(p, f);
-    } else if (p->state == P_READY && f->type >= AT_MSG_APP_FIRST) {
+        return;
+    }
+    if (p->state == P_READY && f->type >= AT_MSG_APP_FIRST) {
         at_server *s = ctx;
         s->h.on_message(p, f, s->ctx);
-    } else {
-        p->state = P_DONE; /* spoke out of turn */
-        at_close(c);
+        return;
     }
+
+    p->state = P_DONE; /* spoke out of turn */
+    at_close(c);
 }
 
 /**
@@ -185,6 +217,8 @@ static void srv_close(at_conn *c, int reason, void *ctx) {
     if (!p) {
         return;
     }
+
+    /* It leaves the list of peers. */
     if (p->prev) {
         p->prev->next = p->next;
     } else {
@@ -193,6 +227,8 @@ static void srv_close(at_conn *c, int reason, void *ctx) {
     if (p->next) {
         p->next->prev = p->prev;
     }
+
+    /* Only a peer that the server heard of is said to be gone. */
     p->state = P_DONE;
     if (p->announced) {
         s->h.on_close(p, reason, s->ctx);
@@ -216,6 +252,7 @@ at_server *at_server_start(at_net *net, const char *addr, const at_server_handle
     if (!s) {
         return NULL;
     }
+
     s->h   = *h;
     s->ctx = ctx;
     if (at_listen(net, addr, &handlers, s) != AT_OK) {
@@ -230,11 +267,12 @@ at_server *at_server_start(at_net *net, const char *addr, const at_server_handle
  * @param s  the server
  */
 void at_server_free(at_server *s) {
-    if (s) {
-        at_instance_free(&s->instance);
-        at_buf_free(&s->encoded);
-        at_arena_free(&s->arena);
+    if (!s) {
+        return;
     }
+    at_instance_free(&s->instance);
+    at_buf_free(&s->encoded);
+    at_arena_free(&s->arena);
     free(s);
 }
 
@@ -259,6 +297,8 @@ void at_server_set_masters(at_server *s, const at_master *list, uint32_t n) {
     if (at_decode_master_list(&s->arena, b.data, b.len, &s->list) != AT_OK) {
         at_die("cannot decode the list of masters");
     }
+
+    /* Peers that are accepted already get the new list now. */
     for (at_peer *p = s->peers; p; p = p->next) {
         if (p->state == P_READY) {
             at_send(p->conn, AT_MSG_NEW_LIST, 0, b.data, b.len);
@@ -289,6 +329,8 @@ void at_peer_reject(at_peer *p, int code, const char *leader, const char *messag
     if (p->state == P_DONE) {
         return;
     }
+
+    /* What is sent goes out before the connection closes. */
     p->state    = P_DONE;
     at_reject m = { (uint8_t)code, leader, message };
     at_buf    b = { 0 };
@@ -297,6 +339,27 @@ void at_peer_reject(at_peer *p, int code, const char *leader, const char *messag
     }
     at_buf_free(&b);
     at_close_flush(p->conn);
+}
+
+/**
+ * Sends a peer WELCOME, which tells it its epoch, the instance of the cluster
+ * and the masters.
+ * @param p      the peer
+ * @param epoch  the epoch it is granted
+ * @return       AT_OK or an error
+ */
+static int send_welcome(at_peer *p, uint64_t epoch) {
+    const at_instance    *in   = &p->server->instance;
+    const at_master_list *list = &p->server->list;
+    at_welcome            m    = { epoch, AT_STATE_VERSION, in->instance, in->generation, in->chain, in->nchain, list->masters, list->nmasters };
+    at_buf                b    = { 0 };
+    int                   r    = at_encode_welcome(&b, &m);
+
+    if (r == AT_OK) {
+        r = at_send(p->conn, AT_MSG_WELCOME, 0, b.data, b.len);
+    }
+    at_buf_free(&b);
+    return r;
 }
 
 /**
@@ -315,12 +378,15 @@ int at_peer_accept(at_peer *p, uint64_t epoch) {
         return AT_ERR_INVALID;
     }
 
+    /* An older session of the same role and ID. */
     at_peer *older = NULL;
     for (at_peer *o = p->server->peers; o; o = o->next) { /* at most one is ready */
         if (o->state == P_READY && o->role == p->role && strcmp(o->id, p->id) == 0) {
             older = o;
         }
     }
+
+    /* The session with the newer epoch stays. */
     if (older && older->epoch > epoch) {
         at_peer_reject(p, AT_REJECT_FENCED, NULL, "a newer instance is connected");
         return AT_ERR_FENCED;
@@ -333,20 +399,15 @@ int at_peer_accept(at_peer *p, uint64_t epoch) {
         at_close(older->conn);
     }
 
-    const at_instance    *in   = &p->server->instance;
-    const at_master_list *list = &p->server->list;
-    at_welcome            m    = { epoch, AT_STATE_VERSION, in->instance, in->generation, in->chain, in->nchain, list->masters, list->nmasters };
-    at_buf                b    = { 0 };
-    int                   r    = at_encode_welcome(&b, &m);
-    if (r == AT_OK) {
-        r = at_send(p->conn, AT_MSG_WELCOME, 0, b.data, b.len);
-    }
-    at_buf_free(&b);
+    int r = send_welcome(p, epoch);
     if (r != AT_OK) {
         p->state = P_DONE;
         at_close(p->conn);
         return r;
     }
+
+    /* The handshake is over: no deadline, and frames up to the largest
+     * payload. */
     p->state = P_READY;
     p->epoch = epoch;
     at_set_deadline(p->conn, 0);
@@ -560,6 +621,9 @@ static void cli_open(at_conn *conn, void *ctx) {
         at_close(conn);
         return;
     }
+
+    /* The master has HANDSHAKE_MS to welcome us. The hello tells what we know
+     * of our instance of the cluster. */
     at_set_deadline(conn, HANDSHAKE_MS);
     at_hello m      = { c->role, c->id, c->epoch, c->standby != 0, (uint16_t)c->version, self, c->instance.instance, c->instance.generation, c->instance.from, c->instance.chain, c->instance.nchain, c->containers, (uint8_t)(c->recover != 0), { 0 } };
     m.program.state = AT_STATE_VERSION;
@@ -583,12 +647,15 @@ static void cli_open(at_conn *conn, void *ctx) {
  * @param c  the client
  */
 static void use_masters(at_client *c) {
+    /* The cluster's list first, as far as we may connect to them. */
     size_t n = 0;
     for (uint32_t i = 0; i < c->instance.nmasters; i++) {
         if (at_addr_allowed(c->net, c->instance.masters[i])) {
             strcpy(c->masters[n++], c->instance.masters[i]);
         }
     }
+
+    /* Then those in our options that it does not have. */
     for (size_t i = 0; i < c->nconfigured; i++) {
         size_t k = 0;
         while (k < n && strcmp(c->masters[k], c->configured[i]) != 0) {
@@ -619,6 +686,9 @@ static void learn_masters(at_client *c, const at_master *list, uint32_t n) {
         use_masters(c);
         c->unsaved = 1;
     }
+
+    /* What is not on disk yet is written now; if that fails, again with the
+     * next list. */
     if (c->unsaved) {
         c->unsaved = !at_instance_save(&c->instance, c->instance_file);
         if (c->unsaved) {
@@ -673,6 +743,8 @@ static void bring_blocks(at_client *c) {
  * @param m  why the master refused
  */
 static void handle_reject(at_client *c, const at_reject *m) {
+    /* Standing by, we wait for the other instance to go, and then take over
+     * with a new epoch. */
     if (c->standby && (m->code == AT_REJECT_BUSY || m->code == AT_REJECT_FENCED)) {
         c->epoch = 0;
         if (!c->waiting) {
@@ -680,16 +752,82 @@ static void handle_reject(at_client *c, const at_reject *m) {
         }
         c->waiting = 1;
         snprintf(c->other, sizeof c->other, "%s", m->code == AT_REJECT_BUSY ? m->leader : "");
-    } else if (m->code == AT_REJECT_VERSION && c->version > AT_PROTOCOL_OLDEST) {
+        return;
+    }
+
+    /* The same master is tried again in an older version of the protocol;
+     * any other refusal is final. */
+    if (m->code == AT_REJECT_VERSION && c->version > AT_PROTOCOL_OLDEST) {
         c->older = 1;
-    } else if (m->code != AT_REJECT_NOT_LEADER) {
+        return;
+    }
+    if (m->code != AT_REJECT_NOT_LEADER) {
         c->fatal = m->code;
         strncpy(c->message, m->message, sizeof c->message - 1);
-    } else if (strlen(m->leader) <= ADDR_MAX && at_addr_valid(m->leader)) {
-        strcpy(c->redirect, m->leader);
-    } else {
-        c->lost = 1;
+        return;
     }
+
+    /* Not the leader: we go to the one it names; if it names none, no
+     * master leads. */
+    if (strlen(m->leader) <= ADDR_MAX && at_addr_valid(m->leader)) {
+        strcpy(c->redirect, m->leader);
+        return;
+    }
+    c->lost = 1;
+}
+
+/**
+ * Starts the session that a master's WELCOME grants.
+ * @param c  the client
+ * @param m  the WELCOME
+ */
+static void start_session(at_client *c, const at_welcome *m) {
+    c->epoch     = m->epoch;
+    c->state     = m->state;
+    c->ready     = 1;
+    c->redirects = 0;
+    c->waiting   = 0;
+    c->lost      = 0;
+    c->backoff   = c->first_backoff;
+
+    /* The handshake is over. */
+    at_set_deadline(c->conn, 0);
+    bring_blocks(c);
+    c->h.on_ready(c, c->ctx);
+}
+
+/**
+ * Handles WELCOME.
+ * @param c  the client
+ * @param f  the frame
+ * @return   nonzero to stay connected
+ */
+static int handle_welcome(at_client *c, const at_frame *f) {
+    at_arena   arena = { 0 };
+    at_welcome m;
+    int        ok = at_decode_welcome(&arena, f->data, f->len, &m) == AT_OK && accept_instance(c, &m);
+    if (ok) {
+        start_session(c, &m);
+    }
+    at_arena_free(&arena);
+    return ok;
+}
+
+/**
+ * Handles a new list of masters.
+ * @param c  the client
+ * @param f  the frame
+ * @return   nonzero to stay connected
+ */
+static int handle_new_list(at_client *c, const at_frame *f) {
+    at_arena       arena = { 0 };
+    at_master_list m;
+    int            ok = at_decode_master_list(&arena, f->data, f->len, &m) == AT_OK;
+    if (ok) {
+        learn_masters(c, m.masters, m.nmasters);
+    }
+    at_arena_free(&arena);
+    return ok;
 }
 
 /**
@@ -699,37 +837,24 @@ static void handle_reject(at_client *c, const at_reject *m) {
  * @return   nonzero to stay connected
  */
 static int handle_session_frame(at_client *c, const at_frame *f) {
-    at_arena arena = { 0 };
-    int      ok    = 0;
     if (f->type == AT_MSG_WELCOME && !c->ready) {
-        at_welcome m;
-        ok = at_decode_welcome(&arena, f->data, f->len, &m) == AT_OK && accept_instance(c, &m);
-        if (ok) {
-            c->epoch     = m.epoch;
-            c->state     = m.state;
-            c->ready     = 1;
-            c->redirects = 0;
-            c->waiting   = 0;
-            c->lost      = 0;
-            c->backoff   = c->first_backoff;
-            at_set_deadline(c->conn, 0);
-            bring_blocks(c);
-            c->h.on_ready(c, c->ctx);
-        }
-    } else if (f->type == AT_MSG_NEW_LIST && c->ready) {
-        at_master_list m;
-        ok = at_decode_master_list(&arena, f->data, f->len, &m) == AT_OK;
-        if (ok) {
-            learn_masters(c, m.masters, m.nmasters);
-        }
-    } else if (f->type == AT_MSG_REJECT) {
-        at_reject m;
-        if (at_decode_reject(&arena, f->data, f->len, &m) == AT_OK) {
-            handle_reject(c, &m);
-        }
+        return handle_welcome(c, f);
+    }
+    if (f->type == AT_MSG_NEW_LIST && c->ready) {
+        return handle_new_list(c, f);
+    }
+    if (f->type != AT_MSG_REJECT) {
+        return 0;
+    }
+
+    /* After a REJECT the connection ends. */
+    at_arena  arena = { 0 };
+    at_reject m;
+    if (at_decode_reject(&arena, f->data, f->len, &m) == AT_OK) {
+        handle_reject(c, &m);
     }
     at_arena_free(&arena);
-    return ok;
+    return 0;
 }
 
 /**
@@ -791,12 +916,16 @@ static void cli_close(at_conn *conn, int reason, void *ctx) {
     if (c->stopped) {
         return;
     }
+
+    /* on_down may stop the client. */
     if (was_ready) {
         c->h.on_down(c, reason, c->ctx);
     }
     if (c->stopped) {
         return;
     }
+
+    /* A final refusal stops it; anything but a shutdown is tried again. */
     if (c->fatal) {
         at_client_stop(c);
         c->h.on_fatal(c, c->fatal, c->message, c->ctx);
@@ -839,6 +968,27 @@ static void load_instance(at_client *c, const char *path) {
 }
 
 /**
+ * Checks the options of a client.
+ * @param net  the network
+ * @param o    the options
+ * @return     nonzero if they are valid
+ */
+static int options_valid(const at_net *net, const at_client_options *o) {
+    if (!o->nmasters || !at_id_valid(o->id)) {
+        return 0;
+    }
+    if (o->role < AT_ROLE_WORKER || o->role > AT_ROLE_MASTER) {
+        return 0;
+    }
+    for (size_t i = 0; i < o->nmasters; i++) {
+        if (strlen(o->masters[i]) > ADDR_MAX || !at_addr_allowed(net, o->masters[i])) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/**
  * Connects to a master, and keeps reconnecting.
  * @param net  the network
  * @param o    the options, which are copied
@@ -848,45 +998,46 @@ static void load_instance(at_client *c, const char *path) {
  */
 at_client *at_client_start(at_net *net, const at_client_options *o,
                            const at_client_handlers *h, void *ctx) {
-    if (!o->nmasters || !at_id_valid(o->id)) {
+    if (!options_valid(net, o)) {
         return NULL;
     }
-    if (o->role < AT_ROLE_WORKER || o->role > AT_ROLE_MASTER) {
-        return NULL;
-    }
-    for (size_t i = 0; i < o->nmasters; i++) {
-        if (strlen(o->masters[i]) > ADDR_MAX || !at_addr_allowed(net, o->masters[i])) {
-            return NULL;
-        }
-    }
-
     at_client *c = calloc(1, sizeof *c);
     if (!c) {
         return NULL;
     }
+
+    /* There is room for the masters in the options and the cluster's. */
     c->masters    = at_xcalloc(o->nmasters + AT_MAX_MASTERS, sizeof *c->masters);
     c->configured = at_xcalloc(o->nmasters, sizeof *c->configured);
     for (size_t i = 0; i < o->nmasters; i++) {
         strcpy(c->configured[i], o->masters[i]);
     }
     c->nconfigured = o->nmasters;
+
     strcpy(c->id, o->id);
     c->role    = o->role;
     c->epoch   = o->epoch;
     c->standby = o->standby;
     c->recover = o->recover;
     c->version = AT_PROTOCOL_VERSION;
-    c->net     = net;
-    c->h       = *h;
-    c->ctx     = ctx;
+
+    c->net = net;
+    c->h   = *h;
+    c->ctx = ctx;
+
+    /* After a connection that worked, the delays start again from the first. */
     c->backoff = (at_backoff)AT_BACKOFF_INIT;
     if (o->max_backoff_ms) {
         c->backoff.max_ms = o->max_backoff_ms;
     }
     c->first_backoff = c->backoff;
+
+    /* The masters to try come from the instance we keep, and the options. */
     load_instance(c, o->instance_file);
     c->leave = o->leave ? strcpy(at_xcalloc(1, strlen(o->leave) + 1), o->leave) : NULL;
     use_masters(c);
+
+    /* The first attempt is at once. */
     uv_timer_init(at_net_loop(net), &c->timer);
     c->timer.data = c;
     uv_timer_start(&c->timer, on_dial_timer, 0, 0);

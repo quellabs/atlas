@@ -46,6 +46,7 @@ int at_label_read(const char *text, const char *owner, const char *id, at_buf *o
         return 0;
     }
 
+    /* The rest is the encoded task in hex, which has to be about this task. */
     size_t   len  = strlen(text + head) / 2;
     uint8_t *data = at_xcalloc(len + 1, 1);
     int      ok   = at_from_hex(data, len, text + head);
@@ -55,6 +56,7 @@ int at_label_read(const char *text, const char *owner, const char *id, at_buf *o
         ok = at_decode_task_proof(&arena, data, len, &m) == AT_OK && strcmp(m.start.owner, owner) == 0 && strcmp(m.start.task.id, id) == 0;
         at_arena_free(&arena);
     }
+
     if (ok) {
         out->len = 0;
         at_buf_add(out, data, len);

@@ -52,6 +52,8 @@ static void on_closed(uv_handle_t *h) {
     if (--r->open_handles) {
         return;
     }
+
+    /* Take it out of the list. */
     if (r->prev) {
         r->prev->next = r->next;
     } else {
@@ -60,6 +62,8 @@ static void on_closed(uv_handle_t *h) {
     if (r->next) {
         r->next->prev = r->prev;
     }
+
+    /* After at_docker_close, no callbacks follow. */
     if (!r->d->closing) {
         r->cb(r->status, r->body ? r->body : "", r->len, r->ctx);
     }
@@ -92,11 +96,13 @@ static void finish(request *r, int status) {
  * @return    0, or -1 if the body is too large
  */
 static int on_body(llhttp_t *p, const char *at, size_t n) {
+    /* With AT_DOCKER_TAIL only the end is kept. */
     request *r = p->data;
     if ((r->flags & AT_DOCKER_TAIL) && r->len > TAIL) {
         memmove(r->body, r->body + r->len - TAIL, TAIL);
         r->len = TAIL;
     }
+
     if (r->len + n > BODY_MAX) {
         return -1;
     }
@@ -104,6 +110,8 @@ static int on_body(llhttp_t *p, const char *at, size_t n) {
         r->cap  = (r->len + n + 1) * 2;
         r->body = at_xrealloc(r->body, r->cap);
     }
+
+    /* It always ends with a '\0', so that it can be read as text. */
     memcpy(r->body + r->len, at, n);
     r->len += n;
     r->body[r->len] = 0;
@@ -143,6 +151,8 @@ static void on_read(uv_stream_t *s, ssize_t n, const uv_buf_t *buf) {
     if (n == 0 || r->done) {
         return;
     }
+
+    /* A complete response ends the request, and so does an error before one. */
     int err = n > 0 ? (int)llhttp_execute(&r->parser, buf->base, (size_t)n)
                     : (int)llhttp_finish(&r->parser); /* a body may end with the connection */
     if (r->complete) {
@@ -238,12 +248,16 @@ static void send_request(at_docker *d, const char *method, const char *path, con
     if (d->closing) {
         return;
     }
+
     request *r = at_xcalloc(1, sizeof *r);
     r->d       = d;
     r->flags   = flags;
     r->cb      = cb;
     r->ctx     = ctx;
-    r->next    = d->requests;
+
+    /* It stays in the list until its handles have closed, so that
+     * at_docker_close can find it. */
+    r->next = d->requests;
     if (r->next) {
         r->next->prev = r;
     }

@@ -168,6 +168,7 @@ static void set_state(task *t, uint8_t state, int32_t exit_code, const char *mes
     if (at_task_transition(t->state, state) != AT_TRANSITION_CHANGED) {
         return;
     }
+
     t->state     = state;
     t->exit_code = exit_code;
     snprintf(t->message, sizeof t->message, "%s", message);
@@ -233,6 +234,7 @@ static void error_text(int status, const char *body, size_t len, char *out, size
         snprintf(out, size, "cannot reach Docker");
         return;
     }
+
     yyjson_doc *doc = yyjson_read(body, len, 0);
     const char *m   = yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(doc), "message"));
     if (m) {
@@ -336,6 +338,7 @@ static void on_pulled(int status, const char *body, size_t len, void *ctx) {
         fail_docker(t, status, body, len);
         return;
     }
+
     /* Progress arrives as one JSON object per line; a failure is one of them. */
     char error[400] = "";
     for (const char *line = body, *end; line < body + len && !error[0]; line = end + 1) {
@@ -343,6 +346,7 @@ static void on_pulled(int status, const char *body, size_t len, void *ctx) {
         if (!end) {
             end = body + len;
         }
+
         yyjson_doc *doc = yyjson_read(line, (size_t)(end - line), 0);
         const char *e   = yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(doc), "error"));
         if (e) {
@@ -350,6 +354,7 @@ static void on_pulled(int status, const char *body, size_t len, void *ctx) {
         }
         yyjson_doc_free(doc);
     }
+
     if (error[0]) {
         fail_start(t, error);
         return;
@@ -371,6 +376,7 @@ static void pull(task *t, const at_login *login) {
     size_t cap    = strlen(name) + 64;
     char  *path   = at_xcalloc(1, cap);
     snprintf(path, cap, "/images/create?fromImage=%s%s", name, tagged ? "" : "&tag=latest");
+
     char *header = login ? at_login_header(login) : NULL;
     at_log("pulling %s%s%s", image, login ? ", logged in as " : "", login ? login->username : "");
     at_docker_pull(docker, path, header, PULL_MS, on_pulled, t);
@@ -400,12 +406,14 @@ static void ask_login(task *t) {
  * @param f  the message
  */
 static void handle_login(const at_frame *f) {
+    /* The task that asked for it, with the ID of this answer. */
     at_arena arena = { 0 };
     at_login m;
     task    *t = tasks;
     while (t && (!t->login_id || t->login_id != f->request_id)) {
         t = t->next;
     }
+
     if (t && at_decode_login(&arena, f->data, f->len, &m) == AT_OK) {
         t->login_id = 0;
         if (!stop_wanted(t)) {
@@ -518,6 +526,7 @@ static int check_volumes(const at_task *s, char *error, size_t size) {
             snprintf(error, size, "this node has no volume %s", s->mounts[i].volume);
             return 0;
         }
+
         // cppcheck-suppress knownConditionTrueFalse ; not on Windows
         if (!path_exists(path)) {
             snprintf(error, size, "volume %s: %s does not exist", s->mounts[i].volume, path);
@@ -601,6 +610,38 @@ static void add_dns(yyjson_mut_doc *doc, yyjson_mut_val *host) {
 }
 
 /**
+ * Describes the ports of a container: each is exposed, and bound to a port of
+ * this machine. A port of the container may be bound to several.
+ * @param doc   the JSON document
+ * @param root  the description of the container
+ * @param host  its "HostConfig"
+ * @param s     the task
+ */
+static void add_ports(yyjson_mut_doc *doc, yyjson_mut_val *root, yyjson_mut_val *host, const at_task *s) {
+    yyjson_mut_val *exposed  = yyjson_mut_obj_add_obj(doc, root, "ExposedPorts");
+    yyjson_mut_val *bindings = yyjson_mut_obj_add_obj(doc, host, "PortBindings");
+    for (uint32_t i = 0; i < s->nports; i++) {
+        char port[16], host_port[8];
+        snprintf(port, sizeof port, "%u/%s", s->ports[i].container, s->ports[i].protocol == AT_UDP ? "udp" : "tcp");
+        snprintf(host_port, sizeof host_port, "%u", s->ports[i].host);
+
+        /* The first binding of a port also exposes it. */
+        yyjson_mut_val *list = yyjson_mut_obj_get(bindings, port);
+        if (!list) {
+            list = yyjson_mut_arr(doc);
+            yyjson_mut_obj_add(bindings, yyjson_mut_strcpy(doc, port), list);
+            yyjson_mut_obj_add(exposed, yyjson_mut_strcpy(doc, port), yyjson_mut_obj(doc));
+        }
+
+        yyjson_mut_val *binding = yyjson_mut_arr_add_obj(doc, list);
+        yyjson_mut_obj_add_strcpy(doc, binding, "HostPort", host_port);
+        if (s->ports[i].local) {
+            yyjson_mut_obj_add_str(doc, binding, "HostIp", "127.0.0.1");
+        }
+    }
+}
+
+/**
  * Describes a task's container the way Docker wants it.
  * @param t  the task
  * @return   the JSON, to be freed, or NULL if the task contains text that is
@@ -611,6 +652,7 @@ static char *container_json(const task *t) {
     yyjson_mut_doc *doc  = yyjson_mut_doc_new(NULL);
     yyjson_mut_val *root = yyjson_mut_obj(doc);
     yyjson_mut_doc_set_root(doc, root);
+
     yyjson_mut_obj_add_str(doc, root, "Image", s->image);
     if (s->nargs) {
         yyjson_mut_obj_add_val(doc, root, "Cmd", yyjson_mut_arr_with_str(doc, s->args, s->nargs));
@@ -629,27 +671,11 @@ static char *container_json(const task *t) {
     yyjson_mut_val *host = yyjson_mut_obj_add_obj(doc, root, "HostConfig");
     yyjson_mut_obj_add_uint(doc, host, "NanoCpus", (uint64_t)s->resources.cpu_milli * 1000000u);
     yyjson_mut_obj_add_uint(doc, host, "Memory", s->resources.memory);
-    yyjson_mut_val *exposed  = yyjson_mut_obj_add_obj(doc, root, "ExposedPorts");
-    yyjson_mut_val *bindings = yyjson_mut_obj_add_obj(doc, host, "PortBindings");
-    for (uint32_t i = 0; i < s->nports; i++) {
-        char port[16], host_port[8];
-        snprintf(port, sizeof port, "%u/%s", s->ports[i].container, s->ports[i].protocol == AT_UDP ? "udp" : "tcp");
-        snprintf(host_port, sizeof host_port, "%u", s->ports[i].host);
-        yyjson_mut_val *list = yyjson_mut_obj_get(bindings, port);
-        if (!list) {
-            list = yyjson_mut_arr(doc);
-            yyjson_mut_obj_add(bindings, yyjson_mut_strcpy(doc, port), list);
-            yyjson_mut_obj_add(exposed, yyjson_mut_strcpy(doc, port), yyjson_mut_obj(doc));
-        }
-        yyjson_mut_val *binding = yyjson_mut_arr_add_obj(doc, list);
-        yyjson_mut_obj_add_strcpy(doc, binding, "HostPort", host_port);
-        if (s->ports[i].local) {
-            yyjson_mut_obj_add_str(doc, binding, "HostIp", "127.0.0.1");
-        }
-    }
+    add_ports(doc, root, host, s);
     add_mounts(doc, root, host, s);
     add_dns(doc, host);
     add_check(doc, root, labels, s);
+
     char *json = yyjson_mut_write(doc, 0, NULL);
     yyjson_mut_doc_free(doc);
     return json;
@@ -728,6 +754,7 @@ static void on_inspected(int status, const char *body, size_t len, void *ctx) {
     if (status != 200) {
         return; /* the poll tries again */
     }
+
     yyjson_doc *doc   = yyjson_read(body, len, 0);
     yyjson_val *state = yyjson_obj_get(yyjson_doc_get_root(doc), "State");
     if (state && !yyjson_get_bool(yyjson_obj_get(state, "Running"))) {
@@ -811,6 +838,10 @@ static void set_health(task *t, uint8_t health) {
 static void check_task(task *t, const char *state) {
     int gone    = !state;
     int running = state && strcmp(state, "exited") != 0 && strcmp(state, "dead") != 0 && strcmp(state, "created") != 0 && strcmp(state, "removing") != 0;
+
+    /* The container of a task that has ended goes: at once if it still runs,
+     * and otherwise once the master has recorded how the task ended and the
+     * container has been kept for long enough. Then the task is forgotten. */
     if (at_task_final(t->state)) {
         if (running) {
             container_request(t, "DELETE", "?force=1&v=1", DOCKER_MS, on_cleaned_up);
@@ -819,14 +850,20 @@ static void check_task(task *t, const char *state) {
         } else if (t->forgotten && uv_now(loop) >= t->forget_at) {
             container_request(t, "DELETE", "?v=1", DOCKER_MS, on_removed);
         }
-    } else if (t->state == AT_TASK_RUNNING) {
-        if (gone) {
-            set_state(t, AT_TASK_LOST, -1, "the container was removed");
-        } else if (!running) {
-            container_request(t, "GET", "/json", DOCKER_MS, on_inspected);
-        } else if (t->stop) {
-            stop_task(t);
-        }
+        return;
+    }
+
+    /* A running task without a container is lost; if the container has
+     * stopped, Docker is asked how; and one that is to stop is stopped. */
+    if (t->state != AT_TASK_RUNNING) {
+        return;
+    }
+    if (gone) {
+        set_state(t, AT_TASK_LOST, -1, "the container was removed");
+    } else if (!running) {
+        container_request(t, "GET", "/json", DOCKER_MS, on_inspected);
+    } else if (t->stop) {
+        stop_task(t);
     }
 }
 
@@ -844,6 +881,8 @@ static yyjson_doc *read_list(int status, const char *body, size_t len) {
         yyjson_doc_free(doc);
         doc = NULL;
     }
+
+    /* Say so when Docker goes away, and when it comes back. */
     if (!doc && !docker_down) {
         at_log("cannot list containers; is Docker running?");
     } else if (doc && docker_down) {
@@ -868,6 +907,32 @@ static void count_containers(void) {
 }
 
 /**
+ * Finds a task's container in Docker's list, and notes how its health check
+ * went if it runs.
+ * @param list  Docker's list of containers
+ * @param t     the task
+ * @return      the container's state according to Docker, or NULL if there is
+ *              none
+ */
+static const char *container_state(yyjson_val *list, task *t) {
+    const char *state = NULL;
+    size_t      i, n;
+    yyjson_val *c;
+    yyjson_arr_foreach(list, i, n, c) {
+        const char *owner = label(c, "atlas.owner"), *id = label(c, "atlas.task");
+        if (!owner || !id || strcmp(owner, t->owner) != 0 || strcmp(id, t->id) != 0) {
+            continue;
+        }
+
+        state = yyjson_get_str(yyjson_obj_get(c, "State"));
+        if (state && strcmp(state, "running") == 0) {
+            set_health(t, health_of(c));
+        }
+    }
+    return state;
+}
+
+/**
  * Called with the containers Docker has: checks every task against them.
  * @param status  the HTTP status, or 0 if Docker could not be reached
  * @param body    Docker's response
@@ -881,24 +946,15 @@ static void on_list(int status, const char *body, size_t len, void *ctx) {
     if (!doc) {
         return;
     }
+
+    /* A task that is busy, or has changed since the list was asked for, waits
+     * for the next poll. */
     for (task *t = tasks, *next; t; t = next) {
         next = t->next; /* check_task may free t */
         if (t->busy || t->settled_at >= poll_started) {
             continue;
         }
-        const char *state = NULL;
-        size_t      i, n;
-        yyjson_val *c;
-        yyjson_arr_foreach(yyjson_doc_get_root(doc), i, n, c) {
-            const char *owner = label(c, "atlas.owner"), *id = label(c, "atlas.task");
-            if (owner && id && strcmp(owner, t->owner) == 0 && strcmp(id, t->id) == 0) {
-                state = yyjson_get_str(yyjson_obj_get(c, "State"));
-                if (state && strcmp(state, "running") == 0) {
-                    set_health(t, health_of(c));
-                }
-            }
-        }
-        check_task(t, state);
+        check_task(t, container_state(yyjson_doc_get_root(doc), t));
     }
     yyjson_doc_free(doc);
     count_containers();
@@ -960,16 +1016,20 @@ static void send_report(at_client *c) {
     if (n > AT_MAX_REPORTED_TASKS) {
         at_die("too many containers to report");
     }
+
     at_task_status *list = at_xcalloc(n + 1, sizeof *list);
     n                    = 0;
     for (const task *t = tasks; t; t = t->next) {
         list[n++] = status_of(t);
     }
+
+    /* Where others reach this machine, unless --address said so. */
     char found[64];
     find_address(c, found, sizeof found);
     at_node_report report = { os, arch, total, list, (uint32_t)n, volumes, nvolumes, address ? address : found };
-    at_buf         b      = { 0 };
-    int            r      = at_encode_node_report(&b, &report);
+
+    at_buf b = { 0 };
+    int    r = at_encode_node_report(&b, &report);
     if (r != AT_OK) {
         at_die("cannot encode the node report (%d)", r);
     }
@@ -987,14 +1047,20 @@ static void send_report(at_client *c) {
 static void send_records(at_client *c) {
     for (task *t = tasks, *next; t; t = next) {
         next = t->next;
-
-        at_buf b = { 0 };
         if (t->state < AT_TASK_RUNNING) {
             t->stop = 1;
             stop_task(t);
-        } else if (!t->forgotten && at_label_read(t->record, t->owner, t->id, &b)) {
+            continue;
+        }
+        if (t->forgotten) {
+            continue;
+        }
+
+        /* What the task is, as its container tells: see label.h. */
+        at_buf b = { 0 };
+        if (at_label_read(t->record, t->owner, t->id, &b)) {
             at_client_send(c, AT_MSG_TASK_RECORD, 0, &b);
-        } else if (!t->forgotten) {
+        } else {
             at_log("warning: the container of task %s/%s does not say what the task is; the master cannot take it over", t->owner, t->id);
         }
         at_buf_free(&b);
@@ -1032,6 +1098,7 @@ static void handle_start(const at_frame *f) {
         at_arena_free(&arena);
         return;
     }
+
     task *t = find_task(m.start.owner, m.start.task.id);
     if (!t) {
         t = add_task(m.start.owner, m.start.task.id);
@@ -1040,6 +1107,7 @@ static void handle_start(const at_frame *f) {
         at_arena_free(&arena); /* already handled; our report says where it is */
         return;
     }
+
     /* New, or created by a previous run of this worker but never started. */
     at_arena_free(&t->arena);
     t->arena = arena;
@@ -1049,8 +1117,36 @@ static void handle_start(const at_frame *f) {
     if (!t->state) {
         t->state = AT_TASK_CLAIMED;
     }
+
     set_state(t, AT_TASK_STARTING, 0, "");
     create(t);
+}
+
+/**
+ * Stops a task, or forgets one that has ended.
+ * @param type  AT_MSG_TASK_STOP or AT_MSG_TASK_FORGET
+ * @param m     the task
+ */
+static void stop_or_forget(uint16_t type, const at_task_ref *m) {
+    /* A task that we do not have cannot run: the master hears that it failed. */
+    task *t = find_task(m->owner, m->id);
+    if (!t && type == AT_MSG_TASK_STOP) {
+        at_task_status s = { *m, AT_TASK_FAILED, -1, "the worker does not have this task", AT_HEALTH_UNCHECKED };
+        send_status(&s);
+        return;
+    }
+
+    if (t && type == AT_MSG_TASK_STOP) {
+        t->stop = 1;
+        stop_task(t);
+        return;
+    }
+
+    /* The container is removed once it has been kept for long enough. */
+    if (t && at_task_final(t->state) && !t->forgotten) {
+        t->forgotten = 1;
+        t->forget_at = uv_now(loop) + keep_ms;
+    }
 }
 
 /**
@@ -1062,17 +1158,7 @@ static void handle_ref(const at_frame *f) {
     at_arena    arena = { 0 };
     at_task_ref m;
     if (at_decode_task_ref(&arena, f->data, f->len, &m) == AT_OK) {
-        task *t = find_task(m.owner, m.id);
-        if (!t && f->type == AT_MSG_TASK_STOP) {
-            at_task_status s = { m, AT_TASK_FAILED, -1, "the worker does not have this task", AT_HEALTH_UNCHECKED };
-            send_status(&s);
-        } else if (t && f->type == AT_MSG_TASK_STOP) {
-            t->stop = 1;
-            stop_task(t);
-        } else if (t && at_task_final(t->state) && !t->forgotten) {
-            t->forgotten = 1;
-            t->forget_at = uv_now(loop) + keep_ms;
-        }
+        stop_or_forget(f->type, &m);
     }
     at_arena_free(&arena);
 }
@@ -1120,6 +1206,8 @@ static void on_logs(int status, const char *body, size_t len, void *ctx) {
         size_t         size = (size_t)head[4] << 24 | (size_t)head[5] << 16 | (size_t)head[6] << 8 | head[7];
         body += 8;
         len -= 8;
+
+        /* A piece that is cut off is kept as far as it goes. */
         size = size < len ? size : len;
         memcpy(out + n, body, size);
         n += size;
@@ -1131,22 +1219,32 @@ static void on_logs(int status, const char *body, size_t len, void *ctx) {
 }
 
 /**
+ * Asks Docker for the output of a task, or tells the master that there is none.
+ * @param id  the request's ID
+ * @param m   the request
+ */
+static void ask_logs(uint64_t id, const at_log_request *m) {
+    static const char gone[] = "its container has been removed";
+    const task       *t      = find_task(m->task.owner, m->task.id);
+    if (!t) {
+        send_log(id, 0, gone, sizeof gone - 1);
+        return;
+    }
+
+    char path[NAME_MAX_LEN + 96];
+    snprintf(path, sizeof path, "/containers/%s/logs?stdout=1&stderr=1&tail=%u", t->name, (unsigned)m->lines);
+    at_docker_request(docker, "GET", path, NULL, DOCKER_MS, 0, on_logs, (void *)(uintptr_t)id);
+}
+
+/**
  * Handles the master's request for the output of a task.
  * @param f  the message
  */
 static void handle_logs(const at_frame *f) {
-    static const char gone[] = "its container has been removed";
-    at_arena          arena  = { 0 };
-    at_log_request    m;
+    at_arena       arena = { 0 };
+    at_log_request m;
     if (at_decode_log_request(&arena, f->data, f->len, &m) == AT_OK) {
-        const task *t = find_task(m.task.owner, m.task.id);
-        if (t) {
-            char path[NAME_MAX_LEN + 96];
-            snprintf(path, sizeof path, "/containers/%s/logs?stdout=1&stderr=1&tail=%u", t->name, (unsigned)m.lines);
-            at_docker_request(docker, "GET", path, NULL, DOCKER_MS, 0, on_logs, (void *)(uintptr_t)f->request_id);
-        } else {
-            send_log(f->request_id, 0, gone, sizeof gone - 1);
-        }
+        ask_logs(f->request_id, &m);
     }
     at_arena_free(&arena);
 }
@@ -1166,25 +1264,45 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
         }
         return;
     }
-    if (f->type == AT_MSG_TASK_START) {
+
+    switch (f->type) {
+    case AT_MSG_TASK_START:
         handle_start(f);
-    } else if (f->type == AT_MSG_RECORDS) {
+        break;
+    case AT_MSG_TASK_STOP:
+    case AT_MSG_TASK_FORGET:
+        handle_ref(f);
+        break;
+
+    /* After a recovery: see docs/recovery.md. */
+    case AT_MSG_RECORDS:
         send_records(c);
-    } else if (f->type == AT_MSG_JOINED) {
+        break;
+    case AT_MSG_JOINED:
         at_log("this node has joined the recovered cluster");
         at_client_joined(c);
-    } else if (f->type == AT_MSG_BLOCK_SET) {
+        break;
+
+    /* What this node keeps in case all masters are lost. */
+    case AT_MSG_BLOCK_SET:
         at_client_set_blocks(c, f->data, f->len);
-    } else if (f->type == AT_MSG_TASK_STOP || f->type == AT_MSG_TASK_FORGET) {
-        handle_ref(f);
-    } else if (f->type == AT_MSG_LOGS) {
+        break;
+
+    case AT_MSG_LOGS:
         handle_logs(f);
-    } else if (f->type == AT_MSG_LOGIN) {
+        break;
+
+    /* Logins for registries. */
+    case AT_MSG_LOGIN:
         handle_login(f);
-    } else if (f->type == AT_MSG_LOGIN_CHECK) {
+        break;
+    case AT_MSG_LOGIN_CHECK:
         handle_login_check(f);
-    } else {
+        break;
+
+    default:
         at_log("ignoring message 0x%04x", f->type);
+        break;
     }
 }
 
@@ -1222,6 +1340,32 @@ static uv_timer_t start_timer;
 static void       retry_start(void);
 
 /**
+ * Takes over a container that a previous run left behind, unless Docker's list
+ * lacks a valid task or a state for it, or that task is known already.
+ * @param c  an entry of Docker's list
+ * @return   nonzero if it was taken over
+ */
+static int adopt(yyjson_val *c) {
+    const char *owner = label(c, "atlas.owner"), *id = label(c, "atlas.task");
+    const char *state = yyjson_get_str(yyjson_obj_get(c, "State"));
+    if (!at_id_valid(owner) || !at_id_valid(id) || !state || find_task(owner, id)) {
+        return 0;
+    }
+
+    task *t = add_task(owner, id);
+    /* If it has exited, the first poll finds out how. */
+    t->state  = strcmp(state, "created") == 0 ? AT_TASK_STARTING : AT_TASK_RUNNING;
+    t->health = health_of(c);
+
+    const char *record = label(c, "atlas.record");
+    if (record) {
+        size_t size = strlen(record) + 1;
+        t->record   = memcpy(at_xcalloc(1, size), record, size);
+    }
+    return 1;
+}
+
+/**
  * Called with the containers a previous run left behind: takes them over,
  * then connects to the master.
  * @param status  the HTTP status, or 0 if Docker could not be reached
@@ -1236,25 +1380,13 @@ static void on_adopt(int status, const char *body, size_t len, void *ctx) {
         retry_start();
         return;
     }
+
     size_t      i, n, adopted = 0;
     yyjson_val *c;
     yyjson_arr_foreach(yyjson_doc_get_root(doc), i, n, c) {
-        const char *owner = label(c, "atlas.owner"), *id = label(c, "atlas.task");
-        const char *state = yyjson_get_str(yyjson_obj_get(c, "State"));
-        if (!at_id_valid(owner) || !at_id_valid(id) || !state || find_task(owner, id)) {
-            continue;
+        if (adopt(c)) {
+            adopted++;
         }
-        task *t = add_task(owner, id);
-        /* If it has exited, the first poll finds out how. */
-        t->state  = strcmp(state, "created") == 0 ? AT_TASK_STARTING : AT_TASK_RUNNING;
-        t->health = health_of(c);
-
-        const char *record = label(c, "atlas.record");
-        if (record) {
-            size_t size = strlen(record) + 1;
-            t->record   = memcpy(at_xcalloc(1, size), record, size);
-        }
-        adopted++;
     }
     yyjson_doc_free(doc);
     at_log("node %s: %u.%03u CPUs, %llu MiB, %zu existing containers", node, (unsigned)(total.cpu_milli / 1000),
@@ -1284,10 +1416,30 @@ static void copy_id(char out[AT_ID_MAX + 1], const char *s) {
             out[n++] = c;
         }
     }
+
     out[n] = 0;
     if (!n) {
         strcpy(out, "unknown");
     }
+}
+
+/**
+ * Notes what this machine has, where --cpu and --memory did not say, and goes
+ * on to take over the containers that a previous run left behind.
+ * @param root    what Docker knows about this machine
+ * @param cpus    how many CPUs it has
+ * @param memory  how much memory, in bytes
+ */
+static void use_info(yyjson_val *root, uint64_t cpus, uint64_t memory) {
+    if (!total.cpu_milli) {
+        total.cpu_milli = (uint32_t)cpus * 1000;
+    }
+    if (!total.memory) {
+        total.memory = memory;
+    }
+    copy_id(os, yyjson_get_str(yyjson_obj_get(root, "OSType")));
+    copy_id(arch, yyjson_get_str(yyjson_obj_get(root, "Architecture")));
+    list_containers(on_adopt);
 }
 
 /**
@@ -1303,6 +1455,7 @@ static void on_info(int status, const char *body, size_t len, void *ctx) {
     yyjson_val *root   = yyjson_doc_get_root(doc);
     uint64_t    cpus   = yyjson_get_uint(yyjson_obj_get(root, "NCPU"));
     uint64_t    memory = yyjson_get_uint(yyjson_obj_get(root, "MemTotal"));
+
     if (!cpus || !memory) {
         if (!docker_down) {
             at_log("cannot reach Docker; retrying");
@@ -1310,15 +1463,7 @@ static void on_info(int status, const char *body, size_t len, void *ctx) {
         docker_down = 1;
         retry_start();
     } else {
-        if (!total.cpu_milli) {
-            total.cpu_milli = (uint32_t)cpus * 1000;
-        }
-        if (!total.memory) {
-            total.memory = memory;
-        }
-        copy_id(os, yyjson_get_str(yyjson_obj_get(root, "OSType")));
-        copy_id(arch, yyjson_get_str(yyjson_obj_get(root, "Architecture")));
-        list_containers(on_adopt);
+        use_info(root, cpus, memory);
     }
     yyjson_doc_free(doc);
 }
@@ -1371,21 +1516,25 @@ static void usage(void) {
     printf("usage: atlas worker [FOLDER] [options]\n"
            "       atlas worker --create-config NAME\n"
            "The first starts a worker, with the settings in FOLDER. The second makes such a folder\n"
-           "of the current cluster (see atlas connect), to copy to a server.\n"
-           "\n"
+           "of the current cluster (see atlas connect), to copy to a server.\n");
+
+    printf("\n"
            "  --master ADDR     may be repeated; default 127.0.0.1:7400\n"
            "  --name NODE       default: the host name\n"
            "  --tls DIR         certificates; default $ATLAS_TLS\n"
-           "  --docker PATH     Docker's socket or named pipe\n"
-           "  --cpu N           offer N CPUs; default: all\n"
+           "  --docker PATH     Docker's socket or named pipe\n");
+
+    printf("  --cpu N           offer N CPUs; default: all\n"
            "  --memory SIZE     offer this much memory, e.g. 4g; default: all\n"
            "  --volume NAME=PATH  offer a file or directory of this machine, by that\n"
-           "                    name; may be repeated\n"
-           "  --address IP      where other machines reach this one; default: the address that it\n"
+           "                    name; may be repeated\n");
+
+    printf("  --address IP      where other machines reach this one; default: the address that it\n"
            "                    uses to reach the master\n"
            "  --dns IP          where containers look up names; may be repeated. See\n"
-           "                    atlas manager names --help\n"
-           "  --keep SECS       keep exited containers, and their logs; default 600\n"
+           "                    atlas manager names --help\n");
+
+    printf("  --keep SECS       keep exited containers, and their logs; default 600\n"
            "  --leave           forget which instance of the cluster this worker belongs to, so\n"
            "                    that it can join another; see docs/recovery.md. Then stops\n");
     exit(0);
@@ -1401,6 +1550,7 @@ static int add_volume(const char *arg) {
     if (!path || !path[1] || nvolumes == AT_MAX_VOLUMES) {
         return 0;
     }
+
     size_t len  = (size_t)(path - arg);
     char  *name = at_xcalloc(1, len + 1); /* stays for good */
     memcpy(name, arg, len);
@@ -1408,9 +1558,94 @@ static int add_volume(const char *arg) {
         free(name);
         return 0;
     }
+
     volume_paths[nvolumes] = path + 1;
     volumes[nvolumes++]    = name;
     return 1;
+}
+
+/**
+ * Reads an option, and exits if it is not valid.
+ * @param a            the option
+ * @param v            its value
+ * @param docker_path  set by --docker
+ * @param tls_dir      set by --tls
+ */
+static void read_option(const char *a, const char *v, const char **docker_path, const char **tls_dir) {
+    /* The cluster, and this node in it. */
+    if (strcmp(a, "--master") == 0 && nmasters < sizeof masters / sizeof *masters) {
+        masters[nmasters++] = v;
+        return;
+    }
+    if (strcmp(a, "--name") == 0 && at_id_valid(v)) {
+        snprintf(node, sizeof node, "%s", v);
+        return;
+    }
+
+    if (strcmp(a, "--tls") == 0) {
+        *tls_dir = v;
+        return;
+    }
+    if (strcmp(a, "--docker") == 0) {
+        *docker_path = v;
+        return;
+    }
+
+    /* What this node offers. */
+    if (strcmp(a, "--cpu") == 0 && at_parse_cpu(v)) {
+        total.cpu_milli = at_parse_cpu(v);
+        return;
+    }
+    if (strcmp(a, "--memory") == 0 && at_parse_memory(v)) {
+        total.memory = at_parse_memory(v);
+        return;
+    }
+
+    if (strcmp(a, "--volume") == 0) {
+        if (!add_volume(v)) {
+            at_misuse(HELP, "\"%s\" is not a volume: it must be NAME=PATH, with each name once", v);
+        }
+        return;
+    }
+
+    /* Names and addresses. */
+    if (strcmp(a, "--address") == 0 && is_ip(v)) {
+        address = v;
+        return;
+    }
+    if (strcmp(a, "--dns") == 0 && is_ip(v) && ndns < DNS_MAX) {
+        dns[ndns++] = v;
+        return;
+    }
+
+    if (strcmp(a, "--keep") == 0) {
+        keep_ms = strtoull(v, NULL, 10) * 1000;
+        return;
+    }
+    at_bad_option(HELP, options, a, v);
+}
+
+/**
+ * Reads the arguments, and exits if they are not valid.
+ * @param argc         number of arguments
+ * @param argv         the arguments
+ * @param docker_path  set by --docker
+ * @param tls_dir      set by --tls
+ */
+static void parse_args(int argc, char **argv, const char **docker_path, const char **tls_dir) {
+    for (int i = 1; i < argc; i += 2) {
+        if (strcmp(argv[i], "--help") == 0) {
+            usage();
+        }
+        if (i + 1 >= argc) {
+            at_bad_option(HELP, options, argv[i], NULL);
+        }
+        read_option(argv[i], argv[i + 1], docker_path, tls_dir);
+    }
+
+    if (!nmasters) {
+        masters[nmasters++] = "127.0.0.1:7400";
+    }
 }
 
 /**
@@ -1420,58 +1655,26 @@ static int add_volume(const char *arg) {
  * @return      the exit status
  */
 int at_worker_main(int argc, char **argv) {
+    /* The node is named after the machine, unless --name says otherwise. */
     const char *docker_path = NULL, *tls_dir = NULL;
     char        host[256] = "";
     size_t      host_len  = sizeof host;
     uv_os_gethostname(host, &host_len);
     copy_id(node, host);
-    for (int i = 1; i < argc; i += 2) {
-        if (strcmp(argv[i], "--help") == 0) {
-            usage();
-        }
-        if (i + 1 >= argc) {
-            at_bad_option(HELP, options, argv[i], NULL);
-        }
-        const char *a = argv[i], *v = argv[i + 1];
-        if (strcmp(a, "--master") == 0 && nmasters < sizeof masters / sizeof *masters) {
-            masters[nmasters++] = v;
-        } else if (strcmp(a, "--name") == 0 && at_id_valid(v)) {
-            snprintf(node, sizeof node, "%s", v);
-        } else if (strcmp(a, "--tls") == 0) {
-            tls_dir = v;
-        } else if (strcmp(a, "--docker") == 0) {
-            docker_path = v;
-        } else if (strcmp(a, "--cpu") == 0 && at_parse_cpu(v)) {
-            total.cpu_milli = at_parse_cpu(v);
-        } else if (strcmp(a, "--memory") == 0 && at_parse_memory(v)) {
-            total.memory = at_parse_memory(v);
-        } else if (strcmp(a, "--volume") == 0) {
-            if (!add_volume(v)) {
-                at_misuse(HELP, "\"%s\" is not a volume: it must be NAME=PATH, with each name once", v);
-            }
-        } else if (strcmp(a, "--address") == 0 && is_ip(v)) {
-            address = v;
-        } else if (strcmp(a, "--dns") == 0 && is_ip(v) && ndns < DNS_MAX) {
-            dns[ndns++] = v;
-        } else if (strcmp(a, "--keep") == 0) {
-            keep_ms = strtoull(v, NULL, 10) * 1000;
-        } else {
-            at_bad_option(HELP, options, a, v);
-        }
-    }
-    if (!nmasters) {
-        masters[nmasters++] = "127.0.0.1:7400";
-    }
+    parse_args(argc, argv, &docker_path, &tls_dir);
 
     net     = at_open_net(tls_dir);
     cluster = at_net_cluster(net);
     loop    = at_net_loop(net);
     docker  = at_docker_create(loop, docker_path);
+
     uv_signal_t sigint, sigterm;
     uv_signal_init(loop, &sigint);
     uv_signal_init(loop, &sigterm);
     uv_signal_start(&sigint, on_signal, SIGINT);
     uv_signal_start(&sigterm, on_signal, SIGTERM);
+
+    /* It begins by asking Docker about this machine. */
     uv_timer_init(loop, &poll_timer);
     uv_timer_init(loop, &start_timer);
     uv_timer_start(&start_timer, on_start, 0, 0);
@@ -1486,6 +1689,7 @@ int at_worker_main(int argc, char **argv) {
     uv_close((uv_handle_t *)&start_timer, NULL);
     uv_close((uv_handle_t *)&sigint, NULL);
     uv_close((uv_handle_t *)&sigterm, NULL);
+
     at_net_destroy(net);
     at_client_free(client);
     at_docker_free(docker);

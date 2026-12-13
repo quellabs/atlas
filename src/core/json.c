@@ -144,6 +144,8 @@ static int read_mounts(const at_task_reader *r, yyjson_val *v) {
             return bad(r, "mounts");
         }
         t->nmounts++;
+
+        /* No two mounts may have the same path in the container. */
         for (uint32_t k = 0; k + 1 < t->nmounts; k++) {
             if (strcmp(t->mounts[k].path, t->mounts[t->nmounts - 1].path) == 0) {
                 return bad(r, "mounts");
@@ -221,6 +223,7 @@ static int read_health(const at_task_reader *r, yyjson_val *v) {
         if (yyjson_obj_get(v, name) != value) { /* it is there twice */
             return bad(r, "health");
         }
+
         if (strcmp(name, "command") == 0) {
             if (!read_check(r, value)) {
                 return 0;
@@ -233,6 +236,8 @@ static int read_health(const at_task_reader *r, yyjson_val *v) {
             return bad(r, "health");
         }
     }
+
+    /* Settings without a command are not a health check. */
     return t->ncheck ? 1 : bad(r, "health");
 }
 
@@ -268,10 +273,11 @@ static int read_image(const at_task_reader *r, yyjson_val *v) {
  * @return        nonzero if it is valid
  */
 static int read_key(const at_task_reader *r, const char *key, yyjson_val *v, const char *const *others) {
-    static const struct {
+    struct key_reader {
         const char *key;
         int         (*read)(const at_task_reader *r, yyjson_val *v);
-    } keys[] = {
+    };
+    static const struct key_reader keys[] = {
         { "image",        read_image        },
         { "cpu",          read_cpu          },
         { "memory",       read_memory       },
