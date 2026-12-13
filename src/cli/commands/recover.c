@@ -3,7 +3,7 @@
  * docs/recovery.md.
  *
  *   census -> the person confirms -> RECOVER -> nodes report -> Enter -> RECOVERED */
-#include "cli/recover.h"
+#include "cli/commands/recover.h"
 #include "cli/ask.h"
 
 #include "atlas/session.h"

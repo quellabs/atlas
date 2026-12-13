@@ -1,6 +1,6 @@
 /* atlas init: makes the CA of a cluster and the identity of an admin, on the
  * admin's own computer, and remembers where they are. See docs/setup.md. */
-#include "cli/init.h"
+#include "cli/commands/init.h"
 
 #include "atlas/msg.h"
 #include "atlas/tls.h"

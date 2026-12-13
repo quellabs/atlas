@@ -100,17 +100,26 @@ add_executable(atlas
   src/worker/tasks/tasks.c
   src/worker/docker/label.c
   src/cli/ask.c
-  src/cli/init.c
-  src/cli/recover.c
   src/cli/config.c
   src/cli/create.c
   src/cli/dev.c
   src/cli/files.c
   src/cli/main.c
+  src/cli/commands/admin.c
+  src/cli/commands/certs.c
+  src/cli/commands/connect.c
+  src/cli/commands/deploy.c
+  src/cli/commands/init.c
+  src/cli/commands/look.c
+  src/cli/commands/membership.c
+  src/cli/commands/recover.c
+  src/cli/commands/run.c
+  src/cli/commands/tail.c
+  src/cli/commands/upgrade.c
+  src/cli/parts.c
   src/cli/password.c
   src/cli/progress.c
   src/cli/settings.c
-  src/cli/upgrade.c
   src/core/json.c
   src/manager/common.c
   src/manager/lines.c

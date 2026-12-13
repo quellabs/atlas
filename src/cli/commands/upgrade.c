@@ -1,4 +1,4 @@
-#include "cli/upgrade.h"
+#include "cli/commands/upgrade.h"
 
 #include "cli/files.h"
 #include "cli/settings.h"
@@ -10,8 +10,9 @@
 #include <string.h>
 #include <time.h>
 
-#define HELP         "atlas --help"
-#define AWAY_SECONDS 20 /* how long servers get to connect to another master */
+#define AWAY_SECONDS 20     /* how long servers get to connect to another master */
+#define UPGRADE_MS   120000 /* for a master to return, if there is only one */
+#define GOES_ON      (-1)   /* else it is done, and this is the exit status */
 
 static const char     *path; /* the new program, or NULL only to look */
 static at_program_file program;
@@ -45,7 +46,7 @@ static void prepare(void) {
     }
 
     at_settings_read(&settings);
-    char *ca          = at_settings_ca(&settings, HELP);
+    char *ca          = at_settings_ca(&settings, AT_HELP);
     program.info.made = (uint64_t)time(NULL);
     if (!at_program_sign(&program.info, ca, signature)) {
         at_die("cannot sign the program with the key in %s", ca);
@@ -59,12 +60,12 @@ static void prepare(void) {
  * @param argc  number of arguments after its name
  * @param argv  the name, and the arguments
  */
-void at_upgrade_args(int argc, char **argv) {
+static void parse(int argc, char **argv) {
     for (int i = 1; i <= argc; i++) {
         if (argv[i][0] == '-') {
-            at_misuse(HELP, "atlas upgrade has no option %s", argv[i]);
+            at_misuse(AT_HELP, "atlas upgrade has no option %s", argv[i]);
         } else if (path) {
-            at_misuse(HELP, "atlas upgrade takes one program");
+            at_misuse(AT_HELP, "atlas upgrade takes one program");
         } else {
             path = argv[i];
         }
@@ -158,7 +159,7 @@ static void note(const at_server_info *s) {
 /**
  * Prints what has changed, and finds out whether the upgrade is done.
  * @param m  how all servers are doing
- * @return   an exit status, or AT_UPGRADE_GOES_ON
+ * @return   an exit status, or GOES_ON
  */
 static int follow(const at_server_list *m) {
     int going = 0, away = 0;
@@ -176,7 +177,7 @@ static int follow(const at_server_list *m) {
         return 1;
     }
     if (going || (away && quiet < AWAY_SECONDS)) {
-        return AT_UPGRADE_GOES_ON;
+        return GOES_ON;
     }
 
     /* It is over: show the servers that are not up to date. */
@@ -192,7 +193,7 @@ static int follow(const at_server_list *m) {
 /**
  * Handles how all servers are doing.
  * @param f  the message
- * @return   an exit status, or AT_UPGRADE_GOES_ON
+ * @return   an exit status, or GOES_ON
  */
 static int got_servers(const at_frame *f) {
     at_arena       arena = { 0 };
@@ -217,7 +218,7 @@ static int got_servers(const at_frame *f) {
     /* The message is done with; what we know of the servers too, once the
      * upgrade is over. */
     at_arena_free(&arena);
-    if (result != AT_UPGRADE_GOES_ON) {
+    if (result != GOES_ON) {
         free(servers);
         servers = NULL;
     }
@@ -230,7 +231,7 @@ static int got_servers(const at_frame *f) {
  * Asks how all servers are doing.
  * @param c  the session
  */
-void at_upgrade_tick(at_client *c) {
+static void ask_servers(at_client *c) {
     at_buf empty = { 0 };
     if (sent || !path) {
         at_client_send(c, AT_MSG_SERVERS, 0, &empty);
@@ -241,13 +242,13 @@ void at_upgrade_tick(at_client *c) {
  * Called whenever we are connected to the leader: the next one needs the
  * program too.
  * @param c  the session
- * @return   an exit status, or AT_UPGRADE_GOES_ON
+ * @return   an exit status, or GOES_ON
  */
-int at_upgrade_connected(at_client *c) {
+static int connected(at_client *c) {
     quiet = 0;
     if (!path) {
-        at_upgrade_tick(c);
-        return AT_UPGRADE_GOES_ON;
+        ask_servers(c);
+        return GOES_ON;
     }
 
     /* Each leader that we connect to gets the program; we say so until one
@@ -263,14 +264,14 @@ int at_upgrade_connected(at_client *c) {
         at_client_send(c, AT_MSG_UPGRADE, 0, &b);
     }
     at_buf_free(&b);
-    return AT_UPGRADE_GOES_ON;
+    return GOES_ON;
 }
 
 /**
  * Handles whether the leader has the program now.
  * @param c  the session
  * @param f  the message
- * @return   an exit status, or AT_UPGRADE_GOES_ON
+ * @return   an exit status, or GOES_ON
  */
 static int got_result(at_client *c, const at_frame *f) {
     at_arena         arena = { 0 };
@@ -282,24 +283,24 @@ static int got_result(at_client *c, const at_frame *f) {
     int ok = m.ok;
     if (ok) {
         sent = 1;
-        at_upgrade_tick(c);
+        ask_servers(c);
     } else {
         fprintf(stderr, "refused: %s\n", m.message);
     }
     at_arena_free(&arena);
-    return ok ? AT_UPGRADE_GOES_ON : 1;
+    return ok ? GOES_ON : 1;
 }
 
 /**
  * Handles a message from the leader.
  * @param c  the session
  * @param f  the message
- * @return   an exit status, or AT_UPGRADE_GOES_ON
+ * @return   an exit status, or GOES_ON
  */
-int at_upgrade_message(at_client *c, const at_frame *f) {
+static int handle(at_client *c, const at_frame *f) {
     if (f->type == AT_MSG_PIECE_GET && path) {
         at_fetch_give(f, &program.info, path, (at_line){ c, NULL });
-        return AT_UPGRADE_GOES_ON;
+        return GOES_ON;
     }
     if (f->type == AT_MSG_UPGRADE_RESULT) {
         return got_result(c, f);
@@ -307,5 +308,73 @@ int at_upgrade_message(at_client *c, const at_frame *f) {
     if (f->type == AT_MSG_SERVERS) {
         return got_servers(f);
     }
-    return AT_UPGRADE_GOES_ON;
+    return GOES_ON;
+}
+
+/**
+ * Asks again how all servers are doing.
+ */
+static void tick(void) {
+    ask_servers(at_admin_client());
+}
+
+/**
+ * Goes on with the upgrade, asking every second how it goes; or finishes.
+ * @param result  the exit status, or GOES_ON
+ */
+static void step(int result) {
+    if (result != GOES_ON) {
+        at_admin_finish(result);
+        return;
+    }
+    if (!at_admin_ticking()) {
+        at_admin_every(1000, 1000, tick);
+    }
+}
+
+/**
+ * Called whenever we are connected to the leader.
+ * @param c  the session
+ */
+static void ready(at_client *c) {
+    step(connected(c));
+}
+
+/**
+ * Handles the messages about the upgrade.
+ * @param f  the message
+ * @return   nonzero if it was one
+ */
+static int message(const at_frame *f) {
+    if (f->type != AT_MSG_UPGRADE_RESULT && f->type != AT_MSG_PIECE_GET && f->type != AT_MSG_SERVERS) {
+        return 0;
+    }
+    step(handle(at_admin_client(), f));
+    return 1;
+}
+
+/**
+ * Waits for a master when the connection is lost: the leader has its turn
+ * too, or else another leads now.
+ * @return  AT_ADMIN_WAIT
+ */
+static int lost(void) {
+    at_admin_deadline(UPGRADE_MS, NULL);
+    return AT_ADMIN_WAIT;
+}
+
+static const at_command upgrade = { .ready = ready, .message = message, .lost = lost };
+
+/**
+ * Reads atlas upgrade [FILE].
+ * @param argc  number of arguments after its name
+ * @param argv  the name, and the arguments
+ * @return      the command, or NULL if it is not this one
+ */
+const at_command *at_upgrade_parse(int argc, char **argv) {
+    if (strcmp(argv[0], "upgrade") != 0) {
+        return NULL;
+    }
+    parse(argc, argv);
+    return &upgrade;
 }
