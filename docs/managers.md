@@ -41,6 +41,7 @@ Each line is an object with one key.
 | `{"task": {...}}` | A task, as it is now; also those of other managers |
 | `{"document": "..."}` | Its [document](state.md#documents), if it has one |
 | `{"secret": "..."}` | Its secret, if it has one |
+| `{"recovery": {"generation": 2, "state": "recovering"}}` | Only in a cluster that was [recovered](recovery.md): whether claims are refused until an admin says that it is done (`recovering`), or not any more (`done`). It comes before `ready`, and again when it changes |
 | `{"ready": {}}` | That was everything. From here on, what changes |
 | `{"claim": {...}}` | The answer to a claim |
 | `{"log": {"task": "job-1", "text": "..."}}` | What a task has written; or an `error` instead of the `text` |
@@ -69,8 +70,9 @@ A task:
 `owner` is the manager it belongs to. `state` is one of [these](state.md#tasks), and `ended` says
 whether it is one of the last. `stopping` is whether it has been asked to stop. There is an
 `exit_code` if it has exited, and a `health` (`unknown`, `good` or `bad`) if it is checked.
-`doubtful` is there, and true, if it was taken over after a recovery with the proof of a master that
-was blocked later: see [recovery](recovery.md#the-boundary).
+`taken_over` is there, and true, if a recovery took it over from its worker. `doubtful` is there, and
+true, if it was taken over with the proof of a master that was blocked later: see
+[recovery](recovery.md#the-boundary).
 
 ## What it can say
 
@@ -132,6 +134,12 @@ said that it has seen them. So it only needs to store what it wants to keep.
 
 **Stopping.** When Atlas is stopped or upgraded, the manager's standard input ends, and on Linux it
 gets a `SIGTERM`. It has five seconds.
+
+**All masters.** After a [recovery](recovery.md#what-managers-are-told) the master knows only the
+tasks whose containers are still there. A task that the manager started, and that is not in the list,
+is *unknown* while its node is not up: its machine may still be running it. Once its node is up, it is
+*absent*: its container is gone, and how it ended is not known. Only a manager that keeps what it
+started can tell these apart; [examples/batch.py](../examples/batch.py) does.
 
 **Two with one ID.** The newest takes over, and the other is stopped. With `--standby` it waits instead,
 until the other is gone; its program is not started before that.

@@ -45,6 +45,7 @@ typedef struct {
     int           unseen;            /* its owner is to say so when it knows of the end, and has not yet */
     char          by[AT_ID_MAX + 1]; /* taken over with the proof of this master; or "" */
     uint64_t      by_made;           /* when that master's certificate was made */
+    int           taken_over;        /* a recovery took it over from a worker */
 } at_cluster_task;
 
 typedef struct {

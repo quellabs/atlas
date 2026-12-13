@@ -1,8 +1,5 @@
 # Recovery
 
-This is a design, of which all is built except [what managers are told](#what-managers-are-told):
-for now the supervisor claims again every second while claims are refused.
-
 If most masters are lost for good, the cluster cannot decide anything any more. Recovery makes one
 master lead again, as a new **instance** of the same cluster. The containers keep running all the time.
 
@@ -376,11 +373,15 @@ once do harm, a service gets a setting:
 "overlap": false   // replace a copy only once it is known to be gone; default true
 ```
 
-Then the supervisor does not replace a copy that is unknown, or on a machine that is away or lost, until
-the machine reports or is removed. The same holds outside a recovery: it is the same risk.
+Then the supervisor does not replace a copy on a machine that is away or lost, until the machine is up
+again or removed. The same holds outside a recovery: it is the same risk. The supervisor keeps nothing of
+its own, so after a recovery without a journal it cannot know of a copy on a machine that has not reported:
+`atlas recover` had you confirm that every such machine is switched off or cut off.
 
-The example manager for jobs waits for unknown tasks, and asks a person about absent ones. These are the
-managers' choices: the master only reports what it knows, and refuses claims while recovering.
+The supervisor waits for `done` before it claims anything. The example manager for jobs,
+[examples/batch.py](../examples/batch.py), keeps where it started each job: it waits for unknown ones,
+and writes absent ones down without running them again, for a person to decide. These are the managers'
+choices: the master only reports what it knows, and refuses claims while recovering.
 
 ## Blocks
 

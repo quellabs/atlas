@@ -130,7 +130,7 @@ cp "$examples/batch.py" batch/
 job() { echo "{ \"id\": \"$1\", \"image\": \"$image\", \"cpu\": 0.5, \"memory\": 16777216, \"args\": [\"sh\", \"-c\", \"sleep $2; exit $3\"] }"; }
 echo "[$(job j1 1 0), $(job j2 1 0), $(job j3 1 0), $(job j4 1 0), $(job j5 1 0), $(job j6 1 3)]" >batch/jobs.json
 run_batch() { timeout 120 "$bin/atlas" manager batch "$@" 2>>batch.log; }
-ran() { sort "batch/results.txt" | tr -d '\r' | sed 's/ *$//' | tr '\n' ','; }
+ran() { grep -v ' started ' "batch/results.txt" | sort | tr -d '\r' | sed 's/ *$//' | tr '\n' ','; }
 check "a manager of one's own runs" run_batch
 check "it has run every job once" [ "$(ran)" = "j1 exited 0,j2 exited 0,j3 exited 0,j4 exited 0,j5 exited 0,j6 exited 3," ]
 check "and knows the results after a restart" run_batch
@@ -840,6 +840,8 @@ check "and a person follows it" within 1 "e2e-1 +up" person nodes
 check "both" within 30 "e2e-2 +up" atlas nodes
 check "claims wait while it recovers" within 0 "being recovered" atlas run --name refused --memory 16m $image true
 check "until the admin says it is done" within 0 "claims are accepted again" admin recover --done
+check "the supervisor waited for that, and was told" within 5 "the cluster is recovered: claims are accepted again" cat "$dir/standby1.log" "$dir/standby2.log"
+check "without claiming meanwhile" [ "$(cat "$dir/standby1.log" "$dir/standby2.log" | grep -c 'starting web')" -lt 100 ] # in all, also before
 check "the new masters have the blocks" within 0 "^eve +blocked" atlas cert blocked
 check "it takes over the services" within 5 "copies: 2" copies
 check "and other tasks" task 1 early running

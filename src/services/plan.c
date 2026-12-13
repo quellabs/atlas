@@ -6,6 +6,18 @@
 #include <string.h>
 
 /**
+ * Checks whether a task belongs to a service, ended or not.
+ *
+ * @param t      the task
+ * @param owner  the supervisor that runs the service
+ * @param s      the service
+ * @return       nonzero if it does
+ */
+static int is_of(const at_view_task *t, const char *owner, const at_service *s) {
+    return strcmp(t->info.status.task.owner, owner) == 0 && strcmp(t->info.group, s->task.group) == 0;
+}
+
+/**
  * Checks whether a task is a copy of a service, and has not ended.
  *
  * @param t      the task
@@ -14,8 +26,22 @@
  * @return       nonzero if it is
  */
 static int is_copy(const at_view_task *t, const char *owner, const at_service *s) {
-    const at_task_status *status = &t->info.status;
-    return !at_task_final(status->state) && strcmp(status->task.owner, owner) == 0 && strcmp(t->info.group, s->task.group) == 0;
+    return !at_task_final(t->info.status.state) && is_of(t, owner, s);
+}
+
+/**
+ * Checks whether a copy that was lost with its node still holds its place:
+ * its service must not overlap, and the node may still be running it. That
+ * ends once the node is back, whose worker then stops it, or is removed.
+ *
+ * @param v  the view
+ * @param t  the copy
+ * @param s  its service, or NULL if there is none
+ * @return   nonzero if it does
+ */
+int at_plan_holds(const at_view *v, const at_view_task *t, const at_service *s) {
+    const at_view_node *n = at_view_find_node(v, t->info.node);
+    return s && !s->overlap && t->info.status.state == AT_TASK_LOST && n && n->info.status != AT_NODE_UP && n->info.status != AT_NODE_REMOVED;
 }
 
 /**
@@ -146,10 +172,14 @@ static size_t expendable(const at_view *v, const char *owner, const at_service *
 at_plan at_plan_service(const at_view *v, const char *owner, const at_service *s, uint64_t now) {
     at_plan       plan  = { 0, NULL, NULL };
     at_view_task *worst = NULL, *old = NULL;
-    size_t        copies = 0, stopping = 0, highest = 0;
+    size_t        copies = 0, stopping = 0, held = 0, highest = 0;
     int           all_well = 1;
     for (size_t i = 0; i < v->ntasks; i++) {
         at_view_task *t = v->tasks[i];
+        if (is_of(t, owner, s) && at_plan_holds(v, t, s)) {
+            held++;
+            continue;
+        }
         if (!is_copy(t, owner, s)) {
             continue;
         }
@@ -177,7 +207,7 @@ at_plan at_plan_service(const at_view *v, const char *owner, const at_service *s
         plan.sick = NULL;
     }
 
-    if (copies + stopping < s->count) {
+    if (copies + stopping + held < s->count) {
         plan.start = 1;
     } else if (copies > s->count) {
         plan.stop = worst;

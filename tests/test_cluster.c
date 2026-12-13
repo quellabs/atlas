@@ -450,7 +450,7 @@ static void test_adopting(void) {
 
     /* Who signed its proof is kept; when that master is blocked, it is in doubt. */
     const at_cluster_task *t = at_cluster_find_task(c, "web", "a");
-    CHECK(!strcmp(t->by, "m1") && t->by_made == 7 && !at_cluster_doubtful(c, t));
+    CHECK(!strcmp(t->by, "m1") && t->by_made == 7 && t->taken_over && !at_cluster_doubtful(c, t));
     block("m1", 1, 7);
     CHECK(at_cluster_doubtful(c, t));
 
@@ -487,6 +487,7 @@ static void test_adopting(void) {
     at_cluster_save(c, copy_to, copy);
     CHECK(!strcmp(at_cluster_node(copy, "n6")->trusted_by, "alice") && at_cluster_node(copy, "n6")->status == AT_NODE_UNVERIFIED);
     CHECK(!strcmp(at_cluster_find_task(copy, "web", "a")->by, "m1") && at_cluster_find_task(copy, "web", "a")->by_made == 7);
+    CHECK(at_cluster_find_task(copy, "web", "a")->taken_over);
     at_cluster_free(copy);
     up("n6", NULL, 0);
     CHECK(!n->trusted_by[0] && n->status == AT_NODE_UP);

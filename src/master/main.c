@@ -322,9 +322,21 @@ static int encode_task(at_buf *b, const at_cluster_task *t) {
         t->stop != 0,
         t->spec.task.ports,
         t->spec.task.nports,
-        (uint8_t)at_cluster_doubtful(cluster, t)
+        (uint8_t)at_cluster_doubtful(cluster, t),
+        (uint8_t)t->taken_over
     };
     return at_encode_task_info(b, &m) == AT_OK;
+}
+
+/**
+ * Encodes whether the cluster is being recovered, for watchers.
+ *
+ * @param b  the buffer
+ * @return   nonzero if there is something to tell: the cluster was recovered
+ */
+static int encode_recovery(at_buf *b) {
+    at_recovery_state m = { cluster->chain.n, (uint8_t)(cluster->recovering != 0) };
+    return cluster->chain.n && at_encode_recovery_state(b, &m) == AT_OK;
 }
 
 /**
@@ -339,6 +351,17 @@ static void tell_watchers(uint16_t type, const at_buf *b) {
             at_peer_send(l->peer, type, 0, b);
         }
     }
+}
+
+/**
+ * Tells watchers whether the cluster is being recovered.
+ */
+static void tell_recovery(void) {
+    at_buf b = { 0 };
+    if (encode_recovery(&b)) {
+        tell_watchers(AT_MSG_RECOVERY, &b);
+    }
+    at_buf_free(&b);
 }
 
 /**
@@ -387,6 +410,9 @@ static void send_snapshot(at_peer *p) {
         if (encode_task(&b, cluster->tasks[i])) {
             at_peer_send(p, AT_MSG_TASK, 0, &b);
         }
+    }
+    if (encode_recovery(&b)) {
+        at_peer_send(p, AT_MSG_RECOVERY, 0, &b);
     }
     at_synced m = { cluster->revision };
     if (at_encode_synced(&b, &m) == AT_OK) {
@@ -1014,6 +1040,7 @@ static void apply_recovery(const at_record *r) {
         }
     }
     recovering = 0;
+    tell_recovery();
 }
 
 /**
@@ -1031,6 +1058,7 @@ static void apply_recovered(const at_record *r) {
             send_outcome(l, AT_MSG_RECOVERED, 0, 1, "");
         }
     }
+    tell_recovery();
 }
 
 /**

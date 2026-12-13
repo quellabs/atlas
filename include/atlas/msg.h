@@ -112,6 +112,9 @@ enum at_msg_type {
     /* An at_document, for the manager that it is named after: what nobody
      * else may know. Sent when DOCUMENT is. */
     AT_MSG_SECRET = 0x0308, /* master -> manager */
+    /* An at_recovery_state, for a cluster that was recovered: before SYNCED,
+     * and whenever it changes. See docs/recovery.md. */
+    AT_MSG_RECOVERY = 0x0309, /* master -> manager */
     /* Admins */
     AT_MSG_MASTERS        = 0x0400, /* admin -> master (empty), and an at_master_list back */
     AT_MSG_MASTER_REMOVE  = 0x0401, /* admin -> master: an at_document without data, named after the master */
@@ -519,13 +522,18 @@ typedef struct {
     uint8_t        stopping; /* its manager wants it stopped */
     at_port       *ports;
     uint32_t       nports;
-    uint8_t        doubtful; /* it was taken over with the proof of a master whose certificate was blocked
-                              * later: see docs/recovery.md */
+    uint8_t        doubtful;   /* it was taken over with the proof of a master whose certificate was blocked later: see docs/recovery.md */
+    uint8_t        taken_over; /* a recovery took it over from a worker */
 } at_task_info;
 
 typedef struct {
     uint64_t revision;
 } at_synced;
+
+typedef struct {
+    uint64_t generation; /* how many recoveries the cluster has had: 1 or more */
+    uint8_t  recovering; /* claims are refused until an admin says that it is done */
+} at_recovery_state;
 
 /* ---- masters ---- */
 
@@ -606,8 +614,9 @@ typedef struct {
     const char   *message;
     uint64_t      epoch, seq, ended;
     uint8_t       stop, health, unseen;
-    const char   *by; /* see at_adopt; "" for a task that was not taken over */
+    const char   *by; /* see at_adopt; "" if there was no proof */
     uint64_t      by_made;
+    uint8_t       taken_over;
 } at_saved_task;
 
 /* Text for a manager, which the masters keep without knowing what it means. */
@@ -776,6 +785,7 @@ AT_DECLARE_MESSAGE(claim_result)
 AT_DECLARE_MESSAGE(node_info)
 AT_DECLARE_MESSAGE(task_info)
 AT_DECLARE_MESSAGE(synced)
+AT_DECLARE_MESSAGE(recovery_state)
 AT_DECLARE_MESSAGE(saved_task)
 AT_DECLARE_MESSAGE(master_list)
 AT_DECLARE_MESSAGE(join)

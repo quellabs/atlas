@@ -46,8 +46,7 @@ static struct {
     char     node[AT_ID_MAX + 1];
 } claimed;
 
-static int      recovering;  /* claims are refused while the cluster is recovered */
-static uint64_t claim_after; /* then no claim before this time */
+static int recovering; /* claims are refused until the master says that the recovery is done */
 
 /**
  * Returns the time.
@@ -206,7 +205,7 @@ static void claim_copy(const at_service *s, const char *node) {
  */
 static void start_copy(const at_service *s, at_service_state *state) {
     uint64_t now = now_ms();
-    if (claimed.seq || now < state->next_start || now < claim_after) {
+    if (claimed.seq || recovering || now < state->next_start) {
         return;
     }
     if (now >= state->avoid_until) {
@@ -226,12 +225,44 @@ static void start_copy(const at_service *s, at_service_state *state) {
 }
 
 /**
+ * Tells the master that we know how one of our tasks has ended, so that it may
+ * forget that.
+ *
+ * @param ref  the task
+ */
+static void say_seen(const at_task_ref *ref) {
+    at_buf b = { 0 };
+    if (at_encode_task_ref(&b, ref) == AT_OK) {
+        at_client_send(client, AT_MSG_TASK_SEEN, 0, &b);
+    }
+    at_buf_free(&b);
+}
+
+/**
+ * Forgets the copies that held their place after being lost, once that is
+ * over: their node is back or removed, or their service changed.
+ */
+static void release_held(void) {
+    size_t i = 0;
+    while (i < view.ntasks) {
+        at_view_task *t = view.tasks[i];
+        if (at_task_final(t->info.status.state) && !at_plan_holds(&view, t, at_services_find(&services, t->info.group))) {
+            say_seen(&t->info.status.task);
+            at_view_remove_task(&view, t);
+        } else {
+            i++;
+        }
+    }
+}
+
+/**
  * Brings what runs closer to what should run.
  */
 static void reconcile(void) {
     if (!synced || !described) {
         return;
     }
+    release_held();
 
     for (size_t i = 0; i < view.ntasks; i++) {
         at_view_task *t = view.tasks[i];
@@ -328,22 +359,9 @@ static void on_ended(const at_view_task *t) {
 }
 
 /**
- * Tells the master that we know how one of our tasks has ended, so that it may
- * forget that.
- *
- * @param ref  the task
- */
-static void say_seen(const at_task_ref *ref) {
-    at_buf b = { 0 };
-    if (at_encode_task_ref(&b, ref) == AT_OK) {
-        at_client_send(client, AT_MSG_TASK_SEEN, 0, &b);
-    }
-    at_buf_free(&b);
-}
-
-/**
  * Handles what the master says about a task. We remember only tasks that are
- * ours and have not ended.
+ * ours and have not ended, and those lost with a node that may still run them,
+ * of a service that must not overlap: see at_plan_holds.
  *
  * @param f  the message
  */
@@ -359,6 +377,11 @@ static void got_task(const at_frame *f) {
     int ours   = strcmp(t->info.status.task.owner, id) == 0;
     if (ours && ended && !is_new) {
         on_ended(t);
+    }
+
+    /* Not forgetting it keeps it with the master too, for when we restart. */
+    if (ours && at_plan_holds(&view, t, at_services_find(&services, t->info.group))) {
+        return;
     }
     if (ours && ended) {
         say_seen(&t->info.status.task);
@@ -389,19 +412,13 @@ static void on_result(const at_claim_result *r) {
         at_die("a newer instance has taken over");
     }
     if (r->code == AT_CLAIM_ACCEPTED) {
-        recovering = 0;
         return;
     }
 
-    /* Every node refuses until the recovery is done, so claim again in a
-     * second, not at the next message. Not being told when it is done costs
-     * a refused claim a second. */
+    /* The master tells when the recovery is done; until then every node
+     * refuses. */
     if (r->code == AT_CLAIM_RECOVERING) {
-        if (!recovering) {
-            at_log("claims wait until the cluster is recovered");
-        }
-        recovering  = 1;
-        claim_after = now_ms() + 1000;
+        recovering = 1;
         return;
     }
 
@@ -414,6 +431,26 @@ static void on_result(const at_claim_result *r) {
         snprintf(state->avoid[state->navoid++], sizeof *state->avoid, "%s", claimed.node);
         state->avoid_until = now_ms() + AT_AVOID_MS;
     }
+}
+
+/**
+ * Takes the master's word on whether the cluster is being recovered.
+ *
+ * @param f  the message
+ */
+static void got_recovery(const at_frame *f) {
+    at_arena          arena = { 0 };
+    at_recovery_state m;
+    if (at_decode_recovery_state(&arena, f->data, f->len, &m) != AT_OK) {
+        at_die("bad message from the master");
+    }
+    if (m.recovering && !recovering) {
+        at_log("claims wait until the cluster is recovered");
+    } else if (!m.recovering && recovering) {
+        at_log("the cluster is recovered: claims are accepted again");
+    }
+    recovering = m.recovering;
+    at_arena_free(&arena);
 }
 
 /* ---- session ---- */
@@ -431,6 +468,7 @@ static void on_ready(at_client *c, void *ctx) {
     at_keeper_ready();
     at_view_clear(&view);
     at_view_clear(&whole);
+    recovering = 0; /* a cluster that is being recovered says so first */
     at_client_send(c, AT_MSG_WATCH, 0, &empty);
 }
 
@@ -466,6 +504,8 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
         }
     } else if (f->type == AT_MSG_DOCUMENT || f->type == AT_MSG_SECRET) {
         got_document(f);
+    } else if (f->type == AT_MSG_RECOVERY) {
+        got_recovery(f);
     } else if (f->type == AT_MSG_CLAIM_RESULT) {
         if (at_decode_claim_result(&arena, f->data, f->len, &result) != AT_OK) {
             at_die("bad message from the master");

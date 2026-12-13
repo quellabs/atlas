@@ -30,7 +30,7 @@ static void save_node(const at_node *n, at_save_cb save, void *ctx) {
  * @param ctx   passed to save
  */
 static void save_task(const at_cluster_task *t, at_save_cb save, void *ctx) {
-    at_saved_task m = { t->spec, t->node->id, t->state, t->exit_code, t->message, t->epoch, t->seq, t->ended, (uint8_t)t->stop, t->health, (uint8_t)t->unseen, t->by, t->by_made };
+    at_saved_task m = { t->spec, t->node->id, t->state, t->exit_code, t->message, t->epoch, t->seq, t->ended, (uint8_t)t->stop, t->health, (uint8_t)t->unseen, t->by, t->by_made, (uint8_t)t->taken_over };
     at_buf        b = { 0 };
     if (at_encode_saved_task(&b, &m) != AT_OK) {
         at_die("cannot save task %s/%s", t->spec.owner, t->spec.task.id);
@@ -166,6 +166,7 @@ static int load_task(at_cluster *c, const uint8_t *data, size_t len) {
     t->health          = m.health;
     t->unseen          = m.unseen;
     t->by_made         = m.by_made;
+    t->taken_over      = m.taken_over;
     snprintf(t->by, sizeof t->by, "%s", m.by);
     at_cluster_load_state(t, m.state, m.message);
     at_arena_free(&arena);

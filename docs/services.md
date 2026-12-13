@@ -16,6 +16,7 @@ it that way.
       "ports":  ["8080:80", "53:53/udp", "8081:81/local"],
       "mounts": ["data:/app/storage", "config:/etc/app:ro"],
       "stop_timeout": 60,        // seconds; default 10
+      "overlap": false,          // replace a copy only once it is known to be gone; default true
       "health": { "command": "wget -qO- localhost", "every": 10, "grace": 30 }
     }
   }
@@ -75,6 +76,7 @@ Without `--standby`, a new instance takes over at once and the older one stops.
   With `:ro` the container cannot change it. See [the worker](worker.md#volumes).
 - `stop_timeout` is how long a copy gets to stop by itself before it is killed; an hour at most.
 - `health` is explained [below](#health-checks).
+- `overlap` is explained [below](#updates).
 
 A service says what it *needs*, and never where it runs. So there is no way to name a node.
 
@@ -108,6 +110,11 @@ There are never more copies than wanted. A copy that is stopping counts as one u
 really ended, so its replacement starts only then, however long that takes. If its node is
 disconnected, nobody knows whether it has ended, and the replacement waits until it has been
 declared lost. From then on the two could overlap: a lost node may still be running the old one.
+That is better than too few copies for most services. For one where two copies at once do harm, say
+`"overlap": false`: then a copy that was lost with its node is replaced only once the node is back,
+when its worker stops the copy, or has been removed with `atlas nodes remove`. Until then the service
+is stuck, and `atlas status` says why. After a [recovery](recovery.md#what-managers-are-told) without
+a journal it cannot hold a copy that nobody knows of: one on a machine that has not reported.
 
 It does mean that there is one copy fewer during an update. A service with a single copy is
 briefly away.

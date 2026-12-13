@@ -453,6 +453,7 @@ void at_cluster_adopt(at_cluster *c, const char *id, const at_adopt *m) {
     t->state           = AT_TASK_RUNNING; /* never to be started: we do not know all of it */
     t->unseen          = strcmp(m->start.owner, AT_ADMIN_OWNER) != 0;
     t->by_made         = m->by_made;
+    t->taken_over      = 1;
     snprintf(t->by, sizeof t->by, "%s", m->by);
     task_changed(c, t);
     node_changed(c, n);

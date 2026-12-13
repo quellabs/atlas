@@ -521,10 +521,17 @@ static void on_ready(at_client *c, void *ctx) {
  * @return       nonzero if the message is valid
  */
 static int pass_on(const at_frame *f, at_arena *arena) {
-    at_buf       b = { 0 };
-    at_node_info node;
-    at_task_info task;
-    if (f->type == AT_MSG_NODE) {
+    at_buf            b = { 0 };
+    at_node_info      node;
+    at_task_info      task;
+    at_recovery_state recovery;
+    if (f->type == AT_MSG_RECOVERY) {
+        if (at_decode_recovery_state(arena, f->data, f->len, &recovery) != AT_OK) {
+            return 0;
+        }
+        at_line_recovery(&b, &recovery);
+        tell_program(b);
+    } else if (f->type == AT_MSG_NODE) {
         if (at_decode_node_info(arena, f->data, f->len, &node) != AT_OK) {
             return 0;
         }

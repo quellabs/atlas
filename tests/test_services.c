@@ -58,7 +58,7 @@ static at_view_task *copy(const char *hash, const char *name, const char *on, ui
     at_resources   r      = { 100, 64 * MB };
     at_task_ref    ref    = { "services", id };
     at_task_status status = { ref, task_state, 0, "", health };
-    at_task_info   info   = { 1, status, "web", on, "nginx", r, 0, NULL, 0, 0 };
+    at_task_info   info   = { 1, status, "web", on, "nginx", r, 0, NULL, 0, 0, 0 };
     at_buf         b      = { 0 };
     CHECK(at_encode_task_info(&b, &info) == AT_OK);
     at_frame      f = { AT_MSG_TASK, 0, 0, b.data, b.len };
@@ -145,6 +145,7 @@ static void test_invalid(void) {
         WEB(", \"count\": -1"),
         WEB(", \"count\": 1.5"),
         WEB(", \"count\": 1001"),
+        WEB(", \"overlap\": 0"),
         WEB(", \"count\": 4294967297"),
         WEB(", \"count\": \"1\""),
         WEB(", \"cpu\": 0"),
@@ -348,6 +349,31 @@ static int status_is(int kind, uint32_t running, const char *text) {
     return st.kind == kind && st.running == running && strncmp(st.text, text, strlen(text)) == 0;
 }
 
+static void test_overlap(void) {
+    reset(WEB(", \"count\": 2, \"overlap\": false"));
+    CHECK(!services.items[0].overlap);
+    copy(NULL, "a", "n1", AT_TASK_RUNNING);
+    copy(NULL, "b", "n2", AT_TASK_RUNNING);
+    CHECK(nothing_to_do());
+
+    /* Lost with its node, a copy holds its place while the node may still run it. */
+    node("n1", AT_NODE_LOST, 0);
+    const at_view_task *a = copy(NULL, "a", "n1", AT_TASK_LOST);
+    CHECK(at_plan_holds(&view, a, &services.items[0]) && nothing_to_do());
+    CHECK(status_is(AT_STATUS_STUCK, 1, "waiting: node n1 is lost, and may still run a copy"));
+
+    /* Not once the node is back, whose worker stops it, or removed. */
+    node("n1", AT_NODE_UP, 0);
+    CHECK(!at_plan_holds(&view, a, &services.items[0]) && plan().start);
+    node("n1", AT_NODE_REMOVED, 0);
+    CHECK(plan().start);
+
+    /* Nor when copies may overlap, as by default. */
+    node("n1", AT_NODE_LOST, 0);
+    use(WEB(", \"count\": 2"));
+    CHECK(services.items[0].overlap && !at_plan_holds(&view, a, &services.items[0]));
+}
+
 static void test_health(void) {
     reset(WEB(", \"count\": 2"));
     at_view_task *a = copy(NULL, "a", "n1", AT_TASK_RUNNING);
@@ -520,6 +546,7 @@ int main(void) {
     test_invalid();
     test_hash();
     test_count();
+    test_overlap();
     test_update();
     test_place();
     test_backoff();

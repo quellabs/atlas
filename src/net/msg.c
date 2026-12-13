@@ -777,6 +777,7 @@ static void x_task_info(codec *x, at_task_info *m) {
     x_enum(x, &m->stopping, 0, 1);
     X_LIST(x, m, ports, nports, AT_MAX_PORTS, x_port);
     x_enum(x, &m->doubtful, 0, 1);
+    x_enum(x, &m->taken_over, 0, 1);
 }
 
 /**
@@ -787,6 +788,17 @@ static void x_task_info(codec *x, at_task_info *m) {
  */
 static void x_synced(codec *x, at_synced *m) {
     x_u64(x, &m->revision);
+}
+
+/**
+ * Encodes or decodes RECOVERY.
+ *
+ * @param x  the codec
+ * @param m  the message
+ */
+static void x_recovery_state(codec *x, at_recovery_state *m) {
+    x_u64(x, &m->generation);
+    x_enum(x, &m->recovering, 0, 1);
 }
 
 /**
@@ -809,6 +821,7 @@ static void x_saved_task(codec *x, at_saved_task *m) {
     x_enum(x, &m->health, AT_HEALTH_UNCHECKED, AT_HEALTH_BAD);
     x_optional_id(x, &m->by);
     x_u64(x, &m->by_made);
+    x_enum(x, &m->taken_over, 0, 1);
 }
 
 /**
@@ -1246,6 +1259,7 @@ DEFINE_MESSAGE(claim_result)
 DEFINE_MESSAGE(node_info)
 DEFINE_MESSAGE(task_info)
 DEFINE_MESSAGE(synced)
+DEFINE_MESSAGE(recovery_state)
 DEFINE_MESSAGE(saved_task)
 DEFINE_MESSAGE(master_list)
 DEFINE_MESSAGE(join)

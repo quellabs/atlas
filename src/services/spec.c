@@ -109,6 +109,22 @@ static int read_count(const reader *r, yyjson_val *v) {
 }
 
 /**
+ * Reads whether a copy may be replaced while its node may still run it.
+ *
+ * @param r  the reader
+ * @param v  the JSON value, or NULL
+ * @return   nonzero if it is valid
+ */
+static int read_overlap(const reader *r, yyjson_val *v) {
+    r->service->overlap = v ? yyjson_get_bool(v) : 1;
+    if (v && !yyjson_is_bool(v)) {
+        snprintf(r->error, r->size, "service \"%s\": \"overlap\" is not true or false", r->service->task.group);
+        return 0;
+    }
+    return 1;
+}
+
+/**
  * Reads a service.
  *
  * @param r     the reader
@@ -117,7 +133,7 @@ static int read_count(const reader *r, yyjson_val *v) {
  * @return      nonzero if it is valid
  */
 static int read_service(const reader *r, const char *name, yyjson_val *v) {
-    static const char *const others[] = { "count", NULL };
+    static const char *const others[] = { "count", "overlap", NULL };
     if (!at_id_valid(name) || strlen(name) > AT_SERVICE_ID_MAX || !yyjson_is_obj(v)) {
         snprintf(r->error, r->size, "\"%s\" is not a valid name for a service, or it is not an object", name);
         return 0;
@@ -126,7 +142,7 @@ static int read_service(const reader *r, const char *name, yyjson_val *v) {
     at_service    *s    = r->service;
     at_task_reader task = { &s->task, "service", name, r->error, r->size };
     s->task.group       = name;
-    if (!at_task_read(&task, v, others) || !read_count(r, yyjson_obj_get(v, "count"))) {
+    if (!at_task_read(&task, v, others) || !read_count(r, yyjson_obj_get(v, "count")) || !read_overlap(r, yyjson_obj_get(v, "overlap"))) {
         return 0;
     }
     hash_task(s);

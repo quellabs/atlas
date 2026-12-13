@@ -35,6 +35,7 @@ void at_plan_why_waiting(const at_view *v, const at_service *s, char *out, size_
 
 int  at_plan_is_healthy(const at_view_task *t);
 int  at_plan_is_current(const at_view_task *t, const at_service *s);
+int  at_plan_holds(const at_view *v, const at_view_task *t, const at_service *s);
 void at_plan_ended(at_service_state *state, const at_view_task *t, uint64_t now);
 
 #endif

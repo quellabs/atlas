@@ -13,6 +13,7 @@ typedef struct {
     uint32_t            unchecked;                    /* of those starting, how many wait for their health check */
     const char         *away;                         /* a disconnected node with a copy */
     const char         *unverified;                   /* an unverified node with a copy */
+    const char         *held;                         /* a lost node that may still run a copy: see at_plan_holds */
 } counts;
 
 /**
@@ -29,6 +30,10 @@ static void count(counts *c, const at_view *v, const at_view_task *t, const at_s
     int                 sick    = t->info.status.health == AT_HEALTH_BAD;
     int                 current = at_plan_is_current(t, s);
     const at_view_node *n       = at_view_find_node(v, t->info.node);
+    if (at_plan_holds(v, t, s)) {
+        c->held = t->info.node;
+        return;
+    }
     if (at_task_final(state)) {
         if (current && state != AT_TASK_LOST && (!t->stopping || sick) && !t->ended_before) {
             c->ended = t;
@@ -114,6 +119,9 @@ void at_status_of(const at_view *v, const char *owner, const at_service *s, int 
     } else if (c.away) {
         out->kind = AT_STATUS_BUSY;
         snprintf(out->text, sizeof out->text, "node %s is not connected", c.away);
+    } else if (c.held) {
+        out->kind = AT_STATUS_STUCK;
+        snprintf(out->text, sizeof out->text, "waiting: node %s is lost, and may still run a copy; once it is gone for good: atlas nodes remove %s", c.held, c.held);
     } else if (c.running == s->count && !c.starting && !c.old) {
         set(out, AT_STATUS_WELL, s->count ? "running" : "switched off");
     } else if (!supervisor) {

@@ -71,6 +71,21 @@ void at_line_ready(at_buf *out) {
 }
 
 /**
+ * Says whether the cluster, which was recovered, is still being recovered:
+ * claims are refused until it is done.
+ *
+ * @param out  the buffer
+ * @param m    the state
+ */
+void at_line_recovery(at_buf *out, const at_recovery_state *m) {
+    yyjson_mut_doc *doc;
+    yyjson_mut_val *o = begin("recovery", &doc);
+    yyjson_mut_obj_add_uint(doc, o, "generation", m->generation);
+    yyjson_mut_obj_add_str(doc, o, "state", m->recovering ? "recovering" : "done");
+    add_line(out, doc);
+}
+
+/**
  * Adds resources. CPUs are a number such as 0.5, and memory is in bytes.
  *
  * @param doc  the JSON
@@ -152,6 +167,9 @@ void at_line_task(at_buf *out, const at_task_info *t) {
     yyjson_mut_obj_add_bool(doc, o, "stopping", t->stopping);
     if (t->doubtful) {
         yyjson_mut_obj_add_bool(doc, o, "doubtful", 1);
+    }
+    if (t->taken_over) {
+        yyjson_mut_obj_add_bool(doc, o, "taken_over", 1);
     }
     if (t->status.state == AT_TASK_EXITED) {
         yyjson_mut_obj_add_int(doc, o, "exit_code", t->status.exit_code);
