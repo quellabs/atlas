@@ -93,14 +93,18 @@ static void find_token(const at_http_request *r, char token[AT_TOKEN_LEN + 1]) {
     snprintf(name, sizeof name, "atlas_%d=", port);
     const char *at = strstr(r->cookie, name);
     token[0]       = '\0';
-    if (at) {
-        at += strlen(name);
-        size_t n = strspn(at, "0123456789abcdef");
-        if (n == AT_TOKEN_LEN) {
-            memcpy(token, at, n);
-            token[n] = '\0';
-        }
+    if (!at) {
+        return;
     }
+
+    /* The token follows the name, and is exactly AT_TOKEN_LEN hex digits. */
+    at += strlen(name);
+    size_t n = strspn(at, "0123456789abcdef");
+    if (n != AT_TOKEN_LEN) {
+        return;
+    }
+    memcpy(token, at, n);
+    token[n] = '\0';
 }
 
 /**
@@ -127,12 +131,15 @@ static void log_in(at_http_request *r, yyjson_val *body) {
         at_log("someone at %s has logged in on the web page", r->from);
         give_token(r, token);
         break;
+
     case AT_LOCK_WAIT:
         refuse(r, 429, "There were too many wrong passwords. Wait a moment, and try again.");
         break;
+
     case AT_LOCK_NONE:
         refuse(r, 403, "No password has been set yet.");
         break;
+
     default:
         at_log("someone at %s gave a wrong password on the web page", r->from);
         refuse(r, 403, "That is not the password.");
@@ -174,11 +181,13 @@ static void save(at_http_request *r, const char *text, size_t len) {
     if (at_encode_document(&b, &m) != AT_OK || at_client_send(host.client, AT_MSG_DOCUMENT_SET, 0, &b) != AT_OK) {
         refuse(r, 503, "The masters cannot be reached.");
     } else {
+        /* It is saved once the masters have it, see at_web_saved. */
         saving     = r;
         save_busy  = 1;
         save_since = now_ms();
         at_web_base(text, len, save_base);
     }
+
     at_buf_free(&b);
 }
 
@@ -195,12 +204,15 @@ static const char *check_change(const char *name, yyjson_val *body) {
     int         is_new = yyjson_is_true(yyjson_obj_get(body, "new"));
     char        current[17];
     at_web_base(text, len, current);
+
     if (why_fixed()) {
         return why_fixed();
     }
     if (save_busy) {
         return "Another change is being saved. Try again in a moment.";
     }
+
+    /* The change has to be made to the services as they are now. */
     if (!base || strcmp(base, current) != 0) {
         return "Someone else has changed the services in the meantime. Look at them, and try again.";
     }
@@ -224,6 +236,7 @@ static void change_service(at_http_request *r, yyjson_val *body) {
         return;
     }
 
+    /* The description, with the change made in it. */
     size_t      len = 0, new_len = 0;
     char        error[512];
     const char *text  = host.description(&len);
@@ -232,6 +245,7 @@ static void change_service(at_http_request *r, yyjson_val *body) {
         refuse(r, 400, error);
         return;
     }
+
     at_log("someone at %s has %s service %s on the web page", r->from, yyjson_is_null(value) ? "removed" : "changed", name);
     save(r, fresh, new_len);
     free(fresh);
@@ -258,22 +272,26 @@ static void restart_service(at_http_request *r, yyjson_val *body) {
  * the one that we sent, that has been saved.
  */
 void at_web_saved(void) {
-    size_t len = 0;
-    char   base[17];
     if (!save_busy) {
         return;
     }
+
+    /* Is it the one that we sent? */
+    size_t      len = 0;
+    char        base[17];
     const char *text = host.description(&len);
     at_web_base(text, len, base);
     if (strcmp(base, save_base) != 0) {
         return;
     }
+
     save_busy = 0;
-    if (saving) {
-        at_http_request *r = saving;
-        saving             = NULL;
-        answer_json(r, 200, "{}");
+    if (!saving) {
+        return;
     }
+    at_http_request *r = saving;
+    saving             = NULL;
+    answer_json(r, 200, "{}");
 }
 
 /* ---- the output of containers ---- */
@@ -302,12 +320,12 @@ static void ask_log(void) {
 static void want_log(at_http_request *r, const char *task) {
     if (!*host.connected || nlogs == LOGS_MAX || !at_view_find_task(host.view, host.id, task)) {
         refuse(r, 404, "There is no output to be had of that now.");
-    } else {
-        logs[nlogs].r = r;
-        snprintf(logs[nlogs].task, sizeof logs[nlogs].task, "%s", task);
-        if (++nlogs == 1) {
-            ask_log();
-        }
+        return;
+    }
+    logs[nlogs].r = r;
+    snprintf(logs[nlogs].task, sizeof logs[nlogs].task, "%s", task);
+    if (++nlogs == 1) {
+        ask_log();
     }
 }
 
@@ -325,6 +343,26 @@ static at_http_request *next_log(void) {
 }
 
 /**
+ * Answers with the output of a container, or why there is none.
+ * @param r  the request, or NULL if they have gone
+ * @param m  what the master sent
+ */
+static void answer_log(at_http_request *r, const at_log_lines *m) {
+    if (!r) {
+        return;
+    }
+    if (m->ok) {
+        at_http_answer(r, 200, "text/plain; charset=utf-8", "", m->data, m->len);
+        return;
+    }
+
+    /* Otherwise it says why there is no output. */
+    char why[256];
+    snprintf(why, sizeof why, "%.*s", (int)m->len, (const char *)m->data);
+    refuse(r, 404, why);
+}
+
+/**
  * Handles the output of a container.
  * @param f  the master's message
  */
@@ -332,14 +370,7 @@ void at_web_log(const at_frame *f) {
     at_arena     arena = { 0 };
     at_log_lines m;
     if (nlogs && at_decode_log_lines(&arena, f->data, f->len, &m) == AT_OK) {
-        at_http_request *r = next_log();
-        if (r && m.ok) {
-            at_http_answer(r, 200, "text/plain; charset=utf-8", "", m.data, m.len);
-        } else if (r) {
-            char why[256];
-            snprintf(why, sizeof why, "%.*s", (int)m.len, (const char *)m.data);
-            refuse(r, 404, why);
-        }
+        answer_log(next_log(), &m);
     }
     at_arena_free(&arena);
 }
@@ -404,31 +435,57 @@ static int from_our_page(const at_http_request *r) {
 }
 
 /**
+ * Does what a request to do something asks, or answers why not.
+ * @param r      the request
+ * @param token  what shows that they are logged in, or ""
+ * @param body   the request's JSON, or NULL
+ */
+static void route_post(at_http_request *r, const char *token, yyjson_val *body) {
+    if (!from_our_page(r)) {
+        refuse(r, 403, "That did not come from this page.");
+        return;
+    }
+    if (strcmp(r->url, "/api/login") == 0) {
+        log_in(r, body);
+        return;
+    }
+
+    /* All else is for those who are logged in. */
+    if (!at_lock_check(token, now_ms())) {
+        ask_password(r);
+        return;
+    }
+    if (strcmp(r->url, "/api/logout") == 0) {
+        at_lock_close(token);
+        give_token(r, "");
+        return;
+    }
+
+    /* What is left needs the masters. */
+    if (!*host.connected) {
+        refuse(r, 503, "The masters cannot be reached.");
+        return;
+    }
+
+    if (strcmp(r->url, "/api/service") == 0) {
+        change_service(r, body);
+        return;
+    }
+    if (strcmp(r->url, "/api/restart") == 0) {
+        restart_service(r, body);
+        return;
+    }
+    refuse(r, 404, "There is nothing here.");
+}
+
+/**
  * Handles a request to do something.
  * @param r      the request
  * @param token  what shows that they are logged in, or ""
  */
 static void handle_post(at_http_request *r, const char *token) {
-    yyjson_doc *doc  = r->len ? yyjson_read(r->body, r->len, 0) : NULL;
-    yyjson_val *body = yyjson_doc_get_root(doc);
-    if (!from_our_page(r)) {
-        refuse(r, 403, "That did not come from this page.");
-    } else if (strcmp(r->url, "/api/login") == 0) {
-        log_in(r, body);
-    } else if (!at_lock_check(token, now_ms())) {
-        ask_password(r);
-    } else if (strcmp(r->url, "/api/logout") == 0) {
-        at_lock_close(token);
-        give_token(r, "");
-    } else if (!*host.connected) {
-        refuse(r, 503, "The masters cannot be reached.");
-    } else if (strcmp(r->url, "/api/service") == 0) {
-        change_service(r, body);
-    } else if (strcmp(r->url, "/api/restart") == 0) {
-        restart_service(r, body);
-    } else {
-        refuse(r, 404, "There is nothing here.");
-    }
+    yyjson_doc *doc = r->len ? yyjson_read(r->body, r->len, 0) : NULL;
+    route_post(r, token, yyjson_doc_get_root(doc));
     yyjson_doc_free(doc);
 }
 
@@ -442,14 +499,21 @@ static void handle_spare(at_http_request *r) {
     const char       *other  = at_client_other(host.client);
     if (strncmp(r->url, "/api/", 5) == 0) { /* a page that was opened before */
         refuse(r, 503, "Another supervisor has taken over. Reload this page.");
-    } else if (*other && strcmp(other, "someone") != 0 && strncmp(other, "127.", 4) != 0) {
-        char where[128];
-        int  v6 = strchr(other, ':') != NULL;
-        snprintf(where, sizeof where, "Location: %s://%s%s%s:%d/\r\n", secure ? "https" : "http", v6 ? "[" : "", other, v6 ? "]" : "", port);
-        at_http_answer(r, 302, "text/plain", where, text, sizeof text - 1);
-    } else {
-        at_http_answer(r, 503, "text/plain", "", text, sizeof text - 1);
+        return;
     }
+
+    /* Where the other one is may not be known, or be of no use to a browser
+     * on another machine. */
+    if (!*other || strcmp(other, "someone") == 0 || strncmp(other, "127.", 4) == 0) {
+        at_http_answer(r, 503, "text/plain", "", text, sizeof text - 1);
+        return;
+    }
+
+    /* An IPv6 address goes between brackets (RFC 3986, 3.2.2). */
+    char where[128];
+    int  v6 = strchr(other, ':') != NULL;
+    snprintf(where, sizeof where, "Location: %s://%s%s%s:%d/\r\n", secure ? "https" : "http", v6 ? "[" : "", other, v6 ? "]" : "", port);
+    at_http_answer(r, 302, "text/plain", where, text, sizeof text - 1);
 }
 
 /**
@@ -487,17 +551,28 @@ static void on_request(at_http_request *r) {
     find_token(r, token);
     if (at_client_waiting(host.client)) {
         handle_spare(r);
-    } else if (!get && strcmp(r->method, "POST") != 0) {
-        refuse(r, 404, "There is nothing here.");
-    } else if (!get) {
-        handle_post(r, token);
-    } else if (!send_file(r)) {
-        if (at_lock_check(token, now_ms())) {
-            handle_get(r);
-        } else {
-            ask_password(r);
-        }
+        return;
     }
+
+    if (!get && strcmp(r->method, "POST") != 0) {
+        refuse(r, 404, "There is nothing here.");
+        return;
+    }
+    if (!get) {
+        handle_post(r, token);
+        return;
+    }
+
+    /* The page's own files are for anyone; what it shows is for those who
+     * are logged in. */
+    if (send_file(r)) {
+        return;
+    }
+    if (!at_lock_check(token, now_ms())) {
+        ask_password(r);
+        return;
+    }
+    handle_get(r);
 }
 
 /**
@@ -543,6 +618,9 @@ static void open_page(void) {
     char                          name[UV_MAXHOSTNAMESIZE] = "this-server";
     size_t                        size                     = sizeof name;
     at_tls                       *tls                      = NULL;
+
+    /* With TLS other machines can open it too: it needs a certificate, and is
+     * shown with the name of this one. */
     if (secure) {
         tls = get_certificate();
         if (!tls) {
@@ -612,6 +690,8 @@ void at_web_disconnected(void) {
         refuse(r, 503, why);
     }
     save_busy = 0;
+
+    /* Nor does anyone get the output of a container. */
     while (nlogs) {
         at_http_request *r = logs[--nlogs].r;
         if (r) {
@@ -628,6 +708,7 @@ void at_web_tick(void) {
     if (port && !server && ++ticks % RETRY_S == 0) {
         open_page();
     }
+
     if (save_busy && now_ms() - save_since > ANSWER_MS) {
         at_http_request *r = saving;
         saving             = NULL;
@@ -636,6 +717,7 @@ void at_web_tick(void) {
             refuse(r, 503, "The masters do not answer, so it is not certain that it was saved.");
         }
     }
+
     if (nlogs && now_ms() - logs_since > ANSWER_MS) {
         at_http_request *r = next_log();
         if (r) {

@@ -164,6 +164,9 @@ at_plan at_plan_service(const at_view *v, const char *owner, const at_service *s
     int           all_well = 1;
     for (size_t i = 0; i < v->ntasks; i++) {
         at_view_task *t = v->tasks[i];
+
+        /* A copy lost with its node that holds its place counts, but there
+         * is nothing to do about it. */
         if (is_of(t, owner, s) && at_plan_holds(v, t, s)) {
             held++;
             continue;
@@ -171,6 +174,7 @@ at_plan at_plan_service(const at_view *v, const char *owner, const at_service *s
         if (!is_copy(t, owner, s)) {
             continue;
         }
+
         if (t->stopping) {
             stopping++;
             continue;
@@ -191,6 +195,8 @@ at_plan at_plan_service(const at_view *v, const char *owner, const at_service *s
             plan.sick = t;
         }
     }
+
+    /* Sick copies are replaced one at a time. */
     if (stopping) {
         plan.sick = NULL;
     }
@@ -288,21 +294,32 @@ void at_plan_why_waiting(const at_view *v, const at_service *s, char *out, size_
         with_room += at_view_has_room(v->nodes[i], &s->task) != 0;
     }
 
+    /* The first reason that applies is the one to tell, so the order matters. */
     const char         *volume = missing_volume(v, s);
     const at_resources *r      = &s->task.resources;
     if (!up) {
         snprintf(out, size, "waiting: no node is connected");
-    } else if (volume) {
-        snprintf(out, size, "waiting: no connected node has the volume %s", volume);
-    } else if (!with_volumes) {
-        snprintf(out, size, "waiting: no connected node has all the volumes it needs");
-    } else if (!with_room) {
-        snprintf(out, size, "waiting: no node has room for %.2f CPU and %llu MiB", r->cpu_milli / 1000.0, (unsigned long long)(r->memory >> 20));
-    } else if (s->task.nports) {
-        snprintf(out, size, "waiting: its ports are taken on every node that has room");
-    } else {
-        snprintf(out, size, "waiting: the supervisor has not found it a place yet");
+        return;
     }
+    if (volume) {
+        snprintf(out, size, "waiting: no connected node has the volume %s", volume);
+        return;
+    }
+
+    if (!with_volumes) {
+        snprintf(out, size, "waiting: no connected node has all the volumes it needs");
+        return;
+    }
+    if (!with_room) {
+        snprintf(out, size, "waiting: no node has room for %.2f CPU and %llu MiB", r->cpu_milli / 1000.0, (unsigned long long)(r->memory >> 20));
+        return;
+    }
+
+    if (s->task.nports) {
+        snprintf(out, size, "waiting: its ports are taken on every node that has room");
+        return;
+    }
+    snprintf(out, size, "waiting: the supervisor has not found it a place yet");
 }
 
 /**

@@ -86,6 +86,31 @@ static fence_entry *find(const at_fence *f, int role, const char *id) {
 }
 
 /**
+ * Adds an identity, with epoch 0.
+ * @param f     the fence
+ * @param role  the at_role
+ * @param id    the ID within that role, which is valid
+ * @return      its entry, or NULL if there is no memory
+ */
+static fence_entry *add(at_fence *f, int role, const char *id) {
+    if (f->len == f->cap) {
+        size_t       cap     = f->cap ? f->cap * 2 : 16;
+        fence_entry *entries = realloc(f->entries, cap * sizeof *entries);
+        if (!entries) {
+            return NULL;
+        }
+        f->entries = entries;
+        f->cap     = cap;
+    }
+
+    fence_entry *e = &f->entries[f->len++];
+    memset(e, 0, sizeof *e);
+    e->role = role;
+    strcpy(e->id, id); /* at_id_valid checked the length */
+    return e;
+}
+
+/**
  * Decides whether an instance may act for an identity. An epoch higher than
  * any we know is believed: we may have lost our state, the peer has not.
  * @param f        the fence
@@ -101,26 +126,21 @@ int at_fence_admit(at_fence *f, int role, const char *id, uint64_t epoch, uint64
     }
     fence_entry *e = find(f, role, id);
     if (!e) {
-        if (f->len == f->cap) {
-            size_t       cap     = f->cap ? f->cap * 2 : 16;
-            fence_entry *entries = realloc(f->entries, cap * sizeof *entries);
-            if (!entries) {
-                return AT_ERR_NOMEM;
-            }
-            f->entries = entries;
-            f->cap     = cap;
-        }
-        e = &f->entries[f->len++];
-        memset(e, 0, sizeof *e);
-        e->role = role;
-        strcpy(e->id, id); /* at_id_valid checked the length */
+        e = add(f, role, id);
     }
+    if (!e) {
+        return AT_ERR_NOMEM;
+    }
+
+    /* A new instance gets the next epoch. */
     if (epoch == 0) {
         if (e->epoch == UINT64_MAX) {
             return AT_ERR_INVALID;
         }
         epoch = e->epoch + 1;
     }
+
+    /* An older epoch has been replaced; the same or a higher one is believed. */
     if (epoch < e->epoch) {
         return AT_ERR_FENCED;
     }

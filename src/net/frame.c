@@ -95,10 +95,12 @@ static int reserve(at_parser *p, size_t want) {
     if (want <= p->cap) {
         return 1;
     }
+
     size_t cap = p->cap ? p->cap : 256;
     while (cap < want) {
         cap *= 2;
     }
+
     uint8_t *buf = realloc(p->buf, cap);
     if (!buf) {
         return 0;
@@ -106,6 +108,49 @@ static int reserve(at_parser *p, size_t want) {
     p->buf = buf;
     p->cap = cap;
     return 1;
+}
+
+/**
+ * Copies into the buffer as many bytes as the frame being collected still
+ * needs, or as there are.
+ * @param p     the parser
+ * @param data  the bytes; moved past those taken
+ * @param n     how many; less those taken
+ * @param need  bytes the buffer must hold in all
+ * @return      0 if out of memory
+ */
+static int collect(at_parser *p, const uint8_t **data, size_t *n, size_t need) {
+    size_t take = need - p->len;
+    if (take > *n) {
+        take = *n;
+    }
+    if (!reserve(p, p->len + take)) {
+        return 0;
+    }
+
+    memcpy(p->buf + p->len, *data, take);
+    p->len += take;
+    *data += take;
+    *n -= take;
+    return 1;
+}
+
+/**
+ * Passes on the frame that the buffer holds, and empties it.
+ * @param p    the parser
+ * @param cb   called with the frame
+ * @param ctx  passed to cb
+ * @return     AT_PARSE_STOPPED if cb returned nonzero, else AT_PARSE_OK
+ */
+static int finish(at_parser *p, at_parse_cb cb, void *ctx) {
+    if (dispatch(p->buf, cb, ctx)) {
+        return AT_PARSE_STOPPED;
+    }
+    p->len = 0;
+    if (p->cap > KEEP_CAPACITY) {
+        at_parser_free(p);
+    }
+    return AT_PARSE_OK;
 }
 
 /**
@@ -125,6 +170,7 @@ int at_parser_feed(at_parser *p, const uint8_t *data, size_t n, at_parse_cb cb, 
             if (!header_valid(p, data)) {
                 return AT_PARSE_BAD;
             }
+
             size_t total = AT_FRAME_HEADER + payload_len(data);
             if (n >= total) {
                 if (dispatch(data, cb, ctx)) {
@@ -141,21 +187,15 @@ int at_parser_feed(at_parser *p, const uint8_t *data, size_t n, at_parse_cb cb, 
         if (p->len >= AT_FRAME_HEADER) {
             need += payload_len(p->buf);
         }
-        size_t take = need - p->len;
-        if (take > n) {
-            take = n;
-        }
-        if (!reserve(p, p->len + take)) {
+        if (!collect(p, &data, &n, need)) {
             return AT_PARSE_NOMEM;
         }
-        memcpy(p->buf + p->len, data, take);
-        p->len += take;
-        data += take;
-        n -= take;
         if (p->len < need) {
             continue;
         }
 
+        /* A header that has just come in is checked, and waits for its
+         * payload if it has one. */
         if (p->len == AT_FRAME_HEADER) {
             if (!header_valid(p, p->buf)) {
                 return AT_PARSE_BAD;
@@ -165,12 +205,8 @@ int at_parser_feed(at_parser *p, const uint8_t *data, size_t n, at_parse_cb cb, 
             }
         }
 
-        if (dispatch(p->buf, cb, ctx)) {
+        if (finish(p, cb, ctx) != AT_PARSE_OK) {
             return AT_PARSE_STOPPED;
-        }
-        p->len = 0;
-        if (p->cap > KEEP_CAPACITY) {
-            at_parser_free(p);
         }
     }
     return AT_PARSE_OK;

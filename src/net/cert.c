@@ -75,6 +75,7 @@ static int set_validity(mbedtls_x509write_cert *w, int days) {
     time_t           now  = time(NULL);
     time_t           end  = now + (time_t)days * DAY;
     const struct tm *when = NULL;
+
     now -= AT_CERT_EARLY;
     if ((when = gmtime(&now)) != NULL) {
         strftime(from, sizeof from, "%Y%m%d%H%M%S", when);
@@ -137,6 +138,8 @@ static int make_cert(const request *q, unsigned char pem[PEM_MAX]) {
     ok = ok && mbedtls_x509write_crt_set_subject_key_identifier(&w) == 0;
     ok = ok && mbedtls_x509write_crt_set_authority_key_identifier(&w) == 0;
     ok = ok && set_validity(&w, q->days) && set_usage(&w, q);
+
+    /* Signs it with the issuer's key. */
     ok = ok && mbedtls_x509write_crt_pem(&w, pem, PEM_MAX) == 0;
     mbedtls_x509write_crt_free(&w);
     return ok;
@@ -358,6 +361,9 @@ int at_cert_issue(const char *ca_dir, const char *role, const char *id, const ch
     char               issuer[128];
     mbedtls_pk_context key;
     mbedtls_pk_init(&key);
+
+    /* Signs with the CA's key; the CA's certificate goes into the directory
+     * along with the new one. */
     int ok = read_ca(ca_dir, ca, issuer, &key, &r);
     if (ok) {
         char    subject[128];

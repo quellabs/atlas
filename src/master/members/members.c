@@ -1,0 +1,328 @@
+#include "master/members/members.h"
+
+#include "cli/config.h"
+#include "core/util.h"
+#include "master/master.h"
+#include "master/members/version.h"
+#include "master/recovery/recover.h"
+#include "master/security/blocks.h"
+#include "master/security/credentials.h"
+#include "master/security/logins.h"
+#include "net/instance.h"
+#include "upgrade/rollout.h"
+#include "upgrade/updater.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static const char *masters[2 * AT_MAX_MASTERS]; /* where to ask to join, without a journal */
+static size_t      nmasters;
+static const char *instance_file; /* in our folder, if we have one: see docs/setup.md */
+static at_instance kept;          /* what is in it */
+
+/**
+ * Adds an address where masters can be asked to let us join.
+ * @param address  the address
+ * @return         nonzero if there was room for it
+ */
+int at_members_add_address(const char *address) {
+    if (nmasters >= AT_MAX_MASTERS) {
+        return 0;
+    }
+    masters[nmasters++] = address;
+    return 1;
+}
+
+/**
+ * Reads which cluster we belonged to, if we keep that: a master that has lost
+ * its journal must not start another one. Exits if the file is not valid.
+ */
+void at_members_load(void) {
+    at_replica_options *options = at_master_options();
+    char                why[512];
+    instance_file = at_config_instance_file("master");
+    if (instance_file && !at_instance_load(&kept, instance_file, why, sizeof why)) {
+        at_die("%s", why);
+    }
+    options->instance = kept.instance;
+
+    /* Ask the masters that we were given, and those that we last heard of. */
+    for (uint32_t i = 0; i < kept.nmasters && nmasters < sizeof masters / sizeof *masters; i++) {
+        masters[nmasters++] = kept.masters[i];
+    }
+    options->masters  = masters;
+    options->nmasters = nmasters;
+}
+
+/**
+ * Frees what we keep of the masters.
+ */
+void at_members_free(void) {
+    at_instance_free(&kept);
+}
+
+/**
+ * Tells the server who the masters are, so that workers and managers can find
+ * them again.
+ */
+void at_members_tell(void) {
+    const at_raft_members *list = at_replica_members(at_master_replica());
+    at_master              all[AT_MAX_MASTERS];
+    for (size_t i = 0; i < list->n; i++) {
+        all[i] = (at_master){ list->members[i].id, list->members[i].addr, (uint8_t)(list->members[i].voter != 0), AT_MASTER_DOWN };
+    }
+    at_server_set_masters(at_master_server(), all, (uint32_t)list->n);
+
+    /* We keep them too, with the cluster, once the journal has one. */
+    int changed = list->cluster && (at_instance_set_masters(&kept, all, (uint32_t)list->n) || kept.instance != list->cluster);
+    if (!instance_file || !changed) {
+        return;
+    }
+    kept.instance = list->cluster;
+    if (!at_instance_save(&kept, instance_file)) {
+        at_log("cannot write %s", instance_file);
+    }
+}
+
+/**
+ * Tells an admin how a change of masters went.
+ * @param l      the admin's link
+ * @param error  what went wrong, or NULL
+ */
+static void answer_change(at_link *l, const char *error) {
+    at_master_result m = { error == NULL, error ? error : "" };
+    at_buf           b = { 0 };
+    if (at_encode_master_result(&b, &m) == AT_OK) {
+        at_peer_send(l->peer, AT_MSG_MASTER_RESULT, l->admin.request, &b);
+    }
+    at_buf_free(&b);
+    l->admin.change = 0;
+}
+
+/**
+ * Called when a list of masters has been committed. Admins that waited for
+ * that change are told.
+ * @param index  the number of its entry
+ * @param ctx    not used
+ */
+void at_members_committed(uint64_t index, void *ctx) {
+    (void)ctx;
+    at_members_tell();
+    for (at_link *l = at_peers_first(); l; l = l->next) {
+        if (l->admin.change != index) {
+            continue;
+        }
+        answer_change(l, NULL);
+    }
+}
+
+/**
+ * Sends a message to a master that has connected to us.
+ * @param id   the master's ID
+ * @param b    the message
+ * @param ctx  not used
+ */
+void at_members_send(const char *id, const at_buf *b, void *ctx) {
+    (void)ctx;
+    /* While it reconnects, it may have two sessions. */
+    for (const at_link *l = at_peers_first(); l; l = l->next) {
+        if (l->role != AT_ROLE_MASTER || !at_peers_accepted(l) || strcmp(at_peer_id(l->peer), id) != 0) {
+            continue;
+        }
+        at_peer_send(l->peer, AT_MSG_RAFT, 0, b);
+    }
+}
+
+/**
+ * Handles a message from another master, on our session with it, that is not
+ * about Raft.
+ * @param c    the session with it
+ * @param f    the message
+ * @param ctx  not used
+ */
+void at_members_other(at_client *c, const at_frame *f, void *ctx) {
+    (void)ctx;
+    if (f->type == AT_MSG_KEY) {
+        at_logins_set_key(f->data, f->len);
+        return;
+    }
+    if (at_updater_message(at_master_net(), c, f) == AT_UPDATER_RESTART) {
+        at_master_stop();
+    }
+}
+
+/**
+ * Answers a master that asks to join the cluster: see docs/setup.md. One that
+ * we do not take in is told why, and asks no more.
+ * @param p  the master
+ * @param f  its JOIN
+ */
+static void consider_join(at_peer *p, const at_frame *f) {
+    at_arena arena = { 0 };
+    at_join  m;
+    char     from[64], why[256];
+
+    if (at_decode_join(&arena, f->data, f->len, &m) != AT_OK) {
+        at_peer_reject(p, AT_REJECT_DENIED, NULL, "unacceptable message");
+        at_arena_free(&arena);
+        return;
+    }
+    if (!at_master_leading()) {
+        at_peers_to_leader(p);
+        at_arena_free(&arena);
+        return;
+    }
+
+    at_peer_address(p, from, sizeof from);
+    if (at_replica_join(at_master_replica(), at_peer_id(p), &m, from, why, sizeof why)) {
+        at_log("refusing master %s, which asks to join: %s", at_peer_id(p), why);
+        at_peer_reject(p, AT_REJECT_DENIED, NULL, why);
+    }
+    at_arena_free(&arena);
+}
+
+/**
+ * Handles a message from a master that has connected to us: about Raft,
+ * joining, or an upgrade.
+ * @param p  the master
+ * @param f  the message
+ */
+void at_members_message(at_peer *p, const at_frame *f) {
+    if (f->type == AT_MSG_RAFT) {
+        at_replica_receive(at_master_replica(), at_peer_id(p), f);
+        return;
+    }
+    if (f->type == AT_MSG_JOIN) {
+        consider_join(p, f);
+        return;
+    }
+    at_rollout_message(p, f);
+}
+
+/**
+ * Lists the masters for an admin.
+ * @param l  the admin's link
+ * @param f  the message
+ */
+void at_members_list(const at_link *l, const at_frame *f) {
+    at_buf b = { 0 };
+    if (at_replica_list(at_master_replica(), &b)) {
+        at_peer_send(l->peer, AT_MSG_MASTERS, f->request_id, &b);
+    }
+    at_buf_free(&b);
+}
+
+/**
+ * Checks whether the cluster can do without a master. One whose certificate
+ * has just been blocked has been heard lately, but is not connected any more.
+ * @param id        its ID
+ * @param removing  nonzero if it will not count as a master any more either
+ * @return          NULL, also if there is no such master; or why not
+ */
+const char *at_members_needed(const char *id, int removing) {
+    const at_replica      *replica = at_master_replica();
+    const at_raft_members *list    = at_replica_members(replica);
+    const char            *self    = at_master_options()->id;
+    size_t                 voters = 0, others = 0;
+    int                    found = 0;
+
+    /* Count the voters that would be left, and those of them that we reach. */
+    for (size_t i = 0; i < list->n; i++) {
+        const at_raft_member *m = &list->members[i];
+        if (strcmp(m->id, id) == 0) {
+            found = 1;
+            voters += m->voter && !removing;
+            continue;
+        }
+
+        if (m->voter) {
+            voters++;
+            others += strcmp(m->id, self) == 0 || (at_replica_heard(replica, m->id) && at_peers_find(AT_ROLE_MASTER, m->id));
+        }
+    }
+
+    if (!found) {
+        return NULL;
+    }
+    if (at_blocks_pending()) {
+        return "another certificate is being blocked; try again";
+    }
+    if (others < voters / 2 + 1) {
+        return "too few of the other masters can be reached";
+    }
+    return !removing && strcmp(id, self) == 0 ? "that is the master that leads; stop it first, so that another takes over" : NULL;
+}
+
+/**
+ * Handles an admin's wish to remove a master. The admin is told once the new
+ * list of masters is committed.
+ * @param l      the admin's link
+ * @param f      the message
+ * @param arena  owns what is decoded
+ * @return       0 if the message is not acceptable
+ */
+int at_members_remove(at_link *l, const at_frame *f, at_arena *arena) {
+    at_document m;
+    if (l->admin.change || at_decode_document(arena, f->data, f->len, &m) != AT_OK) {
+        return 0;
+    }
+    l->admin.request = f->request_id;
+
+    const char *error = at_members_needed(m.name, 1);
+    if (!error) {
+        error = at_replica_remove(at_master_replica(), m.name, &l->admin.change);
+    }
+    if (error) {
+        answer_change(l, error);
+        return 1;
+    }
+    at_log("removing master %s", m.name);
+    return 1;
+}
+
+/**
+ * Starts leading. All workers will connect to us, so until then no node is up.
+ */
+static void start_leading(void) {
+    at_cluster *c   = at_master_cluster();
+    uint64_t    now = at_master_now();
+    at_log("leading cluster %s: %zu nodes, %zu tasks", at_net_cluster(at_master_net()), c->nnodes, c->ntasks);
+    for (size_t i = 0; i < c->nnodes; i++) {
+        at_node *n    = c->nodes[i];
+        n->down_since = now;
+        if (n->status == AT_NODE_UP) {
+            at_master_commit(R_NODE_DOWN, n->id, 0, NULL, 0);
+        }
+    }
+}
+
+/**
+ * Called when we have become the leader, or are it no longer. What we were
+ * waiting for as the leader is forgotten: we do not know what happens while
+ * we do not lead.
+ * @param leading  which of these
+ * @param ctx      not used
+ */
+void at_members_lead(int leading, void *ctx) {
+    (void)ctx;
+    const at_cluster *c = at_master_cluster();
+    at_blocks_reset();
+    at_recover_reset(leading);
+    at_version_reset();
+
+    /* Workers and managers check which instance of the cluster we lead: the
+     * number Raft gave it, which a recovery chose. */
+    if (leading) {
+        at_server_set_instance(at_master_server(), at_replica_members(at_master_replica())->cluster, c->chain.n, c->chain.statements);
+        at_members_tell();
+        start_leading();
+        at_credentials_send_keys();
+        return;
+    }
+
+    for (const at_link *l = at_peers_first(); l; l = l->next) {
+        if (l->role != AT_ROLE_MASTER) {
+            at_peers_to_leader(l->peer);
+        }
+    }
+}

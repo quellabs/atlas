@@ -140,15 +140,20 @@ static void print_change(FILE *out, const char *name, yyjson_val *was, yyjson_va
 
     size_t      i, n;
     yyjson_val *key, *value;
+
+    /* The fields that the file has otherwise, or not at all. */
     yyjson_obj_foreach(was, i, n, key, value) {
         yyjson_val *other = yyjson_obj_get(is, yyjson_get_str(key));
-        if (!other || !yyjson_equals(value, other)) {
-            char *now = yyjson_val_write(value, 0, NULL), *then = other ? yyjson_val_write(other, 0, NULL) : NULL;
-            fprintf(out, "  %s: \"%s\" is %s now, and %s in the file\n", name, yyjson_get_str(key), now ? now : "something", then ? then : "missing");
-            free(now);
-            free(then);
+        if (other && yyjson_equals(value, other)) {
+            continue;
         }
+        char *now = yyjson_val_write(value, 0, NULL), *then = other ? yyjson_val_write(other, 0, NULL) : NULL;
+        fprintf(out, "  %s: \"%s\" is %s now, and %s in the file\n", name, yyjson_get_str(key), now ? now : "something", then ? then : "missing");
+        free(now);
+        free(then);
     }
+
+    /* The fields that only the file has. */
     yyjson_obj_foreach(is, i, n, key, value) {
         if (!yyjson_obj_get(was, yyjson_get_str(key))) {
             fprintf(out, "  %s: \"%s\" is only in the file\n", name, yyjson_get_str(key));
@@ -171,6 +176,8 @@ static void print_changes(FILE *out, yyjson_val *was, yyjson_val *is) {
             print_change(out, yyjson_get_str(key), value, other);
         }
     }
+
+    /* The services that only the file has. */
     yyjson_obj_foreach(is, i, n, key, value) {
         if (!yyjson_obj_get(was, yyjson_get_str(key))) {
             fprintf(out, "  %s: it is only in the file, so it would be started\n", yyjson_get_str(key));
@@ -190,6 +197,8 @@ static void print_changes(FILE *out, yyjson_val *was, yyjson_val *is) {
  * @return              nonzero if it would
  */
 int at_edit_undone(FILE *out, const char *deployed, size_t deployed_len, const char *fresh, size_t fresh_len) {
+    /* Only a description that was changed on the page can be undone, and a
+     * file that was made from it starts with the same line. */
     size_t line = first_line(deployed, deployed_len);
     if (deployed_len < sizeof MARK - 1 || memcmp(deployed, MARK, sizeof MARK - 1) != 0) {
         return 0;
@@ -198,6 +207,7 @@ int at_edit_undone(FILE *out, const char *deployed, size_t deployed_len, const c
         return 0;
     }
 
+    /* The first lines differ, so compare the services themselves. */
     yyjson_doc *a = read_json(deployed, deployed_len), *b = read_json(fresh, fresh_len);
     yyjson_val *was = yyjson_obj_get(yyjson_doc_get_root(a), "services"), *is = yyjson_obj_get(yyjson_doc_get_root(b), "services");
     int         undone = was && is && !yyjson_equals(was, is);
@@ -205,6 +215,7 @@ int at_edit_undone(FILE *out, const char *deployed, size_t deployed_len, const c
         fprintf(out, "Someone has changed the services on the web page. This file would undo that:\n");
         print_changes(out, was, is);
     }
+
     yyjson_doc_free(a);
     yyjson_doc_free(b);
     return undone;

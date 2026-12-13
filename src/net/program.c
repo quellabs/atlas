@@ -49,6 +49,7 @@ static int read_marker(at_program_file *p, const char *text) {
     if (sscanf(text, "atlas-program release=%63[^ ] platform=%63[^ ] protocol=%5u oldest=%5u state=%5u state-oldest=%5u ", p->release, p->platform, &protocol, &oldest, &state, &state_oldest) != 6) {
         return 0;
     }
+
     p->info.release      = p->release;
     p->info.platform     = p->platform;
     p->info.protocol     = (uint16_t)protocol;
@@ -81,6 +82,8 @@ static int find_marker(at_program_file *p, const char *data, size_t len) {
         if (memcmp(at, MARKER_START, start) != 0) {
             continue;
         }
+
+        /* A copy that ends in a zero, for sscanf. */
         char   text[MARKER_MAX] = "";
         size_t n                = (size_t)(end - at) < sizeof text - 1 ? (size_t)(end - at) : sizeof text - 1;
         memcpy(text, at, n);
@@ -104,6 +107,7 @@ int at_program_read(at_program_file *p, const char *path) {
     if (!data) {
         return 0;
     }
+
     p->info.size = (uint32_t)len;
     int ok       = psa_crypto_init() == PSA_SUCCESS && find_marker(p, data, len);
     ok           = ok && psa_hash_compute(PSA_ALG_SHA_256, (const uint8_t *)data, len, p->info.hash, AT_HASH, &n) == PSA_SUCCESS;

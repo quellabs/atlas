@@ -68,12 +68,14 @@ static int          exit_status;
  */
 static void choose_old_path(void) {
     for (int i = 1; i <= OLD_MAX; i++) {
-        uv_fs_t req;
-        char    suffix[16];
+        char suffix[16];
         snprintf(suffix, sizeof suffix, i == 1 ? ".old" : ".old%d", i);
         free(old_path);
         old_path = at_install_file(suffix);
-        int r    = uv_fs_unlink(NULL, &req, old_path, NULL);
+
+        /* A name that is free, or can be made free, will do. */
+        uv_fs_t req;
+        int     r = uv_fs_unlink(NULL, &req, old_path, NULL);
         uv_fs_req_cleanup(&req);
         if (r == 0 || r == UV_ENOENT) {
             return;
@@ -88,17 +90,26 @@ static void choose_old_path(void) {
 static void put_new(void) {
     char *fresh = at_install_file(".new");
     FILE *there = fopen(fresh, "rb");
-    if (there) {
-        fclose(there);
-        choose_old_path();
-        int moved = rename(at_install_path(), old_path) == 0;
-        if (!moved || rename(fresh, at_install_path()) != 0) {
-            at_log("warning: cannot replace %s", at_install_path());
-            at_install_refuse();
-        }
-        if (moved && access(at_install_path(), 0) != 0) {
-            rename(old_path, at_install_path());
-        }
+
+    /* Without a new program, another part has put it in place already. */
+    if (!there) {
+        free(fresh);
+        return;
+    }
+    fclose(there);
+
+    /* The old program moves aside for the new one; if that fails, the new
+     * one is not tried again. */
+    choose_old_path();
+    int moved = rename(at_install_path(), old_path) == 0;
+    if (!moved || rename(fresh, at_install_path()) != 0) {
+        at_log("warning: cannot replace %s", at_install_path());
+        at_install_refuse();
+    }
+
+    /* If nothing took the old program's place, it goes back there. */
+    if (moved && access(at_install_path(), 0) != 0) {
+        rename(old_path, at_install_path());
     }
     free(fresh);
 }
@@ -187,6 +198,9 @@ static void on_signal(uv_signal_t *s, int sig) {
  */
 static void run_program(char **argv) {
     uv_stdio_container_t stdio[READY_FD + 1];
+
+    /* The program gets our standard streams, and a pipe on which it says
+     * that it works. */
     for (int i = 0; i < READY_FD; i++) {
         stdio[i].flags   = UV_INHERIT_FD;
         stdio[i].data.fd = i;
@@ -195,6 +209,7 @@ static void run_program(char **argv) {
     stdio[READY_FD].flags       = UV_CREATE_PIPE | UV_READABLE_PIPE | UV_WRITABLE_PIPE;
     stdio[READY_FD].data.stream = (uv_stream_t *)&ready_pipe;
 
+    /* A program on trial has READY_MS to say that it works. */
     uv_process_options_t o = { .exit_cb = on_ended, .file = at_install_path(), .args = argv, .stdio_count = READY_FD + 1, .stdio = stdio };
     int                  r = uv_spawn(&loop, &process, &o);
     if (r != 0) {
@@ -206,6 +221,7 @@ static void run_program(char **argv) {
             uv_timer_start(&trial_timer, on_trial_timeout, READY_MS, 0);
         }
     }
+
     uv_run(&loop, UV_RUN_DEFAULT);
 }
 
@@ -218,6 +234,8 @@ static int keep(char **argv) {
     uv_loop_init(&loop);
     uv_timer_init(&loop, &trial_timer);
     uv_os_setenv(VARIABLE, "1");
+
+    /* Signals are passed on to the program. */
     uv_signal_init(&loop, &interrupt);
     uv_signal_init(&loop, &terminate);
     uv_signal_start(&interrupt, on_signal, SIGINT);
@@ -232,15 +250,22 @@ static int keep(char **argv) {
         if (stopping) {
             return exit_status;
         }
+
+        /* A new program that ended before it said that it works is
+         * replaced by the old one, which then runs again. */
         if (on_trial) {
             put_old_back();
             on_trial = 0;
-        } else if (exit_status == AT_EXIT_UPGRADE) {
-            put_new();
-            on_trial = 1;
-        } else {
+            continue;
+        }
+
+        /* A program that ends for an upgrade is followed by the new one,
+         * on trial; any other end is the keeper's too. */
+        if (exit_status != AT_EXIT_UPGRADE) {
             return exit_status;
         }
+        put_new();
+        on_trial = 1;
     }
 }
 

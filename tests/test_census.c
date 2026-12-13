@@ -1,6 +1,6 @@
 /* Which instance a recovery follows, from what the workers said. */
 #include "check.h"
-#include "master/census.h"
+#include "master/recovery/census.h"
 
 #include <stdio.h>
 #include <string.h>

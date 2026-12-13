@@ -50,11 +50,12 @@ static size_t nskipped;
  * @param p  the package, or NULL
  */
 static void free_package(package *p) {
-    if (p) {
-        at_arena_free(&p->arena);
-        free(p->path);
-        free(p);
+    if (!p) {
+        return;
     }
+    at_arena_free(&p->arena);
+    free(p->path);
+    free(p);
 }
 
 /**
@@ -85,9 +86,14 @@ static void forget_skipped(void) {
  * @param p  the package, which is taken over
  */
 static void use_package(package *p) {
-    package **old = find_package(p->info.platform);
-    stopped[0]    = '\0';
+    /* A new program starts a new upgrade: what stopped the last one, and
+     * which managers went without it, no longer count. */
+    stopped[0] = '\0';
     forget_skipped();
+
+    /* It takes the place of the one for its platform, or else a free one,
+     * if there is one. */
+    package **old = find_package(p->info.platform);
     if (old) {
         free_package(*old);
         *old = p;
@@ -191,13 +197,16 @@ static int all_speak(int oldest) {
  * @return   NULL, or why not
  */
 static const char *refuse(const at_program *p) {
-    package *const *old = find_package(p->platform);
+    /* Only a program that this cluster's CA has signed is trusted. */
     if (!at_net_tls(host.net)) {
         return "this cluster has no certificates, so nobody can tell who made that program";
     }
     if (!at_program_signed(p, host.net)) {
         return "that program is not signed by this cluster's CA";
     }
+
+    /* It has to work together with this master and the servers that are
+     * connected, and read what the masters have saved. */
     if (p->oldest > AT_PROTOCOL_VERSION || p->protocol < AT_PROTOCOL_OLDEST) {
         return "that version cannot work together with this one";
     }
@@ -207,6 +216,9 @@ static const char *refuse(const at_program *p) {
     if (p->state < host.version() || p->state_oldest > host.version()) {
         return "that version cannot read what the masters have saved";
     }
+
+    /* It may not be older than the one that servers of its kind are to have. */
+    package *const *old = find_package(p->platform);
     if (old && p->made < (*old)->info.made) {
         return "a newer program has been sent since";
     }
@@ -219,16 +231,21 @@ static const char *refuse(const at_program *p) {
  * @return   0 if it has yet to come
  */
 static int have_program(package *p) {
-    package *const *old = find_package(p->info.platform);
-    char            suffix[AT_ID_MAX + 2];
+    /* It may be in place already: another part of Atlas on this machine may
+     * have been upgraded. */
     if (at_install_present(&p->info)) {
         p->path = at_install_file("");
+
         /* We may be that program, installed by hand. */
         if (same(&p->info, at_install_self()) && !at_install_remember(&p->info)) {
             at_log("warning: cannot write in the directory of the program");
         }
         return 1;
     }
+
+    /* It may be the one that servers of its kind are to have already, if
+     * its file is still there. */
+    package *const *old = find_package(p->info.platform);
     if (old && same(&(*old)->info, &p->info)) {
         at_program_file there;
         p->path = at_xcalloc(1, strlen((*old)->path) + 1);
@@ -238,6 +255,9 @@ static int have_program(package *p) {
         }
         free(p->path);
     }
+
+    /* Otherwise it is to be fetched, into a file for its platform. */
+    char suffix[AT_ID_MAX + 2];
     snprintf(suffix, sizeof suffix, ".%s", p->info.platform);
     p->path = at_install_file(suffix);
     return 0;
@@ -255,23 +275,30 @@ static int got_program(at_peer *from, const at_frame *f) {
     if (!p) {
         return 0;
     }
+
+    /* The admin gets an answer at once if the program is refused. */
     const char *error = loading ? "another program is being sent" : refuse(&p->info);
-    if (error || have_program(p)) {
+    if (error) {
         at_line_answer(line, AT_MSG_UPGRADE_RESULT, f->request_id, error);
-        if (error) {
-            free_package(p);
-        } else {
-            use_package(p);
-        }
+        free_package(p);
         return 1;
     }
 
+    /* Or if we have it already. */
+    if (have_program(p)) {
+        at_line_answer(line, AT_MSG_UPGRADE_RESULT, f->request_id, NULL);
+        use_package(p);
+        return 1;
+    }
+
+    /* Otherwise the admin is asked for it, piece by piece. */
     fetch = at_fetch_start(&p->info, p->path, line);
     if (!fetch) {
         at_line_answer(line, AT_MSG_UPGRADE_RESULT, f->request_id, "the leading master cannot write in the directory of its program");
         free_package(p);
         return 1;
     }
+
     loading = p;
     sender  = from;
     request = f->request_id;
@@ -284,10 +311,14 @@ static int got_program(at_peer *from, const at_frame *f) {
  * @param f     the message
  */
 static void got_piece(const at_peer *from, const at_frame *f) {
+    /* A piece from someone else, or when nothing is being sent, is ignored. */
     int result = fetch && from == sender ? at_fetch_got(fetch, f) : AT_FETCH_MORE;
     if (result == AT_FETCH_MORE) {
         return;
     }
+
+    /* The admin learns whether the program arrived whole; if it did, the
+     * servers are to have it. */
     at_line_answer((at_line){ NULL, sender }, AT_MSG_UPGRADE_RESULT, request, result == AT_FETCH_DONE ? NULL : "the program did not arrive in one piece");
     if (result == AT_FETCH_DONE) {
         at_log("upgrading the cluster to Atlas %s", loading->info.release);
@@ -446,6 +477,8 @@ static void give_piece(at_peer *to, const at_frame *f) {
  */
 int at_rollout_message(at_peer *p, const at_frame *f) {
     int admin = at_peer_role(p) == AT_ROLE_ADMIN;
+
+    /* An admin sends programs, and asks how the servers are doing. */
     if (f->type == AT_MSG_UPGRADE && admin) {
         return got_program(p, f);
     }
@@ -457,6 +490,8 @@ int at_rollout_message(at_peer *p, const at_frame *f) {
         send_servers(p, f);
         return 1;
     }
+
+    /* A server says what went wrong, and fetches the program. */
     if (f->type == AT_MSG_UPGRADE_RESULT && !admin) {
         return got_result(p, f);
     }
@@ -490,6 +525,9 @@ static void order(const at_rollout_server *s) {
     if (!wanted || at_encode_program(&b, &(*wanted)->info) != AT_OK) {
         return;
     }
+
+    /* The time that it has to come back counts from the first order, not
+     * from one that is repeated. */
     if (!is_busy(s->role, s->id)) {
         busy_since = uv_now(at_net_loop(host.net));
     }
@@ -497,6 +535,7 @@ static void order(const at_rollout_server *s) {
     busy_role = s->role;
     busy_peer = s->peer;
     snprintf(busy_id, sizeof busy_id, "%s", s->id);
+
     at_peer_send(s->peer, AT_MSG_UPGRADE, 0, &b);
     at_buf_free(&b);
 }
@@ -527,6 +566,9 @@ static void upgrade_us(void) {
     if (!wanted || same(&(*wanted)->info, at_install_self())) {
         return;
     }
+
+    /* From here on, what goes wrong is told as this master's; a program
+     * that did not work here before is not tried again. */
     busy_role = AT_ROLE_MASTER;
     snprintf(busy_id, sizeof busy_id, "%s", "that leads");
     if (at_install_refused(&(*wanted)->info)) {
@@ -541,6 +583,9 @@ static void upgrade_us(void) {
         remove(fresh); /* Windows does not rename over it */
         error = rename((*wanted)->path, fresh) == 0 ? NULL : "cannot write in the directory of the program";
     }
+
+    /* The updater does the rest, as on any other server; then this master
+     * starts again as the new program. */
     if (!error) {
         error = at_updater_install(&(*wanted)->info);
     }
@@ -570,14 +615,18 @@ static int turn(const at_rollout_server *s) {
 static void upgrade_next(const at_rollout_server *all, size_t n) {
     const at_rollout_server *next = NULL;
     int                      us   = 1; /* whether it is our turn */
+
+    /* The next one is the server that waits and whose turn comes first.
+     * This master is last, once no other is still busy. */
     for (size_t i = 0; i < n; i++) {
-        const at_rollout_server *s     = &all[i];
-        const at_program        *p     = program_of(s);
-        int                      state = state_of(s, p);
+        const at_rollout_server *s = &all[i];
+        const at_program        *p = program_of(s);
         if (s->us || !p) {
             continue;
         }
-        us = us && state != AT_SERVER_BUSY; /* it has come back, but is not ready yet */
+
+        int state = state_of(s, p);
+        us        = us && state != AT_SERVER_BUSY; /* it has come back, but is not ready yet */
         if (state == AT_SERVER_WAITS && (!next || turn(s) < turn(next))) {
             next = s;
         }
@@ -608,9 +657,12 @@ void at_rollout_tick(int leading) {
     size_t                   n    = 0;
     at_rollout_server       *all  = host.servers(&n);
     const at_rollout_server *that = NULL;
+
+    /* Find the server that is being upgraded, if it is still there. */
     for (size_t i = 0; i < n; i++) {
         that = is_busy(all[i].role, all[i].id) ? &all[i] : that;
     }
+
     if (busy) {
         watch_busy(that);
     } else {

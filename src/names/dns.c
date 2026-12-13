@@ -115,6 +115,8 @@ size_t at_dns_answer(uint8_t out[AT_DNS_ANSWER], const uint8_t *packet, const at
         put16(p, 0xc000 | AT_DNS_HEADER);
         put16(p + 2, AT_DNS_A);
         put16(p + 4, CLASS_IN);
+
+        /* The time to live in two halves, then the address and its length. */
         put16(p + 6, ttl >> 16);
         put16(p + 8, ttl);
         put16(p + 10, 4);

@@ -68,10 +68,11 @@ typedef struct {
  * @param s  the server
  */
 static void maybe_free(at_http *s) {
-    if (s->closed && !s->conns) {
-        at_tls_free(s->tls);
-        free(s);
+    if (!s->closed || s->conns) {
+        return;
     }
+    at_tls_free(s->tls);
+    free(s);
 }
 
 /**
@@ -155,6 +156,7 @@ static void send_raw(conn *c, uint8_t *data, size_t n, int answer) {
     w->data     = data;
     w->answer   = answer;
     w->req.data = w;
+
     if (c->closing || uv_write(&w->req, (uv_stream_t *)&c->tcp, &b, 1, on_sent) != 0) {
         free(data);
         free(w);
@@ -186,18 +188,21 @@ static const char *status_name(int status) {
         return "OK";
     case 302:
         return "Found";
+
     case 400:
         return "Bad Request";
     case 401:
         return "Unauthorized";
     case 403:
         return "Forbidden";
+
     case 404:
         return "Not Found";
     case 409:
         return "Conflict";
     case 429:
         return "Too Many Requests";
+
     default:
         return "Service Unavailable";
     }
@@ -213,6 +218,7 @@ static const char *status_name(int status) {
  * @param len      its length
  */
 void at_http_answer(at_http_request *r, int status, const char *type, const char *headers, const void *body, size_t len) {
+    /* The head, followed by the body. */
     conn    *c    = r->conn;
     size_t   size = 1024 + strlen(headers) + strlen(type) + len;
     uint8_t *all  = at_xcalloc(1, size);
@@ -225,6 +231,8 @@ void at_http_answer(at_http_request *r, int status, const char *type, const char
     c->asked   = 0;
     c->writing = 1;
     uv_timer_start(&c->timer, on_silence, SILENCE_MS, 0);
+
+    /* Without TLS the bytes go as they are; with it, they are encrypted. */
     if (!c->tls) {
         send_raw(c, all, len, 1);
         return;
@@ -269,6 +277,8 @@ static int on_begin(llhttp_t *p) {
     if (c->complete || c->asked || c->writing) {
         return -1;
     }
+
+    /* Nothing of the last request is left. */
     free(c->r.body);
     memset(&c->r, 0, sizeof c->r);
     c->r.conn  = c;
@@ -323,12 +333,15 @@ static int on_value(llhttp_t *p, const char *at, size_t n) {
     if (strcasecmp(c->name, "origin") == 0) {
         return add_text(c, r->origin, sizeof r->origin, at, n);
     }
+
     if (strcasecmp(c->name, "cookie") == 0) {
         return add_text(c, r->cookie, sizeof r->cookie, at, n);
     }
     if (strcasecmp(c->name, "x-atlas") == 0) {
         return add_text(c, r->mark, sizeof r->mark, at, n);
     }
+
+    /* Other headers are not kept, but they count. */
     c->head += n;
     return c->head > HEAD_MAX ? -1 : 0;
 }
@@ -357,6 +370,8 @@ static int on_body_part(llhttp_t *p, const char *at, size_t n) {
     if (r->len + n > BODY_MAX) {
         return -1;
     }
+
+    /* It always ends with a '\0', so that it can be read as text. */
     r->body = at_xrealloc(r->body, r->len + n + 1);
     memcpy(r->body + r->len, at, n);
     r->len += n;
@@ -436,6 +451,7 @@ static void decrypt(conn *c, const char *data, size_t n) {
         send_tls(c, 0);
     }
 
+    /* Once the handshake is done, the parser gets what has been decrypted. */
     while (c->secure > 0 && !c->closing) {
         uint8_t text[BUFFER];
         int     got = at_tls_read(c->tls, text, sizeof text);
@@ -448,6 +464,8 @@ static void decrypt(conn *c, const char *data, size_t n) {
             parse(c, (const char *)text, (size_t)got);
         }
     }
+
+    /* The handshake failed. */
     if (c->secure < 0) {
         hang_up(c);
     }
@@ -489,6 +507,7 @@ static void on_bytes(uv_stream_t *s, ssize_t n, const uv_buf_t *buf) {
             return;
         }
     }
+
     if (c->tls) {
         decrypt(c, buf->base, (size_t)n);
     } else {
@@ -506,6 +525,8 @@ static void on_visitor(uv_stream_t *listener, int status) {
     if (status < 0 || s->closing) {
         return;
     }
+
+    /* It stays in the list until both of its handles have closed. */
     conn *c    = at_xcalloc(1, sizeof *c);
     c->server  = s;
     c->next    = s->conns;
@@ -552,6 +573,8 @@ at_http *at_http_start(uv_loop_t *loop, const char *host, int port, at_tls *tls,
     at_http           *s = at_xcalloc(1, sizeof *s);
     s->tls               = tls;
     s->h                 = *h;
+
+    /* What llhttp calls as it reads a request. */
     llhttp_settings_init(&s->settings);
     s->settings.on_message_begin         = on_begin;
     s->settings.on_url                   = on_url;

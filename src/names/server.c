@@ -102,6 +102,8 @@ static void on_lookup_closed(uv_handle_t *h) {
     if (--l->handles) {
         return;
     }
+
+    /* Both have closed: take it out of the list. */
     lookup **at = &lookups;
     while (*at != l) {
         at = &(*at)->next;
@@ -116,11 +118,12 @@ static void on_lookup_closed(uv_handle_t *h) {
  * @param l  the lookup
  */
 static void end_lookup(lookup *l) {
-    if (!l->closing) {
-        l->closing = 1;
-        uv_close((uv_handle_t *)&l->udp, on_lookup_closed);
-        uv_close((uv_handle_t *)&l->timer, on_lookup_closed);
+    if (l->closing) {
+        return;
     }
+    l->closing = 1;
+    uv_close((uv_handle_t *)&l->udp, on_lookup_closed);
+    uv_close((uv_handle_t *)&l->timer, on_lookup_closed);
 }
 
 /**
@@ -156,10 +159,14 @@ static void on_answer(uv_udp_t *handle, ssize_t nread, const uv_buf_t *buf, cons
     lookup  *l    = handle->data;
     uint8_t *data = (uint8_t *)buf->base;
     if (nread >= (ssize_t)l->q.end && from && from->sa_family == AF_INET) {
+        /* Which of the servers sent it, if any. */
         size_t i = 0;
         while (i < host.nforward && !same((const struct sockaddr_in *)from, &host.forward[i])) {
             i++;
         }
+
+        /* It is the answer if it has our ID, is an answer, and repeats the
+         * question. The first one is passed on, with the asker's ID. */
         int right = memcmp(data, l->own_id, 2) == 0 && (data[2] & 0x80) && memcmp(data + AT_DNS_HEADER, l->packet + AT_DNS_HEADER, l->q.end - AT_DNS_HEADER) == 0;
         if (!l->closing && i < host.nforward && right) {
             memcpy(data, l->id, 2);
@@ -202,11 +209,14 @@ static void look_up(const struct sockaddr_in *from, const uint8_t *packet, size_
     if (!host.nforward || nlookups == LOOKUPS_MAX || goes_round(from, q)) {
         return;
     }
+
     lookup *l = at_xcalloc(1, sizeof *l);
     if (uv_udp_init(host.loop, &l->udp) != 0) {
         free(l);
         return;
     }
+
+    /* It stays in the list until both of its handles have closed. */
     uv_timer_init(host.loop, &l->timer);
     l->udp.data   = l;
     l->timer.data = l;
@@ -221,6 +231,10 @@ static void look_up(const struct sockaddr_in *from, const uint8_t *packet, size_
     l->q            = *q;
     l->server       = preferred;
     memcpy(l->packet, packet, len);
+
+    /* The servers get the question with a random ID of our own, so that
+     * someone who pretends to be one cannot guess it; the asker gets theirs
+     * back in the answer. */
     memcpy(l->id, packet, 2);
     memcpy(l->own_id, &random, 2);
     memcpy(l->packet, l->own_id, 2);
@@ -273,6 +287,8 @@ static void on_stream_closed(uv_handle_t *h) {
     if (--s->handles) {
         return;
     }
+
+    /* All have closed: take it out of the list. */
     stream **at = &streams;
     while (*at != s) {
         at = &(*at)->next;
@@ -327,11 +343,13 @@ static void on_sent(uv_write_t *req, int status) {
  * @param last  nonzero to close the stream then
  */
 static void send_bytes(stream *s, uv_tcp_t *to, const uint8_t *data, size_t len, int last) {
+    /* The bytes have to last until they are sent, so it sends a copy. */
     sending *w  = at_xcalloc(1, sizeof *w);
     w->data     = at_xcalloc(1, len);
     w->last     = last;
     w->req.data = w;
     memcpy(w->data, data, len);
+
     uv_buf_t b = uv_buf_init((char *)w->data, (unsigned)len);
     if (uv_write(&w->req, (uv_stream_t *)to, &b, 1, on_sent) != 0) {
         free(w->data);
@@ -384,6 +402,8 @@ static void handle_question(stream *s) {
     if (s->asked || s->len < 2 || (len <= QUESTION_MAX && s->len < len + 2)) {
         return;
     }
+
+    /* It is complete: whatever the client sends after it is ignored. */
     s->asked = 1;
     s->len   = len + 2;
     if (len > QUESTION_MAX || !at_dns_read(s->in + 2, len, &q)) {
@@ -398,6 +418,8 @@ static void handle_question(stream *s) {
         send_bytes(s, &s->client, out, size + 2, 1);
         return;
     }
+
+    /* Not about us: the client talks with a server that knows all other names. */
     s->connect.data = s;
     if (!host.nforward || uv_tcp_connect(&s->connect, &s->server, (const struct sockaddr *)&host.forward[preferred], on_server) != 0) {
         end_stream(s);
@@ -419,6 +441,7 @@ static void on_client_read(uv_stream_t *handle, ssize_t nread, const uv_buf_t *b
         size_t n    = (size_t)nread < room ? (size_t)nread : room;
         memcpy(s->in + s->len, buf->base, n);
         s->len += n;
+
         handle_question(s);
     }
     free(buf->base);
@@ -444,10 +467,13 @@ static void on_client(uv_stream_t *server, int status) {
     if (status < 0) {
         return;
     }
+
     stream *s = at_xcalloc(1, sizeof *s);
     uv_tcp_init(host.loop, &s->client);
     uv_tcp_init(host.loop, &s->server);
     uv_timer_init(host.loop, &s->timer);
+
+    /* It stays in the list until all three of its handles have closed. */
     s->client.data = s;
     s->server.data = s;
     s->timer.data  = s;

@@ -123,7 +123,7 @@ cannot happen: the masters do not change its version while one of them is away.
    cluster's `version` has, whoever sent it.
 3. If the old and the new cannot work side by side, raise the oldest one as well. Then
    `atlas upgrade` refuses the program, instead of breaking the cluster halfway. The same goes for
-   `FILE_VERSION` in `src/master/journal.c`.
+   `FILE_VERSION` in `src/master/state/journal.c`.
 4. Remove the old way after the next change. This is the only place where Atlas keeps one.
 5. Run `tools/test-upgrade.sh` with the previous version and the new one.
 

@@ -48,6 +48,7 @@ static int subject_part(const mbedtls_x509_crt *cert, const char *oid, size_t le
         if (n->oid.len != len || memcmp(n->oid.p, oid, len) != 0) {
             continue;
         }
+
         if (found++ || n->val.len > AT_TLS_NAME_MAX || memchr(n->val.p, '\0', n->val.len)) {
             return 0;
         }
@@ -110,12 +111,15 @@ int at_tls_check_signer(at_tls *t, const uint8_t *der, size_t len, const uint8_t
     uint32_t         flags = 0;
     mbedtls_x509_crt_init(&cert);
 
+    /* Dates do not count here: anything else that is wrong does. */
     int ok = mbedtls_x509_crt_parse_der(&cert, der, len) == 0;
     if (ok) {
         mbedtls_x509_crt_verify(&cert, &t->ca, NULL, NULL, &flags, NULL, NULL);
         ok = !(flags & ~dates) && read_names(&cert, who->role, who->id);
         ok = ok && mbedtls_pk_verify(&cert.pk, MBEDTLS_MD_SHA256, hash, 32, signature, sig_len) == 0;
     }
+
+    /* Its dates are only told. */
     if (ok) {
         int64_t expires = seconds_of(&cert.valid_to);
         who->made       = time_made(&cert);
@@ -190,6 +194,7 @@ static int check_own(at_tls *t, char *error, size_t size) {
         snprintf(error, size, "cert.pem is not valid: %s", why);
         return 0;
     }
+
     if (mbedtls_pk_check_pair(&t->cert.pk, &t->key) != 0) {
         snprintf(error, size, "key.pem does not belong to cert.pem");
         return 0;
@@ -431,21 +436,36 @@ void at_tls_feed(at_tls_session *s, const uint8_t *data, size_t n) {
 }
 
 /**
+ * Says in words what an error of mbedTLS means, for those that people meet.
+ * @param r  mbedTLS's error
+ * @return   the words, or NULL for any other error
+ */
+static const char *error_words(int r) {
+    if (r == MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE) {
+        return "the other side refused us; perhaps our certificate has expired or is of another cluster";
+    }
+    if (r == MBEDTLS_ERR_SSL_NO_CLIENT_CERTIFICATE) {
+        return "the other side has no certificate";
+    }
+    if (r == MBEDTLS_ERR_SSL_INVALID_RECORD) {
+        return "this is not TLS";
+    }
+    return NULL;
+}
+
+/**
  * Notes why a session failed.
  * @param s  the session
  * @param r  mbedTLS's error
  * @return   AT_TLS_FAIL
  */
 static int failed(at_tls_session *s, int r) {
-    uint32_t flags = mbedtls_ssl_get_verify_result(&s->ssl);
+    uint32_t    flags = mbedtls_ssl_get_verify_result(&s->ssl);
+    const char *words = error_words(r);
     if (flags != 0 && flags != UINT32_MAX) { /* the maximum: not checked yet */
         explain(s->error, sizeof s->error, flags);
-    } else if (r == MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE) {
-        snprintf(s->error, sizeof s->error, "the other side refused us; perhaps our certificate has expired or is of another cluster");
-    } else if (r == MBEDTLS_ERR_SSL_NO_CLIENT_CERTIFICATE) {
-        snprintf(s->error, sizeof s->error, "the other side has no certificate");
-    } else if (r == MBEDTLS_ERR_SSL_INVALID_RECORD) {
-        snprintf(s->error, sizeof s->error, "this is not TLS");
+    } else if (words) {
+        snprintf(s->error, sizeof s->error, "%s", words);
     } else {
         snprintf(s->error, sizeof s->error, "TLS error -0x%04x", (unsigned)-r);
     }

@@ -96,6 +96,7 @@ static void start_part(int i, const char *exe, char **args) {
         stopping    = 1;
         return;
     }
+
     running[i] = 1;
 }
 

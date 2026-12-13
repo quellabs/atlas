@@ -33,6 +33,10 @@ const char *at_updater_install(const at_program *p) {
     char       *fresh   = at_install_file(".new");
     int         present = at_install_present(p);
     const char *error   = NULL;
+
+    /* A program that is in place already needs no .new file; a new one has
+     * to run on this machine. Either way, what the leader said of it is
+     * saved. */
     if (present) {
         remove(fresh);
     } else if (!at_install_make_runnable(fresh)) {
@@ -42,6 +46,8 @@ const char *at_updater_install(const at_program *p) {
         error = "cannot write in the directory of the program";
     }
 
+    /* A program that cannot be used is removed; otherwise this part is to
+     * be started again as the new program. */
     if (error) {
         remove(fresh);
     } else {
@@ -60,10 +66,13 @@ const char *at_updater_install(const at_program *p) {
  * @return     NULL, or why not
  */
 static const char *refuse(const at_net *net, const at_program *p) {
-    const at_program *self = at_install_self();
     if (!at_program_signed(p, net)) {
         return "the new program is not signed by this cluster's CA";
     }
+
+    /* It has to be for this kind of machine, not older than ours, and not
+     * one that did not work here before. */
+    const at_program *self = at_install_self();
     if (strcmp(p->platform, self->platform) != 0) {
         return "the new program is for another kind of machine";
     }
@@ -115,12 +124,18 @@ static int ordered(const at_net *net, at_client *c, const at_frame *f) {
     if (at_decode_program(&arena, f->data, f->len, &coming) != AT_OK) {
         return give_up(c, "bad message from the master");
     }
+
+    /* The signature points into the message: it gets a copy of its own. */
     memcpy(signature, coming.signature, coming.signature_len);
-    coming.signature  = signature;
+    coming.signature = signature;
+
     const char *error = refuse(net, &coming);
     if (error) {
         return give_up(c, error);
     }
+
+    /* Another part of Atlas on this machine may have put it in place
+     * already; otherwise it is fetched from the leader. */
     if (at_install_present(&coming)) {
         return install(c);
     }

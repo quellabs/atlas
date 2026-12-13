@@ -196,6 +196,7 @@ void at_view_clear(at_view *v) {
         at_arena_free(&v->tasks[i]->arena);
         free(v->tasks[i]);
     }
+
     free(v->nodes);
     free(v->tasks);
     memset(v, 0, sizeof *v);

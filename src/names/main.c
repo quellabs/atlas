@@ -127,7 +127,10 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
     int       ok = 1;
     if (at_updater_message(net, c, f) == AT_UPDATER_RESTART) {
         at_net_stop(net);
-    } else if (f->type == AT_MSG_NODE) {
+        return;
+    }
+
+    if (f->type == AT_MSG_NODE) {
         ok = at_names_got_node(to, f);
     } else if (f->type == AT_MSG_TASK) {
         ok = at_names_got_task(to, f);
@@ -194,8 +197,9 @@ static void usage(void) {
            "       atlas manager names --create-config NAME ADDRESS --forward ADDRESS[,ADDRESS]...\n"
            "The first starts a DNS server, with the settings in FOLDER. Containers of workers that\n"
            "have its address as \"dns\" find a service at the name SERVICE.services.atlas. The\n"
-           "second makes such a folder, to copy to the server that has this ADDRESS.\n"
-           "\n"
+           "second makes such a folder, to copy to the server that has this ADDRESS.\n");
+
+    printf("\n"
            "  --listen IP       where it is asked for names: an address of this machine\n"
            "  --forward IP      the DNS server that knows all other names; may be repeated\n"
            "  --ttl SECS        how long programs may remember an answer; default 5\n"
@@ -203,6 +207,7 @@ static void usage(void) {
            "  --id ID           tells them apart; default names\n"
            "  --master ADDR     may be repeated; default 127.0.0.1:7400\n"
            "  --tls DIR         certificates; default $ATLAS_TLS\n");
+
     exit(0);
 }
 
@@ -220,6 +225,8 @@ static void read_address(const char *s, struct sockaddr_in *out) {
     if (len >= sizeof ip || (end && (*end || end == colon + 1)) || port < 1 || port > 65535) {
         at_misuse(HELP, "\"%s\" is not an IPv4 address", s);
     }
+
+    /* The address without the port. */
     memcpy(ip, s, len);
     ip[len] = '\0';
     if (uv_ip4_addr(ip, (int)port, out) != 0) {
@@ -251,16 +258,22 @@ static int read_option(const char *name, const char *value) {
     if (strcmp(name, "--listen") == 0) {
         listen_on = value;
         read_address(value, &server.listen);
-    } else if (strcmp(name, "--forward") == 0 && server.nforward < AT_DNS_FORWARD_MAX) {
-        read_address(value, &server.forward[server.nforward++]);
-    } else if (strcmp(name, "--ttl") == 0) {
-        ttl = read_seconds(value);
-    } else if (strcmp(name, "--stale") == 0) {
-        stale = read_seconds(value);
-    } else {
-        return 0;
+        return 1;
     }
-    return 1;
+    if (strcmp(name, "--forward") == 0 && server.nforward < AT_DNS_FORWARD_MAX) {
+        read_address(value, &server.forward[server.nforward++]);
+        return 1;
+    }
+
+    if (strcmp(name, "--ttl") == 0) {
+        ttl = read_seconds(value);
+        return 1;
+    }
+    if (strcmp(name, "--stale") == 0) {
+        stale = read_seconds(value);
+        return 1;
+    }
+    return 0;
 }
 
 /**
@@ -330,6 +343,7 @@ int at_names_main(int argc, char **argv) {
     at_dns_stop();
     at_client_stop(client);
     at_net_destroy(net);
+
     at_client_free(client);
     at_names_clear(&names);
     at_names_clear(&coming);

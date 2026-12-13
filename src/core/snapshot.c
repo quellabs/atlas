@@ -56,6 +56,29 @@ static void save_block(const at_stored_block *s, at_save_cb save, void *ctx) {
 }
 
 /**
+ * Saves the nodes, and then which of them have joined since a recovery and
+ * which an admin trusts.
+ * @param c     the cluster
+ * @param save  called with what to save
+ * @param ctx   passed to save
+ */
+static void save_nodes(const at_cluster *c, at_save_cb save, void *ctx) {
+    for (size_t i = 0; i < c->nnodes; i++) {
+        save_node(c->nodes[i], save, ctx);
+    }
+
+    for (size_t i = 0; i < c->nnodes; i++) {
+        const at_node *n = c->nodes[i];
+        if (n->joined) {
+            save(AT_SAVED_JOINED, n->id, 0, NULL, 0, ctx);
+        }
+        if (n->trusted_by[0]) {
+            save(AT_SAVED_TRUSTED, n->id, 0, (const uint8_t *)n->trusted_by, strlen(n->trusted_by), ctx);
+        }
+    }
+}
+
+/**
  * Saves everything in a cluster, as a number of parts.
  * @param c     the cluster
  * @param save  called with each part, in order
@@ -72,18 +95,11 @@ void at_cluster_save(const at_cluster *c, at_save_cb save, void *ctx) {
         uint8_t byte = (uint8_t)role;
         save(AT_SAVED_EPOCH, id, epoch, &byte, 1, ctx);
     }
-    for (size_t i = 0; i < c->nnodes; i++) {
-        save_node(c->nodes[i], save, ctx);
-    }
-    for (size_t i = 0; i < c->nnodes; i++) {
-        const at_node *n = c->nodes[i];
-        if (n->joined) {
-            save(AT_SAVED_JOINED, n->id, 0, NULL, 0, ctx);
-        }
-        if (n->trusted_by[0]) {
-            save(AT_SAVED_TRUSTED, n->id, 0, (const uint8_t *)n->trusted_by, strlen(n->trusted_by), ctx);
-        }
-    }
+
+    /* The nodes come before what refers to them: a part is loaded as it comes. */
+    save_nodes(c, save, ctx);
+
+    /* What recoveries have left. */
     if (c->chain.n) {
         save(AT_SAVED_CHAIN, "", 0, c->chain_data.data, c->chain_data.len, ctx);
     }
@@ -93,6 +109,7 @@ void at_cluster_save(const at_cluster *c, at_save_cb save, void *ctx) {
     if (c->history.len) {
         save(AT_SAVED_HISTORY, "", 0, c->history.data, c->history.len, ctx);
     }
+
     for (size_t i = 0; i < c->ntasks; i++) {
         save_task(c->tasks[i], save, ctx);
     }
@@ -100,12 +117,15 @@ void at_cluster_save(const at_cluster *c, at_save_cb save, void *ctx) {
         const at_stored_document *d = &c->documents[i];
         save(d->secret ? AT_SAVED_SECRET : AT_SAVED_DOCUMENT, d->name, 0, d->data, d->len, ctx);
     }
+
+    /* The certificates come before the blocks that refer to them. */
     for (size_t i = 0; i < c->ncerts; i++) {
         save(AT_SAVED_CERT, "", i, c->certs[i].data, c->certs[i].len, ctx);
     }
     for (size_t i = 0; i < c->nblocks; i++) {
         save_block(&c->blocks[i], save, ctx);
     }
+
     save(AT_SAVED_ENDED, "", c->ended, NULL, 0, ctx);
     save(AT_SAVED_REVISION, "", c->revision, NULL, 0, ctx);
 }
@@ -121,6 +141,7 @@ static int load_node(at_cluster *c, const uint8_t *data, size_t len) {
     at_arena     arena = { 0 };
     at_node_info m;
     int          ok = at_decode_node_info(&arena, data, len, &m) == AT_OK && !at_cluster_node(c, m.id);
+
     if (ok) {
         at_node *n = at_cluster_add_node(c, m.id, m.os, m.arch);
         n->status  = m.status;
@@ -128,6 +149,7 @@ static int load_node(at_cluster *c, const uint8_t *data, size_t len) {
         snprintf(n->address, sizeof n->address, "%s", m.address);
         at_cluster_set_volumes(n, m.volumes, m.nvolumes);
     }
+
     at_arena_free(&arena);
     return ok;
 }
@@ -159,9 +181,13 @@ static int load_task(at_cluster *c, const uint8_t *data, size_t len) {
     t->stop            = m.stop;
     t->health          = m.health;
     t->unseen          = m.unseen;
-    t->by_made         = m.by_made;
-    t->taken_over      = m.taken_over;
+
+    /* Whether it was taken over in a recovery, and with whose proof. */
+    t->by_made    = m.by_made;
+    t->taken_over = m.taken_over;
     snprintf(t->by, sizeof t->by, "%s", m.by);
+
+    /* A task that has ended gives its resources back. */
     at_cluster_load_state(t, m.state, m.message);
     at_arena_free(&arena);
     return 1;
@@ -267,43 +293,57 @@ static int load_history(at_cluster *c, const uint8_t *data, size_t len) {
  */
 int at_cluster_load(at_cluster *c, int kind, const char *id, uint64_t num, const uint8_t *data, size_t len) {
     uint64_t granted;
+
     switch (kind) {
+    /* Epochs, nodes and tasks. */
     case AT_SAVED_EPOCH:
         return len == 1 && num && at_fence_admit(c->fence, data[0], id, num, &granted) == AT_OK;
     case AT_SAVED_NODE:
         return load_node(c, data, len);
     case AT_SAVED_TASK:
         return load_task(c, data, len);
-    case AT_SAVED_ENDED:
-        c->ended = num;
-        return 1;
+
+    /* Texts. */
     case AT_SAVED_DOCUMENT:
         at_cluster_set_document(c, id, data, len);
         return 1;
     case AT_SAVED_SECRET:
         at_cluster_set_secret(c, id, data, len);
         return 1;
+
+    /* Blocked certificates. */
     case AT_SAVED_BLOCK:
         return load_block(c, data, len);
     case AT_SAVED_CERT:
         return load_cert(c, num, data, len);
+
+    /* How many tasks have ended so far: it orders their ends. */
+    case AT_SAVED_ENDED:
+        c->ended = num;
+        return 1;
+
+    /* The version of the state, and how many changes it has had. */
     case AT_SAVED_VERSION:
         at_cluster_set_version(c, num);
         return 1;
     case AT_SAVED_REVISION:
         c->revision = num;
         return 1;
+
+    /* A recovery, and what it has left. */
     case AT_SAVED_CHAIN:
         return at_cluster_set_chain(c, data, len);
     case AT_SAVED_RECOVERING:
         c->recovering = 1;
         return 1;
+
     case AT_SAVED_JOINED:
         return load_joined(c, id);
     case AT_SAVED_TRUSTED:
         return load_trusted(c, id, data, len);
     case AT_SAVED_HISTORY:
         return load_history(c, data, len);
+
     default:
         return 0;
     }
