@@ -1027,10 +1027,12 @@ void at_net_stop(at_net *net) {
     for (at_conn *c = net->conns; c; c = c->next) {
         conn_close(c, AT_CLOSE_SHUTDOWN);
     }
+
     for (listener *l = net->listeners; l; l = l->next) {
-        if (!uv_is_closing((uv_handle_t *)&l->tcp)) {
-            uv_close((uv_handle_t *)&l->tcp, on_listener_closed);
+        if (uv_is_closing((uv_handle_t *)&l->tcp)) {
+            continue;
         }
+        uv_close((uv_handle_t *)&l->tcp, on_listener_closed);
     }
     uv_close((uv_handle_t *)&net->sweep, on_sweep_closed);
     uv_stop(&net->loop);

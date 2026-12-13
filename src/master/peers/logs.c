@@ -75,10 +75,11 @@ int at_logs_pass(const char *node, const at_frame *f, at_arena *arena) {
     /* Whoever asked has the nonce that the worker answers to, and waits for
      * this node. */
     for (at_link *l = at_peers_first(); l; l = l->next) {
-        if (l->nonce == f->request_id && strcmp(l->logs_of, node) == 0) {
-            l->logs_of[0] = '\0';
-            at_peer_send(l->peer, AT_MSG_LOG, 0, &b);
+        if (l->nonce != f->request_id || strcmp(l->logs_of, node) != 0) {
+            continue;
         }
+        l->logs_of[0] = '\0';
+        at_peer_send(l->peer, AT_MSG_LOG, 0, &b);
     }
     at_buf_free(&b);
     return 1;

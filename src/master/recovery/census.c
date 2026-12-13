@@ -111,9 +111,10 @@ void at_heard_blocks(at_heard *h, at_tls *tls, const char *cluster, const at_buf
  */
 void at_heard_block_sets(const at_heard *h, at_arena *arena, at_block_set *out) {
     for (size_t i = 0; i < h->nblocks; i++) {
-        if (at_decode_block_set(arena, h->blocks[i].data, h->blocks[i].len, &out[i]) != AT_OK) {
-            memset(&out[i], 0, sizeof out[i]);
+        if (at_decode_block_set(arena, h->blocks[i].data, h->blocks[i].len, &out[i]) == AT_OK) {
+            continue;
         }
+        memset(&out[i], 0, sizeof out[i]);
     }
 }
 

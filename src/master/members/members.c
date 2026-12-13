@@ -321,8 +321,9 @@ void at_members_lead(int leading, void *ctx) {
     }
 
     for (const at_link *l = at_peers_first(); l; l = l->next) {
-        if (l->role != AT_ROLE_MASTER) {
-            at_peers_to_leader(l->peer);
+        if (l->role == AT_ROLE_MASTER) {
+            continue;
         }
+        at_peers_to_leader(l->peer);
     }
 }

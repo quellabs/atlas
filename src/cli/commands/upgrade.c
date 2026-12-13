@@ -182,9 +182,10 @@ static int follow(const at_server_list *m) {
 
     /* It is over: show the servers that are not up to date. */
     for (uint32_t i = 0; i < m->nservers; i++) {
-        if (m->servers[i].state != AT_SERVER_DONE) {
-            print_server(&m->servers[i], 0);
+        if (m->servers[i].state == AT_SERVER_DONE) {
+            continue;
         }
+        print_server(&m->servers[i], 0);
     }
     printf("The cluster runs Atlas %s.\n", program.info.release);
     return 0;

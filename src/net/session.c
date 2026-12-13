@@ -300,9 +300,10 @@ void at_server_set_masters(at_server *s, const at_master *list, uint32_t n) {
 
     /* Peers that are accepted already get the new list now. */
     for (at_peer *p = s->peers; p; p = p->next) {
-        if (p->state == P_READY) {
-            at_send(p->conn, AT_MSG_NEW_LIST, 0, b.data, b.len);
+        if (p->state != P_READY) {
+            continue;
         }
+        at_send(p->conn, AT_MSG_NEW_LIST, 0, b.data, b.len);
     }
 }
 
@@ -381,9 +382,10 @@ int at_peer_accept(at_peer *p, uint64_t epoch) {
     /* An older session of the same role and ID. */
     at_peer *older = NULL;
     for (at_peer *o = p->server->peers; o; o = o->next) { /* at most one is ready */
-        if (o->state == P_READY && o->role == p->role && strcmp(o->id, p->id) == 0) {
-            older = o;
+        if (o->state != P_READY || o->role != p->role || strcmp(o->id, p->id) != 0) {
+            continue;
         }
+        older = o;
     }
 
     /* The session with the newer epoch stays. */
@@ -650,9 +652,10 @@ static void use_masters(at_client *c) {
     /* The cluster's list first, as far as we may connect to them. */
     size_t n = 0;
     for (uint32_t i = 0; i < c->instance.nmasters; i++) {
-        if (at_addr_allowed(c->net, c->instance.masters[i])) {
-            strcpy(c->masters[n++], c->instance.masters[i]);
+        if (!at_addr_allowed(c->net, c->instance.masters[i])) {
+            continue;
         }
+        strcpy(c->masters[n++], c->instance.masters[i]);
     }
 
     /* Then those in our options that it does not have. */

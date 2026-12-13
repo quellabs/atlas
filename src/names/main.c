@@ -301,9 +301,10 @@ static void parse_args(int argc, char **argv, const char **masters, at_client_op
         at_misuse(HELP, "it needs --listen, where it is asked for names, and --forward, for names that are not of the cluster");
     }
     for (size_t i = 0; i < server.nforward; i++) {
-        if (memcmp(&server.forward[i].sin_addr, &server.listen.sin_addr, sizeof server.listen.sin_addr) == 0 && server.forward[i].sin_port == server.listen.sin_port) {
-            at_misuse(HELP, "--forward is the address of this server itself");
+        if (memcmp(&server.forward[i].sin_addr, &server.listen.sin_addr, sizeof server.listen.sin_addr) != 0 || server.forward[i].sin_port != server.listen.sin_port) {
+            continue;
         }
+        at_misuse(HELP, "--forward is the address of this server itself");
     }
     at_manager_options(HELP, o, masters, id);
 }

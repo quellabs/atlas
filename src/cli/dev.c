@@ -23,9 +23,10 @@ static int          exit_status;
 static void stop_parts(void) {
     stopping = 1;
     for (int i = 0; i < PARTS; i++) {
-        if (running[i]) {
-            uv_process_kill(&parts[i], SIGTERM);
+        if (!running[i]) {
+            continue;
         }
+        uv_process_kill(&parts[i], SIGTERM);
     }
 }
 

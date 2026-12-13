@@ -174,9 +174,10 @@ static const at_command *parse_command(int argc, char **argv) {
     }
 
     for (size_t i = 0; i < sizeof commands / sizeof *commands; i++) {
-        if (strcmp(argv[0], commands[i]) == 0) {
-            at_misuse(AT_HELP, "that is not how to use atlas %s", argv[0]);
+        if (strcmp(argv[0], commands[i]) != 0) {
+            continue;
         }
+        at_misuse(AT_HELP, "that is not how to use atlas %s", argv[0]);
     }
     at_misuse(AT_HELP, "there is no command %s", argv[0]);
 }

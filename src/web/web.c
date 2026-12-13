@@ -584,9 +584,10 @@ static void on_gone(at_http_request *r) {
         saving = NULL;
     }
     for (size_t i = 0; i < nlogs; i++) {
-        if (logs[i].r == r) {
-            logs[i].r = NULL;
+        if (logs[i].r != r) {
+            continue;
         }
+        logs[i].r = NULL;
     }
 }
 

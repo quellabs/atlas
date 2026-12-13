@@ -203,9 +203,10 @@ void at_managers_list(const at_link *l, const at_frame *f) {
 
     /* All that have ever connected are there; and some only have a text. */
     for (size_t i = 0; at_fence_get(c->fence, i, &role, &id, &epoch); i++) {
-        if (role == AT_ROLE_MANAGER) {
-            add_manager(&list, id);
+        if (role != AT_ROLE_MANAGER) {
+            continue;
         }
+        add_manager(&list, id);
     }
     for (size_t i = 0; i < c->ndocuments; i++) {
         id = c->documents[i].name;

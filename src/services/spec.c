@@ -38,10 +38,11 @@ static uint32_t hash_text(uint32_t hash, const char *s) {
 static uint32_t hash_more(uint32_t hash, const at_task *t) {
     char number[64];
     for (uint32_t i = 0; i < t->nports; i++) {
-        if (t->ports[i].local) {
-            snprintf(number, sizeof number, "local %u/%u", (unsigned)t->ports[i].host, (unsigned)t->ports[i].protocol);
-            hash = hash_text(hash, number);
+        if (!t->ports[i].local) {
+            continue;
         }
+        snprintf(number, sizeof number, "local %u/%u", (unsigned)t->ports[i].host, (unsigned)t->ports[i].protocol);
+        hash = hash_text(hash, number);
     }
 
     for (uint32_t i = 0; i < t->nmounts; i++) {

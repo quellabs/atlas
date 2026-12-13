@@ -115,10 +115,11 @@ static void refuse_blocked(at_link *l) {
 size_t at_peers_disconnect_blocked(void) {
     size_t n = 0;
     for (at_link *l = links; l; l = l->next) {
-        if (!l->blocked && at_peers_is_blocked(at_peer_conn(l->peer), NULL)) {
-            refuse_blocked(l);
-            n++;
+        if (l->blocked || !at_peers_is_blocked(at_peer_conn(l->peer), NULL)) {
+            continue;
         }
+        refuse_blocked(l);
+        n++;
     }
 
     if (at_master_replica()) {

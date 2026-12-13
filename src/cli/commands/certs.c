@@ -172,10 +172,12 @@ static int print_blocks(const at_frame *f) {
     printf("Times are in UTC.\n");
     printf("%-20s %-10s %-20s %-20s %-20s %s\n", "ID", "", "IF MADE UNTIL", "DONE AT", "BY", "WITH A CERTIFICATE MADE AT");
     for (uint32_t i = 0; i < list.nblocks; i++) {
-        if (show_all || (list.blocks[i].blocked && is_last(&list, i))) {
-            print_block(&list.blocks[i]);
+        if (!show_all && (!list.blocks[i].blocked || !is_last(&list, i))) {
+            continue;
         }
+        print_block(&list.blocks[i]);
     }
+
     at_arena_free(&arena);
     at_admin_finish(0);
     return 1;

@@ -300,9 +300,10 @@ int at_instance_set_masters(at_instance *in, const at_master *list, uint32_t n) 
     char     (*now)[AT_ADDR_MAX + 1] = at_xcalloc(n + 1, sizeof *now);
     uint32_t count                   = 0;
     for (uint32_t i = 0; i < n && i < AT_MAX_MASTERS; i++) {
-        if (list[i].addr && strlen(list[i].addr) <= AT_ADDR_MAX) {
-            strcpy(now[count++], list[i].addr);
+        if (!list[i].addr || strlen(list[i].addr) > AT_ADDR_MAX) {
+            continue;
         }
+        strcpy(now[count++], list[i].addr);
     }
 
     int changed = count != in->nmasters || (count && memcmp(now, in->masters, count * sizeof *now) != 0);
