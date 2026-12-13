@@ -79,9 +79,10 @@ static int encode_recovery(at_buf *b) {
  */
 static void tell_watchers(uint16_t type, const at_buf *b) {
     for (const at_link *l = at_peers_first(); l; l = l->next) {
-        if (l->watching) {
-            at_peer_send(l->peer, type, 0, b);
+        if (!l->watching) {
+            continue;
         }
+        at_peer_send(l->peer, type, 0, b);
     }
 }
 
@@ -133,14 +134,17 @@ static void send_snapshot(at_peer *p) {
     const at_cluster *c = at_master_cluster();
     at_buf            b = { 0 };
     for (size_t i = 0; i < c->nnodes; i++) {
-        if (encode_node(&b, c->nodes[i])) {
-            at_peer_send(p, AT_MSG_NODE, 0, &b);
+        if (!encode_node(&b, c->nodes[i])) {
+            continue;
         }
+        at_peer_send(p, AT_MSG_NODE, 0, &b);
     }
+
     for (size_t i = 0; i < c->ntasks; i++) {
-        if (encode_task(&b, c->tasks[i])) {
-            at_peer_send(p, AT_MSG_TASK, 0, &b);
+        if (!encode_task(&b, c->tasks[i])) {
+            continue;
         }
+        at_peer_send(p, AT_MSG_TASK, 0, &b);
     }
 
     if (encode_recovery(&b)) {

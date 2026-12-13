@@ -119,9 +119,10 @@ static at_rollout_server *list_servers(size_t *n) {
         all[(*n)++]      = (at_rollout_server){ AT_ROLE_WORKER, c->nodes[i]->id, l ? l->peer : NULL, 0, l && l->worker.reported };
     }
     for (const at_link *l = at_peers_first(); l; l = l->next) {
-        if (l->role == AT_ROLE_MANAGER && at_peers_accepted(l)) {
-            all[(*n)++] = (at_rollout_server){ AT_ROLE_MANAGER, at_peer_id(l->peer), l->peer, 0, 1 };
+        if (l->role != AT_ROLE_MANAGER || !at_peers_accepted(l)) {
+            continue;
         }
+        all[(*n)++] = (at_rollout_server){ AT_ROLE_MANAGER, at_peer_id(l->peer), l->peer, 0, 1 };
     }
     return all;
 }

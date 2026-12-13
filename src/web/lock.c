@@ -199,8 +199,9 @@ int at_lock_check(const char *token, uint64_t now) {
  */
 void at_lock_close(const char *token) {
     for (size_t i = 0; i < LOGINS_MAX; i++) {
-        if (strcmp(logins[i].token, token) == 0) {
-            memset(&logins[i], 0, sizeof logins[i]);
+        if (strcmp(logins[i].token, token) != 0) {
+            continue;
         }
+        memset(&logins[i], 0, sizeof logins[i]);
     }
 }

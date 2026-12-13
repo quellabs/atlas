@@ -16,7 +16,8 @@ Rules checked (numbers as in CLAUDE.md):
      line between the description and the tags
   6  a paragraph inside a function has at most 8 lines of code; lines with
      only a brace, comments and the lines of an initializer do not count
-  8  no else after a block that ends in return, continue or break
+  8  no else after a block that ends in return, continue or break; a loop
+     whose whole body is one if skips with continue instead
 """
 import os
 import re
@@ -281,6 +282,41 @@ def check_early_return(path, lines):
     return ['%s:%d: %s' % (path, line, msg) for line, msg in problems]
 
 
+def block_end(code, start):
+    """Returns the line that closes the block whose opening brace is on line
+    start or on one of the lines after it, or None."""
+    depth, opened = 0, False
+    for i in range(start, len(code)):
+        depth += code[i].count('{') - code[i].count('}')
+        opened = opened or '{' in code[i]
+        if opened and depth <= 0:
+            return i
+    return None
+
+
+def check_loop_skips(path, lines):
+    """Rule 8: a loop skips with continue rather than wrapping its whole body
+    in an if."""
+    code, problems = code_lines(lines), []
+    for i, c in enumerate(code):
+        if not re.match(r'\s*(for|while)\s*\(.*\{\s*$', c):
+            continue
+        end = block_end(code, i)
+        body = [k for k in range(i + 1, end or i) if code[k].strip()]
+        if not body or not re.match(r'\s*if\s*\(', code[body[0]]):
+            continue
+
+        # The if closes where the loop does, and has no else. One that ends by
+        # leaving the loop, as a search does, is fine.
+        if_end = block_end(code, body[0])
+        inside = [code[k].strip() for k in body[1:-1]]
+        leaves = inside and re.match(r'(return|break)\b', inside[-1])
+        has_else = any(re.match(r'\}\s*else\b', code[k].strip()) for k in body[1:])
+        if if_end is not None and if_end == body[-1] and code[if_end].strip() == '}' and not leaves and not has_else:
+            problems.append((body[0] + 1, "the loop's whole body is an 'if': skip with 'continue' at the top instead"))
+    return ['%s:%d: %s' % (path, line, msg) for line, msg in problems]
+
+
 def main():
     roots = sys.argv[1:] or ['src']
     problems = []
@@ -295,6 +331,7 @@ def main():
                     problems += check_docblocks(path, lines)
                     problems += check_paragraphs(path, lines)
                     problems += check_early_return(path, lines)
+                    problems += check_loop_skips(path, lines)
     for p in problems:
         print(p)
     if problems:

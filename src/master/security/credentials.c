@@ -217,8 +217,9 @@ int at_credentials_give(const at_link *l, const at_frame *f, at_arena *arena) {
  */
 void at_credentials_worker_gone(const char *node) {
     for (at_link *l = at_peers_first(); l && !at_master_stopping(); l = l->next) {
-        if (strcmp(l->admin.login_node, node) == 0) {
-            answer_login(l, 0, "the machine that was checking it has gone; try again");
+        if (strcmp(l->admin.login_node, node) != 0) {
+            continue;
         }
+        answer_login(l, 0, "the machine that was checking it has gone; try again");
     }
 }

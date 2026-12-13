@@ -141,9 +141,10 @@ int at_block_check(at_tls *tls, const char *cluster, const at_block *b, const at
 int at_block_set_blocks(const at_block_set *s, const char *id, uint64_t made) {
     const at_block *last = NULL;
     for (uint32_t i = 0; i < s->nblocks; i++) {
-        if (strcmp(s->blocks[i].id, id) == 0) {
-            last = &s->blocks[i];
+        if (strcmp(s->blocks[i].id, id) != 0) {
+            continue;
         }
+        last = &s->blocks[i];
     }
     return last && last->blocked && last->until >= made;
 }

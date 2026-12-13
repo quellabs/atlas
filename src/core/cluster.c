@@ -578,6 +578,23 @@ void at_cluster_node_down(at_cluster *c, const char *id) {
 }
 
 /**
+ * Makes the tasks of a node lost, and tells that the node has changed. Tasks
+ * that have ended stay as they are: set_state does not move them.
+ * @param c    the cluster
+ * @param n    the node
+ * @param why  the message of each task
+ */
+static void lose_tasks(at_cluster *c, const at_node *n, const char *why) {
+    for (size_t i = 0; i < c->ntasks; i++) {
+        if (c->tasks[i]->node != n) {
+            continue;
+        }
+        set_state(c, c->tasks[i], AT_TASK_LOST, -1, why);
+    }
+    node_changed(c, n);
+}
+
+/**
  * Gives up on a node, if it is still disconnected. Its tasks are lost.
  * @param c   the cluster
  * @param id  its ID
@@ -588,12 +605,7 @@ void at_cluster_node_lost(at_cluster *c, const char *id) {
         return;
     }
     n->status = AT_NODE_LOST;
-    for (size_t i = 0; i < c->ntasks; i++) {
-        if (c->tasks[i]->node == n) {
-            set_state(c, c->tasks[i], AT_TASK_LOST, -1, "the node was lost");
-        }
-    }
-    node_changed(c, n);
+    lose_tasks(c, n, "the node was lost");
 }
 
 /**
@@ -613,12 +625,7 @@ int at_cluster_remove_node(at_cluster *c, const char *id) {
 
     n->status        = AT_NODE_REMOVED;
     n->trusted_by[0] = 0;
-    for (size_t i = 0; i < c->ntasks; i++) {
-        if (c->tasks[i]->node == n) {
-            set_state(c, c->tasks[i], AT_TASK_LOST, -1, "the node was removed");
-        }
-    }
-    node_changed(c, n);
+    lose_tasks(c, n, "the node was removed");
     return 1;
 }
 

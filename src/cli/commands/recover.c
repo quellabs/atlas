@@ -176,10 +176,11 @@ static void print_history(const at_census *m) {
     size_t blocked = 0;
     printf("\nIt starts from %u blocks of certificates that workers and its journal kept. Blocked:", (unsigned)m->records);
     for (uint32_t i = 0; i < m->history.nblocks; i++) {
-        if (m->history.blocks[i].blocked) {
-            printf(" %s", m->history.blocks[i].id);
-            blocked++;
+        if (!m->history.blocks[i].blocked) {
+            continue;
         }
+        printf(" %s", m->history.blocks[i].id);
+        blocked++;
     }
     printf("%s\n", blocked ? "" : " none");
 }
@@ -266,9 +267,10 @@ static void got_change(const at_frame *f) {
     if (f->type == AT_MSG_SYNCED) {
         synced = 1;
         for (size_t i = 0; i < view.nnodes; i++) {
-            if (view.nodes[i]->info.status == AT_NODE_UP) {
-                print_up(view.nodes[i]);
+            if (view.nodes[i]->info.status != AT_NODE_UP) {
+                continue;
             }
+            print_up(view.nodes[i]);
         }
         return;
     }

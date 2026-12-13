@@ -174,10 +174,11 @@ static void use_list(at_raft *r) {
 
         /* What we knew of it before is kept. */
         for (size_t k = 0; k < nold; k++) {
-            if (strcmp(old[k].id, p->id) == 0) {
-                *p = old[k];
-                memset(&old[k], 0, sizeof old[k]);
+            if (strcmp(old[k].id, p->id) != 0) {
+                continue;
             }
+            *p = old[k];
+            memset(&old[k], 0, sizeof old[k]);
         }
     }
 

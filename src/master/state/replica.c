@@ -1064,9 +1064,10 @@ void at_replica_compact(at_replica *r) {
  */
 void at_replica_check_links(at_replica *r) {
     for (link *l = r->links; l; l = l->next) {
-        if (l->ready && r->h.blocked(at_client_conn(l->client), r->ctx)) {
-            refuse_link(l);
+        if (!l->ready || !r->h.blocked(at_client_conn(l->client), r->ctx)) {
+            continue;
         }
+        refuse_link(l);
     }
 }
 
