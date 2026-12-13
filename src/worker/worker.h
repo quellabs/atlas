@@ -34,13 +34,10 @@ at_net             *at_worker_net(void);
 struct uv_loop_s   *at_worker_loop(void);
 at_docker          *at_worker_docker(void);
 const char         *at_worker_cluster(void);
-/* The session exists before anything can send to the masters: messages from
- * them arrive through it, and the poll starts after it. Only shutdown can come
- * before it. */
-at_client *at_worker_client(void);
-void       at_worker_set_client(at_client *c);
-void       at_worker_stop(void);
-void       at_worker_fail(void);
-int        at_worker_status(void);
+at_client          *at_worker_client(void);
+void                at_worker_set_client(at_client *c);
+void                at_worker_stop(void);
+void                at_worker_fail(void);
+int                 at_worker_status(void);
 
 #endif

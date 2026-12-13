@@ -1,8 +1,3 @@
-/* atlas recover: makes a master lead a cluster whose masters are lost, as a
- * new instance of it, with a statement that the CA signs. See
- * docs/recovery.md.
- *
- *   census -> the person confirms -> RECOVER -> nodes report -> Enter -> RECOVERED */
 #include "cli/commands/recover.h"
 #include "cli/ask.h"
 

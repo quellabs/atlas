@@ -108,9 +108,10 @@ void at_pull_ask_login(at_worker_task *t) {
  */
 void at_pull_ask_again(void) {
     for (at_worker_task *t = at_tasks_first(); t; t = t->next) {
-        if (t->login_id) {
-            at_pull_ask_login(t);
+        if (!t->login_id) {
+            continue;
         }
+        at_pull_ask_login(t);
     }
 }
 

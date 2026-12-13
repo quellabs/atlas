@@ -37,9 +37,10 @@ void at_managers_tell_result(const char *owner, uint64_t epoch, const at_claim_r
     for (const at_link *l = at_peers_first(); l; l = l->next) {
         int theirs = epoch == 0 ? l->role == AT_ROLE_ADMIN
                                 : l->role == AT_ROLE_MANAGER && at_peer_epoch(l->peer) == epoch && strcmp(at_peer_id(l->peer), owner) == 0;
-        if (theirs) {
-            at_peer_send(l->peer, AT_MSG_CLAIM_RESULT, result->seq, &b);
+        if (!theirs) {
+            continue;
         }
+        at_peer_send(l->peer, AT_MSG_CLAIM_RESULT, result->seq, &b);
     }
     at_buf_free(&b);
 }

@@ -11,6 +11,7 @@
 #include "master/members/members.h"
 #include "master/members/version.h"
 #include "master/peers/peers.h"
+#include "master/peers/workers.h"
 #include "master/security/logins.h"
 #include "master/state/apply.h"
 #include "upgrade/install.h"
@@ -28,23 +29,6 @@ static const char *tls_dir;
 static uint64_t    lost_ms = 60000;
 
 /**
- * Declares nodes lost that have been disconnected for too long.
- * @param now  the time
- */
-static void find_lost(uint64_t now) {
-    const at_cluster *c = at_master_cluster();
-    for (size_t i = 0; i < c->nnodes; i++) {
-        at_node *n = c->nodes[i];
-        if (n->status != AT_NODE_DOWN || now - n->down_since < lost_ms) {
-            continue;
-        }
-        n->down_since = now; /* ask once */
-        at_log("node %s is lost", n->id);
-        at_master_commit(R_NODE_LOST, n->id, 0, NULL, 0);
-    }
-}
-
-/**
  * Called every second.
  * @param timer  the timer
  */
@@ -54,7 +38,7 @@ static void on_second(uv_timer_t *timer) {
         at_keeper_ready();
     }
     if (leading) {
-        find_lost(uv_now(timer->loop));
+        at_workers_find_lost(uv_now(timer->loop), lost_ms);
         at_version_raise(uv_now(timer->loop));
     }
     at_rollout_tick(leading);

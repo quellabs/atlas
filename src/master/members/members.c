@@ -109,9 +109,10 @@ void at_members_committed(uint64_t index, void *ctx) {
     (void)ctx;
     at_members_tell();
     for (at_link *l = at_peers_first(); l; l = l->next) {
-        if (l->admin.change == index) {
-            answer_change(l, NULL);
+        if (l->admin.change != index) {
+            continue;
         }
+        answer_change(l, NULL);
     }
 }
 
@@ -125,9 +126,10 @@ void at_members_send(const char *id, const at_buf *b, void *ctx) {
     (void)ctx;
     /* While it reconnects, it may have two sessions. */
     for (const at_link *l = at_peers_first(); l; l = l->next) {
-        if (l->role == AT_ROLE_MASTER && at_peers_accepted(l) && strcmp(at_peer_id(l->peer), id) == 0) {
-            at_peer_send(l->peer, AT_MSG_RAFT, 0, b);
+        if (l->role != AT_ROLE_MASTER || !at_peers_accepted(l) || strcmp(at_peer_id(l->peer), id) != 0) {
+            continue;
         }
+        at_peer_send(l->peer, AT_MSG_RAFT, 0, b);
     }
 }
 

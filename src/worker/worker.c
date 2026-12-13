@@ -107,7 +107,9 @@ const char *at_worker_cluster(void) {
 }
 
 /**
- * Tells the session with the masters. See worker.h for when it exists.
+ * Tells the session with the masters. It exists before anything can send to
+ * the masters: messages from them arrive through it, and the poll starts after
+ * it. Only shutdown can come before it.
  * @return  the session, or NULL before it has started
  */
 at_client *at_worker_client(void) {

@@ -195,3 +195,22 @@ int at_workers_message(at_link *l, const at_frame *f, at_arena *arena) {
         return 0;
     }
 }
+
+/**
+ * Declares nodes lost whose worker has been disconnected for too long. The
+ * leader does this; the others follow the journal.
+ * @param now      the time
+ * @param lost_ms  how long is too long, in milliseconds (--lost-after)
+ */
+void at_workers_find_lost(uint64_t now, uint64_t lost_ms) {
+    const at_cluster *c = at_master_cluster();
+    for (size_t i = 0; i < c->nnodes; i++) {
+        at_node *n = c->nodes[i];
+        if (n->status != AT_NODE_DOWN || now - n->down_since < lost_ms) {
+            continue;
+        }
+        n->down_since = now; /* ask once */
+        at_log("node %s is lost", n->id);
+        at_master_commit(R_NODE_LOST, n->id, 0, NULL, 0);
+    }
+}
