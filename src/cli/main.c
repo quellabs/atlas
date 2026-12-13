@@ -4,6 +4,8 @@
 #include "atlas/state.h"
 #include "atlas/tls.h"
 #include "cli/init.h"
+#include "cli/ask.h"
+#include "cli/recover.h"
 #include "cli/config.h"
 #include "cli/create.h"
 #include "cli/files.h"
@@ -12,8 +14,10 @@
 #include "cli/progress.h"
 #include "cli/settings.h"
 #include "cli/upgrade.h"
+#include "core/json.h"
 #include "core/util.h"
 #include "core/view.h"
+#include "net/block.h"
 #include "net/instance.h"
 #include "services/edit.h"
 #include "upgrade/install.h"
@@ -47,6 +51,7 @@ static enum {
     MASTERS,
     REMOVE_MASTER,
     REMOVE_NODE,
+    TRUST_NODE,
     MANAGERS,
     REMOVE_MANAGER,
     BLOCK,
@@ -101,7 +106,6 @@ static size_t               nlog_tasks, log_next;
 
 /**
  * Ends the program.
- *
  * @param code  the exit status
  */
 static void finish(int code) {
@@ -112,19 +116,7 @@ static void finish(int code) {
 /* ---- what the master told us ---- */
 
 /**
- * Names a node's status.
- *
- * @param s  an at_node_status
- * @return   the name
- */
-static const char *node_status_name(int s) {
-    static const char *const names[] = { "", "up", "down", "lost", "removed" };
-    return s >= AT_NODE_UP && s <= AT_NODE_REMOVED ? names[s] : "";
-}
-
-/**
  * Prints the state a task is in.
- *
  * @param t  the task
  */
 static void print_state(const at_task_info *t) {
@@ -142,7 +134,6 @@ static void print_state(const at_task_info *t) {
 /**
  * Ends the program if that is what it was waiting for: the task to run, or to
  * stop, has got there.
- *
  * @param t  the task
  */
 static void check_task(const at_task_info *t) {
@@ -166,7 +157,6 @@ static void check_task(const at_task_info *t) {
 /**
  * Remembers what the master says about a task, and checks whether it is what
  * we were waiting for.
- *
  * @param f  the message
  */
 static void got_task(const at_frame *f) {
@@ -187,7 +177,6 @@ static void got_task(const at_frame *f) {
 
 /**
  * Prints which ports of a node are taken, as a column.
- *
  * @param n  the node
  */
 static void print_ports(const at_node_info *n) {
@@ -215,7 +204,7 @@ static void print_nodes(void) {
         snprintf(cpu, sizeof cpu, "%.2f / %.2f", n->used.cpu_milli / 1000.0, n->total.cpu_milli / 1000.0);
         snprintf(memory, sizeof memory, "%llu / %llu", (unsigned long long)(n->used.memory >> 20),
                  (unsigned long long)(n->total.memory >> 20));
-        printf("%-20s %-6s %-14s %15s %21s  ", n->id, node_status_name(n->status), platform, cpu, memory);
+        printf("%-20s %-6s %-14s %15s %21s  ", n->id, at_node_status_word(n->status), platform, cpu, memory);
         print_ports(n);
         for (uint32_t k = 0; k < n->nvolumes; k++) {
             printf(" %s", n->volumes[k]);
@@ -226,7 +215,6 @@ static void print_nodes(void) {
 
 /**
  * Names the health of a task.
- *
  * @param health  an at_health
  * @return        the name, or "" if it has no health check
  */
@@ -249,7 +237,9 @@ static void print_tasks(void) {
         }
         char name[2 * AT_ID_MAX + 2], detail[AT_TEXT_MAX + 32] = "";
         snprintf(name, sizeof name, "%s/%s", t->status.task.owner, t->status.task.id);
-        if (t->status.state == AT_TASK_EXITED) {
+        if (t->doubtful) {
+            snprintf(detail, sizeof detail, "warning: the master that signed it was blocked after the recovery; look at it");
+        } else if (t->status.state == AT_TASK_EXITED) {
             snprintf(detail, sizeof detail, "code %d%s%s", t->status.exit_code, *t->status.message ? ", " : "", t->status.message);
         } else if (t->status.state == AT_TASK_RUNNING) {
             snprintf(detail, sizeof detail, "%s", health_name(t->status.health));
@@ -268,7 +258,6 @@ static void print_tasks(void) {
 /**
  * Chooses where to run a task: the connected node with the most free memory
  * that has room for it. This is the supervisor.
- *
  * @return  the node's ID, or NULL if it fits nowhere
  */
 static const char *choose_node(void) {
@@ -316,7 +305,6 @@ static void send_claim(void) {
 
 /**
  * Handles the answer to our claim.
- *
  * @param f  the message
  */
 static void got_result(const at_frame *f) {
@@ -352,7 +340,6 @@ static void send_stop(void) {
 
 /**
  * Prints the masters.
- *
  * @param f  the message with the list
  */
 static void print_masters(const at_frame *f) {
@@ -374,7 +361,6 @@ static void print_masters(const at_frame *f) {
 
 /**
  * Reads how something went. Exits if the message is not valid.
- *
  * @param f      the message
  * @param arena  owns what is read
  * @return       how it went
@@ -389,7 +375,6 @@ static at_master_result read_result(const at_frame *f, at_arena *arena) {
 
 /**
  * Handles the answer to that.
- *
  * @param f  the message
  */
 static void got_master_result(const at_frame *f) {
@@ -409,7 +394,6 @@ static void got_master_result(const at_frame *f) {
 /**
  * Sends a message about the services' description. It goes along only when it
  * is to be stored.
- *
  * @param type  the message type
  */
 static void send_document(uint16_t type) {
@@ -435,7 +419,6 @@ static void watch_services(void) {
 
 /**
  * Handles the answer to whether the supervisor is connected.
- *
  * @param f  the message
  */
 static void got_supervisor(const at_frame *f) {
@@ -450,7 +433,6 @@ static void got_supervisor(const at_frame *f) {
 
 /**
  * Looks how the deploy is going, until all is well or something is stuck.
- *
  * @param timer  the timer
  */
 static void on_progress(uv_timer_t *timer) {
@@ -475,7 +457,6 @@ static void on_progress(uv_timer_t *timer) {
 /**
  * Deploys, now that we know what was deployed before: not if someone has
  * changed that on the web page.
- *
  * @param f  the message with it
  */
 static void deploy_over(const at_frame *f) {
@@ -510,7 +491,6 @@ static void start_deploy(void) {
 
 /**
  * Handles the answer to a login, and goes on with the deploy if it was stored.
- *
  * @param f  the message
  */
 static void got_login(const at_frame *f) {
@@ -541,7 +521,6 @@ static void send_password(void) {
 
 /**
  * Handles whether the password has been stored.
- *
  * @param f  the message
  */
 static void got_password(const at_frame *f) {
@@ -584,7 +563,6 @@ static void note_ended(void) {
 
 /**
  * Remembers which services were deployed.
- *
  * @param f  the message with their description
  */
 static void got_services(const at_frame *f) {
@@ -603,7 +581,6 @@ static void got_services(const at_frame *f) {
 
 /**
  * Prints the description of the services, exactly as it was deployed.
- *
  * @param f  the message with it
  */
 static void print_document(const at_frame *f) {
@@ -629,7 +606,6 @@ static void       on_connect_timeout(uv_timer_t *t);
 
 /**
  * Gives up on getting a task's output.
- *
  * @param t  the timer
  */
 static void on_log_timeout(uv_timer_t *t) {
@@ -662,7 +638,6 @@ static void ask_log(void) {
 
 /**
  * Handles the output of a task.
- *
  * @param f  the message
  */
 static void got_log(const at_frame *f) {
@@ -686,7 +661,6 @@ static void got_log(const at_frame *f) {
 /**
  * Checks whether a task is meant by the name that was given: its own, or that
  * of its service.
- *
  * @param t  the task
  * @return   nonzero if it is
  */
@@ -730,7 +704,6 @@ static void start_logs(void) {
 
 /**
  * Asks how the upgrade is going.
- *
  * @param timer  the timer
  */
 static void on_upgrade_timer(uv_timer_t *timer) {
@@ -740,7 +713,6 @@ static void on_upgrade_timer(uv_timer_t *timer) {
 
 /**
  * Goes on with the upgrade, or finishes.
- *
  * @param result  the exit status, or AT_UPGRADE_GOES_ON
  */
 static void upgrade(int result) {
@@ -767,7 +739,6 @@ static void ask_managers(void) {
 
 /**
  * Prints the managers.
- *
  * @param f  the message with the list
  */
 static void print_managers(const at_frame *f) {
@@ -788,7 +759,6 @@ static void print_managers(const at_frame *f) {
 
 /**
  * Handles the answer to whether a manager could be removed.
- *
  * @param f  the message
  */
 static void got_removed(const at_frame *f) {
@@ -803,21 +773,130 @@ static void got_removed(const at_frame *f) {
     at_arena_free(&arena);
 }
 
+/* ---- trusting an unverified node ---- */
+
+static int trusting; /* the person said yes */
+static int yes;      /* --yes: do not ask */
+
+/**
+ * Prints what trusting a node takes over, and asks whether to do that; or
+ * takes --yes for that. See docs/recovery.md.
+ * @param f  the message, an at_trust_list
+ */
+static void got_containers(const at_frame *f) {
+    at_arena      arena = { 0 };
+    at_trust_list m;
+    if (at_decode_trust_list(&arena, f->data, f->len, &m) != AT_OK) {
+        at_die("the master's answer is not valid");
+    }
+    if (*m.why) {
+        fprintf(stderr, "cannot trust %s: %s\n", document.name, m.why);
+        finish(1);
+        at_arena_free(&arena);
+        return;
+    }
+
+    printf("Node %s has these containers, which nothing shows to come from this cluster:\n", document.name);
+    for (uint32_t i = 0; i < m.ntasks; i++) {
+        const at_task_start *t = &m.tasks[i];
+        printf("  %s/%-30s %s\n", t->owner, t->task.id, t->task.image);
+    }
+    if (m.others) {
+        printf("And %u that do not say which task they are: they stay as they are.\n", (unsigned)m.others);
+    }
+    printf("\nTrusting it makes these tasks of this cluster, because you say so. First make sure that\n"
+           "nothing else runs them: the cluster that it came from is not active any more.\n");
+    at_arena_free(&arena);
+    if (yes) {
+        trusting = 1;
+        send_document(AT_MSG_NODE_TRUST);
+        return;
+    }
+    printf("Trust %s? ", document.name);
+    at_ask();
+}
+
+/**
+ * Handles the person's answer.
+ * @param line  the line, or NULL at the end of the input
+ */
+static void on_answer(const char *line) {
+    if (line && strncmp(line, "yes", 3) == 0) {
+        trusting = 1;
+        send_document(AT_MSG_NODE_TRUST);
+    } else {
+        printf("%sNothing was done.\n", line ? "" : "\n");
+        finish(1);
+    }
+}
+
+/**
+ * Handles the master's answer to trusting a node.
+ * @param f  the message
+ */
+static void got_trusted(const at_frame *f) {
+    at_arena         arena = { 0 };
+    at_master_result r     = read_result(f, &arena);
+    if (r.ok) {
+        printf("%s is trusted: its containers are taken over, and then it is up\n", document.name);
+    } else {
+        fprintf(stderr, "cannot trust %s: %s\n", document.name, r.message);
+    }
+    finish(!r.ok);
+    at_arena_free(&arena);
+}
+
 /* ---- blocked certificates ---- */
+
+/**
+ * Signs what is to be blocked with our own key, as the masters check who did
+ * it, and workers keep it. Whoever blocks their own ID does not shut out the
+ * certificate that they use: only those made before it.
+ * @param cert       our certificate
+ * @param signature  room for the signature
+ */
+static void sign_block(const at_cert *cert, uint8_t signature[AT_MAX_SIGNATURE]) {
+    at_signer who;
+    uint64_t  now = (uint64_t)time(NULL);
+    block.cluster = at_net_cluster(net);
+    block.at      = now;
+    block.until   = block.blocked ? now : 0;
+    for (int again = 0; again < 2; again++) {
+        if (!at_block_sign(&block, cert, tls_dir, signature) || !at_block_check(at_net_tls(net), block.cluster, &block, cert, &who)) {
+            at_die("cannot sign with your key in %s", tls_dir);
+        }
+        if (!block.blocked || strcmp(block.id, who.id) != 0 || block.until < who.made) {
+            return;
+        }
+        block.until = who.made - 1;
+    }
+}
 
 /**
  * Asks to block certificates, or which ones are.
  */
 static void ask_blocks(void) {
-    at_buf b = { 0 };
+    static uint8_t signature[AT_MAX_SIGNATURE];
+    at_buf         b = { 0 }, own = { 0 };
+    at_cert        cert = { 0 };
     if (command == BLOCKED) {
         at_client_send(client, AT_MSG_BLOCKS, 1, &b);
-    } else if (at_encode_block(&b, &block) == AT_OK) {
+        return;
+    }
+    if (!at_net_tls(net) || !at_cert_read(tls_dir, &own)) {
+        at_die("blocking takes your certificate and key, and %s has none", tls_dir ? tls_dir : "this command");
+    }
+
+    cert             = (at_cert){ own.data, (uint32_t)own.len };
+    at_block_set one = { &block, 1, &cert, 1 };
+    sign_block(&cert, signature);
+    if (at_encode_block_set(&b, &one) == AT_OK) {
         at_client_send(client, AT_MSG_BLOCK, 1, &b);
     } else {
         at_misuse("atlas --help", "\"%s\" is not an ID", block.id);
     }
     at_buf_free(&b);
+    at_buf_free(&own);
 }
 
 /**
@@ -832,7 +911,6 @@ static void outwait_block(void) {
 
 /**
  * Handles the answer to whether certificates could be blocked.
- *
  * @param f  the message
  */
 static void got_blocked(const at_frame *f) {
@@ -852,7 +930,6 @@ static void got_blocked(const at_frame *f) {
 
 /**
  * Writes a time.
- *
  * @param out      set to the text
  * @param size     room in out
  * @param seconds  the time, in seconds since 1970
@@ -867,10 +944,9 @@ static void show_time(char *out, size_t size, uint64_t seconds) {
 
 /**
  * Prints what was done about a certificate.
- *
  * @param m  the block
  */
-static void print_block(const at_block *m) {
+static void print_block(const at_block_info *m) {
     char until[32] = "", at[32], made[32];
     if (m->blocked) {
         show_time(until, sizeof until, m->until);
@@ -882,7 +958,6 @@ static void print_block(const at_block *m) {
 
 /**
  * Prints the blocked certificates; what was done before only if asked.
- *
  * @param f  the message with the list
  */
 static void print_blocks(const at_frame *f) {
@@ -911,7 +986,6 @@ static void print_blocks(const at_frame *f) {
 
 /**
  * Called once connected: asks for what the command needs.
- *
  * @param c    the session with the master
  * @param ctx  not used
  */
@@ -929,6 +1003,8 @@ static void on_ready(at_client *c, void *ctx) {
         ask_managers();
     } else if (command == REMOVE_NODE) {
         send_document(AT_MSG_NODE_REMOVE);
+    } else if (command == TRUST_NODE) {
+        send_document(trusting ? AT_MSG_NODE_TRUST : AT_MSG_NODE_CONTAINERS);
     } else if (command == DEPLOY && !deployed) {
         start_deploy();
     } else if (command == PASSWORD) {
@@ -989,7 +1065,6 @@ static void on_synced(void) {
 
 /**
  * Handles a message from the master.
- *
  * @param c    the session with the master
  * @param f    the message
  * @param ctx  not used
@@ -1047,6 +1122,12 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
     case AT_MSG_NODE_REMOVE:
         got_removed(f);
         break;
+    case AT_MSG_NODE_CONTAINERS:
+        got_containers(f);
+        break;
+    case AT_MSG_NODE_TRUST:
+        got_trusted(f);
+        break;
     case AT_MSG_LOGIN_SET:
         got_login(f);
         break;
@@ -1066,7 +1147,6 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
 
 /**
  * Called when the connection to the master is lost.
- *
  * @param c       the session with the master
  * @param reason  why, an at_close_reason
  * @param ctx     not used
@@ -1093,7 +1173,6 @@ static void on_down(at_client *c, int reason, void *ctx) {
 
 /**
  * Called when the master refuses us.
- *
  * @param c        the session with the master
  * @param code     why, an at_reject_code
  * @param message  the same in words
@@ -1109,7 +1188,6 @@ static void on_fatal(at_client *c, int code, const char *message, void *ctx) {
 
 /**
  * Gives up on reaching the master.
- *
  * @param t  the timer
  */
 static void on_connect_timeout(uv_timer_t *t) {
@@ -1128,7 +1206,6 @@ static void on_connect_timeout(uv_timer_t *t) {
 
 /**
  * Explains the commands.
- *
  * @param out  where to
  */
 static void print_usage(FILE *out) {
@@ -1174,6 +1251,8 @@ static void print_usage(FILE *out) {
             "The cluster:\n"
             "  nodes                      list the nodes\n"
             "  nodes remove ID            forget a machine that is gone; its tasks are lost\n"
+            "  nodes trust ID [--yes]     take over the containers of an unverified node, after\n"
+            "                             a recovery: see docs/recovery.md\n"
             "  masters                    list the masters\n"
             "  masters remove ID          take a master out; a new one joins by itself\n"
             "  managers                   list the managers, and what they use\n"
@@ -1185,6 +1264,9 @@ static void print_usage(FILE *out) {
             "  upgrade FILE               replace Atlas on all servers by the program FILE, one\n"
             "                             server at a time, signed with the cluster's CA\n"
             "  upgrade                    which Atlas every server has\n"
+            "  recover ADDR [--yes]       the masters are lost: make the one at ADDR lead the\n"
+            "                             cluster again, with the CA's key; see docs/recovery.md\n"
+            "  recover [ADDR] --done      the recovery is done: accept claims again\n"
             "  version                    which Atlas this is\n"
             "\n"
             "These keep running, on servers:\n"
@@ -1208,7 +1290,6 @@ static void print_usage(FILE *out) {
 
 /**
  * Adds a port to the task to run.
- *
  * @param s  the port, as HOST:CONTAINER[/udp]
  */
 static void add_port(const char *s) {
@@ -1222,7 +1303,6 @@ static void add_port(const char *s) {
 
 /**
  * Adds a mount to the task to run.
- *
  * @param s  the mount, as VOLUME:PATH[:ro]
  */
 static void add_mount(const char *s) {
@@ -1237,7 +1317,6 @@ static const char *const run_options[] = { "--name", "--node", "--cpu", "--memor
 
 /**
  * Handles an option of the run command that has a value.
- *
  * @param a  the option
  * @param v  its value
  */
@@ -1266,7 +1345,6 @@ static void run_option(const char *a, const char *v) {
 
 /**
  * Reads the options of the run command.
- *
  * @param argc  number of arguments
  * @param argv  the arguments
  * @param i     the first one
@@ -1300,7 +1378,6 @@ static void parse_run(int argc, char **argv, int i) {
 
 /**
  * Adds addresses of masters.
- *
  * @param list  the addresses, separated by commas
  */
 static void add_masters(const char *list) {
@@ -1316,7 +1393,6 @@ static void add_masters(const char *list) {
 
 /**
  * Reads the options before the command.
- *
  * @param argc  number of arguments
  * @param argv  the arguments
  * @return      the index of the command
@@ -1384,7 +1460,6 @@ static void choose_cluster(void) {
  * Remembers where to find the masters of a cluster, with the certificates to
  * use, and makes it the current cluster. Nothing is sent: the commands that
  * need the cluster connect to it, and check it then.
- *
  * @return  the exit status
  */
 static int connect_to(void) {
@@ -1421,7 +1496,6 @@ static int connect_to(void) {
  * Makes the commands forget which instance of a cluster they work on, so that
  * the next master that they reach may lead it, as after a new start. See
  * docs/recovery.md.
- *
  * @param cluster  the cluster
  * @return         the exit status
  */
@@ -1441,7 +1515,6 @@ static int forget_instance(const char *cluster) {
 /**
  * Lists the clusters that this computer knows, or makes one of those the
  * current cluster.
- *
  * @return  the exit status
  */
 static int connect_known(void) {
@@ -1477,7 +1550,6 @@ static int connect_known(void) {
 
 /**
  * Reads the arguments of the stop command.
- *
  * @param name  the task, as OWNER/ID
  */
 static void parse_stop(const char *name) {
@@ -1493,7 +1565,6 @@ static void parse_stop(const char *name) {
 /**
  * Reads the services to deploy. The masters do not look at them, so mistakes
  * have to be found here.
- *
  * @param path  the file they are in
  */
 static void read_services(const char *path) {
@@ -1513,7 +1584,6 @@ static void read_services(const char *path) {
 
 /**
  * Tells an address from the name of a cluster: an address ends in a port.
- *
  * @param s  either
  * @return   nonzero if it is an address
  */
@@ -1524,7 +1594,6 @@ static int is_address(const char *s) {
 
 /**
  * Reads the arguments of the connect command.
- *
  * @param argc  number of arguments after its name
  * @param argv  the name, and the arguments
  * @return      nonzero if they are right
@@ -1565,7 +1634,6 @@ static int parse_connect(int argc, char **argv) {
 
 /**
  * Reads the arguments of the deploy command.
- *
  * @param argc  number of arguments after its name
  * @param argv  the name, and the arguments
  * @return      nonzero if they are right
@@ -1591,7 +1659,6 @@ static int parse_deploy(int argc, char **argv) {
 
 /**
  * Reads the arguments of the logs command.
- *
  * @param argc  number of arguments after its name
  * @param argv  the name, and the arguments
  * @return      nonzero if they are right
@@ -1613,7 +1680,6 @@ static int parse_logs(int argc, char **argv) {
 
 /**
  * Reads a command that changes nothing.
- *
  * @param argc  number of arguments after its name
  * @param argv  the name, and the arguments
  * @return      nonzero if it is one, and its arguments are right
@@ -1645,7 +1711,6 @@ static int parse_look(int argc, char **argv) {
 
 /**
  * Reads a command that changes something.
- *
  * @param argc  number of arguments after its name
  * @param argv  the name, and the arguments
  * @return      nonzero if it is one, and its arguments are right
@@ -1671,12 +1736,16 @@ static int parse_act(int argc, char **argv) {
     } else if (strcmp(name, "nodes") == 0 && argc == 2 && strcmp(argv[1], "remove") == 0) {
         command       = REMOVE_NODE;
         document.name = argv[2];
+    } else if (strcmp(name, "nodes") == 0 && (argc == 2 || (argc == 3 && strcmp(argv[3], "--yes") == 0)) && strcmp(argv[1], "trust") == 0) {
+        command       = TRUST_NODE;
+        document.name = argv[2];
+        yes           = argc == 3;
     } else if (strcmp(name, "masters") == 0 && argc == 2 && strcmp(argv[1], "remove") == 0) {
         command       = REMOVE_MASTER;
         document.name = argv[2];
     } else if (strcmp(name, "cert") == 0 && argc == 2 && (strcmp(argv[1], "block") == 0 || strcmp(argv[1], "unblock") == 0)) {
         command = BLOCK;
-        block   = (at_block){ .id = argv[2], .blocked = argv[1][0] == 'b', .until = (uint64_t)time(NULL), .by = "" };
+        block   = (at_block){ .id = argv[2], .blocked = argv[1][0] == 'b' };
     } else if (strcmp(name, "managers") == 0 && argc == 2 && strcmp(argv[1], "remove") == 0) {
         command       = REMOVE_MANAGER;
         document.name = argv[2];
@@ -1688,7 +1757,6 @@ static int parse_act(int argc, char **argv) {
 
 /**
  * Reads the command.
- *
  * @param argc  number of arguments after its name
  * @param argv  the name, and the arguments
  */
@@ -1718,7 +1786,7 @@ static void run(void) {
     char id[32];
     net = at_open_net(tls_dir);
     snprintf(id, sizeof id, "cli-%016llx", (unsigned long long)at_random64());
-    at_client_options o = { masters, nmasters, id, AT_ROLE_ADMIN, 0, MAX_BACKOFF_MS, 0, instance_file, leave_how };
+    at_client_options o = { masters, nmasters, id, AT_ROLE_ADMIN, 0, MAX_BACKOFF_MS, 0, instance_file, leave_how, 0 };
     client              = at_client_start(net, &o, &handlers, NULL);
     if (!client) {
         at_die("a master's address is not valid; or a master is on another machine, which takes --tls");
@@ -1727,8 +1795,10 @@ static void run(void) {
     uv_timer_init(at_net_loop(net), &connect_timer);
     uv_timer_start(&connect_timer, on_connect_timeout, CONNECT_MS, 0);
     uv_timer_init(at_net_loop(net), &progress_timer);
+    at_ask_open(at_net_loop(net), on_answer);
     at_net_run(net);
 
+    at_ask_close();
     uv_close((uv_handle_t *)&connect_timer, NULL);
     uv_close((uv_handle_t *)&progress_timer, NULL);
     at_client_stop(client);
@@ -1739,7 +1809,6 @@ static void run(void) {
 /**
  * Checks whether a part is asked to leave its cluster. What follows "--" is
  * the program that a manager runs, and has its own options.
- *
  * @param argc  number of arguments
  * @param argv  the arguments
  * @return      nonzero if so
@@ -1756,7 +1825,6 @@ static int asks_to_leave(int argc, char **argv) {
 /**
  * Makes a part forget which instance of its cluster it belongs to, so that it
  * can join another. See docs/recovery.md.
- *
  * @param part  the part, whose settings have been read
  * @return      the exit status
  */
@@ -1779,7 +1847,6 @@ static int leave(const char *part) {
 
 /**
  * Runs a manager of one's own.
- *
  * @param argc  number of arguments
  * @param argv  "manager", its name or its folder with settings, and the rest
  * @return      the exit status
@@ -1817,7 +1884,6 @@ static int run_manager(int argc, char **argv) {
 
 /**
  * Runs one of the parts that keep running, if that is what is asked.
- *
  * @param argc  number of arguments
  * @param argv  the arguments
  * @return      the exit status, or -1 if it is another command
@@ -1867,7 +1933,6 @@ static int run_part(int argc, char **argv) {
 
 /**
  * Runs a command.
- *
  * @param argc  number of arguments
  * @param argv  the arguments
  * @return      the exit status
@@ -1887,6 +1952,10 @@ int main(int argc, char **argv) {
         at_program_describe(&p);
         printf("Atlas %s, %s\n", p.release, p.platform);
         return 0;
+    }
+    if (strcmp(argv[i], "recover") == 0) {
+        choose_cluster();
+        return at_recover_command(argc - i - 1, argv + i, masters, nmasters, tls_dir);
     }
     parse_command(argc - i - 1, argv + i);
     if (command == CONNECT) {

@@ -11,7 +11,6 @@
 
 /**
  * Prints a table of the services.
- *
  * @param v          the view
  * @param owner      their supervisor
  * @param s          the services
@@ -42,7 +41,6 @@ int at_progress_print(const at_view *v, const char *owner, const at_services *s,
 
 /**
  * Prints how a service is doing, if that has changed.
- *
  * @param last  what was printed before, or NULL; replaced
  * @param s     the service
  * @param st    its status
@@ -62,7 +60,6 @@ static void print_change(char **last, const at_service *s, const at_status *st) 
 
 /**
  * Checks whether something has been so for long enough.
- *
  * @param since  when it began, or 0; updated
  * @param is_so  nonzero if it is so now
  * @param ms     how long
@@ -80,7 +77,6 @@ static int lasts(uint64_t *since, int is_so, uint64_t ms, uint64_t now) {
 
 /**
  * Follows the services after they were deployed. Call it regularly.
- *
  * @param p          what we remember
  * @param v          the view
  * @param owner      their supervisor
@@ -118,7 +114,6 @@ int at_progress_step(at_progress *p, const at_view *v, const char *owner, const 
 
 /**
  * Frees what was remembered.
- *
  * @param p  it
  * @param s  the services
  */

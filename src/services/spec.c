@@ -17,7 +17,6 @@ typedef struct {
 
 /**
  * Adds text to a hash (FNV-1a), including the NUL that ends it.
- *
  * @param hash  the hash so far
  * @param s     the text
  * @return      the hash
@@ -32,7 +31,6 @@ static uint32_t hash_text(uint32_t hash, const char *s) {
 /**
  * Adds the parts of a task that came later to its hash. They only count if
  * they are used, so that services without them keep the hash they had.
- *
  * @param hash  the hash so far
  * @param t     the task
  * @return      the hash
@@ -67,7 +65,6 @@ static uint32_t hash_more(uint32_t hash, const at_task *t) {
 /**
  * Computes the hash of a service's task. A different hash makes the supervisor
  * replace every copy, so do not change how it is computed without need.
- *
  * @param s  the service
  */
 static void hash_task(at_service *s) {
@@ -94,7 +91,6 @@ static void hash_task(at_service *s) {
 
 /**
  * Reads how many copies of a service there should be.
- *
  * @param r  the reader
  * @param v  the JSON value, or NULL
  * @return   nonzero if it is valid
@@ -109,15 +105,29 @@ static int read_count(const reader *r, yyjson_val *v) {
 }
 
 /**
+ * Reads whether a copy may be replaced while its node may still run it.
+ * @param r  the reader
+ * @param v  the JSON value, or NULL
+ * @return   nonzero if it is valid
+ */
+static int read_overlap(const reader *r, yyjson_val *v) {
+    r->service->overlap = v ? yyjson_get_bool(v) : 1;
+    if (v && !yyjson_is_bool(v)) {
+        snprintf(r->error, r->size, "service \"%s\": \"overlap\" is not true or false", r->service->task.group);
+        return 0;
+    }
+    return 1;
+}
+
+/**
  * Reads a service.
- *
  * @param r     the reader
  * @param name  the service's name
  * @param v     its JSON value
  * @return      nonzero if it is valid
  */
 static int read_service(const reader *r, const char *name, yyjson_val *v) {
-    static const char *const others[] = { "count", NULL };
+    static const char *const others[] = { "count", "overlap", NULL };
     if (!at_id_valid(name) || strlen(name) > AT_SERVICE_ID_MAX || !yyjson_is_obj(v)) {
         snprintf(r->error, r->size, "\"%s\" is not a valid name for a service, or it is not an object", name);
         return 0;
@@ -126,7 +136,7 @@ static int read_service(const reader *r, const char *name, yyjson_val *v) {
     at_service    *s    = r->service;
     at_task_reader task = { &s->task, "service", name, r->error, r->size };
     s->task.group       = name;
-    if (!at_task_read(&task, v, others) || !read_count(r, yyjson_obj_get(v, "count"))) {
+    if (!at_task_read(&task, v, others) || !read_count(r, yyjson_obj_get(v, "count")) || !read_overlap(r, yyjson_obj_get(v, "overlap"))) {
         return 0;
     }
     hash_task(s);
@@ -135,7 +145,6 @@ static int read_service(const reader *r, const char *name, yyjson_val *v) {
 
 /**
  * Reads all services.
- *
  * @param out    the services, of which the JSON document has been read
  * @param error  set to what is wrong
  * @param size   room in error
@@ -168,7 +177,6 @@ static int read_services(at_services *out, char *error, size_t size) {
 
 /**
  * Reads a file of services.
- *
  * @param out    set to the services; to be freed, if the file is valid
  * @param text   the contents of the file
  * @param len    its length
@@ -207,7 +215,6 @@ int at_services_parse(at_services *out, const char *text, size_t len, char *erro
 
 /**
  * Frees services.
- *
  * @param s  the services
  */
 void at_services_free(at_services *s) {
@@ -221,7 +228,6 @@ void at_services_free(at_services *s) {
 
 /**
  * Finds a service.
- *
  * @param s     the services
  * @param name  its name
  * @return      the service, or NULL

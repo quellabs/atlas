@@ -121,7 +121,6 @@ static void put_old_back(void) {
 
 /**
  * Called when the program has taken too long to say that it works.
- *
  * @param timer  the timer
  */
 static void on_trial_timeout(uv_timer_t *timer) {
@@ -131,7 +130,6 @@ static void on_trial_timeout(uv_timer_t *timer) {
 
 /**
  * Provides room for what the program says.
- *
  * @param h     the pipe
  * @param size  how much libuv would like
  * @param buf   set to the room
@@ -145,7 +143,6 @@ static void on_room(uv_handle_t *h, size_t size, uv_buf_t *buf) {
 
 /**
  * Called when the program says that it works.
- *
  * @param s    the pipe
  * @param n    how much it has said, or an error
  * @param buf  what
@@ -162,7 +159,6 @@ static void on_ready(uv_stream_t *s, ssize_t n, const uv_buf_t *buf) {
 
 /**
  * Called when the program has ended.
- *
  * @param p       its process
  * @param status  its exit status
  * @param sig     the signal that ended it, or 0
@@ -176,7 +172,6 @@ static void on_ended(uv_process_t *p, int64_t status, int sig) {
 
 /**
  * Passes a signal on to the program.
- *
  * @param s    the signal handle
  * @param sig  the signal
  */
@@ -188,7 +183,6 @@ static void on_signal(uv_signal_t *s, int sig) {
 
 /**
  * Runs the program until it ends.
- *
  * @param argv  its arguments
  */
 static void run_program(char **argv) {
@@ -217,7 +211,6 @@ static void run_program(char **argv) {
 
 /**
  * Keeps the program running, through upgrades.
- *
  * @param argv  its arguments
  * @return      the exit status
  */
@@ -254,7 +247,6 @@ static int keep(char **argv) {
 /**
  * Looks after a part that has ended: if it is to be upgraded, this starts the
  * new program, and returns when that has ended.
- *
  * @param status  the part's exit status
  * @param argv    the arguments that Atlas was started with
  * @return        the exit status

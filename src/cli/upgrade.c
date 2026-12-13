@@ -56,7 +56,6 @@ static void prepare(void) {
 
 /**
  * Reads the arguments of the upgrade command.
- *
  * @param argc  number of arguments after its name
  * @param argv  the name, and the arguments
  */
@@ -79,7 +78,6 @@ void at_upgrade_args(int argc, char **argv) {
 
 /**
  * Names the role of a server.
- *
  * @param role  an at_role
  * @return      its name
  */
@@ -90,7 +88,6 @@ static const char *role_name(int role) {
 
 /**
  * Says how a server is doing.
- *
  * @param s        the server
  * @param stopped  whether the upgrade has stopped
  * @return         the same in words
@@ -112,7 +109,6 @@ static const char *state_text(const at_server_info *s, int stopped) {
 
 /**
  * Prints how a server is doing.
- *
  * @param s        the server
  * @param stopped  whether the upgrade has stopped
  */
@@ -122,7 +118,6 @@ static void print_server(const at_server_info *s, int stopped) {
 
 /**
  * Finds what we know of a server.
- *
  * @param s  the server
  * @return   what we know
  */
@@ -142,7 +137,6 @@ static seen *remember(const at_server_info *s) {
 
 /**
  * Prints that a server has been upgraded, if it just has.
- *
  * @param s  the server
  */
 static void note(const at_server_info *s) {
@@ -159,7 +153,6 @@ static void note(const at_server_info *s) {
 
 /**
  * Prints what has changed, and finds out whether the upgrade is done.
- *
  * @param m  how all servers are doing
  * @return   an exit status, or AT_UPGRADE_GOES_ON
  */
@@ -192,7 +185,6 @@ static int follow(const at_server_list *m) {
 
 /**
  * Handles how all servers are doing.
- *
  * @param f  the message
  * @return   an exit status, or AT_UPGRADE_GOES_ON
  */
@@ -227,7 +219,6 @@ static int got_servers(const at_frame *f) {
 
 /**
  * Asks how all servers are doing.
- *
  * @param c  the session
  */
 void at_upgrade_tick(at_client *c) {
@@ -240,7 +231,6 @@ void at_upgrade_tick(at_client *c) {
 /**
  * Called whenever we are connected to the leader: the next one needs the
  * program too.
- *
  * @param c  the session
  * @return   an exit status, or AT_UPGRADE_GOES_ON
  */
@@ -265,7 +255,6 @@ int at_upgrade_connected(at_client *c) {
 
 /**
  * Handles whether the leader has the program now.
- *
  * @param c  the session
  * @param f  the message
  * @return   an exit status, or AT_UPGRADE_GOES_ON
@@ -289,7 +278,6 @@ static int got_result(at_client *c, const at_frame *f) {
 
 /**
  * Handles a message from the leader.
- *
  * @param c  the session
  * @param f  the message
  * @return   an exit status, or AT_UPGRADE_GOES_ON

@@ -11,7 +11,7 @@
 #include "atlas/msg.h"
 #include "atlas/tls.h"
 
-typedef struct {
+typedef struct at_instance {
     uint64_t     instance;   /* 0 = none */
     uint64_t     generation; /* how many recoveries */
     uint64_t     from;       /* the one before, until our tasks have been taken over; or 0 */
@@ -23,6 +23,9 @@ typedef struct {
      * again. */
     char     (*masters)[AT_ADDR_MAX + 1];
     uint32_t nmasters;
+    /* Worker: the blocks it keeps, an encoded at_block_set, in case all
+     * masters are lost. See docs/recovery.md. */
+    at_buf blocks;
 } at_instance;
 
 enum at_instance_answer {
@@ -33,10 +36,15 @@ enum at_instance_answer {
 
 int at_recovery_hash(const at_recovery *r, uint8_t hash[AT_HASH]);
 int at_recovery_sign(at_recovery *r, const char *ca_dir, uint8_t signature[AT_MAX_SIGNATURE]);
+int at_recovery_same(const at_recovery *a, const at_recovery *b);
+int at_chain_valid(at_tls *tls, const char *cluster, uint64_t instance, uint64_t generation, const at_recovery *chain, uint32_t n);
 
 int  at_instance_check(at_tls *tls, const char *cluster, const at_instance *have, const at_welcome *w, char *why, size_t size);
 void at_instance_take(at_instance *have, const at_welcome *w);
+void at_instance_set(at_instance *in, uint64_t instance, uint64_t generation, uint64_t from, const at_recovery *chain);
+int  at_instance_on_chain(const at_instance *a, const at_instance *b);
 int  at_instance_set_masters(at_instance *in, const at_master *list, uint32_t n);
+int  at_instance_set_blocks(at_instance *in, const uint8_t *data, size_t len);
 
 int  at_instance_load(at_instance *in, const char *path, char *why, size_t size);
 int  at_instance_save(const at_instance *in, const char *path);

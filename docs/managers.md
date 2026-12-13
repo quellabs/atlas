@@ -41,6 +41,7 @@ Each line is an object with one key.
 | `{"task": {...}}` | A task, as it is now; also those of other managers |
 | `{"document": "..."}` | Its [document](state.md#documents), if it has one |
 | `{"secret": "..."}` | Its secret, if it has one |
+| `{"recovery": {"generation": 2, "state": "recovering"}}` | Only in a cluster that was [recovered](recovery.md): whether claims are refused until an admin says that it is done (`recovering`), or not any more (`done`). It comes before `ready`, and again when it changes |
 | `{"ready": {}}` | That was everything. From here on, what changes |
 | `{"claim": {...}}` | The answer to a claim |
 | `{"log": {"task": "job-1", "text": "..."}}` | What a task has written; or an `error` instead of the `text` |
@@ -55,7 +56,7 @@ A node:
           "free": {"cpu": 3.5, "memory": 7000000000}, "volumes": ["data"], "ports": ["8080", "53/udp"], "address": "10.0.0.1"}}
 ```
 
-`status` is `up`, `down`, `lost` or `removed` (a person said that the machine is gone, with `atlas nodes remove`; it is up again if it comes back); tasks can only be placed on a node that is up. `cpu` is in CPUs,
+`status` is `up`, `down`, `lost`, `removed` (a person said that the machine is gone, with `atlas nodes remove`; it is up again if it comes back) or `unverified` (after a recovery its worker cannot show where its containers come from, and an admin has to decide: see [recovery](recovery.md#workers-that-cannot-show-where-they-come-from); its tasks are not lost); tasks can only be placed on a node that is up. `cpu` is in CPUs,
 `memory` in bytes. `volumes` are those that it offers, `ports` those that are taken. `address` is where other
 machines reach it, or empty if that is not known.
 
@@ -69,6 +70,9 @@ A task:
 `owner` is the manager it belongs to. `state` is one of [these](state.md#tasks), and `ended` says
 whether it is one of the last. `stopping` is whether it has been asked to stop. There is an
 `exit_code` if it has exited, and a `health` (`unknown`, `good` or `bad`) if it is checked.
+`taken_over` is there, and true, if a recovery took it over from its worker. `doubtful` is there, and
+true, if it was taken over with the proof of a master that was blocked later: see
+[recovery](recovery.md#the-boundary).
 
 ## What it can say
 
@@ -114,6 +118,7 @@ The answer has the same `id`:
 | `condition` | What is in `unless` does not hold |
 | `unseen` | Too many tasks have ended of which the manager has not said that it has seen it |
 | `fenced` | Another instance of this manager has taken over |
+| `recovering` | The cluster is being [recovered](recovery.md). Claim again once it is done: the master does not keep the claim |
 | `invalid` | There is a mistake in the claim |
 
 Accepted means that the place is taken. What becomes of the task comes as `task` lines.
@@ -129,6 +134,12 @@ said that it has seen them. So it only needs to store what it wants to keep.
 
 **Stopping.** When Atlas is stopped or upgraded, the manager's standard input ends, and on Linux it
 gets a `SIGTERM`. It has five seconds.
+
+**All masters.** After a [recovery](recovery.md#what-managers-are-told) the master knows only the
+tasks whose containers are still there. A task that the manager started, and that is not in the list,
+is *unknown* while its node is not up: its machine may still be running it. Once its node is up, it is
+*absent*: its container is gone, and how it ended is not known. Only a manager that keeps what it
+started can tell these apart; [examples/batch.py](../examples/batch.py) does.
 
 **Two with one ID.** The newest takes over, and the other is stopped. With `--standby` it waits instead,
 until the other is gone; its program is not started before that.

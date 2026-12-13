@@ -8,7 +8,6 @@
 
 /**
  * Writes an integer, big-endian.
- *
  * @param p      where to
  * @param v      the value
  * @param bytes  its size
@@ -22,7 +21,6 @@ static void put_be(uint8_t *p, uint64_t v, int bytes) {
 
 /**
  * Reads an integer, big-endian.
- *
  * @param p      where from
  * @param bytes  its size
  * @return       the value
@@ -37,7 +35,6 @@ static uint64_t get_be(const uint8_t *p, int bytes) {
 
 /**
  * Writes a frame's header.
- *
  * @param out         where to
  * @param type        the frame type
  * @param request_id  the request ID
@@ -53,7 +50,6 @@ void at_frame_write_header(uint8_t out[AT_FRAME_HEADER], uint16_t type,
 
 /**
  * Reads the length of the payload from a header.
- *
  * @param header  the 16 bytes of the header
  * @return        the length
  */
@@ -63,7 +59,6 @@ static size_t payload_len(const uint8_t *header) {
 
 /**
  * Checks a header.
- *
  * @param p       the parser
  * @param header  the 16 bytes of the header
  * @return        nonzero if it is valid
@@ -74,7 +69,6 @@ static int header_valid(const at_parser *p, const uint8_t *header) {
 
 /**
  * Passes a complete frame on.
- *
  * @param raw  the header and payload
  * @param cb   called with the frame
  * @param ctx  passed to cb
@@ -93,7 +87,6 @@ static int dispatch(const uint8_t *raw, at_parse_cb cb, void *ctx) {
 /**
  * Makes room in the buffer. It grows with the bytes that actually arrive, so
  * a peer cannot make us allocate 1 MiB just by announcing it.
- *
  * @param p     the parser
  * @param want  bytes needed in all
  * @return      0 if out of memory
@@ -118,7 +111,6 @@ static int reserve(at_parser *p, size_t want) {
 /**
  * Takes in received bytes, and calls cb for every frame they complete. After
  * anything but AT_PARSE_OK the parser may only be freed.
- *
  * @param p     the parser
  * @param data  the bytes
  * @param n     how many
@@ -186,7 +178,6 @@ int at_parser_feed(at_parser *p, const uint8_t *data, size_t n, at_parse_cb cb, 
 
 /**
  * Frees the parser's buffer.
- *
  * @param p  the parser
  */
 void at_parser_free(at_parser *p) {

@@ -12,6 +12,7 @@ struct yyjson_doc;
 /* Each adds a line to a buffer. */
 void at_line_start(at_buf *out, const char *id, const char *cluster);
 void at_line_ready(at_buf *out);
+void at_line_recovery(at_buf *out, const at_recovery_state *m);
 void at_line_node(at_buf *out, const at_node_info *n);
 void at_line_task(at_buf *out, const at_task_info *t);
 void at_line_text(at_buf *out, const char *key, const void *text, size_t len);

@@ -33,7 +33,6 @@ static unsigned window_guesses;
 
 /**
  * Sets the password. Another one than before logs everyone out.
- *
  * @param hash  the password, scrambled
  * @param len   its length
  */
@@ -47,7 +46,6 @@ void at_lock_set(const char *hash, size_t len) {
 
 /**
  * Tells whether there is a password.
- *
  * @return  nonzero if there is
  */
 int at_lock_is_set(void) {
@@ -58,7 +56,6 @@ int at_lock_is_set(void) {
 
 /**
  * Finds what we know of an address, or else the place to keep that.
- *
  * @param who  the address
  * @return     its index
  */
@@ -77,7 +74,6 @@ static size_t find_guesser(const char *who) {
 
 /**
  * Notes a wrong password.
- *
  * @param who  the address that it came from
  * @param now  the time
  */
@@ -99,7 +95,6 @@ static void note_wrong(const char *who, uint64_t now) {
 
 /**
  * Checks whether a guess has to wait.
- *
  * @param who  the address that it comes from
  * @param now  the time
  * @return     nonzero if so
@@ -116,7 +111,6 @@ static int must_wait(const char *who, uint64_t now) {
 /**
  * Finds a place for a login: a free one, or else that of the login that has
  * not been used for longest.
- *
  * @return  its index
  */
 static size_t find_place(void) {
@@ -134,7 +128,6 @@ static size_t find_place(void) {
 
 /**
  * Logs someone in, if they know the password.
- *
  * @param who    the address they are at
  * @param typed  the password they gave
  * @param now    the time
@@ -171,7 +164,6 @@ int at_lock_open(const char *who, const char *typed, uint64_t now, char token[AT
 
 /**
  * Checks whether someone is logged in.
- *
  * @param token  what they got when they logged in
  * @param now    the time
  * @return       nonzero if they are
@@ -196,7 +188,6 @@ int at_lock_check(const char *token, uint64_t now) {
 
 /**
  * Logs someone out.
- *
  * @param token  what they got when they logged in
  */
 void at_lock_close(const char *token) {

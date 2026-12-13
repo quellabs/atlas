@@ -12,16 +12,16 @@
  * understand. The two sides of a connection speak the older one's. See
  * docs/upgrade.md for when to raise these. A build may set them, for tests. */
 #ifndef AT_PROTOCOL_VERSION
-#define AT_PROTOCOL_VERSION 15
+#define AT_PROTOCOL_VERSION 17
 #endif
-#define AT_PROTOCOL_OLDEST 15
+#define AT_PROTOCOL_OLDEST 17
 
 /* The same for what the masters save, which they all have to agree on. It has
  * nothing to do with the language. */
 #ifndef AT_STATE_VERSION
-#define AT_STATE_VERSION 5
+#define AT_STATE_VERSION 7
 #endif
-#define AT_STATE_OLDEST 5
+#define AT_STATE_OLDEST 7
 
 #define AT_ID_MAX             63 /* [a-z0-9][a-z0-9._-]* */
 #define AT_TEXT_MAX           1024
@@ -43,9 +43,12 @@
 #define AT_MAX_REPORTED_TASKS 4096
 #define AT_MAX_CHAIN          256 /* recoveries of one cluster */
 #define AT_MAX_MASTERS        9
-#define AT_MAX_BLOCKS         4096 /* of certificates, with those that were undone */
-#define AT_MAX_MANAGERS       4096 /* in a list */
-#define AT_MAX_ENTRIES        1024 /* of Raft's log, in a message */
+#define AT_MAX_BLOCKS         4096           /* of certificates, with those that were undone */
+#define AT_MAX_BLOCK_SET      (512u * 1024u) /* bytes: the blocks that workers keep, encoded */
+#define AT_MAX_CERT           4096           /* bytes of a certificate */
+#define AT_MAX_MANAGERS       4096           /* in a list */
+#define AT_MAX_CENSUS         4096           /* workers that report to a master that has lost its cluster, and nodes that do not */
+#define AT_MAX_ENTRIES        1024           /* of Raft's log, in a message */
 #define AT_ADDR_MAX           63
 #define AT_MAX_RECORD         (AT_FRAME_MAX_PAYLOAD - 4096u) /* a claim or such; a little less than fits in a frame, so that it fits in other messages */
 #define AT_MAX_DOCUMENT       (512u * 1024u)
@@ -68,7 +71,7 @@ enum at_msg_type {
     AT_MSG_APP_FIRST = 0x0200,
     /* Workers */
     AT_MSG_NODE_REPORT = 0x0200, /* worker -> master, after every connect */
-    AT_MSG_TASK_START  = 0x0201, /* master -> worker */
+    AT_MSG_TASK_START  = 0x0201, /* master -> worker: an at_task_proof */
     AT_MSG_TASK_STOP   = 0x0202, /* manager -> master -> worker */
     AT_MSG_TASK_STATUS = 0x0203, /* worker -> master */
     AT_MSG_TASK_FORGET = 0x0204, /* master -> worker: its end is recorded; an at_task_ref */
@@ -81,7 +84,15 @@ enum at_msg_type {
     /* What a worker has that the masters do not know, if they have lost everything: it sends all
      * its tasks, and then its report again. */
     AT_MSG_RECORDS     = 0x0209, /* master -> worker (empty) */
-    AT_MSG_TASK_RECORD = 0x020a, /* worker -> master: an at_task_start, without what may be secret */
+    AT_MSG_TASK_RECORD = 0x020a, /* worker -> master: an at_task_proof, without what may be secret */
+    /* After a recovery: the worker's tasks have been taken over, and its node is up. It forgets
+     * the instance it came from. Empty. */
+    AT_MSG_JOINED = 0x020b, /* master -> worker */
+    /* The blocks that a worker keeps, in case all masters are lost: see docs/recovery.md. An
+     * at_block_set: master -> worker, all of them, after WELCOME and whenever one is added; and
+     * worker -> master after WELCOME, while it comes from an instance before, so that the master
+     * learns those that it did not have. */
+    AT_MSG_BLOCK_SET = 0x020c,
     /* Managers */
     AT_MSG_CLAIM        = 0x0300, /* manager -> master */
     AT_MSG_CLAIM_RESULT = 0x0301, /* master -> manager */
@@ -101,6 +112,9 @@ enum at_msg_type {
     /* An at_document, for the manager that it is named after: what nobody
      * else may know. Sent when DOCUMENT is. */
     AT_MSG_SECRET = 0x0308, /* master -> manager */
+    /* An at_recovery_state, for a cluster that was recovered: before SYNCED,
+     * and whenever it changes. See docs/recovery.md. */
+    AT_MSG_RECOVERY = 0x0309, /* master -> manager */
     /* Admins */
     AT_MSG_MASTERS        = 0x0400, /* admin -> master (empty), and an at_master_list back */
     AT_MSG_MASTER_REMOVE  = 0x0401, /* admin -> master: an at_document without data, named after the master */
@@ -117,11 +131,20 @@ enum at_msg_type {
     AT_MSG_MANAGERS       = 0x040a, /* admin -> master (empty), and an at_manager_list back */
     AT_MSG_MANAGER_REMOVE = 0x040b, /* admin -> master: an at_document without data; and an at_master_result
                                 * back: how many tasks are being stopped, or why it was refused */
-    AT_MSG_BLOCK          = 0x040c, /* admin -> master: an at_block, without who and when; and an
-                                * at_master_result back */
+    AT_MSG_BLOCK          = 0x040c, /* admin -> master: an at_block_set of one block, which the admin
+                                * signed; and an at_master_result back */
     AT_MSG_BLOCKS         = 0x040d, /* admin -> master (empty), and an at_block_list back */
     AT_MSG_NODE_REMOVE    = 0x040e, /* admin -> master: an at_document without data, named after the node;
                                      * and an at_master_result back */
+    /* Recovering a cluster whose masters are lost: see docs/recovery.md. */
+    AT_MSG_CENSUS    = 0x040f, /* admin -> master (empty), and an at_census back */
+    AT_MSG_RECOVER   = 0x0410, /* admin -> master: an at_recover; and an at_master_result back */
+    AT_MSG_RECOVERED = 0x0411, /* admin -> master (empty): claims may be made again; and an
+                                * at_master_result back */
+    /* A node that is unverified: its worker cannot show that its containers come from this
+     * cluster. An at_document without data, named after the node. */
+    AT_MSG_NODE_CONTAINERS = 0x0412, /* admin -> master; and an at_trust_list back */
+    AT_MSG_NODE_TRUST      = 0x0413, /* admin -> master: take them over; and an at_master_result back */
     /* Masters */
     AT_MSG_RAFT = 0x0500, /* an at_raft_message */
     AT_MSG_KEY  = 0x0501, /* the leader -> the others: the key of the logins */
@@ -168,18 +191,6 @@ typedef struct {
     uint32_t       signature_len;
 } at_program;
 
-typedef struct {
-    uint8_t     role;
-    const char *id;
-    uint64_t    epoch;   /* 0 = new instance, take over; else resume this epoch */
-    uint8_t     standby; /* do not take over while another instance is connected */
-    uint16_t    version; /* the language to speak; 0 = AT_PROTOCOL_VERSION */
-    at_program  program; /* what is running */
-    /* The instance of the cluster that the peer belongs to, or 0; and the one
-     * it came from, until its tasks have been taken over, or 0. */
-    uint64_t instance, generation, from;
-} at_hello;
-
 enum at_master_status {
     AT_MASTER_DOWN,
     AT_MASTER_UP,
@@ -203,6 +214,84 @@ typedef struct {
     const uint8_t *signature;
     uint32_t       signature_len;
 } at_recovery;
+
+/* The statements of an instance, one for each generation from 1 on. */
+typedef struct {
+    at_recovery *statements;
+    uint32_t     n;
+} at_chain;
+
+/* ---- blocked certificates ---- */
+
+/* Blocks the certificates for an ID, or undoes that, as an admin signs it with
+ * their own key: see docs/security.md and docs/recovery.md. Times are in
+ * seconds since 1970. */
+typedef struct {
+    const char    *cluster;
+    const char    *id;
+    uint8_t        blocked;        /* 0: not any more */
+    uint64_t       until;          /* those made up to then; 0 to unblock */
+    uint64_t       at;             /* when, by the admin's clock */
+    uint8_t        admin[AT_HASH]; /* the hash of the admin's certificate */
+    const uint8_t *signature;
+    uint32_t       signature_len;
+} at_block;
+
+/* A certificate, in DER. */
+typedef struct {
+    const uint8_t *data;
+    uint32_t       len;
+} at_cert;
+
+/* Blocks, with the certificates of the admins who signed them. */
+typedef struct {
+    at_block *blocks;
+    uint32_t  nblocks;
+    at_cert  *certs;
+    uint32_t  ncerts;
+} at_block_set;
+
+/* A block as people see it. */
+typedef struct {
+    const char *id;
+    uint8_t     blocked;
+    uint64_t    until;   /* for those that are undone, as it was */
+    const char *by;      /* the admin who did this, as in their certificate */
+    uint64_t    by_made; /* when that certificate was made */
+    uint64_t    at;
+} at_block_info;
+
+typedef struct {
+    at_block_info *blocks; /* in order; for each ID the last one counts */
+    uint32_t       nblocks;
+} at_block_list;
+
+/* How a master keeps a block. */
+typedef struct {
+    at_block_info info;
+    at_block      block;
+    uint32_t      cert; /* which of the certificates that are kept with it */
+} at_saved_block;
+
+typedef struct {
+    uint8_t     role;
+    const char *id;
+    uint64_t    epoch;   /* 0 = new instance, take over; else resume this epoch */
+    uint8_t     standby; /* do not take over while another instance is connected */
+    uint16_t    version; /* the language to speak; 0 = AT_PROTOCOL_VERSION */
+    at_program  program; /* what is running */
+    /* The instance of the cluster that the peer belongs to, or 0, with its
+     * chain; and the one it came from, until its tasks have been taken over, or
+     * 0. */
+    uint64_t     instance, generation, from;
+    at_recovery *chain;
+    uint32_t     nchain;
+    uint32_t     containers; /* worker: how many Atlas containers it has */
+    uint8_t      recover;    /* admin: to recover the cluster; a master that does not lead accepts it */
+    /* Worker: the blocks it keeps, once it has heard that no master leads;
+     * otherwise none. */
+    at_block_set blocks;
+} at_hello;
 
 typedef struct {
     uint64_t     epoch;
@@ -321,6 +410,33 @@ typedef struct {
     at_task     task;
 } at_task_start;
 
+/* A task with the proof that a master of this cluster gave it to the node: see docs/recovery.md.
+ * The master signs the task as a container's label has it, without the arguments, the
+ * environment and the health check; the node and the cluster are signed, not sent. In
+ * TASK_START the task is whole, in TASK_RECORD it is what is signed. */
+typedef struct {
+    at_task_start  start;
+    uint64_t       instance; /* that of the master that signed it */
+    at_cert        master;   /* its certificate; empty, with no signature, without TLS */
+    const uint8_t *signature;
+    uint32_t       signature_len;
+} at_task_proof;
+
+/* R_ADOPT: a task that a worker has, which is taken over after a recovery. */
+typedef struct {
+    at_task_start start;
+    const char   *by;      /* the master that signed its proof; "" if an admin trusted the node */
+    uint64_t      by_made; /* when the certificate of that master was made */
+} at_adopt;
+
+/* What trusting an unverified node would take over. */
+typedef struct {
+    const char    *why; /* "", or why the node cannot be trusted */
+    at_task_start *tasks;
+    uint32_t       ntasks;
+    uint32_t       others; /* containers that do not say which task they are */
+} at_trust_list;
+
 /* ---- claims ---- */
 
 typedef struct {
@@ -357,6 +473,7 @@ enum at_claim_code {
     AT_CLAIM_NO_VOLUME,  /* the node does not have a volume that the task needs */
     AT_CLAIM_PORT_TAKEN, /* a port of the node is */
     AT_CLAIM_UNSEEN,     /* see TASK_SEEN: too many tasks wait for that */
+    AT_CLAIM_RECOVERING, /* the cluster is being recovered: claim again once that is done */
     AT_CLAIM_CODES
 };
 
@@ -372,9 +489,11 @@ typedef struct {
 
 enum at_node_status {
     AT_NODE_UP = 1,
-    AT_NODE_DOWN,   /* disconnected; its tasks may still be running */
-    AT_NODE_LOST,   /* disconnected for too long; its tasks are lost */
-    AT_NODE_REMOVED /* a person said that it is gone; its tasks are lost. If it comes back, it is up again */
+    AT_NODE_DOWN,      /* disconnected; its tasks may still be running */
+    AT_NODE_LOST,      /* disconnected for too long; its tasks are lost */
+    AT_NODE_REMOVED,   /* a person said that it is gone; its tasks are lost. If it comes back, it is up again */
+    AT_NODE_UNVERIFIED /* after a recovery, its worker cannot show where its containers come from; it waits
+                        * for an admin. Its tasks are not lost */
 };
 
 typedef struct {
@@ -403,11 +522,18 @@ typedef struct {
     uint8_t        stopping; /* its manager wants it stopped */
     at_port       *ports;
     uint32_t       nports;
+    uint8_t        doubtful;   /* it was taken over with the proof of a master whose certificate was blocked later: see docs/recovery.md */
+    uint8_t        taken_over; /* a recovery took it over from a worker */
 } at_task_info;
 
 typedef struct {
     uint64_t revision;
 } at_synced;
+
+typedef struct {
+    uint64_t generation; /* how many recoveries the cluster has had: 1 or more */
+    uint8_t  recovering; /* claims are refused until an admin says that it is done */
+} at_recovery_state;
 
 /* ---- masters ---- */
 
@@ -488,6 +614,9 @@ typedef struct {
     const char   *message;
     uint64_t      epoch, seq, ended;
     uint8_t       stop, health, unseen;
+    const char   *by; /* see at_adopt; "" if there was no proof */
+    uint64_t      by_made;
+    uint8_t       taken_over;
 } at_saved_task;
 
 /* Text for a manager, which the masters keep without knowing what it means. */
@@ -516,23 +645,60 @@ typedef struct {
     uint32_t       len;
 } at_log_lines;
 
-/* ---- blocked certificates ---- */
+/* ---- recovering ---- */
 
-/* Blocks the certificates for an ID, or undoes that. Times are in seconds
- * since 1970. */
-typedef struct {
-    const char *id;
-    uint8_t     blocked; /* 0: not any more */
-    uint64_t    until;   /* those made up to then */
-    const char *by;      /* the admin who did this, as in their certificate */
-    uint64_t    by_made; /* when that certificate was made */
-    uint64_t    at;      /* when they did it */
-} at_block;
+/* What a worker's instance has to do with the one that a recovery would follow. */
+enum at_reported {
+    AT_REPORTED_ON_CHAIN = 1, /* it is on its chain: its containers are taken over */
+    AT_REPORTED_NONE,         /* it has no instance */
+    AT_REPORTED_OTHER         /* it is not on that chain, or its chain is not valid */
+};
 
 typedef struct {
-    at_block *blocks; /* in order; for each ID the last one counts */
-    uint32_t  nblocks;
-} at_block_list;
+    const char *node;
+    uint64_t    instance, generation;
+    uint32_t    containers;
+    uint8_t     reported; /* enum at_reported */
+} at_census_worker;
+
+enum at_census_state {
+    AT_CENSUS_LOST = 1,  /* no master leads: it listens to workers */
+    AT_CENSUS_FOLLOWS,   /* another master leads */
+    AT_CENSUS_LEADS,     /* it leads, and is not recovering */
+    AT_CENSUS_RECOVERING /* it leads an instance that is being recovered */
+};
+
+/* What a master knows that matters for a recovery. */
+typedef struct {
+    uint8_t     state;                /* enum at_census_state */
+    const char *leader;               /* FOLLOWS: the leader's address, or "" */
+    uint8_t     journal;              /* it has one */
+    uint64_t    instance, generation; /* of what it leads, or of its journal; 0 */
+    /* LOST: the instance that a recovery would follow, and how many
+     * recoveries it has had; or 0, and why not. */
+    uint64_t          follow, follow_generation;
+    const char       *why;
+    const char      **missing; /* the nodes in its journal that have not reported */
+    uint32_t          nmissing;
+    at_census_worker *workers;
+    uint32_t          nworkers;
+    /* LOST: the blocks that a recovery would start from, and how many
+     * records that were valid it was made of. */
+    at_block_set history;
+    uint32_t     records;
+} at_census;
+
+/* A recovery: the statement, and the block history whose hash it has. */
+typedef struct {
+    at_recovery  statement;
+    at_block_set history;
+} at_recover;
+
+/* What the masters record of a recovery. */
+typedef struct {
+    at_chain     chain;
+    at_block_set history;
+} at_recovered;
 
 /* ---- managers ---- */
 
@@ -609,6 +775,9 @@ AT_DECLARE_MESSAGE(welcome)
 AT_DECLARE_MESSAGE(reject)
 AT_DECLARE_MESSAGE(node_report)
 AT_DECLARE_MESSAGE(task_start)
+AT_DECLARE_MESSAGE(task_proof)
+AT_DECLARE_MESSAGE(adopt)
+AT_DECLARE_MESSAGE(trust_list)
 AT_DECLARE_MESSAGE(task_ref)
 AT_DECLARE_MESSAGE(task_status)
 AT_DECLARE_MESSAGE(claim)
@@ -616,6 +785,7 @@ AT_DECLARE_MESSAGE(claim_result)
 AT_DECLARE_MESSAGE(node_info)
 AT_DECLARE_MESSAGE(task_info)
 AT_DECLARE_MESSAGE(synced)
+AT_DECLARE_MESSAGE(recovery_state)
 AT_DECLARE_MESSAGE(saved_task)
 AT_DECLARE_MESSAGE(master_list)
 AT_DECLARE_MESSAGE(join)
@@ -626,11 +796,17 @@ AT_DECLARE_MESSAGE(log_request)
 AT_DECLARE_MESSAGE(log_lines)
 AT_DECLARE_MESSAGE(program)
 AT_DECLARE_MESSAGE(recovery)
+AT_DECLARE_MESSAGE(chain)
+AT_DECLARE_MESSAGE(census)
+AT_DECLARE_MESSAGE(recover)
+AT_DECLARE_MESSAGE(recovered)
 AT_DECLARE_MESSAGE(piece)
 AT_DECLARE_MESSAGE(server_list)
 AT_DECLARE_MESSAGE(manager_list)
 AT_DECLARE_MESSAGE(block)
+AT_DECLARE_MESSAGE(block_set)
 AT_DECLARE_MESSAGE(block_list)
+AT_DECLARE_MESSAGE(saved_block)
 AT_DECLARE_MESSAGE(login)
 
 #endif

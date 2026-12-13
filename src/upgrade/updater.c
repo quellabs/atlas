@@ -26,7 +26,6 @@ static void forget(void) {
 /**
  * Puts a program in place, as far as this part can do so itself: the rest
  * happens once it has stopped.
- *
  * @param p  the program, which is in the .new file or in place already
  * @return   NULL, or what is wrong
  */
@@ -56,7 +55,6 @@ const char *at_updater_install(const at_program *p) {
 /**
  * Checks whether a program is one that we want. What the leader says is not
  * enough: it must be signed, by someone who has the CA's key.
- *
  * @param net  the network
  * @param p    the program
  * @return     NULL, or why not
@@ -80,7 +78,6 @@ static const char *refuse(const at_net *net, const at_program *p) {
 
 /**
  * Tells the leader what is wrong.
- *
  * @param c    the session
  * @param why  what is
  * @return     an at_updater_result
@@ -94,7 +91,6 @@ static int give_up(at_client *c, const char *why) {
 
 /**
  * Installs the program that has arrived.
- *
  * @param c  the session
  * @return   an at_updater_result
  */
@@ -109,7 +105,6 @@ static int install(at_client *c) {
 
 /**
  * Handles the leader's order to upgrade.
- *
  * @param net  the network
  * @param c    the session
  * @param f    the message
@@ -138,7 +133,6 @@ static int ordered(const at_net *net, at_client *c, const at_frame *f) {
 
 /**
  * Handles a message from the leader, if it is about upgrading.
- *
  * @param net  the network
  * @param c    the session
  * @param f    the message

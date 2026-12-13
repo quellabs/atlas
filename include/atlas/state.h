@@ -32,7 +32,6 @@ at_fence               *at_fence_create(void);
 void                    at_fence_free(at_fence *f);
 
 int at_fence_admit(at_fence *f, int role, const char *id, uint64_t epoch, uint64_t *granted);
-int at_fence_unknown(const at_fence *f, int role, const char *id, uint64_t epoch);
 int at_fence_current(const at_fence *f, int role, const char *id, uint64_t epoch);
 int at_fence_get(const at_fence *f, size_t i, int *role, const char **id, uint64_t *epoch);
 

@@ -45,7 +45,6 @@ struct at_docker {
 /**
  * Called when one of a request's handles has closed. After the last one,
  * reports the result and frees the request.
- *
  * @param h  the pipe or the timer
  */
 static void on_closed(uv_handle_t *h) {
@@ -72,7 +71,6 @@ static void on_closed(uv_handle_t *h) {
 /**
  * Ends a request. The callback follows once its handles have closed. Does
  * nothing if it has already ended.
- *
  * @param r       the request
  * @param status  the HTTP status, or 0 if Docker could not be reached
  */
@@ -88,7 +86,6 @@ static void finish(request *r, int status) {
 
 /**
  * Collects a piece of the response body.
- *
  * @param p   the HTTP parser, which points to its request
  * @param at  the bytes
  * @param n   how many
@@ -115,7 +112,6 @@ static int on_body(llhttp_t *p, const char *at, size_t n) {
 
 /**
  * Notes that the whole response has arrived.
- *
  * @param p  the HTTP parser, which points to its request
  * @return   0
  */
@@ -126,7 +122,6 @@ static int on_complete(llhttp_t *p) {
 
 /**
  * Gives libuv the request's buffer to read into.
- *
  * @param h          the pipe
  * @param suggested  the size libuv suggests
  * @param buf        set to the buffer
@@ -139,7 +134,6 @@ static void on_alloc(uv_handle_t *h, size_t suggested, uv_buf_t *buf) {
 
 /**
  * Feeds what Docker sent to the HTTP parser.
- *
  * @param s    the pipe
  * @param n    how many bytes, or an error if negative
  * @param buf  the bytes
@@ -160,7 +154,6 @@ static void on_read(uv_stream_t *s, ssize_t n, const uv_buf_t *buf) {
 
 /**
  * Called when the request has been sent.
- *
  * @param w       the write
  * @param status  negative if it failed
  */
@@ -172,7 +165,6 @@ static void on_written(uv_write_t *w, int status) {
 
 /**
  * Sends the request once the pipe is connected.
- *
  * @param c       the connect request
  * @param status  negative if it failed
  */
@@ -190,7 +182,6 @@ static void on_connected(uv_connect_t *c, int status) {
 
 /**
  * Gives up on a request that takes too long.
- *
  * @param t  the request's timer
  */
 static void on_timeout(uv_timer_t *t) {
@@ -199,7 +190,6 @@ static void on_timeout(uv_timer_t *t) {
 
 /**
  * Prepares to talk to Docker. Nothing is connected until the first request.
- *
  * @param loop  the event loop
  * @param path  the socket or named pipe, or NULL for the platform's default
  * @return      the Docker connection
@@ -213,7 +203,6 @@ at_docker *at_docker_create(uv_loop_t *loop, const char *path) {
 
 /**
  * Cancels the requests in progress. No callbacks follow.
- *
  * @param d  the Docker connection
  */
 void at_docker_close(at_docker *d) {
@@ -225,7 +214,6 @@ void at_docker_close(at_docker *d) {
 
 /**
  * Frees the connection. Call it once the loop has finished.
- *
  * @param d  the Docker connection
  */
 void at_docker_free(at_docker *d) {
@@ -235,7 +223,6 @@ void at_docker_free(at_docker *d) {
 /**
  * Sends a request to Docker, on a connection of its own: simple, and cheap on
  * a local socket. The callback is never called directly from here.
- *
  * @param d           the Docker connection
  * @param method      the HTTP method
  * @param path        the path, with any query
@@ -285,7 +272,6 @@ static void send_request(at_docker *d, const char *method, const char *path, con
 
 /**
  * Sends a request to Docker. The callback is never called directly from here.
- *
  * @param d           the Docker connection
  * @param method      the HTTP method
  * @param path        the path, with any query
@@ -302,7 +288,6 @@ void at_docker_request(at_docker *d, const char *method, const char *path, const
 
 /**
  * Asks Docker to pull an image.
- *
  * @param d           the Docker connection
  * @param path        the path, with the query
  * @param login       the value of X-Registry-Auth, or NULL

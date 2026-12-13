@@ -7,7 +7,6 @@
 
 /**
  * Tells the number of the last entry.
- *
  * @param l  the log
  * @return   its number
  */
@@ -17,7 +16,6 @@ uint64_t at_raft_log_last(const at_raft_log *l) {
 
 /**
  * Finds an entry.
- *
  * @param l      the log
  * @param index  its number
  * @return       the entry, or NULL if it is not in the log
@@ -28,7 +26,6 @@ const at_entry *at_raft_log_get(const at_raft_log *l, uint64_t index) {
 
 /**
  * Tells the term of an entry. That of the base is known too.
- *
  * @param l      the log
  * @param index  the entry's number
  * @return       its term, or 0 if it is not known
@@ -43,7 +40,6 @@ uint64_t at_raft_log_term(const at_raft_log *l, uint64_t index) {
 
 /**
  * Adds an entry at the end.
- *
  * @param l  the log
  * @param e  the entry, which is copied
  */
@@ -63,7 +59,6 @@ void at_raft_log_add(at_raft_log *l, const at_entry *e) {
 
 /**
  * Frees the data of some entries.
- *
  * @param l     the log
  * @param from  the first one, counted from the base
  * @param to    the one after the last
@@ -76,7 +71,6 @@ static void free_items(at_raft_log *l, size_t from, size_t to) {
 
 /**
  * Drops entries from the end.
- *
  * @param l      the log
  * @param index  the first one to drop, after the base
  */
@@ -91,7 +85,6 @@ void at_raft_log_cut(at_raft_log *l, uint64_t index) {
 /**
  * Drops entries from the beginning, and raises the base. If the log does not
  * contain the new base, all entries go: they belong to another history.
- *
  * @param l      the log
  * @param index  the new base
  * @param term   its term

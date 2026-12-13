@@ -10,7 +10,6 @@
 
 /**
  * Describes a login in JSON.
- *
  * @param l  the login
  * @return   the JSON, to be freed; or NULL if it is not UTF-8
  */
@@ -30,7 +29,6 @@ char *at_login_json(const at_login *l) {
 /**
  * Describes a login as the value of the header X-Registry-Auth: its JSON in
  * base64url (RFC 4648, section 5), with padding.
- *
  * @param l  the login
  * @return   the value, to be freed; or NULL if it is not UTF-8
  */

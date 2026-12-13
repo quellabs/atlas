@@ -77,7 +77,6 @@ static char         os[AT_ID_MAX + 1], arch[AT_ID_MAX + 1];
 
 /**
  * Finds a task.
- *
  * @param owner  the manager that owns the task
  * @param id     the task's ID
  * @return       the task, or NULL
@@ -93,7 +92,6 @@ static task *find_task(const char *owner, const char *id) {
 
 /**
  * Adds a task, without starting anything.
- *
  * @param owner  the manager that owns the task
  * @param id     the task's ID
  * @return       the new task
@@ -111,7 +109,6 @@ static task *add_task(const char *owner, const char *id) {
 
 /**
  * Forgets a task. Nothing may be in progress for it.
- *
  * @param t  the task
  */
 static void remove_task(task *t) {
@@ -127,7 +124,6 @@ static void remove_task(task *t) {
 
 /**
  * Describes a task's state for the master.
- *
  * @param t  the task
  * @return   the status, which points into the task
  */
@@ -148,7 +144,6 @@ static at_task_status status_of(const task *t) {
 /**
  * Sends a task's status to the master. If we are disconnected it is dropped:
  * the report after reconnecting covers it.
- *
  * @param s  the status
  */
 static void send_status(const at_task_status *s) {
@@ -163,7 +158,6 @@ static void send_status(const at_task_status *s) {
 /**
  * Moves a task to another state and tells the master. Does nothing if it
  * cannot move there.
- *
  * @param t          the task
  * @param state      the new state
  * @param exit_code  the container's exit code, if it ended
@@ -184,7 +178,6 @@ static void set_state(task *t, uint8_t state, int32_t exit_code, const char *mes
 
 /**
  * Notes that no Docker request is in progress for a task any more.
- *
  * @param t  the task
  */
 static void idle(task *t) {
@@ -196,7 +189,6 @@ static void idle(task *t) {
 
 /**
  * Sends a request about a task's container, and marks the task busy.
- *
  * @param t        the task
  * @param method   the HTTP method
  * @param suffix   what follows the container's name in the path
@@ -212,7 +204,6 @@ static void container_request(task *t, const char *method, const char *suffix, u
 
 /**
  * Encodes text for use in a URL.
- *
  * @param s  the text
  * @return   the encoded text, to be freed
  */
@@ -231,7 +222,6 @@ static char *url_encode(const char *s) {
 
 /**
  * Extracts Docker's error text, from {"message": "..."}.
- *
  * @param status  the HTTP status, or 0 if Docker could not be reached
  * @param body    Docker's response
  * @param len     its length
@@ -260,7 +250,6 @@ static void create(task *t);
 /**
  * Called when a container has been removed. If that failed, the poll tries
  * again.
- *
  * @param status  the HTTP status, or 0 if Docker could not be reached
  * @param body    Docker's response
  * @param len     its length
@@ -275,7 +264,6 @@ static void on_cleaned_up(int status, const char *body, size_t len, void *ctx) {
 
 /**
  * Gives up on starting a task, and removes its container.
- *
  * @param t        the task
  * @param message  the reason
  */
@@ -286,7 +274,6 @@ static void fail_start(task *t, const char *message) {
 
 /**
  * Gives up on starting a task because of what Docker answered.
- *
  * @param t       the task
  * @param status  the HTTP status, or 0 if Docker could not be reached
  * @param body    Docker's response
@@ -301,7 +288,6 @@ static void fail_docker(task *t, int status, const char *body, size_t len) {
 /**
  * Checks whether a task was stopped while it was starting, and if so gives up
  * on it.
- *
  * @param t  the task
  * @return   nonzero if it was stopped
  */
@@ -316,7 +302,6 @@ static void stop_task(task *t);
 
 /**
  * Called when Docker has started a container.
- *
  * @param status  the HTTP status, or 0 if Docker could not be reached
  * @param body    Docker's response
  * @param len     its length
@@ -337,7 +322,6 @@ static void on_started(int status, const char *body, size_t len, void *ctx) {
 
 /**
  * Called when a pull has ended: creates the container, unless it failed.
- *
  * @param status  the HTTP status, or 0 if Docker could not be reached
  * @param body    Docker's response
  * @param len     its length
@@ -376,7 +360,6 @@ static void on_pulled(int status, const char *body, size_t len, void *ctx) {
 
 /**
  * Pulls a task's image.
- *
  * @param t      the task
  * @param login  the login for its registry, or NULL
  */
@@ -399,7 +382,6 @@ static void pull(task *t, const at_login *login) {
 /**
  * Asks the master for the login that the image of a task takes. If we are
  * disconnected, we ask again once we are back.
- *
  * @param t  the task
  */
 static void ask_login(task *t) {
@@ -415,7 +397,6 @@ static void ask_login(task *t) {
 
 /**
  * Handles the master's answer with a login: pulls the image.
- *
  * @param f  the message
  */
 static void handle_login(const at_frame *f) {
@@ -436,7 +417,6 @@ static void handle_login(const at_frame *f) {
 
 /**
  * Called when Docker has tried a login.
- *
  * @param status  the HTTP status, or 0 if Docker could not be reached
  * @param body    Docker's response
  * @param len     its length
@@ -457,7 +437,6 @@ static void on_login_checked(int status, const char *body, size_t len, void *ctx
 
 /**
  * Handles the master's question whether a login works.
- *
  * @param f  the message
  */
 static void handle_login_check(const at_frame *f) {
@@ -474,7 +453,6 @@ static void handle_login_check(const at_frame *f) {
 /**
  * Called when Docker has created a container, or could not. Starts it, or
  * pulls the image if that was missing.
- *
  * @param status  the HTTP status, or 0 if Docker could not be reached
  * @param body    Docker's response
  * @param len     its length
@@ -496,7 +474,6 @@ static void on_created(int status, const char *body, size_t len, void *ctx) {
 
 /**
  * Finds a volume that this node offers.
- *
  * @param name  its name
  * @return      the path of its file or directory, or NULL
  */
@@ -511,7 +488,6 @@ static const char *find_volume(const char *name) {
 
 /**
  * Checks whether a file or directory exists, where Docker would not.
- *
  * @param path  its path
  * @return      nonzero if it does, or if Docker will check it
  */
@@ -530,7 +506,6 @@ static int path_exists(const char *path) {
 
 /**
  * Checks whether this node has the volumes that a task needs.
- *
  * @param s      the task
  * @param error  set to what is wrong, if anything
  * @param size   its size
@@ -556,7 +531,6 @@ static int check_volumes(const at_task *s, char *error, size_t size) {
  * Describes the volumes a container is to have, and when Docker may kill it.
  * As mounts rather than "Binds": with those Docker would create a directory
  * that does not exist.
- *
  * @param doc   the JSON document
  * @param root  the description of the container
  * @param host  its "HostConfig"
@@ -580,7 +554,6 @@ static void add_mounts(yyjson_mut_doc *doc, yyjson_mut_val *root, yyjson_mut_val
 /**
  * Describes a task's health check, if it has one. Docker carries it out, and
  * tells the outcome in its list of containers.
- *
  * @param doc     the JSON document
  * @param root    the description of the container
  * @param labels  its "Labels"
@@ -613,7 +586,6 @@ static void add_check(yyjson_mut_doc *doc, yyjson_mut_val *root, yyjson_mut_val 
 
 /**
  * Describes where a container looks up names.
- *
  * @param doc   the JSON document
  * @param host  its "HostConfig"
  */
@@ -630,7 +602,6 @@ static void add_dns(yyjson_mut_doc *doc, yyjson_mut_val *host) {
 
 /**
  * Describes a task's container the way Docker wants it.
- *
  * @param t  the task
  * @return   the JSON, to be freed, or NULL if the task contains text that is
  *           not UTF-8
@@ -686,7 +657,6 @@ static char *container_json(const task *t) {
 
 /**
  * Creates a task's container, the first step in starting it.
- *
  * @param t  the task
  */
 static void create(task *t) {
@@ -713,7 +683,6 @@ static void create(task *t) {
 /**
  * Called when Docker has tried to stop a container. The poll sees it exit, or
  * tries again.
- *
  * @param status  the HTTP status, or 0 if Docker could not be reached
  * @param body    Docker's response
  * @param len     its length
@@ -729,7 +698,6 @@ static void on_stopped(int status, const char *body, size_t len, void *ctx) {
 /**
  * Stops a task. If a request is in progress for it, whoever handles that will
  * check for the stop.
- *
  * @param t  the task
  */
 static void stop_task(task *t) {
@@ -749,7 +717,6 @@ static void stop_task(task *t) {
 /**
  * Called with the details of a container that is no longer running: records
  * how it ended.
- *
  * @param status  the HTTP status, or 0 if Docker could not be reached
  * @param body    Docker's response
  * @param len     its length
@@ -772,7 +739,6 @@ static void on_inspected(int status, const char *body, size_t len, void *ctx) {
 
 /**
  * Called when Docker has removed the container of a task that has ended.
- *
  * @param status  the HTTP status, or 0 if Docker could not be reached
  * @param body    Docker's response
  * @param len     its length
@@ -791,7 +757,6 @@ static void on_removed(int status, const char *body, size_t len, void *ctx) {
 
 /**
  * Looks up a label of a container.
- *
  * @param container  an entry of Docker's list
  * @param key        the label's name
  * @return           the value, or NULL
@@ -802,7 +767,6 @@ static const char *label(yyjson_val *container, const char *key) {
 
 /**
  * Tells how a container's health check went.
- *
  * @param container  an entry of Docker's list
  * @return           an at_health
  */
@@ -822,7 +786,6 @@ static uint8_t health_of(yyjson_val *container) {
 /**
  * Notes how the health check of a task went, and tells the master if that has
  * changed.
- *
  * @param t       the task
  * @param health  an at_health
  */
@@ -841,7 +804,6 @@ static void set_health(task *t, uint8_t health) {
 /**
  * Compares a task with its container, and does what is needed. May free the
  * task.
- *
  * @param t      the task
  * @param state  the container's state according to Docker, or NULL if there
  *               is none
@@ -871,7 +833,6 @@ static void check_task(task *t, const char *state) {
 /**
  * Reads Docker's list of containers. Logs when Docker goes away and comes
  * back.
- *
  * @param status  the HTTP status, or 0 if Docker could not be reached
  * @param body    Docker's response
  * @param len     its length
@@ -893,8 +854,21 @@ static yyjson_doc *read_list(int status, const char *body, size_t len) {
 }
 
 /**
+ * Tells the session how many Atlas containers this node has, for when the
+ * masters have been lost: see docs/recovery.md.
+ */
+static void count_containers(void) {
+    uint32_t n = 0;
+    for (const task *t = tasks; t; t = t->next) {
+        n++;
+    }
+    if (client) {
+        at_client_set_containers(client, n);
+    }
+}
+
+/**
  * Called with the containers Docker has: checks every task against them.
- *
  * @param status  the HTTP status, or 0 if Docker could not be reached
  * @param body    Docker's response
  * @param len     its length
@@ -927,11 +901,11 @@ static void on_list(int status, const char *body, size_t len, void *ctx) {
         check_task(t, state);
     }
     yyjson_doc_free(doc);
+    count_containers();
 }
 
 /**
  * Asks Docker for this node's containers.
- *
  * @param cb  called with the list
  */
 static void list_containers(at_docker_cb cb) {
@@ -946,7 +920,6 @@ static void list_containers(at_docker_cb cb) {
 
 /**
  * Starts a check of all containers, every two seconds.
- *
  * @param timer  the timer
  */
 static void on_poll(uv_timer_t *timer) {
@@ -964,7 +937,6 @@ static void on_poll(uv_timer_t *timer) {
 /**
  * Finds out where other machines reach this one: at the address that it uses
  * to reach the master. That of the machine itself is of no use to others.
- *
  * @param c     the session with the master
  * @param out   set to the address, or ""
  * @param size  room in out
@@ -978,7 +950,6 @@ static void find_address(const at_client *c, char *out, size_t size) {
 
 /**
  * Reports this node and its tasks to the master.
- *
  * @param c  the session with the master
  */
 static void send_report(at_client *c) {
@@ -1011,7 +982,6 @@ static void send_report(at_client *c) {
  * Sends the master all tasks, and then the report again: it has lost all that
  * it knew. A task that has not started yet is given up. The master could never
  * have it started again, as we do not tell all of it.
- *
  * @param c  the session with the master
  */
 static void send_records(at_client *c) {
@@ -1034,7 +1004,6 @@ static void send_records(at_client *c) {
 
 /**
  * Called after every connect.
- *
  * @param c    the session with the master
  * @param ctx  not used
  */
@@ -1053,20 +1022,19 @@ static void on_ready(at_client *c, void *ctx) {
 /**
  * Handles the master's request to start a task. Does nothing if the task is
  * already known, unless it was created but never started.
- *
  * @param f  the message
  */
 static void handle_start(const at_frame *f) {
     at_arena      arena = { 0 };
-    at_task_start m;
-    if (at_decode_task_start(&arena, f->data, f->len, &m) != AT_OK) {
+    at_task_proof m;
+    if (at_decode_task_proof(&arena, f->data, f->len, &m) != AT_OK) {
         at_log("ignoring a bad start message");
         at_arena_free(&arena);
         return;
     }
-    task *t = find_task(m.owner, m.task.id);
+    task *t = find_task(m.start.owner, m.start.task.id);
     if (!t) {
-        t = add_task(m.owner, m.task.id);
+        t = add_task(m.start.owner, m.start.task.id);
     }
     if (t->state == AT_TASK_CLAIMED || t->busy || at_task_final(t->state) || t->state == AT_TASK_RUNNING) {
         at_arena_free(&arena); /* already handled; our report says where it is */
@@ -1075,9 +1043,9 @@ static void handle_start(const at_frame *f) {
     /* New, or created by a previous run of this worker but never started. */
     at_arena_free(&t->arena);
     t->arena = arena;
-    t->spec  = m.task;
+    t->spec  = m.start.task;
     free(t->record);
-    t->record = at_label_write(t->owner, &t->spec);
+    t->record = at_label_write(&m);
     if (!t->state) {
         t->state = AT_TASK_CLAIMED;
     }
@@ -1088,7 +1056,6 @@ static void handle_start(const at_frame *f) {
 /**
  * Handles the master's requests to stop a task, and to forget one that has
  * ended.
- *
  * @param f  the message
  */
 static void handle_ref(const at_frame *f) {
@@ -1114,7 +1081,6 @@ static void handle_ref(const at_frame *f) {
 
 /**
  * Sends the output of a task.
- *
  * @param id    the request's ID
  * @param ok    nonzero, or zero if it is not output but what went wrong
  * @param data  the output
@@ -1133,7 +1099,6 @@ static void send_log(uint64_t id, int ok, const char *data, size_t len) {
 /**
  * Called with the output of a container. Docker sends it in pieces, each after
  * eight bytes: which of the two streams it is from, three zeroes, its length.
- *
  * @param status  the HTTP status, or 0 if Docker could not be reached
  * @param body    Docker's response
  * @param len     its length
@@ -1167,7 +1132,6 @@ static void on_logs(int status, const char *body, size_t len, void *ctx) {
 
 /**
  * Handles the master's request for the output of a task.
- *
  * @param f  the message
  */
 static void handle_logs(const at_frame *f) {
@@ -1189,7 +1153,6 @@ static void handle_logs(const at_frame *f) {
 
 /**
  * Handles a message from the master.
- *
  * @param c    the session with the master
  * @param f    the message
  * @param ctx  not used
@@ -1207,6 +1170,11 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
         handle_start(f);
     } else if (f->type == AT_MSG_RECORDS) {
         send_records(c);
+    } else if (f->type == AT_MSG_JOINED) {
+        at_log("this node has joined the recovered cluster");
+        at_client_joined(c);
+    } else if (f->type == AT_MSG_BLOCK_SET) {
+        at_client_set_blocks(c, f->data, f->len);
     } else if (f->type == AT_MSG_TASK_STOP || f->type == AT_MSG_TASK_FORGET) {
         handle_ref(f);
     } else if (f->type == AT_MSG_LOGS) {
@@ -1222,7 +1190,6 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
 
 /**
  * Called when the connection to the master is lost.
- *
  * @param c       the session with the master
  * @param reason  why, an at_close_reason
  * @param ctx     not used
@@ -1235,7 +1202,6 @@ static void on_down(at_client *c, int reason, void *ctx) {
 
 /**
  * Called when the master refuses this worker for good.
- *
  * @param c        the session with the master
  * @param code     why, an at_reject_code
  * @param message  the same in words
@@ -1258,7 +1224,6 @@ static void       retry_start(void);
 /**
  * Called with the containers a previous run left behind: takes them over,
  * then connects to the master.
- *
  * @param status  the HTTP status, or 0 if Docker could not be reached
  * @param body    Docker's response
  * @param len     its length
@@ -1296,17 +1261,17 @@ static void on_adopt(int status, const char *body, size_t len, void *ctx) {
            (unsigned)(total.cpu_milli % 1000), (unsigned long long)(total.memory >> 20), adopted);
 
     static const at_client_handlers handlers = { on_ready, on_message, on_down, on_fatal };
-    at_client_options               o        = { masters, nmasters, node, AT_ROLE_WORKER, 0, MAX_BACKOFF_MS, 0, at_config_instance_file("worker"), NULL };
+    at_client_options               o        = { masters, nmasters, node, AT_ROLE_WORKER, 0, MAX_BACKOFF_MS, 0, at_config_instance_file("worker"), NULL, 0 };
     client                                   = at_client_start(net, &o, &handlers, NULL);
     if (!client) {
         at_die("a master address or the node name is not valid; or a master is on another machine, which takes --tls");
     }
+    count_containers();
     uv_timer_start(&poll_timer, on_poll, POLL_MS, POLL_MS);
 }
 
 /**
  * Turns text into a valid ID, leaving out what does not belong in one.
- *
  * @param out  set to the ID
  * @param s    the text, or NULL
  */
@@ -1327,7 +1292,6 @@ static void copy_id(char out[AT_ID_MAX + 1], const char *s) {
 
 /**
  * Called with what Docker knows about this machine.
- *
  * @param status  the HTTP status, or 0 if Docker could not be reached
  * @param body    Docker's response
  * @param len     its length
@@ -1361,7 +1325,6 @@ static void on_info(int status, const char *body, size_t len, void *ctx) {
 
 /**
  * Starts learning about this machine from Docker.
- *
  * @param timer  the timer
  */
 static void on_start(uv_timer_t *timer) {
@@ -1378,7 +1341,6 @@ static void retry_start(void) {
 
 /**
  * Stops the worker.
- *
  * @param s    the signal handle
  * @param sig  the signal
  */
@@ -1394,7 +1356,6 @@ static const char *const options[] = { "--master", "--name", "--tls", "--docker"
 
 /**
  * Checks whether something is an IP address.
- *
  * @param s  the text
  * @return   nonzero if it is
  */
@@ -1432,7 +1393,6 @@ static void usage(void) {
 
 /**
  * Adds a volume that this node offers.
- *
  * @param arg  the volume, as NAME=PATH
  * @return     nonzero if it is valid
  */
@@ -1455,7 +1415,6 @@ static int add_volume(const char *arg) {
 
 /**
  * Runs the worker.
- *
  * @param argc  number of arguments
  * @param argv  the arguments
  * @return      the exit status

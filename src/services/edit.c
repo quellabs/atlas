@@ -16,7 +16,6 @@
 
 /**
  * Reads a description.
- *
  * @param text  the text
  * @param len   its length
  * @return      the JSON, or NULL
@@ -29,7 +28,6 @@ static yyjson_doc *read_json(const char *text, size_t len) {
 
 /**
  * Replaces, adds or removes a service in a description.
- *
  * @param doc      the description
  * @param name     the service's name
  * @param service  the service, or NULL to remove it
@@ -53,7 +51,6 @@ static int put_service(yyjson_mut_doc *doc, const char *name, const yyjson_val *
 
 /**
  * Writes a description, with the line above it that shows that it was changed.
- *
  * @param doc  the description
  * @param now  the time
  * @param len  set to its length
@@ -79,7 +76,6 @@ static char *write_marked(const yyjson_mut_doc *doc, time_t now, size_t *len) {
 
 /**
  * Replaces, adds or removes a service. Comments in the description are lost.
- *
  * @param text     the description
  * @param len      its length; 0 if there is none yet
  * @param name     the service's name
@@ -117,7 +113,6 @@ char *at_edit_service(const char *text, size_t len, const char *name, const yyjs
 
 /**
  * Measures the first line of a text.
- *
  * @param text  the text
  * @param len   its length
  * @return      the length of the line, without its end
@@ -132,7 +127,6 @@ static size_t first_line(const char *text, size_t len) {
 
 /**
  * Prints how a service would change.
- *
  * @param out   where to
  * @param name  its name
  * @param was   the service as it is now
@@ -164,7 +158,6 @@ static void print_change(FILE *out, const char *name, yyjson_val *was, yyjson_va
 
 /**
  * Prints how the services would change.
- *
  * @param out  where to
  * @param was  the services as they are now
  * @param is   the same in the file
@@ -189,7 +182,6 @@ static void print_changes(FILE *out, yyjson_val *was, yyjson_val *is) {
  * Checks whether deploying a file would undo what someone has changed on the
  * web page, and prints what. It would not, if the file was made from what the
  * page has made of it.
- *
  * @param out           where to
  * @param deployed      the description as it is now
  * @param deployed_len  its length

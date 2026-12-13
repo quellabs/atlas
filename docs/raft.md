@@ -149,6 +149,5 @@ A first master that has lost its journal does not start a cluster of its own: it
 that it belonged to one, so it asks to take part again. A master without a folder keeps no
 `cluster.json`: give it `--new-cluster` only the first time.
 
-**If most masters are lost for good**, the cluster cannot make changes any more, and there is no
-command yet to make do with those that are left. What can be done is to
-[start over](../README.md#if-most-masters-are-lost): the containers go on.
+**If most masters are lost for good**, the cluster cannot make changes any more. `atlas recover`
+makes a new master lead what is left: see [recovery.md](recovery.md). The containers go on.

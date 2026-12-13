@@ -73,7 +73,6 @@ typedef struct {
 
 /**
  * Names the reason a connection closed.
- *
  * @param reason  an at_close_reason
  * @return        the name
  */
@@ -95,7 +94,6 @@ const char *at_close_reason_name(int reason) {
 /**
  * Returns the default options: ping after 5 seconds, close after 15 seconds
  * of silence or 8 MiB of unsent data.
- *
  * @return  the options
  */
 at_net_options at_net_defaults(void) {
@@ -108,7 +106,6 @@ at_net_options at_net_defaults(void) {
 /**
  * Called when libuv has closed a connection: tells the application and frees
  * it.
- *
  * @param handle  the connection's handle
  */
 static void on_conn_closed(uv_handle_t *handle) {
@@ -134,7 +131,6 @@ static void on_conn_closed(uv_handle_t *handle) {
 
 /**
  * Starts closing a connection. Does nothing if it is already closing.
- *
  * @param c       the connection
  * @param reason  why, an at_close_reason
  */
@@ -149,7 +145,6 @@ static void conn_close(at_conn *c, int reason) {
 
 /**
  * Closes a connection. Frames still queued are dropped.
- *
  * @param c  the connection
  */
 void at_close(at_conn *c) {
@@ -160,7 +155,6 @@ void at_close(at_conn *c) {
  * Called when the queued frames have been sent. On success it waits for the
  * peer to close: closing first could discard data it has not read yet. The
  * deadline bounds the wait.
- *
  * @param req     the shutdown request
  * @param status  negative if it failed
  */
@@ -175,7 +169,6 @@ static void on_flushed(uv_shutdown_t *req, int status) {
 /**
  * Closes a connection, but delivers the queued frames first, for up to 2
  * seconds. Nothing more can be sent, and nothing more is received.
- *
  * @param c  the connection
  */
 void at_close_flush(at_conn *c) {
@@ -195,7 +188,6 @@ void at_close_flush(at_conn *c) {
 /**
  * Closes the connection unless this is called again in time. Accurate to
  * about a second.
- *
  * @param c   the connection
  * @param ms  how long it has, in milliseconds; 0 cancels the deadline
  */
@@ -205,7 +197,6 @@ void at_set_deadline(at_conn *c, uint32_t ms) {
 
 /**
  * Lowers the largest payload accepted from a peer.
- *
  * @param c    the connection
  * @param max  in bytes
  */
@@ -217,7 +208,6 @@ void at_set_max_payload(at_conn *c, uint32_t max) {
 
 /**
  * Gives libuv the shared buffer to read into.
- *
  * @param handle     the connection's handle
  * @param suggested  the size libuv suggests
  * @param buf        set to the buffer
@@ -230,7 +220,6 @@ static void on_alloc(uv_handle_t *handle, size_t suggested, uv_buf_t *buf) {
 
 /**
  * Handles a frame that has arrived.
- *
  * @param f    the frame
  * @param ctx  the connection
  * @return     nonzero to stop, because the connection is closing
@@ -249,7 +238,6 @@ static int on_parsed(const at_frame *f, void *ctx) {
 
 /**
  * Handles bytes from a peer, after decryption if any.
- *
  * @param c     the connection
  * @param data  the bytes
  * @param n     how many
@@ -269,7 +257,6 @@ static void send_bytes(at_conn *c, uint8_t *data, size_t n);
 
 /**
  * Tells our own address on a connection.
- *
  * @param c     the connection
  * @param out   set to the address, without a port; "" if it is not known
  * @param size  room in out
@@ -284,7 +271,6 @@ void at_conn_own_addr(const at_conn *c, char *out, size_t size) {
 
 /**
  * Tells the address of the other end.
- *
  * @param c     the connection
  * @param out   set to the address, without a port
  * @param size  room in out
@@ -300,7 +286,6 @@ void at_conn_peer_addr(const at_conn *c, char *out, size_t size) {
 /**
  * Closes a connection that could not be made secure. The log says why, at most
  * once a second: anyone can make us log this.
- *
  * @param c    the connection
  * @param why  the reason
  */
@@ -317,7 +302,6 @@ static void conn_insecure(at_conn *c, const char *why) {
 
 /**
  * Sends what TLS has to send.
- *
  * @param c  the connection
  */
 static void flush_tls(at_conn *c) {
@@ -332,7 +316,6 @@ static void flush_tls(at_conn *c) {
 
 /**
  * Starts using a connection, which is secure now if it has to be.
- *
  * @param c  the connection
  */
 static void conn_open(at_conn *c) {
@@ -346,7 +329,6 @@ static void conn_open(at_conn *c) {
 
 /**
  * Continues the TLS handshake.
- *
  * @param c  the connection
  */
 static void handshake(at_conn *c) {
@@ -364,7 +346,6 @@ static void handshake(at_conn *c) {
 
 /**
  * Handles encrypted bytes from a peer.
- *
  * @param c     the connection
  * @param data  the bytes
  * @param n     how many
@@ -393,7 +374,6 @@ static void receive_tls(at_conn *c, const uint8_t *data, size_t n) {
 
 /**
  * Tells the role in the peer's certificate.
- *
  * @param c  the connection
  * @return   the role, or NULL without TLS
  */
@@ -403,7 +383,6 @@ const char *at_conn_peer_role(const at_conn *c) {
 
 /**
  * Tells the ID in the peer's certificate.
- *
  * @param c  the connection
  * @return   the ID, or NULL without TLS
  */
@@ -413,7 +392,6 @@ const char *at_conn_peer_id(const at_conn *c) {
 
 /**
  * Tells when the peer's certificate was made.
- *
  * @param c  the connection
  * @return   the time, in seconds since 1970, or 0 without TLS
  */
@@ -423,7 +401,6 @@ uint64_t at_conn_peer_made(const at_conn *c) {
 
 /**
  * Called when bytes have arrived, or the connection has ended.
- *
  * @param stream  the connection's handle
  * @param nread   how many bytes, or an error if negative
  * @param buf     the bytes
@@ -455,7 +432,6 @@ static void on_read(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf) {
 
 /**
  * Stops reading from a peer. The silence timeout is suspended while paused.
- *
  * @param c  the connection
  */
 void at_pause(at_conn *c) {
@@ -468,7 +444,6 @@ void at_pause(at_conn *c) {
 
 /**
  * Starts reading from a peer again.
- *
  * @param c  the connection
  * @return   AT_OK or an error
  */
@@ -492,7 +467,6 @@ int at_resume(at_conn *c) {
 
 /**
  * Called when a frame has been sent.
- *
  * @param req     the write, part of its write_op
  * @param status  negative if it failed
  */
@@ -507,7 +481,6 @@ static void on_written(uv_write_t *req, int status) {
 
 /**
  * Sends bytes. If that fails the connection closes.
- *
  * @param c     the connection
  * @param data  the bytes, which will be freed
  * @param n     how many
@@ -526,7 +499,6 @@ static void send_bytes(at_conn *c, uint8_t *data, size_t n) {
 
 /**
  * Sends a frame of any type.
- *
  * @param c     the connection
  * @param type  the frame type
  * @param id    the request ID
@@ -571,7 +543,6 @@ static int send_frame(at_conn *c, uint16_t type, uint64_t id, const void *data, 
 
 /**
  * Sends a frame. The payload is copied, and no callback is called directly.
- *
  * @param c           the connection
  * @param type        the frame type
  * @param request_id  the request ID
@@ -591,7 +562,6 @@ int at_send(at_conn *c, uint16_t type, uint64_t request_id, const void *data, si
 
 /**
  * Reads a numeric address: "127.0.0.1:7400" or "[::1]:7400".
- *
  * @param addr  the address
  * @param out   set to the address
  * @return      AT_OK or AT_ERR_INVALID
@@ -629,7 +599,6 @@ static int parse_addr(const char *addr, struct sockaddr_storage *out) {
 /**
  * Checks whether an address is valid. It must be numeric: "127.0.0.1:7400" or
  * "[::1]:7400".
- *
  * @param addr  the address
  * @return      nonzero if it is
  */
@@ -640,7 +609,6 @@ int at_addr_valid(const char *addr) {
 
 /**
  * Checks whether an address is one of this machine that others cannot use.
- *
  * @param sa  the address
  * @return    nonzero if it is
  */
@@ -656,7 +624,6 @@ static int is_loopback(const struct sockaddr_storage *sa) {
 /**
  * Checks whether an address is valid, and whether it may be used: without
  * certificates only those on this machine may.
- *
  * @param net   the network
  * @param addr  the address
  * @return      nonzero if so
@@ -668,7 +635,6 @@ int at_addr_allowed(const at_net *net, const char *addr) {
 
 /**
  * Creates a connection, not connected to anything yet.
- *
  * @param net  the network
  * @param h    the callbacks, which are copied
  * @param ctx  passed to them
@@ -701,7 +667,6 @@ static at_conn *conn_new(at_net *net, const at_handlers *h, void *ctx) {
 /**
  * Handles a connection that has been established: opens it, or makes it
  * secure first. On failure the caller decides how to close it.
- *
  * @param c       the connection
  * @param server  nonzero for the end that accepted it
  * @return        nonzero on success
@@ -733,7 +698,6 @@ static int conn_start(at_conn *c, int server) {
 
 /**
  * Called when a dial has succeeded or failed.
- *
  * @param req     the connect request
  * @param status  negative if it failed
  */
@@ -749,7 +713,6 @@ static void on_connected(uv_connect_t *req, int status) {
 
 /**
  * Reads the address to dial or listen on, unless the network is stopping.
- *
  * @param net   the network
  * @param addr  the address
  * @param out   set to the address
@@ -768,7 +731,6 @@ static int check_addr(const at_net *net, const char *addr, struct sockaddr_stora
 /**
  * Connects to an address. If this returns an error, no callback is called;
  * otherwise on_close is called if the dial fails.
- *
  * @param net   the network
  * @param addr  the address
  * @param h     the callbacks, which are copied
@@ -796,7 +758,6 @@ int at_dial(at_net *net, const char *addr, const at_handlers *h, void *ctx) {
 
 /**
  * Called when a peer wants to connect.
- *
  * @param server  the listener's handle
  * @param status  negative if it failed
  */
@@ -817,7 +778,6 @@ static void on_connection(uv_stream_t *server, int status) {
 
 /**
  * Called when libuv has closed a listener.
- *
  * @param handle  the listener's handle
  */
 static void on_listener_closed(uv_handle_t *handle) {
@@ -836,7 +796,6 @@ static void on_listener_closed(uv_handle_t *handle) {
 
 /**
  * Starts accepting connections on an address.
- *
  * @param net   the network
  * @param addr  the address
  * @param h     the callbacks, which are copied
@@ -877,7 +836,6 @@ int at_listen(at_net *net, const char *addr, const at_handlers *h, void *ctx) {
 
 /**
  * Attaches the application's own data to a connection.
- *
  * @param c     the connection
  * @param data  the data
  */
@@ -887,7 +845,6 @@ void at_conn_set_data(at_conn *c, void *data) {
 
 /**
  * Returns the application's own data.
- *
  * @param c  the connection
  * @return   the data, or NULL
  */
@@ -900,7 +857,6 @@ void *at_conn_data(const at_conn *c) {
 /**
  * Looks after all connections from time to time: pings, timeouts and
  * deadlines.
- *
  * @param timer  the timer
  */
 static void on_sweep(uv_timer_t *timer) {
@@ -933,7 +889,6 @@ static void on_sweep(uv_timer_t *timer) {
 
 /**
  * Called when libuv has closed the sweep timer.
- *
  * @param handle  the timer's handle
  */
 static void on_sweep_closed(uv_handle_t *handle) {
@@ -945,7 +900,6 @@ static void on_sweep_closed(uv_handle_t *handle) {
 
 /**
  * Chooses how often to look after the connections.
- *
  * @param o  the options
  * @return   milliseconds
  */
@@ -962,7 +916,6 @@ static uint64_t sweep_interval(const at_net_options *o) {
 
 /**
  * Creates a network with its own event loop.
- *
  * @param options  the options, or NULL for the defaults
  * @return         the network, or NULL
  */
@@ -991,7 +944,6 @@ at_net *at_net_create(const at_net_options *options) {
 
 /**
  * Returns our certificates.
- *
  * @param net  the network
  * @return     the certificates, or NULL
  */
@@ -1002,7 +954,6 @@ at_tls *at_net_tls(const at_net *net) {
 /**
  * Tells which cluster we are of: the one that our CA names, or without
  * certificates "atlas".
- *
  * @param net  the network
  * @return     the name of the cluster
  */
@@ -1012,7 +963,6 @@ const char *at_net_cluster(const at_net *net) {
 
 /**
  * Returns the libuv loop, for adding your own timers and handles.
- *
  * @param net  the network
  * @return     the loop
  */
@@ -1022,7 +972,6 @@ struct uv_loop_s *at_net_loop(at_net *net) {
 
 /**
  * Runs the loop until at_net_stop is called.
- *
  * @param net  the network
  */
 void at_net_run(at_net *net) {
@@ -1031,7 +980,6 @@ void at_net_run(at_net *net) {
 
 /**
  * Closes every connection and listener, and makes at_net_run return.
- *
  * @param net  the network
  */
 void at_net_stop(at_net *net) {
@@ -1054,7 +1002,6 @@ void at_net_stop(at_net *net) {
 /**
  * Stops, waits for every on_close, then frees the network. Close your own
  * libuv handles first. Must not be called from a callback.
- *
  * @param net  the network, or NULL
  */
 void at_net_destroy(at_net *net) {
@@ -1076,7 +1023,6 @@ void at_net_destroy(at_net *net) {
 /**
  * Chooses how long to wait before reconnecting: random between 0 and a cap
  * that doubles on each call.
- *
  * @param b       the backoff
  * @param random  a random number
  * @return        milliseconds

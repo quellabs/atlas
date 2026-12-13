@@ -12,12 +12,13 @@ typedef struct {
     const at_view_task *ended;                        /* the last copy, if it ended by itself or was not healthy */
     uint32_t            unchecked;                    /* of those starting, how many wait for their health check */
     const char         *away;                         /* a disconnected node with a copy */
+    const char         *unverified;                   /* an unverified node with a copy */
+    const char         *held;                         /* a lost node that may still run a copy: see at_plan_holds */
 } counts;
 
 /**
  * Counts one task of a service. Tasks come in the order in which they were
  * claimed.
- *
  * @param c  the counts
  * @param v  the view
  * @param t  the task
@@ -28,6 +29,10 @@ static void count(counts *c, const at_view *v, const at_view_task *t, const at_s
     int                 sick    = t->info.status.health == AT_HEALTH_BAD;
     int                 current = at_plan_is_current(t, s);
     const at_view_node *n       = at_view_find_node(v, t->info.node);
+    if (at_plan_holds(v, t, s)) {
+        c->held = t->info.node;
+        return;
+    }
     if (at_task_final(state)) {
         if (current && state != AT_TASK_LOST && (!t->stopping || sick) && !t->ended_before) {
             c->ended = t;
@@ -35,7 +40,11 @@ static void count(counts *c, const at_view *v, const at_view_task *t, const at_s
         return;
     }
 
-    if (!n || n->info.status != AT_NODE_UP) {
+    /* An unverified node stays so until a person trusts it; one that is
+     * away comes back, or is declared lost and its copies replaced. */
+    if (n && n->info.status == AT_NODE_UNVERIFIED) {
+        c->unverified = t->info.node;
+    } else if (!n || n->info.status != AT_NODE_UP) {
         c->away = t->info.node;
     }
     if (current && sick) {
@@ -57,7 +66,6 @@ static void count(counts *c, const at_view *v, const at_view_task *t, const at_s
 
 /**
  * Describes how the last copy of a service failed.
- *
  * @param t    the copy
  * @param out  set to the status
  */
@@ -74,7 +82,6 @@ static void describe_end(const at_task_status *t, at_status *out) {
 
 /**
  * Sets a status.
- *
  * @param out   the status
  * @param kind  an at_status_kind
  * @param text  the same in words
@@ -86,7 +93,6 @@ static void set(at_status *out, int kind, const char *text) {
 
 /**
  * Tells how a service is doing.
- *
  * @param v          the view, including tasks that have ended
  * @param owner      the supervisor that runs the service
  * @param s          the service
@@ -103,9 +109,15 @@ void at_status_of(const at_view *v, const char *owner, const at_service *s, int 
     }
 
     out->running = c.running;
-    if (c.away) {
+    if (c.unverified) {
+        out->kind = AT_STATUS_STUCK;
+        snprintf(out->text, sizeof out->text, "node %s is unverified: atlas nodes trust %s", c.unverified, c.unverified);
+    } else if (c.away) {
         out->kind = AT_STATUS_BUSY;
         snprintf(out->text, sizeof out->text, "node %s is not connected", c.away);
+    } else if (c.held) {
+        out->kind = AT_STATUS_STUCK;
+        snprintf(out->text, sizeof out->text, "waiting: node %s is lost, and may still run a copy; once it is gone for good: atlas nodes remove %s", c.held, c.held);
     } else if (c.running == s->count && !c.starting && !c.old) {
         set(out, AT_STATUS_WELL, s->count ? "running" : "switched off");
     } else if (!supervisor) {
@@ -130,7 +142,6 @@ void at_status_of(const at_view *v, const char *owner, const at_service *s, int 
 
 /**
  * Checks whether something still runs of services that are no longer wanted.
- *
  * @param v      the view
  * @param owner  the supervisor that runs the services
  * @param s      the services that are wanted

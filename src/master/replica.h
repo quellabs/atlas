@@ -58,6 +58,8 @@ int  at_replica_propose(at_replica *r, const at_record *record);
 void at_replica_receive(at_replica *r, const char *from, const at_frame *f);
 
 int         at_replica_leading(const at_replica *r);
+int         at_replica_has_leader(const at_replica *r);
+void        at_replica_recover(at_replica *r, uint64_t instance, const char *addr, const at_record *record);
 const char *at_replica_leader_address(const at_replica *r);
 int         at_replica_heard(const at_replica *r, const char *id);
 int         at_replica_list(const at_replica *r, at_buf *out);

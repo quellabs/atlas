@@ -9,6 +9,7 @@ function does is in the code, above the function.
 
 | Document | What is in it |
 |---|---|
+| [guide.md](guide.md) | Using Atlas: installing a cluster, running services, and looking after it |
 | [architecture.md](architecture.md) | The parts, what each one is responsible for, and the main ideas |
 | [network.md](network.md) | How programs talk: connections, sessions and messages |
 | [security.md](security.md) | Certificates, and who may do what |

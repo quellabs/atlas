@@ -75,7 +75,6 @@ struct at_raft {
 
 /**
  * Finds a master in a list.
- *
  * @param l   the list
  * @param id  its ID
  * @return    its place, or -1
@@ -91,7 +90,6 @@ static int find(const at_raft_members *l, const char *id) {
 
 /**
  * Reads a list of masters.
- *
  * @param l     set to the list, if it is valid
  * @param data  the encoded list
  * @param len   its length
@@ -118,7 +116,6 @@ static int read_list(at_raft_members *l, const uint8_t *data, size_t len) {
 
 /**
  * Encodes a list of masters.
- *
  * @param l    the list
  * @param out  set to the result
  */
@@ -138,7 +135,6 @@ static void write_list(const at_raft_members *l, at_buf *out) {
 
 /**
  * Works out the list of masters as of some entry: the last one at or before it.
- *
  * @param r      the raft
  * @param index  the entry
  * @param l      set to the list
@@ -158,7 +154,6 @@ static uint64_t list_at(const at_raft *r, uint64_t index, at_raft_members *l) {
 /**
  * Starts using the last list in the log. What we know of masters that are in
  * both the old and the new one is kept.
- *
  * @param r  the raft
  */
 static void use_list(at_raft *r) {
@@ -187,7 +182,6 @@ static void use_list(at_raft *r) {
 
 /**
  * Checks whether a place in the list is our own.
- *
  * @param r  the raft
  * @param i  the place
  * @return   nonzero if it is
@@ -198,7 +192,6 @@ static int is_self(const at_raft *r, size_t i) {
 
 /**
  * Tells how many votes are needed.
- *
  * @param l  the list
  * @return   more than half of them
  */
@@ -213,7 +206,6 @@ static size_t majority(const at_raft_members *l) {
 /**
  * Checks whether a majority of a list is here: ourselves, and those who have
  * sent something lately.
- *
  * @param r  the raft
  * @param l  the list
  * @return   nonzero if so
@@ -230,7 +222,6 @@ static int reaches_majority(const at_raft *r, const at_raft_members *l) {
 
 /**
  * Starts a message. One that comes from our term, unless that is changed.
- *
  * @param r     the raft
  * @param kind  the kind of message
  * @param to    whom it is for
@@ -247,7 +238,6 @@ static at_raft_message message(const at_raft *r, int kind, const char *to) {
 
 /**
  * Sends a message.
- *
  * @param r  the raft
  * @param m  the message
  */
@@ -257,7 +247,6 @@ static void send_message(const at_raft *r, const at_raft_message *m) {
 
 /**
  * Sets the term, and whom we vote for in it.
- *
  * @param r     the raft
  * @param term  the term
  * @param vote  whom we vote for, or ""
@@ -270,7 +259,6 @@ static void set_vote(at_raft *r, uint64_t term, const char *vote) {
 
 /**
  * Starts waiting, for a random time, for a leader to show up.
- *
  * @param r  the raft
  */
 static void wait_for_leader(at_raft *r) {
@@ -280,7 +268,6 @@ static void wait_for_leader(at_raft *r) {
 
 /**
  * Becomes a follower.
- *
  * @param r       the raft
  * @param term    the term, ours or a higher one
  * @param leader  the leader, or "" if it is not known
@@ -302,7 +289,6 @@ static void follow(at_raft *r, uint64_t term, const char *leader) {
 
 /**
  * Checks whether there is a leader, as far as we know.
- *
  * @param r  the raft
  * @return   nonzero if there is
  */
@@ -313,7 +299,6 @@ static int has_leader(const at_raft *r) {
 /**
  * Applies the entries that have been committed. A leader that finds that it
  * has been removed steps down.
- *
  * @param r  the raft
  */
 static void apply(at_raft *r) {
@@ -328,7 +313,6 @@ static void apply(at_raft *r) {
 
 /**
  * Adds an entry to our own log.
- *
  * @param r  the raft
  * @param e  the entry
  * @return   its number
@@ -344,7 +328,6 @@ static uint64_t add_entry(at_raft *r, const at_entry *e) {
 
 /**
  * Sends the next piece of a snapshot.
- *
  * @param r  the raft
  * @param p  the master it is for
  * @param m  a message for it
@@ -363,7 +346,6 @@ static void send_piece(const at_raft *r, peer *p, at_raft_message *m) {
 
 /**
  * Makes a snapshot to send to a master. It starts with the list of masters.
- *
  * @param r  the raft
  * @param p  the master
  */
@@ -388,7 +370,6 @@ static void make_snapshot(const at_raft *r, peer *p) {
 
 /**
  * Sends a master the entries it needs next.
- *
  * @param r  the raft
  * @param p  the master
  * @param m  a message for it
@@ -414,7 +395,6 @@ static void send_entries(const at_raft *r, peer *p, at_raft_message *m) {
  * masters: in one of those it may have had a vote, before it was removed, and
  * it would believe that. So it starts with a snapshot, and not before we have
  * applied the list that it is in now.
- *
  * @param p  the master
  * @return   nonzero if so
  */
@@ -424,7 +404,6 @@ static int is_new(const peer *p) {
 
 /**
  * Checks whether there is something to send to a master.
- *
  * @param r  the raft
  * @param p  the master
  * @return   nonzero if there is
@@ -438,7 +417,6 @@ static int is_behind(const at_raft *r, const peer *p) {
 
 /**
  * Sends a master what it needs, unless we are still waiting for an answer.
- *
  * @param r      the raft
  * @param p      the master
  * @param voter  nonzero if it has a vote
@@ -469,7 +447,6 @@ static void send_to(const at_raft *r, peer *p, int voter, int beat) {
 
 /**
  * Sends all masters what they need.
- *
  * @param r     the raft
  * @param beat  nonzero to send them something in any case
  */
@@ -490,7 +467,6 @@ static void send_to_all(at_raft *r, int beat) {
  * Commits the entries that a majority has. Those of earlier terms are
  * committed only along with one of our own: a majority that has one is no
  * guarantee that it cannot be replaced (Raft, section 5.4.2).
- *
  * @param r  the raft
  */
 static void commit(at_raft *r) {
@@ -510,7 +486,6 @@ static void commit(at_raft *r) {
 
 /**
  * Adds an entry to the log, as the leader.
- *
  * @param r     the raft
  * @param kind  the kind of entry
  * @param data  its data
@@ -531,7 +506,6 @@ static uint64_t lead_with(at_raft *r, int kind, const uint8_t *data, size_t len)
 
 /**
  * Becomes the leader.
- *
  * @param r  the raft
  */
 static void lead(at_raft *r) {
@@ -553,7 +527,6 @@ static void lead(at_raft *r) {
 
 /**
  * Checks whether we have the votes of a majority.
- *
  * @param r  the raft
  * @return   nonzero if so
  */
@@ -567,7 +540,6 @@ static int has_won(const at_raft *r) {
 
 /**
  * Asks the others for their vote, or whether they would give it.
- *
  * @param r     the raft
  * @param role  CANDIDATE or ASKING
  */
@@ -594,7 +566,6 @@ static void stand(at_raft *r, enum role role) {
 
 /**
  * Goes on to the next step of the election if we have won this one.
- *
  * @param r  the raft
  */
 static void count_votes(at_raft *r) {
@@ -609,7 +580,6 @@ static void count_votes(at_raft *r) {
 /**
  * Answers a master that asks for our vote, or whether it would get it. It
  * does if its log is not behind ours.
- *
  * @param r     the raft
  * @param from  the master
  * @param m     its message
@@ -638,7 +608,6 @@ static void on_vote(at_raft *r, const char *from, const at_raft_message *m) {
 
 /**
  * Takes over a leader's entries.
- *
  * @param r  the raft
  * @param m  the leader's message, which follows on an entry that we have
  */
@@ -665,7 +634,6 @@ static void take_entries(at_raft *r, const at_raft_message *m) {
 /**
  * Finds where the leader might try next, when we do not have the entry it
  * wanted to follow on: before all that we have from the same term.
- *
  * @param r      the raft
  * @param index  the number of that entry
  * @return       the number of the one to try
@@ -684,7 +652,6 @@ static uint64_t guess(const at_raft *r, uint64_t index) {
 
 /**
  * Handles entries, or a heartbeat, from the leader.
- *
  * @param r     the raft
  * @param from  the leader
  * @param m     its message
@@ -717,7 +684,6 @@ static void on_append(at_raft *r, const char *from, const at_raft_message *m) {
 
 /**
  * Starts using a snapshot that has arrived.
- *
  * @param r     the raft
  * @param term  the term of the last entry in it
  */
@@ -741,7 +707,6 @@ static void install(at_raft *r, uint64_t term) {
 
 /**
  * Handles a piece of a snapshot from the leader.
- *
  * @param r     the raft
  * @param from  the leader
  * @param m     its message
@@ -772,7 +737,6 @@ static void on_snapshot(at_raft *r, const char *from, const at_raft_message *m) 
 
 /**
  * Handles the answer to entries, or to a whole snapshot.
- *
  * @param r  the raft
  * @param i  the place in the list of the master it is from
  * @param m  its message
@@ -806,7 +770,6 @@ static void on_append_reply(at_raft *r, size_t i, const at_raft_message *m) {
 
 /**
  * Handles the answer to a piece of a snapshot.
- *
  * @param r      the raft
  * @param p      the master it is from
  * @param voter  nonzero if that has a vote
@@ -827,7 +790,6 @@ static void on_snapshot_reply(const at_raft *r, peer *p, int voter, const at_raf
 
 /**
  * Tells a master that its term is over.
- *
  * @param r     the raft
  * @param from  the master
  * @param m     its message
@@ -850,7 +812,6 @@ static void refuse(const at_raft *r, const char *from, const at_raft_message *m)
  * Checks whether we may take part in what a message is about. As long as we
  * know nothing we only accept entries, and not if we are supposed to have a
  * vote: then we have forgotten what we promised.
- *
  * @param r  the raft
  * @param m  the message
  * @return   nonzero if so
@@ -871,7 +832,6 @@ static int may_take_part(at_raft *r, const at_raft_message *m) {
 
 /**
  * Takes over the term of a message, if it is higher than ours.
- *
  * @param r  the raft
  * @param m  the message
  * @return   0 if the message is to be ignored
@@ -890,7 +850,6 @@ static int take_term(at_raft *r, const at_raft_message *m) {
 
 /**
  * Handles a message from another master, now that the term is right.
- *
  * @param r     the raft
  * @param from  the master
  * @param i     its place in the list, or -1
@@ -921,7 +880,6 @@ static void handle(at_raft *r, const char *from, int i, const at_raft_message *m
 
 /**
  * Handles a message from another master.
- *
  * @param r     the raft
  * @param from  the master's ID
  * @param m     the message
@@ -946,7 +904,6 @@ void at_raft_receive(at_raft *r, const char *from, const at_raft_message *m) {
 
 /**
  * Gives a vote to a master that has caught up, one at a time.
- *
  * @param r  the raft
  */
 static void promote(at_raft *r) {
@@ -972,7 +929,6 @@ static void promote(at_raft *r) {
  * Checks whether we may become the leader: if we have a vote. But one that
  * was removed may also be needed: until that is committed the others may not
  * know of it, and cannot do without us (Ongaro's thesis, section 4.2.2).
- *
  * @param r  the raft
  * @return   nonzero if so
  */
@@ -983,7 +939,6 @@ static int can_stand(const at_raft *r) {
 
 /**
  * Notes that time has passed: AT_RAFT_TICK_MS.
- *
  * @param r  the raft
  */
 void at_raft_tick(at_raft *r) {
@@ -1010,7 +965,6 @@ void at_raft_tick(at_raft *r) {
 
 /**
  * Notes that an entry is on disk, with all that came before it.
- *
  * @param r      the raft
  * @param index  its number
  * @param term   its term; it may have been replaced since
@@ -1029,7 +983,6 @@ void at_raft_stored(at_raft *r, uint64_t index, uint64_t term) {
 /**
  * Adds a record to the log. It is applied once it is committed, which may
  * never happen if we stop leading.
- *
  * @param r     the raft
  * @param data  the record
  * @param len   its length
@@ -1041,7 +994,6 @@ uint64_t at_raft_propose(at_raft *r, const uint8_t *data, size_t len) {
 
 /**
  * Checks whether the list of masters can be changed now.
- *
  * @param r  the raft
  * @return   NULL, or why not
  */
@@ -1054,7 +1006,6 @@ static const char *can_change(const at_raft *r) {
 
 /**
  * Starts using another list of masters.
- *
  * @param r     the raft
  * @param list  the list
  * @return      the number of its entry
@@ -1069,7 +1020,6 @@ static uint64_t change(at_raft *r, const at_raft_members *list) {
 
 /**
  * Adds a master, which gets a vote once it has caught up.
- *
  * @param r      the raft
  * @param id     its ID
  * @param addr   its address
@@ -1099,7 +1049,6 @@ const char *at_raft_add(at_raft *r, const char *id, const char *addr, uint64_t *
 
 /**
  * Forgets what a master has told us that it has: it has lost its journal.
- *
  * @param p     what we know of it
  * @param next  the next entry to send it
  */
@@ -1118,7 +1067,6 @@ static void forget_progress(peer *p, uint64_t next) {
  * may have changed. It loses its vote until it has caught up once more, as a
  * new master: with its journal it lost what it had promised. One that has no
  * vote and has told us of nothing yet is still being caught up, which goes on.
- *
  * @param r      the raft
  * @param id     its ID
  * @param addr   its address
@@ -1155,7 +1103,6 @@ const char *at_raft_rejoin(at_raft *r, const char *id, const char *addr, uint64_
 
 /**
  * Removes a master.
- *
  * @param r      the raft
  * @param id     its ID
  * @param index  set to the number of the entry
@@ -1185,7 +1132,6 @@ const char *at_raft_remove(at_raft *r, const char *id, uint64_t *index) {
 
 /**
  * Creates a raft that knows nothing yet.
- *
  * @param id    our ID
  * @param host  the callbacks, which are copied
  * @param ctx   passed to them
@@ -1202,7 +1148,6 @@ at_raft *at_raft_create(const char *id, const at_raft_host *host, void *ctx) {
 
 /**
  * Frees a raft.
- *
  * @param r  the raft, or NULL
  */
 void at_raft_free(at_raft *r) {
@@ -1221,7 +1166,6 @@ void at_raft_free(at_raft *r) {
 /**
  * Loads a vote that was stored. After a crash an old one may come after a new
  * one, but does not replace it.
- *
  * @param r     the raft
  * @param term  the term
  * @param vote  whom we voted for, or ""
@@ -1235,7 +1179,6 @@ void at_raft_load_vote(at_raft *r, uint64_t term, const char *vote) {
 
 /**
  * Loads what was stored about a snapshot.
- *
  * @param r        the raft
  * @param index    the last entry in it
  * @param term     the term of that entry
@@ -1255,7 +1198,6 @@ int at_raft_load_snapshot(at_raft *r, uint64_t index, uint64_t term, const uint8
 
 /**
  * Loads an entry that was stored.
- *
  * @param r      the raft
  * @param index  its number
  * @param e      the entry
@@ -1279,20 +1221,31 @@ int at_raft_load_entry(at_raft *r, uint64_t index, const at_entry *e) {
 }
 
 /**
+ * Makes a list of masters with only us in it.
+ * @param r        the raft
+ * @param list     set to the list
+ * @param cluster  the cluster's number
+ * @param addr     our address
+ */
+static void only_us(const at_raft *r, at_raft_members *list, uint64_t cluster, const char *addr) {
+    memset(list, 0, sizeof *list);
+    list->cluster          = cluster;
+    list->n                = 1;
+    list->members[0].voter = 1;
+    snprintf(list->members[0].id, sizeof list->members[0].id, "%s", r->id);
+    snprintf(list->members[0].addr, sizeof list->members[0].addr, "%s", addr);
+}
+
+/**
  * Starts a new cluster, of which we are the only master.
- *
  * @param r        the raft, which must know nothing
  * @param cluster  a random number
  * @param addr     our address
  */
 void at_raft_init(at_raft *r, uint64_t cluster, const char *addr) {
-    at_raft_members list  = { 0 };
-    at_buf          b     = { 0 };
-    list.cluster          = cluster ? cluster : 1;
-    list.n                = 1;
-    list.members[0].voter = 1;
-    snprintf(list.members[0].id, sizeof list.members[0].id, "%s", r->id);
-    snprintf(list.members[0].addr, sizeof list.members[0].addr, "%s", addr);
+    at_raft_members list;
+    at_buf          b = { 0 };
+    only_us(r, &list, cluster ? cluster : 1, addr);
 
     write_list(&list, &b);
     set_vote(r, 1, "");
@@ -1303,8 +1256,41 @@ void at_raft_init(at_raft *r, uint64_t cluster, const char *addr) {
 }
 
 /**
+ * Starts another cluster, of which we are the only master, from the state as
+ * it is: after the last entry that was applied. What came after that is
+ * dropped. The cluster's first entry is stored with everything else, in one
+ * go, so that it is there or the cluster is not. See docs/recovery.md.
+ * @param r        the raft
+ * @param cluster  the new cluster's number
+ * @param addr     our address
+ * @param data     the record that is its first entry
+ * @param len      its length
+ */
+void at_raft_restart(at_raft *r, uint64_t cluster, const char *addr, const uint8_t *data, size_t len) {
+    at_raft_members list;
+    only_us(r, &list, cluster, addr);
+
+    /* The state is a snapshot of the new cluster, in a new term. */
+    uint64_t base = r->applied, term = r->term + 1;
+    at_raft_log_cut(&r->log, r->log.base + 1);
+    at_raft_log_trim(&r->log, base, term);
+    r->base_list = list;
+    r->term      = term;
+    r->vote[0]   = '\0';
+    r->commit = r->stored = base;
+    at_buf_free(&r->incoming);
+
+    at_entry e = { term, AT_ENTRY_RECORD, data, (uint32_t)len };
+    at_raft_log_add(&r->log, &e);
+    r->role      = FOLLOWER;
+    r->leader[0] = '\0';
+    wait_for_leader(r);
+    use_list(r);
+    r->host.store_all(r->ctx);
+}
+
+/**
  * Tells what to store instead of everything stored so far.
- *
  * @param r  the raft
  * @param s  set to what to store
  */
@@ -1324,7 +1310,6 @@ void at_raft_save(const at_raft *r, at_raft_saved *s) {
 
 /**
  * Returns an entry.
- *
  * @param r      the raft
  * @param index  its number
  * @return       the entry, or NULL
@@ -1336,7 +1321,6 @@ const at_entry *at_raft_entry(const at_raft *r, uint64_t index) {
 /**
  * Drops entries that have been applied, but not the last ones: others may
  * still need those.
- *
  * @param r     the raft
  * @param keep  how many to keep
  */
@@ -1354,7 +1338,6 @@ void at_raft_trim(at_raft *r, uint64_t keep) {
 
 /**
  * Checks whether we are the leader, and know all that has been committed.
- *
  * @param r  the raft
  * @return   nonzero if so
  */
@@ -1364,7 +1347,6 @@ int at_raft_leading(const at_raft *r) {
 
 /**
  * Checks whether we are the leader.
- *
  * @param r  the raft
  * @return   nonzero if so
  */
@@ -1374,7 +1356,6 @@ int at_raft_is_leader(const at_raft *r) {
 
 /**
  * Tells who the leader is.
- *
  * @param r  the raft
  * @return   its ID, or NULL if it is not known
  */
@@ -1384,7 +1365,6 @@ const char *at_raft_leader(const at_raft *r) {
 
 /**
  * Tells the term.
- *
  * @param r  the raft
  * @return   the term
  */
@@ -1394,7 +1374,6 @@ uint64_t at_raft_term(const at_raft *r) {
 
 /**
  * Tells which entry was applied last.
- *
  * @param r  the raft
  * @return   its number
  */
@@ -1404,7 +1383,6 @@ uint64_t at_raft_applied(const at_raft *r) {
 
 /**
  * Tells who the masters are.
- *
  * @param r  the raft
  * @return   the list
  */
@@ -1414,7 +1392,6 @@ const at_raft_members *at_raft_list(const at_raft *r) {
 
 /**
  * Checks whether a master has sent something lately. We always have.
- *
  * @param r   the raft
  * @param id  its ID
  * @return    nonzero if so

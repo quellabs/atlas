@@ -1,34 +1,35 @@
 # Recovery
 
-This is a design. Nothing of it is built yet, except [taking over containers](worker.md#when-the-masters-have-lost-everything),
-which it changes.
-
 If most masters are lost for good, the cluster cannot decide anything any more. Recovery makes one
 master lead again, as a new **instance** of the same cluster. The containers keep running all the time.
 
 ```
 atlas master m1        # on the server: with an empty journal, or that of a master that survived
-atlas recover m1       # on your computer, where atlas init made the CA
+atlas recover 10.0.0.5:7400   # on your computer, where atlas init made the CA; m1's address
 ```
 
 ```
-Workers that reached m1:
-  node-1   instance 5f3a9c01e2d4b876, generation 1   4 containers
-  node-2   instance 5f3a9c01e2d4b876, generation 1   2 containers
-Workers that reached m1 but cannot show where they come from:
-  node-3   no instance                                3 containers
-m1 has no journal, so it cannot tell which machines did not report.
+Workers that reached it:
+  node-1               instance 5f3a9c01e2d4b876, generation 1   4 containers
+  node-2               instance 5f3a9c01e2d4b876, generation 1   2 containers
+Workers that reached it but cannot show where they come from:
+  node-3               no instance                            3 containers
+10.0.0.5:7400 has no journal, so it cannot tell which machines did not report.
 
-node-3 is not trusted: its containers are not taken over, and it does not count as up, until you
-decide (atlas nodes trust node-3).
+Workers that cannot show where they come from are not trusted: their containers are
+not taken over, and their nodes do not count as up.
 
 Every machine not listed above must be switched off, or unable to reach the old masters.
 So must the old masters themselves. Atlas cannot check either. Is that so? yes
-m1 leads instance 9b0e44d7a1c3f205 of cluster prod, generation 2.
+10.0.0.5:7400 leads instance 9b0e44d7a1c3f205 of cluster prod, generation 2.
 Claims are refused until you press Enter. Machines that report now:
-  node-1 up, 4 tasks taken over
-  node-2 up, 2 tasks taken over
+  node-1 up, 4 tasks
+  node-2 up, 2 tasks
 ```
+
+`atlas recover` takes the master's address, as the `atlas` command knows no names of masters. With
+`--yes` it does not ask. Closing its input instead of pressing Enter leaves the cluster recovering:
+`atlas recover --done` ends that later, through any master of the current cluster.
 
 ## Identity and instance
 
@@ -196,7 +197,10 @@ uses exactly the history that you saw, also if more workers reached it meanwhile
   number.
 - Without one, it starts an empty state.
 
-Either way the first record is `RECOVERY`, with the whole chain and the block history. From then on the
+Either way the first record is `RECOVERY`, with the whole chain and the block history. The master
+writes its new journal in one go: the state it has as a snapshot, its new list of masters, and
+`RECOVERY` as the first entry after it, in a new term. A crash leaves the old journal or the new one,
+never half of it. It leads only once `RECOVERY` is applied, so it welcomes no worker before that. From then on the
 instance is **recovering**. A master that has a `RECOVERY` refuses another statement for the same
 generation: if m1 crashed after writing it, running `atlas recover` again finds it recovering.
 
@@ -248,20 +252,25 @@ So in an instance that was recovered (generation 1 or higher), a node that has n
 instance, and whose worker cannot show where it comes from, becomes **unverified** if it has any Atlas
 containers:
 
-- Its containers are not taken over.
+- The containers that it cannot show are not taken over. Those with a valid proof are.
 - It is not up: managers see it as `unverified`, and its tasks as unknown, never as absent. Nothing can be
-  placed there.
-- An admin decides: `atlas nodes trust NODE`, or the machine is switched off, or its containers are
-  removed and it is re-enrolled with `--leave`.
+  placed there. `atlas status` says that a service with a copy there is stuck until a person decides,
+  so `atlas deploy` does not wait for it.
+- An admin decides: `atlas nodes trust NODE`, or the machine is switched off and removed with
+  `atlas nodes remove NODE`, or its containers are removed and it is re-enrolled with `--leave`.
+- It stays unverified when its worker disconnects: it is never declared lost, so its tasks are not.
 
 `atlas nodes trust NODE` first shows every container that the worker reports, with its owner and task,
+and how many do not say which task they are (those stay as they are, and run on unmanaged),
 and says what trusting means: **these containers become tasks of this cluster, because you say so.**
 Nothing shows that they belong to its history. A worker from another chain may bring tasks of a forked
 cluster; one whose `cluster.json` was lost has lost exactly what would have fenced it off from its old
 instance. So first make sure that the other side is not active any more, and that these containers may
-run here. After you confirm, the master records that you trust it (`TRUST`, with your name), and takes
-over its containers as in step 4, without the proof of the next section: your word takes its place. Every
-other check is made, and a task that is known already is left alone. Then the node is up.
+run here. After you confirm (or with `--yes`), the master records that you trust it (`TRUST`, with your name),
+and takes over its containers as in step 4, without the proof of the next section: your word takes its
+place. Every other check is made, and a task that is known already is left alone. Then the node is up.
+Its worker must be connected, as only it says what it has. What is taken over is what it reports when
+you confirm, which may differ from what was shown if containers ended in between.
 
 A node without any Atlas containers is up as usual. That is a choice about what a worker's certificate
 is trusted with, and it is the same as now: a worker is trusted to say **what Docker has on its own
@@ -298,9 +307,11 @@ What is signed, in the same way as the recovery statement:
 The master checks every `TASK_RECORD` before it records `ADOPT`:
 
 - It decodes, as every message must: a valid task description, valid IDs for the task and its owner.
-- The certificate in `master` is signed by the CA, has the role `master`, and is not blocked, by the
-  blocks of the **recovery history**: those in `RECOVERY`, see [below](#the-boundary). Not by blocks that
-  arrived later. The signature is valid for that certificate.
+- The certificate in `master` is signed by the CA, has the role `master`, is valid now, and is not
+  blocked, by the blocks of the **recovery history**: those in `RECOVERY`, see [below](#the-boundary).
+  Not by blocks that arrived later. The signature is valid for that certificate. A signature does not
+  show when it was made, so a proof from a certificate that has expired is refused: its key could
+  otherwise make up proofs. The tasks that such a master started wait for an admin, as below.
 - `cluster` is this cluster, `instance` is in the chain at or before the current instance, and `node` is
   the reporting worker's, the ID in its certificate.
 - No task with that owner and ID is known yet. If one is, on any node, the record changes nothing. If it
@@ -309,7 +320,9 @@ The master checks every `TASK_RECORD` before it records `ADOPT`:
 
 A record that fails any of these is not taken over, and its worker's node becomes
 [unverified](#workers-that-cannot-show-where-they-come-from), so that its manager sees the task as
-unknown rather than absent. Someone with a stolen worker certificate can then still say that a container
+unknown rather than absent. So does a running container that sends no record: its label is missing,
+or of a version before the proofs. Containers that have ended, or never started, do not make a node
+unverified: nothing of them runs. Someone with a stolen worker certificate can then still say that a container
 exists, but not make it a task of any manager: that takes a master's key. The leader signs when it sends,
 not when the claim is applied: a signature differs each time, and the state of all masters must be the
 same.
@@ -360,11 +373,15 @@ once do harm, a service gets a setting:
 "overlap": false   // replace a copy only once it is known to be gone; default true
 ```
 
-Then the supervisor does not replace a copy that is unknown, or on a machine that is away or lost, until
-the machine reports or is removed. The same holds outside a recovery: it is the same risk.
+Then the supervisor does not replace a copy on a machine that is away or lost, until the machine is up
+again or removed. The same holds outside a recovery: it is the same risk. The supervisor keeps nothing of
+its own, so after a recovery without a journal it cannot know of a copy on a machine that has not reported:
+`atlas recover` had you confirm that every such machine is switched off or cut off.
 
-The example manager for jobs waits for unknown tasks, and asks a person about absent ones. These are the
-managers' choices: the master only reports what it knows, and refuses claims while recovering.
+The supervisor waits for `done` before it claims anything. The example manager for jobs,
+[examples/batch.py](../examples/batch.py), keeps where it started each job: it waits for unknown ones,
+and writes absent ones down without running them again, for a person to decide. These are the managers'
+choices: the master only reports what it knows, and refuses claims while recovering.
 
 ## Blocks
 
@@ -379,11 +396,19 @@ changes is that the `atlas` command signs the block with the admin's own key:
 | `action` | `block` or `unblock` |
 | `until` | For `block`: every certificate for that ID whose start of validity (`notBefore`) is at or before this time is blocked. For `unblock`: 0 |
 | `at` | When it was signed, by the admin's clock |
-| `admin` | The admin's whole certificate |
+| `admin` | The hash of the admin's certificate, which is sent with it |
 
-Encoded, hashed and signed as the statement, with the admin's key. The leader checks a block as now (a
-leader cannot be blocked, and so on) before it records it. Then it sends it to all connected workers. A
-worker that connects gets all blocks. Workers keep them in `cluster.json`.
+Encoded, hashed and signed as the statement, with the admin's key. The `atlas` command works out
+`until`, also that an admin who blocks their own ID does not block the certificate in use. The leader
+checks a block before it records it, and changes nothing in it: the certificate is an admin's, valid now
+and not blocked; `at` and `until` are within an hour of its clock; `until` does not go back; a leader
+cannot be blocked, and so on. Then it sends all connected workers the blocks: for each ID the last one,
+with the certificates of who signed them, each once. A worker that connects gets them too. Workers keep
+them in `cluster.json`, and replace them by what the masters send. The leader refuses a block once
+they would take more than 512 KiB, so that a worker can always send them; nothing is ever cut off.
+
+A worker sends its blocks only to a master that has said that no master leads, in its next `HELLO`.
+Other connections do not carry them.
 
 The masters own the blocks. The workers' copies exist only because all masters can be lost, and they
 are never used while a master knows them.
@@ -396,19 +421,31 @@ there, and from m1's journal if it has one. It trusts nothing about them that it
 1. The certificate in `admin` is signed by the CA, has the role `admin`, and was valid at `at`.
 2. The record's signature is valid for that certificate.
 3. `cluster` is this cluster.
+4. An unblock only if that certificate is still valid now. A signature does not show when it was made,
+   so an expired certificate's key could make up an unblock and date it back. A block counts also from
+   an expired certificate: it can only shut out more. A legitimate unblock is then lost if its
+   certificate expired before the recovery; any admin can unblock the ID again (see
+   [security](security.md#blocking-certificates)).
+5. `at` is at most an hour after now, and `until` at most an hour after `at`. A leader checks that when
+   a block arrives; checking it again means that no record can block certificates that are made long
+   after it, so whoever holds the CA can always make one that works.
 
 It drops the others. Records with the same hash are one record. It does not matter which worker sent
 them: a worker cannot make one up, it can only leave one out, and another worker brings it.
 
-It then goes through them in the order of `at`, and of their hash where that is the same, and keeps,
-for each ID, the last record that counted. A record counts unless the admin who signed it was blocked at
-that point: the last record that counted for the admin's ID is a `block` whose `until` is at or after the
-`notBefore` of the certificate in `admin`. For each ID the last record that counts decides. A later block of an admin does
-not undo what that admin did before it. All records are kept, so the history shows what was undone.
+It then goes through them in the order of `at`, and of their hash where that is the same. A record
+counts unless the admin who signed it was blocked at that point: the last record that counted for the
+admin's ID is a `block` whose `until` is at or after the time the certificate in `admin` was made. For
+each ID the last record that counts decides, and the history keeps only that one, in the same order. A
+later block of an admin does not undo what that admin did before it. Workers that disagree, because one
+missed a block that another has, give the same result in any order: all records go into one set first.
+
+`atlas recover` shows how many valid records there were, and which IDs end up blocked. A history that
+would take more than 512 KiB is not cut off: the recovery is refused.
 
 This order is that of the admins' clocks, while the masters applied them in the order they arrived. If
-the clocks differed, the outcome after a recovery can differ from the one before. The checks that the
-leader made when a block arrived are not made again. 
+the clocks differed, the outcome after a recovery can differ from the one before. Of the checks that
+the leader made when a block arrived, only those in the list above are made again.
 
 ### The boundary
 
@@ -421,8 +458,10 @@ and against nothing else:
 - The next leader, after a crash, reads the same history from the journal.
 
 A worker that did not report in the census may still bring block records that the history does not
-have. Such a **late record** is checked as above, and then recorded like a block that an admin makes
-now: it applies to connections from then on, in the order it arrives, as every block does. It does not
+have: while it still comes from an instance before, it sends its blocks after `WELCOME`. Such a **late
+record** is checked as above, and also against the blocks the masters have now: it counts only if it is
+newer than the last one for its ID, and its admin is not blocked. Then it is recorded like a block that
+an admin makes now: it applies to connections from then on, in the order it arrives, as every block does. It does not
 change the recovery history, and so it does not change what was or will be taken over. A task signed by a
 master certificate that a late record blocks is still taken over, before or after that record arrived:
 whether its origin is valid is decided by the recovery history alone. But the master warns about it, in
@@ -466,9 +505,10 @@ Three things still depend on order, on purpose:
 
 ## Raft, certificates and versions
 
-- **Raft** does not change. A recovered master with a journal replaces its list of masters with only
-  itself and the new cluster number, as one snapshot. Other masters are added later, with empty
-  journals, as now.
+- **Raft** gets one operation, a restart: the master replaces its list of masters with only itself
+  and the new cluster number, keeps what it applied as a snapshot, drops the entries after that, and
+  adds `RECOVERY` in a new term, all in one write of its journal. Other masters are added later, with
+  empty journals, as now.
 - **Certificates** do not change. Recovery takes the CA's key; blocking takes an admin's.
 - **The protocol** gets a new version: `HELLO` and `WELCOME` get the instance, `TASK_START` gets the
   master's signature, and there are new messages for the list of workers, the statement, `JOINED` and

@@ -23,7 +23,9 @@ Nothing changes it directly:
 | `NODE_DOWN` | A worker disconnected |
 | `NODE_LOST` | It stayed away too long |
 | `NODE_REMOVE` | An admin says that a disconnected machine is gone: its tasks are lost, see [setup.md](setup.md#removing) |
-| `ADOPT` | A worker has a task, and [the masters have lost everything](worker.md#when-the-masters-have-lost-everything) |
+| `ADOPT` | A worker has a task, and [the masters have lost everything](worker.md#when-the-masters-have-lost-everything); with the master whose proof it had |
+| `NODE_UNVERIFIED` | After a recovery, a worker [cannot show where its containers come from](recovery.md#workers-that-cannot-show-where-they-come-from) |
+| `TRUST` | An admin trusts such a node |
 | `TASK_STATUS` | A worker says what became of a task |
 | `CLAIM` | A manager wants to start tasks |
 | `TASK_STOP` | A manager wants to stop one |
@@ -31,7 +33,7 @@ Nothing changes it directly:
 | `DOCUMENT` | An admin, or a manager itself, stores its text. The encrypted logins for registries are one too |
 | `SECRET` | An admin stores a manager's secret |
 | `REMOVE` | An admin removes a [manager](managers.md#listing-and-removing-managers), its tasks and its texts |
-| `BLOCK` | An admin [blocks certificates](security.md#blocking-certificates), or undoes that |
+| `BLOCK` | An admin [blocks certificates](security.md#blocking-certificates), or undoes that: what the admin signed, with their certificate |
 
 A claim is decided when its record is *applied*, not when it arrives. So all masters
 decide on it, against the same state, and come to the same answer.

@@ -74,7 +74,6 @@ struct at_replica {
 /**
  * Sends a message to another master, if it is connected. If not the message
  * is lost, which Raft can deal with.
- *
  * @param r   the replica
  * @param to  the master
  * @param b   the message
@@ -91,7 +90,6 @@ static void transmit(const at_replica *r, const char *to, const at_buf *b) {
 
 /**
  * Adds something that has to wait for the journal.
- *
  * @param r       the replica
  * @param number  until this record is on disk
  * @return        it, to be filled in
@@ -108,7 +106,6 @@ static held *hold(at_replica *r, uint64_t number) {
 
 /**
  * Sends a message for Raft, now or later: see raft.h.
- *
  * @param m    the message
  * @param ctx  the replica
  */
@@ -134,7 +131,6 @@ static void on_send(const at_raft_message *m, void *ctx) {
 
 /**
  * Adds a record to the journal.
- *
  * @param r     the replica
  * @param type  its type
  * @param num   its number
@@ -148,7 +144,6 @@ static void append(at_replica *r, int type, uint64_t num, const char *id, const 
 
 /**
  * Adds a number to a buffer.
- *
  * @param b  the buffer
  * @param v  the number
  */
@@ -162,7 +157,6 @@ static void add_u64(at_buf *b, uint64_t v) {
 
 /**
  * Reads a number.
- *
  * @param p  eight bytes
  * @return   the number
  */
@@ -176,7 +170,6 @@ static uint64_t get_u64(const uint8_t *p) {
 
 /**
  * Turns an entry into the data of a record.
- *
  * @param b  set to the data
  * @param e  the entry
  */
@@ -189,7 +182,6 @@ static void encode_entry(at_buf *b, const at_entry *e) {
 
 /**
  * Stores a vote for Raft.
- *
  * @param term  in which term
  * @param vote  whom we voted for, or ""
  * @param ctx   the replica
@@ -203,7 +195,6 @@ static void on_store_vote(uint64_t term, const char *vote, void *ctx) {
 
 /**
  * Stores an entry for Raft.
- *
  * @param index  its number
  * @param e      the entry
  * @param ctx    the replica
@@ -222,7 +213,6 @@ static void on_store_entry(uint64_t index, const at_entry *e, void *ctx) {
 
 /**
  * Stores everything anew for Raft.
- *
  * @param ctx  the replica
  */
 static void on_store_all(void *ctx) {
@@ -242,7 +232,6 @@ static void on_store_all(void *ctx) {
 
 /**
  * Saves a snapshot: the masters and the state.
- *
  * @param r  the replica
  * @param s  the snapshot
  */
@@ -268,7 +257,6 @@ static void save_snapshot(at_replica *r, const at_raft_saved *s) {
 /**
  * Saves everything, to replace the journal: the vote, a snapshot, and the
  * entries after it.
- *
  * @param j    the journal
  * @param ctx  the replica
  */
@@ -295,7 +283,6 @@ static void on_save(at_journal *j, void *ctx) {
 
 /**
  * Loads a piece of a snapshot's state, and starts using it if it is the last.
- *
  * @param r    the replica
  * @param rec  the record
  */
@@ -309,7 +296,6 @@ static void load_state(at_replica *r, const at_record *rec) {
 
 /**
  * Loads an entry.
- *
  * @param r    the replica
  * @param rec  the record
  * @return     nonzero if it is valid
@@ -325,7 +311,6 @@ static int load_entry(at_replica *r, const at_record *rec) {
 /**
  * Checks whether an entry of the journal is one that we can read: a term, a
  * kind and a record.
- *
  * @param r    the replica
  * @param rec  the entry
  */
@@ -341,7 +326,6 @@ static void check_entry(at_replica *r, const at_record *rec) {
 
 /**
  * Loads a record of the journal.
- *
  * @param rec  the record
  * @param ctx  the replica
  */
@@ -374,7 +358,6 @@ static void on_load(const at_record *rec, void *ctx) {
 
 /**
  * Applies an entry that has been committed.
- *
  * @param index  its number
  * @param e      the entry
  * @param ctx    the replica
@@ -397,7 +380,6 @@ static void on_apply(uint64_t index, const at_entry *e, void *ctx) {
 
 /**
  * Adds the state to a buffer.
- *
  * @param out  the buffer
  * @param ctx  the replica
  */
@@ -408,7 +390,6 @@ static void on_save_state(at_buf *out, void *ctx) {
 
 /**
  * Replaces the state.
- *
  * @param data  the new one
  * @param len   its length
  * @param ctx   the replica
@@ -421,7 +402,6 @@ static void on_restore(const uint8_t *data, size_t len, void *ctx) {
 
 /**
  * Returns a random number.
- *
  * @param ctx  not used
  * @return     the number
  */
@@ -432,7 +412,6 @@ static uint32_t on_random(void *ctx) {
 
 /**
  * Tells people something.
- *
  * @param text  what to tell
  * @param ctx   not used
  */
@@ -446,7 +425,6 @@ static void on_tell(const char *text, void *ctx) {
 /**
  * Disconnects from a master whose certificate has been blocked. We try again
  * later: perhaps it has another by then.
- *
  * @param l  the link
  */
 static void refuse_link(link *l) {
@@ -458,7 +436,6 @@ static void refuse_link(link *l) {
 
 /**
  * Called when connected to another master.
- *
  * @param c    the session
  * @param ctx  the link
  */
@@ -479,7 +456,6 @@ static void on_ready(at_client *c, void *ctx) {
 
 /**
  * Called for a message that came over a link.
- *
  * @param c    the session
  * @param f    the message
  * @param ctx  the link
@@ -498,7 +474,6 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
 
 /**
  * Called when the connection to another master is lost.
- *
  * @param c       the session
  * @param reason  why, an at_close_reason
  * @param ctx     the link
@@ -512,7 +487,6 @@ static void on_down(at_client *c, int reason, void *ctx) {
 /**
  * Called when another master refuses us. We try again later: perhaps it is
  * being set up.
- *
  * @param c        the session
  * @param code     why, an at_reject_code
  * @param message  the same in words
@@ -529,7 +503,6 @@ static void on_fatal(at_client *c, int code, const char *message, void *ctx) {
 
 /**
  * Connects to another master.
- *
  * @param r  the replica
  * @param m  the master
  */
@@ -544,7 +517,7 @@ static void connect_to(at_replica *r, const at_raft_member *m) {
     snprintf(l->addr, sizeof l->addr, "%s", m->addr);
 
     const char       *address = l->addr;
-    at_client_options o       = { &address, 1, r->options.id, AT_ROLE_MASTER, 0, MAX_BACKOFF_MS, 0, NULL, NULL };
+    at_client_options o       = { &address, 1, r->options.id, AT_ROLE_MASTER, 0, MAX_BACKOFF_MS, 0, NULL, NULL, 0 };
     l->client                 = at_client_start(r->net, &o, &handlers, l);
     if (!l->client) {
         at_log("cannot connect to master %s at %s", l->id, l->addr);
@@ -553,7 +526,6 @@ static void connect_to(at_replica *r, const at_raft_member *m) {
 
 /**
  * Disconnects from another master.
- *
  * @param r   the replica
  * @param at  the pointer to its link
  */
@@ -570,7 +542,6 @@ static void disconnect(at_replica *r, link **at) {
 
 /**
  * Finds a master in the list.
- *
  * @param r   the replica
  * @param id  its ID
  * @return    the master, or NULL
@@ -587,7 +558,6 @@ static const at_raft_member *find_member(const at_replica *r, const char *id) {
 
 /**
  * Connects to the masters in the list, and only those.
- *
  * @param r  the replica
  */
 static void update_links(at_replica *r) {
@@ -618,7 +588,6 @@ static void update_links(at_replica *r) {
 
 /**
  * Notices who leads now.
- *
  * @param r  the replica
  */
 static void watch_leader(at_replica *r) {
@@ -640,7 +609,6 @@ static void watch_leader(at_replica *r) {
 
 /**
  * Deals with what Raft has changed. Called whenever it may have.
- *
  * @param r  the replica
  */
 static void settle(at_replica *r) {
@@ -654,7 +622,6 @@ static void settle(at_replica *r) {
 
 /**
  * Called when records are on disk.
- *
  * @param number  up to this one
  * @param ctx     the replica
  */
@@ -684,7 +651,6 @@ static void on_stored(uint64_t number, void *ctx) {
 
 /**
  * Frees the links that were disconnected, as far as that is done.
- *
  * @param r  the replica
  */
 static void free_old_links(at_replica *r) {
@@ -704,7 +670,6 @@ static void keep_joining(at_replica *r);
 
 /**
  * Called ten times a second.
- *
  * @param timer  the timer
  */
 static void on_tick(uv_timer_t *timer) {
@@ -722,7 +687,6 @@ static void on_tick(uv_timer_t *timer) {
 
 /**
  * Records a change. It takes effect once it is committed.
- *
  * @param r       the replica
  * @param record  the change
  * @return        0 if we are not the leader
@@ -737,7 +701,6 @@ int at_replica_propose(at_replica *r, const at_record *record) {
 
 /**
  * Handles a message from another master.
- *
  * @param r     the replica
  * @param from  the master's ID
  * @param f     the message
@@ -756,7 +719,6 @@ void at_replica_receive(at_replica *r, const char *from, const at_frame *f) {
 
 /**
  * Checks whether we are the leader.
- *
  * @param r  the replica
  * @return   nonzero if so
  */
@@ -766,7 +728,6 @@ int at_replica_leading(const at_replica *r) {
 
 /**
  * Tells where the leader is.
- *
  * @param r  the replica
  * @return   its address, or NULL if it is not known, or is us
  */
@@ -777,8 +738,32 @@ const char *at_replica_leader_address(const at_replica *r) {
 }
 
 /**
+ * Checks whether some master leads, as far as we know: we, or another.
+ * @param r  the replica
+ * @return   nonzero if so
+ */
+int at_replica_has_leader(const at_replica *r) {
+    return at_raft_leader(r->raft) != NULL;
+}
+
+/**
+ * Makes us the only master of another instance of the cluster, from the state
+ * as it is: see docs/recovery.md. The record is its first, stored with it.
+ * @param r         the replica
+ * @param instance  the new instance, which is the cluster's number for Raft
+ * @param addr      where other masters reach us
+ * @param record    the first record
+ */
+void at_replica_recover(at_replica *r, uint64_t instance, const char *addr, const at_record *record) {
+    at_buf b = { 0 };
+    at_record_write(&b, record);
+    at_raft_restart(r->raft, instance, addr, b.data, b.len);
+    at_buf_free(&b);
+    settle(r);
+}
+
+/**
  * Lists the masters.
- *
  * @param r  the replica
  * @return   the list
  */
@@ -788,7 +773,6 @@ const at_raft_members *at_replica_members(const at_replica *r) {
 
 /**
  * Checks whether a master takes part, as the leader sees it.
- *
  * @param r   the replica
  * @param id  its ID
  * @return    nonzero if it does
@@ -799,7 +783,6 @@ int at_replica_heard(const at_replica *r, const char *id) {
 
 /**
  * Describes the masters, as the leader sees them.
- *
  * @param r    the replica
  * @param out  set to an encoded at_master_list
  * @return     nonzero on success
@@ -823,7 +806,6 @@ int at_replica_list(const at_replica *r, at_buf *out) {
 
 /**
  * Removes a master.
- *
  * @param r      the replica
  * @param id     its ID
  * @param index  set to the number of the entry that does it
@@ -836,7 +818,6 @@ const char *at_replica_remove(at_replica *r, const char *id, uint64_t *index) {
 /**
  * Works out where the other masters reach one that asks to join: where it
  * says, or else at the address it connects from, at its port.
- *
  * @param join  what it asked
  * @param from  the address it connects from, without a port
  * @param out   set to the address
@@ -852,7 +833,6 @@ static int join_address(const at_join *join, const char *from, char *out, size_t
  * Decides about a master that asks to join, while we lead: see docs/setup.md.
  * A change that cannot be made now, while another is under way, is made when
  * it asks again.
- *
  * @param r     the replica
  * @param id    its ID
  * @param join  what it asked
@@ -892,7 +872,6 @@ int at_replica_join(at_replica *r, const char *id, const at_join *join, const ch
 /**
  * Asks the master that we are connected to, to let us join its cluster. One
  * that does not lead sends us on to the leader.
- *
  * @param r  the replica
  */
 static void send_join(at_replica *r) {
@@ -907,7 +886,6 @@ static void send_join(at_replica *r) {
 
 /**
  * Called when connected to a master to ask to join.
- *
  * @param c    the session
  * @param ctx  the replica
  */
@@ -919,7 +897,6 @@ static void on_join_ready(at_client *c, void *ctx) {
 /**
  * Called with a message over that session. The leader answers by taking us
  * in, over its own connection to us; so nothing is expected here.
- *
  * @param c    the session
  * @param f    the message
  * @param ctx  the replica
@@ -932,7 +909,6 @@ static void on_join_message(at_client *c, const at_frame *f, void *ctx) {
 
 /**
  * Called when that session is lost; we ask again once it is back.
- *
  * @param c       the session
  * @param reason  why
  * @param ctx     the replica
@@ -945,7 +921,6 @@ static void on_join_down(at_client *c, int reason, void *ctx) {
 
 /**
  * Called when the leader refuses us for good.
- *
  * @param c        the session
  * @param code     an at_reject_code
  * @param message  why
@@ -961,14 +936,13 @@ static void on_join_fatal(at_client *c, int code, const char *message, void *ctx
 
 /**
  * Starts asking to join a cluster.
- *
  * @param r  the replica
  */
 static void start_joining(at_replica *r) {
     static const at_client_handlers handlers = { on_join_ready, on_join_message, on_join_down, on_join_fatal };
 
     const at_replica_options *o = &r->options;
-    at_client_options         c = { o->masters, o->nmasters, o->id, AT_ROLE_MASTER, 0, MAX_BACKOFF_MS, 0, NULL, NULL };
+    at_client_options         c = { o->masters, o->nmasters, o->id, AT_ROLE_MASTER, 0, MAX_BACKOFF_MS, 0, NULL, NULL, 0 };
     r->joiner                   = o->nmasters ? at_client_start(r->net, &c, &handlers, r) : NULL;
     r->joining                  = r->joiner != NULL;
     if (!r->joiner) {
@@ -978,7 +952,6 @@ static void start_joining(at_replica *r) {
 
 /**
  * Asks again now and then, until we have been taken in.
- *
  * @param r  the replica
  */
 static void keep_joining(at_replica *r) {
@@ -995,7 +968,6 @@ static void keep_joining(at_replica *r) {
 
 /**
  * Starts a cluster if we are to, or else asks to join one.
- *
  * @param r  the replica
  */
 static void check_cluster(at_replica *r) {
@@ -1018,7 +990,6 @@ static void check_cluster(at_replica *r) {
 /**
  * Starts taking part: reads the journal, and connects to the other masters.
  * Exits the program if the journal cannot be used.
- *
  * @param net  the network
  * @param o    the options; what they point to must stay
  * @param h    the callbacks, which are copied
@@ -1048,7 +1019,6 @@ at_replica *at_replica_start(at_net *net, const at_replica_options *o, const at_
 
 /**
  * Has old records removed from the journal soon.
- *
  * @param r  the replica
  */
 void at_replica_compact(at_replica *r) {
@@ -1057,7 +1027,6 @@ void at_replica_compact(at_replica *r) {
 
 /**
  * Disconnects from the masters whose certificate has been blocked.
- *
  * @param r  the replica
  */
 void at_replica_check_links(at_replica *r) {
@@ -1070,7 +1039,6 @@ void at_replica_check_links(at_replica *r) {
 
 /**
  * Stops taking part. Call it before at_net_destroy.
- *
  * @param r  the replica
  */
 void at_replica_stop(at_replica *r) {
@@ -1087,7 +1055,6 @@ void at_replica_stop(at_replica *r) {
 
 /**
  * Frees a replica. Call it after at_net_destroy.
- *
  * @param r  the replica
  */
 void at_replica_free(at_replica *r) {

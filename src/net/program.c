@@ -40,7 +40,6 @@
 
 /**
  * Reads a marker.
- *
  * @param p     set to what it says
  * @param text  the marker
  * @return      nonzero if it is one
@@ -61,7 +60,6 @@ static int read_marker(at_program_file *p, const char *text) {
 
 /**
  * Describes this program, but for its hash and size.
- *
  * @param p  set to the description
  */
 void at_program_describe(at_program_file *p) {
@@ -71,7 +69,6 @@ void at_program_describe(at_program_file *p) {
 
 /**
  * Finds the marker in a program.
- *
  * @param p     set to what it says
  * @param data  the program
  * @param len   its length
@@ -96,7 +93,6 @@ static int find_marker(at_program_file *p, const char *data, size_t len) {
 
 /**
  * Reads a program's file.
- *
  * @param p     set to what it is
  * @param path  the file
  * @return      nonzero if it is an Atlas program
@@ -119,7 +115,6 @@ int at_program_read(at_program_file *p, const char *path) {
 
 /**
  * Computes what is signed.
- *
  * @param p     the program
  * @param hash  set to the hash of all that is known of it
  * @return      nonzero on success
@@ -138,7 +133,6 @@ static int hash_to_sign(const at_program *p, uint8_t hash[AT_HASH]) {
 /**
  * Computes the hash that the CA signs: of what something is for, so that
  * nothing it signs can pass for something else, and then of the thing.
- *
  * @param purpose  what it is for
  * @param b        the thing, encoded
  * @param hash     set to the hash
@@ -156,7 +150,6 @@ int at_ca_hash(const char *purpose, const at_buf *b, uint8_t hash[AT_HASH]) {
 
 /**
  * Signs a program.
- *
  * @param p          the program; its signature is set
  * @param ca_dir     the CA's directory
  * @param signature  room for the signature, which must stay
@@ -174,7 +167,6 @@ int at_program_sign(at_program *p, const char *ca_dir, uint8_t signature[AT_MAX_
 
 /**
  * Signs a hash with the CA's key.
- *
  * @param ca_dir     the CA's directory
  * @param hash       what to sign
  * @param signature  set to the signature
@@ -182,10 +174,22 @@ int at_program_sign(at_program *p, const char *ca_dir, uint8_t signature[AT_MAX_
  * @return           nonzero on success
  */
 int at_ca_sign(const char *ca_dir, const uint8_t hash[AT_HASH], uint8_t signature[AT_MAX_SIGNATURE], size_t *len) {
-    char               path[1024];
+    char path[1024];
+    snprintf(path, sizeof path, "%s/ca-key.pem", ca_dir);
+    return at_key_sign(path, hash, signature, len);
+}
+
+/**
+ * Signs a hash with a key.
+ * @param path       the key's file
+ * @param hash       what to sign
+ * @param signature  set to the signature
+ * @param len        set to its length
+ * @return           nonzero on success
+ */
+int at_key_sign(const char *path, const uint8_t hash[AT_HASH], uint8_t signature[AT_MAX_SIGNATURE], size_t *len) {
     mbedtls_pk_context key;
     mbedtls_pk_init(&key);
-    snprintf(path, sizeof path, "%s/ca-key.pem", ca_dir);
 
     int ok = mbedtls_pk_parse_keyfile(&key, path, NULL) == 0;
     ok     = ok && mbedtls_pk_sign(&key, MBEDTLS_MD_SHA256, hash, AT_HASH, signature, AT_MAX_SIGNATURE, len) == 0;
@@ -195,7 +199,6 @@ int at_ca_sign(const char *ca_dir, const uint8_t hash[AT_HASH], uint8_t signatur
 
 /**
  * Checks whether a program is signed by our cluster's CA.
- *
  * @param p    the program
  * @param net  the network, with our certificates
  * @return     nonzero if it is

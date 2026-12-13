@@ -52,7 +52,7 @@ static void test_telling(void) {
     at_task_info task = {
         1, { { "batch", "j1" }, AT_TASK_RUNNING, 0, "", AT_HEALTH_GOOD },
          "g", "n1", "nginx", { 100, 64 },
-         0, open, 2
+         0, open, 2, 0, 0
     };
     at_line_task(&out, &task);
     CHECK(told("{\"task\":{\"id\":\"j1\",\"owner\":\"batch\",\"group\":\"g\",\"node\":\"n1\",\"image\":\"nginx\",\"cpu\":0.1,\"memory\":64,\"ports\":[\"8080:80\",\"53:53/udp/local\"],"
@@ -64,6 +64,18 @@ static void test_telling(void) {
     at_line_task(&out, &task);
     CHECK(told("{\"task\":{\"id\":\"j1\",\"owner\":\"batch\",\"group\":\"g\",\"node\":\"n1\",\"image\":\"nginx\",\"cpu\":0.1,\"memory\":64,\"ports\":[\"8080:80\",\"53:53/udp/local\"],"
                "\"state\":\"exited\",\"ended\":true,\"stopping\":true,\"exit_code\":3,\"message\":\"\"}}\n"));
+    task.taken_over = 1;
+    at_line_task(&out, &task);
+    CHECK(told("{\"task\":{\"id\":\"j1\",\"owner\":\"batch\",\"group\":\"g\",\"node\":\"n1\",\"image\":\"nginx\",\"cpu\":0.1,\"memory\":64,\"ports\":[\"8080:80\",\"53:53/udp/local\"],"
+               "\"state\":\"exited\",\"ended\":true,\"stopping\":true,\"taken_over\":true,\"exit_code\":3,\"message\":\"\"}}\n"));
+
+    /* A cluster that was recovered says so. */
+    at_recovery_state recovery = { 2, 1 };
+    at_line_recovery(&out, &recovery);
+    CHECK(told("{\"recovery\":{\"generation\":2,\"state\":\"recovering\"}}\n"));
+    recovery.recovering = 0;
+    at_line_recovery(&out, &recovery);
+    CHECK(told("{\"recovery\":{\"generation\":2,\"state\":\"done\"}}\n"));
 }
 
 static void test_telling_text(void) {

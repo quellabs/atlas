@@ -14,7 +14,7 @@ limits, its environment and its ports, and these labels:
 | `atlas.node` | The node |
 | `atlas.owner`, `atlas.task` | The task |
 | `atlas.check` | It has a health check |
-| `atlas.record` | What the task is: its group, image, resources, ports and volumes. See [below](#when-the-masters-have-lost-everything) |
+| `atlas.record` | What the task is: its group, image, resources, ports and volumes; with the proof that a master gave it to this node. See [below](#when-the-masters-have-lost-everything) |
 
 A worker that starts looks for containers with its cluster and node in their labels, and
 takes them over. So the worker can be stopped, upgraded or crash without a task noticing.
@@ -122,33 +122,33 @@ the worker is stopped, makes it forget. See [recovery.md](recovery.md).
 
 ## When the masters have lost everything
 
-If a node is new to the cluster and has tasks already, the masters must have lost all that they knew.
-Then they take over what there is:
+When most masters are lost for good, an admin makes one master lead a new instance of the cluster with
+`atlas recover`; see [recovery](recovery.md). The containers keep running meanwhile. Then the new master
+takes over what runs:
 
-1. The master answers the worker's report with `RECORDS`.
-2. The worker sends a `TASK_RECORD` for every task, from the label `atlas.record` of its container,
+1. The worker reaches the master, and keeps the new instance, with the old one as `from`.
+2. If its node has containers and has not joined the new instance, the master answers the worker's
+   report with `RECORDS`.
+3. The worker sends a `TASK_RECORD` for every task, from the label `atlas.record` of its container,
    and reports again. Docker stores that label when it creates the container, so every container
-   that this version of Atlas made has it. It is Atlas's own description of the task, not Docker's
-   of the container. A container without one that can be read is left alone, with a warning.
-3. The master adds the tasks, with the ID and the owner that they had. Only then the node is up.
+   that Atlas made has it. It is Atlas's own description of the task, not Docker's of the container,
+   with the signature of the master that sent the task. A container without one that can be read
+   sends nothing, with a warning.
+4. The master adds the tasks whose [proof](recovery.md#what-a-task-record-proves) holds, with the ID
+   and the owner that they had. Only then the node is up. It tells the worker `JOINED`, and the worker
+   forgets `from`.
 
-A manager that still knows what should run, like a supervisor, must not start it again before all
-machines are back. So the master first waits for a minute (`--lost-after`) in which no node counts
-as up. It does so if a worker comes with tasks, or a worker or manager with an epoch that this
-cluster did not give, before any node is up.
+A worker that cannot show where it comes from (it has no instance, or one off the chain), or that has
+a running container whose task it cannot prove, makes its node
+[unverified](recovery.md#workers-that-cannot-show-where-they-come-from): not up, and its tasks not
+lost, until an admin decides with `atlas nodes trust NODE`. Nothing is asked of a node that has joined
+the instance already: what it has too many is left alone. Otherwise someone with a stolen certificate
+of a worker could make up tasks of any manager.
 
 What this does not do:
 
-- **A node that comes back after that minute** is taken over too, unless another master leads by then, but its tasks may have been started
-  elsewhere by then. The supervisor stops the copies that are too many. A job may run twice.
-- **If every program was restarted too**, an empty node may come first, and nothing shows that there
-  was a cluster before. Then there is no waiting.
 - **The end of a task** is only known if its container is still there.
 - A task that was still starting is given up.
 - The label does not have the arguments, the environment or the health check of the task: these may
   contain a password, and programs that watch containers copy labels. The master does not need them,
   as it never starts a task a second time.
-
-Nothing is asked of a node that has reported before, nor of any node once the cluster has a node that
-reported, unless the master waited for it. What such a node has too many is left alone. Otherwise
-someone with a stolen certificate of a worker could make up tasks of any manager.

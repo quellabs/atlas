@@ -376,11 +376,41 @@ static int known(const char *id) {
     return at_cluster_find_task(c, "web", id) != NULL;
 }
 
+static void recover(void) {
+    at_recovery r     = { "prod", 1, 2, 1, { 0 }, 0, NULL, 0 };
+    at_chain    chain = { &r, 1 };
+    at_buf      b     = { 0 };
+    CHECK(at_encode_chain(&b, &chain) == AT_OK && at_cluster_recover(c, b.data, b.len));
+    CHECK(!at_cluster_recover(c, b.data, b.len)); /* not a longer chain */
+    at_buf_free(&b);
+}
+
+static const uint8_t der[] = { 1, 2, 3 }, der2[] = { 4, 5 }; /* certificates; the state does not check them */
+
+static void block_by(const char *id, int blocked, uint64_t until, const uint8_t *cert, size_t len) {
+    at_block      b    = { "prod", id, (uint8_t)blocked, blocked ? until : 0, 6, { 0 }, NULL, 0 };
+    at_block_info info = { id, (uint8_t)blocked, until, "alice", 5, 6 };
+    at_cert       who  = { cert, (uint32_t)len };
+    at_cluster_block(c, &info, &b, &who);
+}
+
+static void block(const char *id, int blocked, uint64_t until) {
+    block_by(id, blocked, until, der, sizeof der);
+}
+
+static void copy_to(int kind, const char *id, uint64_t num, const uint8_t *data, size_t len, void *ctx) {
+    CHECK(at_cluster_load(ctx, kind, id, num, data, len));
+}
+
 static void test_adopting(void) {
     setup();
-    at_placement   p     = place("n3", "a", 500, GB);
-    at_task_start  start = { "web", p.task };
-    at_task_status s     = {
+    at_placement p     = place("n3", "a", 500, GB);
+    at_adopt     start = {
+        { "web", p.task },
+        "m1",
+        7
+    };
+    at_task_status s = {
         { "web", "a" },
         AT_TASK_RUNNING,
         0,
@@ -388,16 +418,24 @@ static void test_adopting(void) {
         AT_HEALTH_UNCHECKED
     };
     const at_node *n;
-    CHECK(!at_fence_unknown(c->fence, AT_ROLE_MANAGER, "web", 1) && at_fence_unknown(c->fence, AT_ROLE_MANAGER, "web", 2));
-    CHECK(!at_fence_unknown(c->fence, AT_ROLE_MANAGER, "db", 0) && at_fence_unknown(c->fence, AT_ROLE_MANAGER, "db", 1));
-    at_cluster_adopt(c, "n1", &start); /* it has reported, so it cannot have more */
-    CHECK(!state("a"));
 
-    /* Before the node has reported nothing can be placed there. */
-    CHECK(at_cluster_is_new(c, "n3"));
+    /* A cluster that was never recovered takes over nothing. */
+    at_cluster_adopt(c, "n3", &start);
+    CHECK(!state("a") && !at_cluster_node(c, "n3"));
+
+    /* After a recovery no node has joined, and claims are refused. */
+    recover();
+    CHECK(c->recovering && c->chain.n == 1 && at_cluster_node(c, "n1")->status == AT_NODE_DOWN && !at_cluster_node(c, "n1")->joined);
+    CHECK(claim1(1, "n2", "b", 100, GB) == AT_CLAIM_RECOVERING);
+    c->recovering = 0;
+    up("n1", NULL, 0);
+    at_cluster_adopt(c, "n1", &start); /* it has joined, so it cannot have more */
+    CHECK(!state("a") && at_cluster_node(c, "n1")->joined);
+
+    /* Before the node has joined nothing can be placed there. */
     at_cluster_adopt(c, "n3", &start);
     at_cluster_adopt(c, "n3", &start);
-    CHECK(at_cluster_is_new(c, "n3") && state("a") == AT_TASK_RUNNING && c->ntasks == 1);
+    CHECK(!at_cluster_node(c, "n3")->joined && state("a") == AT_TASK_RUNNING && c->ntasks == 1);
     CHECK(claim1(1, "n3", "b", 100, GB) == AT_CLAIM_UNKNOWN_NODE);
     CHECK(claim1(2, "n1", "a", 100, GB) == AT_CLAIM_DUPLICATE);
 
@@ -407,11 +445,17 @@ static void test_adopting(void) {
 
     up("n3", &s, 1);
     n = at_cluster_node(c, "n3");
-    CHECK(!at_cluster_is_new(c, "n3") && n->status == AT_NODE_UP && n->used_cpu == 500 && n->used_memory == GB);
+    CHECK(n->joined && n->status == AT_NODE_UP && n->used_cpu == 500 && n->used_memory == GB);
     CHECK(state("a") == AT_TASK_RUNNING && at_cluster_find_task(c, "web", "a")->unseen);
 
+    /* Who signed its proof is kept; when that master is blocked, it is in doubt. */
+    const at_cluster_task *t = at_cluster_find_task(c, "web", "a");
+    CHECK(!strcmp(t->by, "m1") && t->by_made == 7 && t->taken_over && !at_cluster_doubtful(c, t));
+    block("m1", 1, 7);
+    CHECK(at_cluster_doubtful(c, t));
+
     /* One that had ended already. */
-    start.task.id = "e";
+    start.start.task.id = "e";
     at_cluster_adopt(c, "n4", &start);
     s.task.id = "e";
     s.state   = AT_TASK_EXITED;
@@ -419,10 +463,38 @@ static void test_adopting(void) {
     CHECK(state("e") == AT_TASK_EXITED && at_cluster_find_task(c, "web", "e")->ended && at_cluster_node(c, "n4")->used_cpu == 0);
 
     /* One whose container has gone meanwhile. */
-    start.task.id = "g";
+    start.start.task.id = "g";
     at_cluster_adopt(c, "n5", &start);
     up("n5", NULL, 0);
     CHECK(state("g") == AT_TASK_LOST && at_cluster_node(c, "n5")->used_cpu == 0);
+
+    /* A node that cannot show where its containers come from waits, and its tasks stay. */
+    start.start.task.id = "u";
+    at_cluster_adopt(c, "n6", &start);
+    at_node_report report = {
+        "linux", "amd64", { 1000, GB },
+          NULL, 0, NULL, 0, ""
+    };
+    at_cluster_node_unverified(c, "n6", &report);
+    n = at_cluster_node(c, "n6");
+    CHECK(n->status == AT_NODE_UNVERIFIED && !n->joined && state("u") == AT_TASK_RUNNING);
+    CHECK(claim1(3, "n6", "b", 100, GB) == AT_CLAIM_UNKNOWN_NODE);
+
+    /* An admin trusts it until it joins. That is saved. */
+    at_cluster_trust(c, "n6", "alice");
+    at_cluster_events e    = { on_node, on_task, NULL };
+    at_cluster       *copy = at_cluster_create(&e);
+    at_cluster_save(c, copy_to, copy);
+    CHECK(!strcmp(at_cluster_node(copy, "n6")->trusted_by, "alice") && at_cluster_node(copy, "n6")->status == AT_NODE_UNVERIFIED);
+    CHECK(!strcmp(at_cluster_find_task(copy, "web", "a")->by, "m1") && at_cluster_find_task(copy, "web", "a")->by_made == 7);
+    CHECK(at_cluster_find_task(copy, "web", "a")->taken_over);
+    at_cluster_free(copy);
+    up("n6", NULL, 0);
+    CHECK(!n->trusted_by[0] && n->status == AT_NODE_UP);
+
+    /* One that is unverified can be removed. */
+    at_cluster_node_unverified(c, "n7", &report);
+    CHECK(at_cluster_remove_node(c, "n7") && at_cluster_node(c, "n7")->status == AT_NODE_REMOVED);
 }
 
 static void test_forgetting(void) {
@@ -494,15 +566,6 @@ static void seen(uint64_t epoch, const char *id) {
     at_cluster_task_seen(c, epoch, &ref);
 }
 
-static void block(const char *id, int blocked, uint64_t until) {
-    at_block b = { id, (uint8_t)blocked, until, "alice", 5, 6 };
-    at_cluster_block(c, &b);
-}
-
-static void copy_to(int kind, const char *id, uint64_t num, const uint8_t *data, size_t len, void *ctx) {
-    CHECK(at_cluster_load(ctx, kind, id, num, data, len));
-}
-
 static void test_blocks(void) {
     setup();
     CHECK(!at_cluster_is_blocked(c, "n1", 0));
@@ -524,13 +587,24 @@ static void test_blocks(void) {
     CHECK(strcmp(at_cluster_node(copy, "n1")->address, "10.0.0.7") == 0);
     CHECK(copy->nblocks == 4 && at_cluster_is_blocked(copy, "n1", 100) && !copy->blocks[2].blocked);
     CHECK(strcmp(copy->blocks[2].by, "alice") == 0 && copy->blocks[2].by_made == 5 && copy->blocks[2].at == 6);
+    CHECK(copy->ncerts == 1 && copy->certs[0].len == 3);
     at_cluster_free(copy);
+
+    /* Workers keep the last one for each ID, with the certificate of who signed it. */
+    block_by("n3", 1, 70, der2, sizeof der2);
+    at_arena     arena = { 0 };
+    at_block_set set;
+    at_cluster_block_set(c, &arena, &set);
+    CHECK(set.nblocks == 2 && set.blocks[0].until == 60 && !strcmp(set.blocks[1].id, "n3") && set.ncerts == 2 && set.certs[1].len == 2);
+    free(set.blocks);
+    free(set.certs);
+    at_arena_free(&arena);
 
     /* What counts is kept, whatever is done after it. */
     for (int i = 0; i < AT_MAX_BLOCKS + 10; i++) {
         block("n2", i % 2, 10);
     }
-    CHECK(at_cluster_count_blocks(c) == 2 && c->nblocks == AT_MAX_BLOCKS && at_cluster_is_blocked(c, "n1", 100) && at_cluster_is_blocked(c, "n2", 10));
+    CHECK(at_cluster_count_blocks(c) == 3 && c->nblocks == AT_MAX_BLOCKS && at_cluster_is_blocked(c, "n1", 100) && at_cluster_is_blocked(c, "n2", 10));
 }
 
 static void test_managers(void) {
@@ -656,6 +730,19 @@ static void on_part(int kind, const char *id, uint64_t num, const uint8_t *data,
     }
 }
 
+static void reload(snapshot *before, snapshot *after) {
+    at_cluster_events e = { on_node, on_task, NULL };
+    at_cluster_save(c, on_part, before);
+    at_cluster_free(c);
+    c = at_cluster_create(&e);
+    for (size_t i = 0; i < before->n; i++) {
+        const part *q = &before->parts[i];
+        CHECK(at_cluster_load(c, q->kind, q->id, q->num, q->data, q->len));
+    }
+    at_cluster_save(c, on_part, after);
+    CHECK(before->n == after->n && memcmp(before, after, sizeof *before) == 0);
+}
+
 static void test_snapshot(void) {
     static snapshot before, after;
     setup();
@@ -688,16 +775,7 @@ static void test_snapshot(void) {
     at_cluster_set_version(c, AT_STATE_VERSION);
 
     /* Loading and saving it again gives the same. */
-    at_cluster_save(c, on_part, &before);
-    at_cluster_events e = { on_node, on_task, NULL };
-    at_cluster_free(c);
-    c = at_cluster_create(&e);
-    for (size_t i = 0; i < before.n; i++) {
-        const part *q = &before.parts[i];
-        CHECK(at_cluster_load(c, q->kind, q->id, q->num, q->data, q->len));
-    }
-    at_cluster_save(c, on_part, &after);
-    CHECK(before.n == after.n && memcmp(&before, &after, sizeof before) == 0);
+    reload(&before, &after);
 
     /* And everything still works. */
     const at_stored_document *d = at_cluster_document(c, "web");
@@ -717,6 +795,7 @@ static void test_snapshot(void) {
     CHECK(claim_as("web", 1, 12, &p, 1).code == AT_CLAIM_PORT_TAKEN);
 
     /* What is not valid is refused. */
+    CHECK(!at_cluster_load(c, AT_SAVED_JOINED, "none", 0, NULL, 0) && !at_cluster_load(c, AT_SAVED_CHAIN, "", 0, (const uint8_t *)"x", 1));
     CHECK(!at_cluster_load(c, 99, "", 0, NULL, 0) && !at_cluster_load(c, AT_SAVED_TASK, "", 0, NULL, 0));
     CHECK(!at_cluster_load(c, AT_SAVED_NODE, "", 0, NULL, 0) && !at_cluster_load(c, AT_SAVED_EPOCH, "x", 1, NULL, 0));
     for (size_t i = 0; i < before.n; i++) {
@@ -725,6 +804,17 @@ static void test_snapshot(void) {
             CHECK(!at_cluster_load(c, q->kind, q->id, q->num, q->data, q->len)); /* it is there already */
         }
     }
+}
+
+static void test_saving_recovery(void) {
+    static snapshot before, after;
+    setup();
+    recover();
+    up("n1", NULL, 0);
+    reload(&before, &after);
+    CHECK(c->chain.n == 1 && c->chain.statements[0].instance == 2 && !strcmp(c->chain.statements[0].cluster, "prod"));
+    CHECK(c->recovering && at_cluster_node(c, "n1")->joined && !at_cluster_node(c, "n2")->joined);
+    CHECK(claim1(1, "n1", "a", 100, GB) == AT_CLAIM_RECOVERING);
 }
 
 int main(void) {
@@ -747,6 +837,7 @@ int main(void) {
     test_blocks();
     test_managers();
     test_snapshot();
+    test_saving_recovery();
     at_cluster_free(c);
     puts("test_cluster ok");
     return 0;

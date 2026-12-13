@@ -47,7 +47,6 @@ static size_t nskipped;
 
 /**
  * Frees a package.
- *
  * @param p  the package, or NULL
  */
 static void free_package(package *p) {
@@ -60,7 +59,6 @@ static void free_package(package *p) {
 
 /**
  * Finds the program that servers of a kind are to have.
- *
  * @param platform  the kind
  * @return          where its package is, or NULL
  */
@@ -84,7 +82,6 @@ static void forget_skipped(void) {
 
 /**
  * Starts using a package, in place of the one for the same platform.
- *
  * @param p  the package, which is taken over
  */
 static void use_package(package *p) {
@@ -103,7 +100,6 @@ static void use_package(package *p) {
 
 /**
  * Decodes a package.
- *
  * @param data  the bytes
  * @param len   how many
  * @return      the package, or NULL
@@ -121,7 +117,6 @@ static package *make_package(const uint8_t *data, size_t len) {
 
 /**
  * Checks whether two programs are the same.
- *
  * @param a  one
  * @param b  the other
  * @return   nonzero if they are
@@ -132,7 +127,6 @@ static int same(const at_program *a, const at_program *b) {
 
 /**
  * Starts looking after upgrades.
- *
  * @param h  what this needs from the master, which is copied
  */
 void at_rollout_start(const at_rollout_host *h) {
@@ -177,7 +171,6 @@ void at_rollout_stop(void) {
 
 /**
  * Checks whether all servers that are connected speak a language.
- *
  * @param oldest  the language, or a newer one
  * @return        nonzero if they do
  */
@@ -194,7 +187,6 @@ static int all_speak(int oldest) {
 
 /**
  * Checks whether a program is one that the cluster can have.
- *
  * @param p  the program
  * @return   NULL, or why not
  */
@@ -223,7 +215,6 @@ static const char *refuse(const at_program *p) {
 
 /**
  * Finds out whether we have a program already, or else starts getting it.
- *
  * @param p  its package
  * @return   0 if it has yet to come
  */
@@ -254,7 +245,6 @@ static int have_program(package *p) {
 
 /**
  * Handles an admin's program.
- *
  * @param from  the admin
  * @param f     the message
  * @return      0 if the message is not acceptable
@@ -290,7 +280,6 @@ static int got_program(at_peer *from, const at_frame *f) {
 
 /**
  * Handles a piece of an admin's program.
- *
  * @param from  the admin
  * @param f     the message
  */
@@ -312,7 +301,6 @@ static void got_piece(const at_peer *from, const at_frame *f) {
 
 /**
  * Checks whether a server is the one that is being upgraded.
- *
  * @param role  its role
  * @param id    its ID
  * @return      nonzero if it is
@@ -323,7 +311,6 @@ static int is_busy(int role, const char *id) {
 
 /**
  * Checks whether a server goes without the upgrade.
- *
  * @param s  the server
  * @return   nonzero if it does
  */
@@ -338,7 +325,6 @@ static int is_skipped(const at_rollout_server *s) {
 
 /**
  * Tells how far a server is.
- *
  * @param s  the server
  * @param p  the program that it has, or NULL if it is not connected
  * @return   an at_server_state
@@ -359,7 +345,6 @@ static int state_of(const at_rollout_server *s, const at_program *p) {
 
 /**
  * Tells which program a server has.
- *
  * @param s  the server
  * @return   the program, or NULL if it is not connected
  */
@@ -372,7 +357,6 @@ static const at_program *program_of(const at_rollout_server *s) {
 
 /**
  * Tells an admin how all servers are doing.
- *
  * @param to  the admin
  * @param f   its question
  */
@@ -399,7 +383,6 @@ static void send_servers(at_peer *to, const at_frame *f) {
 
 /**
  * Stops upgrading, because a server could not be upgraded.
- *
  * @param why  what is wrong with it
  */
 static void stop_upgrading(const char *why) {
@@ -426,7 +409,6 @@ static void give_up(void) {
 
 /**
  * Handles what a server says is wrong.
- *
  * @param from  the server
  * @param f     the message
  * @return      0 if the message is not acceptable
@@ -444,7 +426,6 @@ static int got_result(const at_peer *from, const at_frame *f) {
 
 /**
  * Gives a server a piece of the program it is fetching.
- *
  * @param to  the server
  * @param f   its request
  */
@@ -458,7 +439,6 @@ static void give_piece(at_peer *to, const at_frame *f) {
 
 /**
  * Handles a message about upgrading.
- *
  * @param p  the peer that it is from
  * @param f  the message
  * @return   0 if the message is not acceptable, or -1 if it is about something
@@ -489,7 +469,6 @@ int at_rollout_message(at_peer *p, const at_frame *f) {
 
 /**
  * Called when a peer has disconnected.
- *
  * @param p  the peer
  */
 void at_rollout_closed(const at_peer *p) {
@@ -503,7 +482,6 @@ void at_rollout_closed(const at_peer *p) {
 
 /**
  * Orders a server to upgrade.
- *
  * @param s  the server
  */
 static void order(const at_rollout_server *s) {
@@ -525,7 +503,6 @@ static void order(const at_rollout_server *s) {
 
 /**
  * Looks how the server that is being upgraded is doing.
- *
  * @param s  the server, or NULL if it is gone
  */
 static void watch_busy(const at_rollout_server *s) {
@@ -577,7 +554,6 @@ static void upgrade_us(void) {
 
 /**
  * Tells how soon a server has its turn.
- *
  * @param s  the server
  * @return   its place in the order
  */
@@ -588,7 +564,6 @@ static int turn(const at_rollout_server *s) {
 
 /**
  * Upgrades the next server.
- *
  * @param all  all servers
  * @param n    how many
  */
@@ -617,7 +592,6 @@ static void upgrade_next(const at_rollout_server *all, size_t n) {
 
 /**
  * Goes on with the upgrade, if there is one. To be called every second.
- *
  * @param leading  whether this master leads
  */
 void at_rollout_tick(int leading) {
@@ -648,7 +622,6 @@ void at_rollout_tick(int leading) {
 /**
  * Tells whether no upgrade is going on, nor has stopped halfway. Then nobody
  * needs the program from before any more. Servers that are away do not count.
- *
  * @return  nonzero if so
  */
 int at_rollout_settled(void) {

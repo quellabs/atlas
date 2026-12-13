@@ -11,7 +11,6 @@
 
 /**
  * Makes a key.
- *
  * @param key  set to the key
  * @return     nonzero on success
  */
@@ -21,7 +20,6 @@ int at_seal_make_key(uint8_t key[AT_SEAL_KEY]) {
 
 /**
  * Gives mbedTLS a key.
- *
  * @param key    the key
  * @param usage  what it is for
  * @param id     set to what mbedTLS calls it
@@ -37,7 +35,6 @@ static int import(const uint8_t key[AT_SEAL_KEY], psa_key_usage_t usage, psa_key
 
 /**
  * Encrypts data, with AES-256-GCM.
- *
  * @param key   the key
  * @param data  the data
  * @param len   its length
@@ -68,7 +65,6 @@ int at_seal(const uint8_t key[AT_SEAL_KEY], const void *data, size_t len, at_buf
 
 /**
  * Decrypts what at_seal has made.
- *
  * @param key   the key
  * @param data  what it has made
  * @param len   its length

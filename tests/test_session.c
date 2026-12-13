@@ -143,7 +143,7 @@ static const char *instance_file; /* of clients that start now */
 
 static void start(cli *x, uint64_t epoch) {
     static const char *const masters[] = { ADDR };
-    at_client_options        o         = { masters, 1, "web", AT_ROLE_MANAGER, epoch, 0, standby, instance_file, NULL };
+    at_client_options        o         = { masters, 1, "web", AT_ROLE_MANAGER, epoch, 0, standby, instance_file, NULL, 0 };
     x->client                          = at_client_start(net, &o, &client_handlers, x);
     CHECK(x->client);
 }
@@ -356,7 +356,7 @@ static void raw_open(at_conn *c, void *ctx) {
         at_send(c, AT_MSG_HELLO, 0, "junk", 4);
     }
     if (raw_mode == 4) { /* another version */
-        at_hello h = { AT_ROLE_WORKER, "n", 0, 0, 0, { 0 }, 0, 0, 0 };
+        at_hello h = { AT_ROLE_WORKER, "n", 0, 0, 0, { 0 }, 0, 0, 0, NULL, 0, 0, 0, { 0 } };
         CHECK(at_encode_hello(&buf, &h) == AT_OK);
         buf.data[5]++;
         at_send(c, AT_MSG_HELLO, 0, buf.data, buf.len);
@@ -420,7 +420,7 @@ static void old_frame(at_conn *c, const at_frame *f, void *ctx) {
 static void test_old_master(void) {
     static const char *const masters[] = { "127.0.0.1:17412" };
     at_handlers              h         = { NULL, old_frame, NULL };
-    at_client_options        o         = { masters, 1, "web", AT_ROLE_WORKER, 0, 0, 0, NULL, NULL };
+    at_client_options        o         = { masters, 1, "web", AT_ROLE_WORKER, 0, 0, 0, NULL, NULL, 0 };
     setup();
     CHECK(at_listen(net, masters[0], &h, NULL) == AT_OK);
     a.client = at_client_start(net, &o, &client_handlers, &a);
@@ -432,7 +432,7 @@ static void test_old_master(void) {
 static void test_options(void) {
     setup();
     const char *const good[] = { ADDR }, *const bad[] = { "localhost:1" };
-    at_client_options o = { bad, 1, "web", AT_ROLE_WORKER, 0, 0, 0, NULL, NULL };
+    at_client_options o = { bad, 1, "web", AT_ROLE_WORKER, 0, 0, 0, NULL, NULL, 0 };
     CHECK(!at_client_start(net, &o, &client_handlers, &a));
     o.masters = good;
     o.id      = "Web";

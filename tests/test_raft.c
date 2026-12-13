@@ -638,6 +638,17 @@ static void simulate(uint64_t number) {
 
 /* ---- without trouble ---- */
 
+/* Lets time pass for one master alone: its disk works, and it ticks. */
+static void pass(node *n, int steps) {
+    for (int i = 0; i < steps; i++) {
+        now += STEP_MS;
+        run_disk(n);
+        if (i % 20 == 0) {
+            at_raft_tick(n->raft);
+        }
+    }
+}
+
 static void test_alone(void) {
     node *n = &nodes[0];
     seed    = 0;
@@ -671,13 +682,7 @@ static void test_alone(void) {
     strcpy(names[1], "m1");
     CHECK(!at_raft_add(n->raft, "m1", "x", &other));
     CHECK(at_raft_add(n->raft, "m2", "x", &other)); /* one at a time */
-    for (int i = 0; i < 2000; i++) {
-        now += STEP_MS;
-        run_disk(n);
-        if (i % 20 == 0) {
-            at_raft_tick(n->raft);
-        }
-    }
+    pass(n, 2000);
     CHECK(at_raft_leading(n->raft) && at_raft_applied(n->raft) == 4);
     CHECK(!at_raft_list(n->raft)->members[1].voter);
 
@@ -692,6 +697,41 @@ static void test_alone(void) {
     }
     CHECK(at_raft_applied(n->raft) == 5 && !strcmp(at_raft_list(n->raft)->members[1].addr, "y"));
     CHECK(!at_raft_remove(n->raft, "m1", &other) && other == 6);
+    wipe(n);
+    drop_packets(-1);
+}
+
+/* A recovery: a master starts a new cluster of its own from the state it has,
+ * with a first record, in one write. */
+static void test_restart(void) {
+    node *n = &nodes[0];
+    seed    = 0;
+    rng     = 1;
+    now     = 0;
+    memset(known, 0, sizeof known);
+    n->tail = &n->ops;
+    start(n);
+    at_raft_init(n->raft, 1, "x");
+    pass(n, 400);
+    CHECK(at_raft_propose(n->raft, (const uint8_t *)"a", 1) == 3);
+    pass(n, 200);
+    uint64_t term = at_raft_term(n->raft), before = at_raft_applied(n->raft);
+    CHECK(before == 3);
+
+    /* The state stays; the record follows it, in a new term, with only us. */
+    at_raft_restart(n->raft, 7, "y", (const uint8_t *)"recovery", 8);
+    CHECK(at_raft_term(n->raft) == term + 1 && !at_raft_leader(n->raft) && !at_raft_leading(n->raft));
+    CHECK(at_raft_list(n->raft)->n == 1 && !strcmp(at_raft_list(n->raft)->members[0].addr, "y") && at_raft_list(n->raft)->cluster == 7);
+    const at_entry *e = at_raft_entry(n->raft, before + 1);
+    CHECK(e && e->term == term + 1 && e->len == 8 && !memcmp(e->data, "recovery", 8));
+
+    /* What is on disk after a crash is all of that, or, before the write, none. */
+    pass(n, 200);
+    crash(n);
+    start(n);
+    CHECK(at_raft_term(n->raft) >= term + 1 && at_raft_list(n->raft)->cluster == 7 && at_raft_entry(n->raft, before + 1)->len == 8);
+    pass(n, 2000);
+    CHECK(at_raft_leading(n->raft) && at_raft_applied(n->raft) > before + 1);
     wipe(n);
     drop_packets(-1);
 }
@@ -879,6 +919,7 @@ int main(int argc, char **argv) {
     strcpy(names[1], "m1");
     test_lost();
     test_alone();
+    test_restart();
     test_leading();
     test_following();
     for (uint64_t i = first; i <= last; i++) {

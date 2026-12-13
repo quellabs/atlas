@@ -5,6 +5,7 @@
  *       "web": {
  *         "image":  "nginx:1.29",
  *         "count":  3,                      how many copies; default 1
+ *         "overlap": false,                 replace a copy only once it is known to be gone; default true
  *         "cpu":    0.5,                    CPUs; default 0.1
  *         "memory": "256m",                 default "64m"
  *         "args":   ["nginx", "-g", "..."], default: the image's
@@ -35,6 +36,7 @@
 typedef struct {
     at_task  task; /* its group is the service's name; its ID is not set */
     uint32_t count;
+    int      overlap;               /* a copy may be replaced while its node may still run it */
     char     hash[AT_HASH_LEN + 1]; /* differs when the task does */
 } at_service;
 

@@ -12,7 +12,6 @@
 
 /**
  * Scrambles a password: PBKDF2 with HMAC-SHA-256 (RFC 8018).
- *
  * @param password  the password
  * @param n         how often to repeat it, which makes it slow
  * @param salt      makes the result differ between equal passwords
@@ -33,7 +32,6 @@ static int scramble(const char *password, unsigned n, const uint8_t salt[SALT], 
 
 /**
  * Scrambles a new password.
- *
  * @param password  the password
  * @param out       set to the result, as text
  * @return          nonzero on success
@@ -52,7 +50,6 @@ int at_password_hash(const char *password, char out[AT_PASSWORD_HASH]) {
 
 /**
  * Checks a password.
- *
  * @param hash      the scrambled one
  * @param password  what someone typed
  * @return          nonzero if they are the same

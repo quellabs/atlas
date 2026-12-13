@@ -66,7 +66,6 @@ typedef struct {
 
 /**
  * Called when the program has got a text. If it has not, it has ended.
- *
  * @param req     the request
  * @param status  negative if it was not written
  */
@@ -79,7 +78,6 @@ static void on_sent(uv_write_t *req, int status) {
 
 /**
  * Sends lines to the program.
- *
  * @param lines  the lines, which are freed later
  */
 static void tell_program(at_buf lines) {
@@ -102,7 +100,6 @@ static void tell_program(at_buf lines) {
 
 /**
  * Tells the program that it has made a mistake, and whoever reads the log.
- *
  * @param what  the mistake
  */
 static void tell_mistake(const char *what) {
@@ -114,7 +111,6 @@ static void tell_mistake(const char *what) {
 
 /**
  * Tells the program what became of its request for a task's output.
- *
  * @param ok    whether there is any
  * @param text  the output, or why there is none
  * @param len   its length
@@ -132,7 +128,6 @@ static void tell_log(int ok, const void *text, size_t len) {
 
 /**
  * Forgets a claim.
- *
  * @param i  its number
  */
 static void forget_claim(size_t i) {
@@ -143,7 +138,6 @@ static void forget_claim(size_t i) {
 
 /**
  * Tells the program that a claim cannot even be made.
- *
  * @param claim_id  the claim's ID, as JSON
  * @param why       the reason
  */
@@ -157,7 +151,6 @@ static void refuse_claim(const char *claim_id, const char *why) {
 /**
  * Sends a claim. It is kept until it has been answered, as the connection may
  * be lost before that.
- *
  * @param a  what the program asked
  */
 static void send_claim(at_ask *a) {
@@ -188,19 +181,17 @@ static void resend_claims(void) {
 
 /**
  * Finds the task that an answer is about.
- *
  * @param r      the answer
  * @param claim  what it answers
  * @return       the task's ID, or NULL if it is not about one in particular
  */
 static const char *task_in(const at_claim_result *r, const at_claim *claim) {
-    int one = r->code != AT_CLAIM_ACCEPTED && r->code != AT_CLAIM_CONDITION && r->code != AT_CLAIM_FENCED && r->code != AT_CLAIM_UNSEEN;
+    int one = r->code != AT_CLAIM_ACCEPTED && r->code != AT_CLAIM_CONDITION && r->code != AT_CLAIM_FENCED && r->code != AT_CLAIM_UNSEEN && r->code != AT_CLAIM_RECOVERING;
     return one && r->index < claim->nplacements ? claim->placements[r->index].task.id : NULL;
 }
 
 /**
  * Handles the answer to a claim.
- *
  * @param r  the answer
  */
 static void on_result(const at_claim_result *r) {
@@ -230,7 +221,6 @@ static void on_result(const at_claim_result *r) {
 
 /**
  * Sends a message about one of our tasks.
- *
  * @param type  the message type
  * @param task  the task's ID
  */
@@ -246,7 +236,6 @@ static void send_ref(uint16_t type, const char *task) {
 /**
  * Asks for what a task has written; one at a time, as the answer does not say
  * which it is about.
- *
  * @param a  what the program asked
  */
 static void ask_log(const at_ask *a) {
@@ -271,7 +260,6 @@ static void ask_log(const at_ask *a) {
 
 /**
  * Stores the document of this manager.
- *
  * @param a  what the program asked
  */
 static void send_document(const at_ask *a) {
@@ -285,7 +273,6 @@ static void send_document(const at_ask *a) {
 
 /**
  * Does what the program asks.
- *
  * @param a  what it asks
  */
 static void carry_out(at_ask *a) {
@@ -309,7 +296,6 @@ static void carry_out(at_ask *a) {
 
 /**
  * Handles a line that the program has written.
- *
  * @param text  the line
  * @param len   its length
  */
@@ -358,7 +344,6 @@ static void handle_lines(void) {
 
 /**
  * Provides room for what the program writes.
- *
  * @param h     the pipe
  * @param size  how much libuv would like
  * @param buf   set to the room
@@ -372,7 +357,6 @@ static void on_room(uv_handle_t *h, size_t size, uv_buf_t *buf) {
 
 /**
  * Called when the program has written something.
- *
  * @param s    the pipe
  * @param n    how much, or an error
  * @param buf  what
@@ -409,7 +393,6 @@ static void listen_to_program(void) {
 
 /**
  * Called when the program has ended.
- *
  * @param p       its process
  * @param status  its exit status
  * @param sig     the signal that ended it, or 0
@@ -432,7 +415,6 @@ static void on_ended(uv_process_t *p, int64_t status, int sig) {
 
 /**
  * Called when the program takes too long to stop.
- *
  * @param timer  the timer
  */
 static void on_stop_timeout(uv_timer_t *timer) {
@@ -442,7 +424,6 @@ static void on_stop_timeout(uv_timer_t *timer) {
 
 /**
  * Stops the program, and then Atlas. What it started keeps running.
- *
  * @param status  our exit status
  */
 static void stop(int status) {
@@ -495,7 +476,6 @@ static void start_program(void) {
 
 /**
  * Called after every connect: asks for the state of the cluster.
- *
  * @param c    the session with the master
  * @param ctx  not used
  */
@@ -515,16 +495,22 @@ static void on_ready(at_client *c, void *ctx) {
 
 /**
  * Passes on what the master says about the cluster to the program.
- *
  * @param f      the message
  * @param arena  owns what is decoded
  * @return       nonzero if the message is valid
  */
 static int pass_on(const at_frame *f, at_arena *arena) {
-    at_buf       b = { 0 };
-    at_node_info node;
-    at_task_info task;
-    if (f->type == AT_MSG_NODE) {
+    at_buf            b = { 0 };
+    at_node_info      node;
+    at_task_info      task;
+    at_recovery_state recovery;
+    if (f->type == AT_MSG_RECOVERY) {
+        if (at_decode_recovery_state(arena, f->data, f->len, &recovery) != AT_OK) {
+            return 0;
+        }
+        at_line_recovery(&b, &recovery);
+        tell_program(b);
+    } else if (f->type == AT_MSG_NODE) {
         if (at_decode_node_info(arena, f->data, f->len, &node) != AT_OK) {
             return 0;
         }
@@ -542,7 +528,6 @@ static int pass_on(const at_frame *f, at_arena *arena) {
 
 /**
  * Passes on a text: the manager's document or secret, or the output of a task.
- *
  * @param f      the message
  * @param arena  owns what is decoded
  * @return       nonzero if the message is valid
@@ -583,7 +568,6 @@ static void on_synced(void) {
 
 /**
  * Handles a message from the master.
- *
  * @param c    the session with the master
  * @param f    the message
  * @param ctx  not used
@@ -619,7 +603,6 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
 
 /**
  * Called when the connection to the master is lost.
- *
  * @param c       the session with the master
  * @param reason  why, an at_close_reason
  * @param ctx     not used
@@ -636,7 +619,6 @@ static void on_down(at_client *c, int reason, void *ctx) {
 
 /**
  * Called when the master refuses this manager for good.
- *
  * @param c        the session with the master
  * @param code     why, an at_reject_code
  * @param message  the same in words
@@ -652,7 +634,6 @@ static void on_fatal(at_client *c, int code, const char *message, void *ctx) {
 
 /**
  * Looks every second whether we are done.
- *
  * @param timer  the timer
  */
 static void on_tick(uv_timer_t *timer) {
@@ -673,7 +654,6 @@ static void on_tick(uv_timer_t *timer) {
 
 /**
  * Stops the manager.
- *
  * @param s    the signal handle
  * @param sig  the signal
  */
@@ -711,7 +691,6 @@ static void usage(void) {
 
 /**
  * Reads an option that has a value. Exits if it is not valid.
- *
  * @param name     the option
  * @param value    its value, or NULL
  * @param masters  where to add the address of a master
@@ -735,7 +714,6 @@ static void read_option(const char *name, char *value, const char **masters, at_
 
 /**
  * Reads the arguments. Exits if they are not valid.
- *
  * @param argc     number of arguments
  * @param argv     the arguments, with NULL at the end
  * @param masters  set to the masters' addresses; has room for argc of them
@@ -764,7 +742,6 @@ static void parse_args(int argc, char **argv, const char **masters, at_client_op
 
 /**
  * Closes a handle, unless it is closed already.
- *
  * @param h  the handle
  */
 static void close_handle(void *h) {
@@ -775,7 +752,6 @@ static void close_handle(void *h) {
 
 /**
  * Connects to the master, and runs until the program ends or is to stop.
- *
  * @param o  the client's options
  */
 static void run(const at_client_options *o) {
@@ -798,7 +774,6 @@ static void run(const at_client_options *o) {
 
 /**
  * Runs a manager of one's own.
- *
  * @param argc  number of arguments
  * @param argv  a name, and the arguments, with NULL at the end; without a
  *              folder, the manager's name comes first

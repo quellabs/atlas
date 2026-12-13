@@ -17,7 +17,6 @@ static char   *key_path;
 
 /**
  * Reads the key, if there is one.
- *
  * @param journal  the path of the journal
  */
 void at_logins_start(const char *journal) {
@@ -46,7 +45,6 @@ void at_logins_stop(void) {
 
 /**
  * Takes over a key, and keeps it.
- *
  * @param data  the key
  * @param len   its length
  * @return      nonzero on success
@@ -69,7 +67,6 @@ int at_logins_set_key(const uint8_t *data, size_t len) {
 
 /**
  * Makes a key, and keeps it.
- *
  * @return  nonzero on success
  */
 int at_logins_make_key(void) {
@@ -79,7 +76,6 @@ int at_logins_make_key(void) {
 
 /**
  * Gets the key.
- *
  * @return  the key, of AT_SEAL_KEY bytes; or NULL if there is none
  */
 const uint8_t *at_logins_key(void) {
@@ -90,7 +86,6 @@ const uint8_t *at_logins_key(void) {
 
 /**
  * Decrypts the logins.
- *
  * @param d  the document, or NULL
  * @return   the logins, to be closed; or NULL if there are none, or if this
  *           master cannot read them
@@ -109,7 +104,6 @@ yyjson_doc *at_logins_open(const at_stored_document *d) {
 
 /**
  * Frees the logins.
- *
  * @param doc  the logins, or NULL
  */
 void at_logins_close(yyjson_doc *doc) {
@@ -118,7 +112,6 @@ void at_logins_close(yyjson_doc *doc) {
 
 /**
  * Finds the login for a registry.
- *
  * @param doc       the logins, or NULL
  * @param registry  the registry
  * @return          the login, which points into the logins; without a username
@@ -134,7 +127,6 @@ at_login at_logins_find(yyjson_doc *doc, const char *registry) {
 
 /**
  * Adds, replaces or removes a login.
- *
  * @param d       the document with the logins so far, or NULL
  * @param change  the login; without a username it is removed
  * @param out     set to the new document

@@ -1,7 +1,7 @@
 # Names
 
 `atlas manager names` lets containers find each other: it is a DNS server that knows where services run.
-How to set it up is in the [README](../README.md#names).
+How to set it up is in the [README](guide.md#names).
 
 ```
 db.services.atlas         the service "db" of the manager "services"

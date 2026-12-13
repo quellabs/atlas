@@ -61,7 +61,7 @@ versions() { docker inspect -f '{{.Config.Env}}' $(containers | grep T-web); }
 atlas() { "$bin/atlas" "$@" 2>&1 | tr -d '\r'; }
 containers() { docker ps "$@" --filter "$label" --format '{{.Names}}'; }
 cleanup() {
-    kill -9 $master ${m1:-} ${m2:-} ${m3:-} $worker1 $worker2 $services ${names:-} 2>/dev/null
+    kill -9 $master ${m1:-} ${m2:-} ${m3:-} $worker1 $worker2 ${worker3:-} $services ${names:-} 2>/dev/null
     docker rm -f $(containers -a) atlas-e2e-registry >/dev/null 2>&1
     [ $failures -gt 0 ] || { sleep 1; cd /; rm -rf "$dir"; }
 }
@@ -130,7 +130,7 @@ cp "$examples/batch.py" batch/
 job() { echo "{ \"id\": \"$1\", \"image\": \"$image\", \"cpu\": 0.5, \"memory\": 16777216, \"args\": [\"sh\", \"-c\", \"sleep $2; exit $3\"] }"; }
 echo "[$(job j1 1 0), $(job j2 1 0), $(job j3 1 0), $(job j4 1 0), $(job j5 1 0), $(job j6 1 3)]" >batch/jobs.json
 run_batch() { timeout 120 "$bin/atlas" manager batch "$@" 2>>batch.log; }
-ran() { sort "batch/results.txt" | tr -d '\r' | sed 's/ *$//' | tr '\n' ','; }
+ran() { grep -v ' started ' "batch/results.txt" | sort | tr -d '\r' | sed 's/ *$//' | tr '\n' ','; }
 check "a manager of one's own runs" run_batch
 check "it has run every job once" [ "$(ran)" = "j1 exited 0,j2 exited 0,j3 exited 0,j4 exited 0,j5 exited 0,j6 exited 3," ]
 check "and knows the results after a restart" run_batch
@@ -768,6 +768,7 @@ cp e2e-2-new/*.pem e2e-2/
 start_worker 2
 check "with a new certificate the worker connects" within 15 "e2e-2 +up" atlas nodes
 check "it is unblocked" within 0 "e2e-2 is not blocked any more" atlas cert unblock e2e-2
+check "workers keep the blocks, in case all masters are lost" within 10 '"blocks"' cat "$dir/e2e-1/cluster.json"
 check "and not in the list" absent 0 "^e2e-2" atlas cert blocked
 check "but everything that was done is" within 0 "^e2e-2 +unblocked .* me " atlas cert blocked --all
 
@@ -808,6 +809,8 @@ check "and it is not in the list" [ -z "$(atlas masters | grep "^m$old ")" ]
 check "the service has not noticed" within 15 "copies: 2" copies
 sleep 2
 check "the masters' state is the same" within 1 "cli/f .* running" atlas tasks
+atlas stop cli/f >/dev/null # if a master that is blocked now signed them, a recovery would not take them over
+atlas stop cli/d >/dev/null
 
 # All masters lose everything. What runs is still there, and is taken over.
 echo '{ "services": { "web": { "image": "'$image'", "count": 2, "memory": "16m",
@@ -823,19 +826,23 @@ kill_master 1; kill_master 2; kill_master 3
 kill -9 $worker1; wait $worker1 2>/dev/null # this one has to learn it from the containers
 rm -f "$dir"/*.journal "$dir"/*.journal.key
 check "a task ends with no master there" absent 25 T-late containers
-start_m1
-check "a worker refuses a master of another instance" within 20 "refusing the master" cat "$dir/worker2.log" # it tries all three masters, up to 5 seconds apart
-check "so does a person" within 12 "refusing the master at $first" person nodes
-check "who can forget that instance" within 0 "no longer know" person connect $cluster --leave
-kill $worker2; wait $worker2 2>/dev/null
-# These workers have no folder: both keep cluster.json here.
-check "until it leaves its cluster" within 1 "no longer says" "$bin/atlas" worker --leave
+# m1 starts again with an empty journal, and asks the others to let it join: none answers.
+(cd "$dir" && exec "$bin/atlas" master --listen $first --master $second --tls m1 --lost-after $patience --compact 4k 2>>master.log) &
+m1=$!
 start_worker 1
-start_worker 2
-check "a new master waits for all machines" within 10 "waiting 15 seconds for all its machines" cat "$dir/master.log"
+check "a master that no master leads hears the workers" within 30 "e2e-2 +instance" admin recover $first </dev/null
+check "all of them" within 10 "e2e-1 +instance" admin recover $first </dev/null
+check "and nothing is done without an answer" within 0 "Nothing was done" admin recover $first </dev/null
+check "the blocks that workers kept are not lost" within 0 "Blocked:.* eve" admin recover $first </dev/null
+check "the CA's key makes it lead a new instance" within 0 "leads instance .* generation 1" admin recover $first --yes </dev/null
 check "a new master finds the nodes" within 30 "e2e-1 +up" atlas nodes
 check "and a person follows it" within 1 "e2e-1 +up" person nodes
 check "both" within 30 "e2e-2 +up" atlas nodes
+check "claims wait while it recovers" within 0 "being recovered" atlas run --name refused --memory 16m $image true
+check "until the admin says it is done" within 0 "claims are accepted again" admin recover --done
+check "the supervisor waited for that, and was told" within 5 "the cluster is recovered: claims are accepted again" cat "$dir/standby1.log" "$dir/standby2.log"
+check "without claiming meanwhile" [ "$(cat "$dir/standby1.log" "$dir/standby2.log" | grep -c 'starting web')" -lt 100 ] # in all, also before
+check "the new masters have the blocks" within 0 "^eve +blocked" atlas cert blocked
 check "it takes over the services" within 5 "copies: 2" copies
 check "and other tasks" task 1 early running
 check "also the end of one" task 5 late "exited .*code 3"
@@ -848,11 +855,23 @@ check "what may be secret is not in their labels" absent 0 "trap" docker inspect
 docker rm -f $(docker ps -q --filter "name=services-T-web" --filter "$label" | head -1) >/dev/null
 check "a copy that fails is replaced" within 20 "copies: 2" copies
 
+# A new machine whose container nothing shows to come from this cluster waits for an admin.
+admin worker --create-config e2e-3 >/dev/null
+docker run -d --name e2e-stray --label "atlas.cluster=$cluster" --label atlas.node=e2e-3 --label atlas.owner=cli --label atlas.task=stray $image sleep 900 >/dev/null
+(cd e2e-3 && exec "$bin/atlas" worker --master $first --tls . --name e2e-3 --cpu 1 --memory 512m 2>>"$dir/worker3.log") &
+worker3=$!
+check "a machine with containers that nothing proves is unverified" within 20 "e2e-3 +unverified" atlas nodes
+check "an admin sees what it has" within 0 "1 that do not say which task" atlas nodes trust e2e-3 </dev/null
+check "nothing is done without an answer" within 0 "Nothing was done" atlas nodes trust e2e-3 </dev/null
+check "trusting it" within 0 "e2e-3 is trusted" atlas nodes trust e2e-3 --yes
+check "makes it up" within 10 "e2e-3 +up" atlas nodes
+kill $worker3; wait $worker3 2>/dev/null
+docker rm -f e2e-stray >/dev/null
+
 check "no master failed" [ -z "$(grep -lE 'assert|not valid$' "$dir"/m?.log "$dir/master.log")" ]
 echo '{ "services": {} }' >"$dir/services.json"
 atlas deploy services.json >/dev/null
 check "services that are no longer there are stopped" absent 20 T-web containers
-atlas stop cli/f >/dev/null
 
 kill $m1 $m2 $m3 $worker1 $worker2 $services 2>/dev/null # a clean exit, so that sanitizers report leaks
 wait $m1 $m2 $m3 $worker1 $worker2 $services 2>/dev/null

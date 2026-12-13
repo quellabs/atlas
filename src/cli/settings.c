@@ -17,7 +17,6 @@
 
 /**
  * Reads the addresses of the masters of a cluster.
- *
  * @param k  where to put them
  * @param v  the JSON value
  * @return   nonzero if it is valid
@@ -36,7 +35,6 @@ static int read_masters(at_known_cluster *k, yyjson_val *v) {
 
 /**
  * Reads what is remembered of one cluster.
- *
  * @param k      where to put it, with its name
  * @param v      the JSON object
  * @param error  set to what is wrong
@@ -68,7 +66,6 @@ static int read_cluster(at_known_cluster *k, yyjson_val *v, char *error, size_t 
 
 /**
  * Reads the clusters.
- *
  * @param s      where to put them
  * @param v      the JSON object
  * @param error  set to what is wrong
@@ -95,7 +92,6 @@ static int read_clusters(at_settings *s, yyjson_val *v, char *error, size_t size
 
 /**
  * Reads the login for a registry.
- *
  * @param s      where to put it
  * @param name   the registry
  * @param v      the JSON value: the login, or false to remove it
@@ -128,7 +124,6 @@ static int read_login(at_settings *s, const char *name, yyjson_val *v, char *err
 
 /**
  * Reads the logins for registries.
- *
  * @param s      where to put them
  * @param v      the JSON value
  * @param error  set to what is wrong, if it is in one of them
@@ -148,7 +143,6 @@ static int read_logins(at_settings *s, yyjson_val *v, char *error, size_t size) 
 
 /**
  * Reads what was parsed.
- *
  * @param s      the settings, of which the document has been parsed
  * @param error  set to what is wrong
  * @param size   room in error
@@ -194,7 +188,6 @@ static int read_all(at_settings *s, char *error, size_t size) {
 
 /**
  * Reads the text of a file of settings.
- *
  * @param s      set to the settings; to be freed, if the text is valid
  * @param text   the text
  * @param len    its length
@@ -221,7 +214,6 @@ int at_settings_parse(at_settings *s, const char *text, size_t len, char *error,
 
 /**
  * Frees settings.
- *
  * @param s  the settings
  */
 void at_settings_free(at_settings *s) {
@@ -234,7 +226,6 @@ void at_settings_free(at_settings *s) {
 /**
  * Finds something in the directory with our settings. Exits if there is no
  * home directory.
- *
  * @param name  its name, or "" for the directory itself; or an absolute path,
  *              which stays as it is
  * @return      its path, to be freed
@@ -261,7 +252,6 @@ char *at_settings_path(const char *name) {
 
 /**
  * Reads the settings, if there are any. Exits if they are not valid.
- *
  * @param s  set to the settings; to be freed
  * @return   nonzero if there are any
  */
@@ -287,7 +277,6 @@ int at_settings_read(at_settings *s) {
 
 /**
  * Keeps the registries that are in the file now: a person has put them there.
- *
  * @param doc   the new settings
  * @param root  their JSON object
  * @param path  the file
@@ -306,7 +295,6 @@ static void keep_registries(yyjson_mut_doc *doc, yyjson_mut_val *root, const cha
 
 /**
  * Adds what is remembered of a cluster.
- *
  * @param doc   the new settings
  * @param list  their object of clusters
  * @param k     the cluster
@@ -324,7 +312,6 @@ static void write_cluster(yyjson_mut_doc *doc, yyjson_mut_val *list, const at_kn
 
 /**
  * Writes the settings, in place of the ones that were there.
- *
  * @param s  the settings
  * @return   nonzero on success
  */
@@ -358,7 +345,6 @@ int at_settings_write(const at_settings *s) {
 /**
  * Finds the folder of a cluster, with this person's certificates and the
  * cluster.json of the atlas command.
- *
  * @param cluster  the cluster
  * @param name     a file in it, or "" for the folder itself
  * @return         its path, to be freed
@@ -371,7 +357,6 @@ static char *cluster_path(const char *cluster, const char *name) {
 
 /**
  * Makes the folder of a cluster, unless it is there.
- *
  * @param cluster  the cluster
  * @return         its path, to be freed
  */
@@ -388,7 +373,6 @@ static char *make_cluster_folder(const char *cluster) {
 /**
  * Keeps a copy of someone's certificates for a cluster, so that commands do not
  * depend on the folder that they were made in. Exits if it cannot.
- *
  * @param cluster  the cluster
  * @param dir      the folder they are in
  */
@@ -410,7 +394,6 @@ void at_settings_keep_identity(const char *cluster, const char *dir) {
 
 /**
  * Finds this person's certificates for a cluster.
- *
  * @param cluster  the cluster
  * @return         their folder, to be freed; or NULL if there are none
  */
@@ -424,7 +407,6 @@ char *at_settings_identity(const char *cluster) {
 /**
  * Finds the file in which commands keep which instance of a cluster they work
  * on, and its masters. Makes its folder.
- *
  * @param cluster  the cluster
  * @return         its path, to be freed
  */
@@ -437,7 +419,6 @@ char *at_settings_instance_file(const char *cluster) {
 
 /**
  * Finds a cluster that is remembered.
- *
  * @param s     the settings
  * @param name  its name
  * @return      the cluster, or NULL
@@ -453,7 +434,6 @@ at_known_cluster *at_settings_find(at_settings *s, const char *name) {
 
 /**
  * Finds a cluster, or starts to remember it. Exits if there are too many.
- *
  * @param s     the settings
  * @param name  its name, which must stay
  * @return      the cluster
@@ -475,7 +455,6 @@ at_known_cluster *at_settings_add(at_settings *s, const char *name) {
 
 /**
  * Finds the current cluster: the one that commands work on.
- *
  * @param s  the settings
  * @return   the cluster, or NULL if there is none
  */
@@ -486,7 +465,6 @@ at_known_cluster *at_settings_current(at_settings *s) {
 /**
  * Finds the CA of the current cluster, which makes certificates and signs.
  * Exits if this computer does not have it.
- *
  * @param s     the settings, which have been read
  * @param help  the command that explains how it is used
  * @return      the CA's directory, to be freed

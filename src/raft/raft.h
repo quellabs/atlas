@@ -58,6 +58,7 @@ void at_raft_load_vote(at_raft *r, uint64_t term, const char *vote);
 int  at_raft_load_snapshot(at_raft *r, uint64_t index, uint64_t term, const uint8_t *members, size_t len);
 int  at_raft_load_entry(at_raft *r, uint64_t index, const at_entry *e);
 void at_raft_init(at_raft *r, uint64_t cluster, const char *addr);
+void at_raft_restart(at_raft *r, uint64_t cluster, const char *addr, const uint8_t *data, size_t len);
 
 void at_raft_tick(at_raft *r);
 void at_raft_receive(at_raft *r, const char *from, const at_raft_message *m);

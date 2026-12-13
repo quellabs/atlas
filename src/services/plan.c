@@ -6,22 +6,44 @@
 #include <string.h>
 
 /**
+ * Checks whether a task belongs to a service, ended or not.
+ * @param t      the task
+ * @param owner  the supervisor that runs the service
+ * @param s      the service
+ * @return       nonzero if it does
+ */
+static int is_of(const at_view_task *t, const char *owner, const at_service *s) {
+    return strcmp(t->info.status.task.owner, owner) == 0 && strcmp(t->info.group, s->task.group) == 0;
+}
+
+/**
  * Checks whether a task is a copy of a service, and has not ended.
- *
  * @param t      the task
  * @param owner  the supervisor that runs the service
  * @param s      the service
  * @return       nonzero if it is
  */
 static int is_copy(const at_view_task *t, const char *owner, const at_service *s) {
-    const at_task_status *status = &t->info.status;
-    return !at_task_final(status->state) && strcmp(status->task.owner, owner) == 0 && strcmp(t->info.group, s->task.group) == 0;
+    return !at_task_final(t->info.status.state) && is_of(t, owner, s);
+}
+
+/**
+ * Checks whether a copy that was lost with its node still holds its place:
+ * its service must not overlap, and the node may still be running it. That
+ * ends once the node is back, whose worker then stops it, or is removed.
+ * @param v  the view
+ * @param t  the copy
+ * @param s  its service, or NULL if there is none
+ * @return   nonzero if it does
+ */
+int at_plan_holds(const at_view *v, const at_view_task *t, const at_service *s) {
+    const at_view_node *n = at_view_find_node(v, t->info.node);
+    return s && !s->overlap && t->info.status.state == AT_TASK_LOST && n && n->info.status != AT_NODE_UP && n->info.status != AT_NODE_REMOVED;
 }
 
 /**
  * Checks whether a copy is as it should be: made from the service's current
  * description, going by its ID, and not to be replaced.
- *
  * @param t  the copy
  * @param s  the service
  * @return   nonzero if it is
@@ -34,7 +56,6 @@ int at_plan_is_current(const at_view_task *t, const at_service *s) {
 
 /**
  * Counts the copies of a service on a node, also those that are stopping.
- *
  * @param v      the view
  * @param owner  the supervisor that runs the service
  * @param s      the service
@@ -51,7 +72,6 @@ static size_t copies_on(const at_view *v, const char *owner, const at_service *s
 
 /**
  * Checks whether a copy runs, as far as we know.
- *
  * @param t  the copy
  * @return   nonzero if it does
  */
@@ -61,7 +81,6 @@ static int is_running(const at_view_task *t) {
 
 /**
  * Checks whether a copy has run for long enough to trust it.
- *
  * @param t    the copy
  * @param now  the time
  * @return     nonzero if it has
@@ -72,7 +91,6 @@ static int has_settled(const at_view_task *t, uint64_t now) {
 
 /**
  * Checks whether a copy passes its health check, if it has one.
- *
  * @param t  the copy
  * @return   nonzero if it does
  */
@@ -84,7 +102,6 @@ int at_plan_is_healthy(const at_view_task *t) {
 /**
  * Checks whether a copy is known not to work, or not yet, though its node is
  * connected. Stopping it takes nothing away.
- *
  * @param v  the view
  * @param t  the copy
  * @return   nonzero if so
@@ -96,7 +113,6 @@ static int is_useless(const at_view *v, const at_view_task *t) {
 
 /**
  * Checks whether a copy is known to run well.
- *
  * @param v    the view
  * @param t    the copy
  * @param now  the time
@@ -110,7 +126,6 @@ static int is_well(const at_view *v, const at_view_task *t, uint64_t now) {
 /**
  * Rates how well a copy can be missed: first those that do not work, then
  * those out of date, then those on a node with many copies.
- *
  * @param v      the view
  * @param owner  the supervisor that runs the service
  * @param s      the service
@@ -136,7 +151,6 @@ static size_t expendable(const at_view *v, const char *owner, const at_service *
  *
  * A copy that fails its health check is replaced, one at a time too: if all of
  * them fail, the cause may be elsewhere.
- *
  * @param v      the view
  * @param owner  the supervisor that runs the service
  * @param s      the service
@@ -146,10 +160,14 @@ static size_t expendable(const at_view *v, const char *owner, const at_service *
 at_plan at_plan_service(const at_view *v, const char *owner, const at_service *s, uint64_t now) {
     at_plan       plan  = { 0, NULL, NULL };
     at_view_task *worst = NULL, *old = NULL;
-    size_t        copies = 0, stopping = 0, highest = 0;
+    size_t        copies = 0, stopping = 0, held = 0, highest = 0;
     int           all_well = 1;
     for (size_t i = 0; i < v->ntasks; i++) {
         at_view_task *t = v->tasks[i];
+        if (is_of(t, owner, s) && at_plan_holds(v, t, s)) {
+            held++;
+            continue;
+        }
         if (!is_copy(t, owner, s)) {
             continue;
         }
@@ -177,7 +195,7 @@ at_plan at_plan_service(const at_view *v, const char *owner, const at_service *s
         plan.sick = NULL;
     }
 
-    if (copies + stopping < s->count) {
+    if (copies + stopping + held < s->count) {
         plan.start = 1;
     } else if (copies > s->count) {
         plan.stop = worst;
@@ -189,7 +207,6 @@ at_plan at_plan_service(const at_view *v, const char *owner, const at_service *s
 
 /**
  * Checks whether a node can have another copy of a service.
- *
  * @param n       the node
  * @param s       the service
  * @param state   what we remember about it
@@ -210,7 +227,6 @@ static int has_place(const at_view_node *n, const at_service *s, const at_servic
 /**
  * Chooses a node for another copy of a service: the one with the fewest copies,
  * and of those the one with the most free memory.
- *
  * @param v      the view
  * @param owner  the supervisor that runs the service
  * @param s      the service
@@ -240,7 +256,6 @@ const char *at_plan_node(const at_view *v, const char *owner, const at_service *
 
 /**
  * Finds a volume that a service needs and no connected node has.
- *
  * @param v  the view
  * @param s  the service
  * @return   the volume's name, or NULL if there is none
@@ -260,7 +275,6 @@ static const char *missing_volume(const at_view *v, const at_service *s) {
 
 /**
  * Says why there is no place for another copy of a service.
- *
  * @param v     the view
  * @param s     the service
  * @param out   set to the reason
@@ -295,7 +309,6 @@ void at_plan_why_waiting(const at_view *v, const at_service *s, char *out, size_
  * Notes that a current copy of a service has ended by itself, or fails its
  * health check. If it did not work for long, the next one has to wait, twice
  * as long every time.
- *
  * @param state  what we remember about the service
  * @param t      the copy
  * @param now    the time

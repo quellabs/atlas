@@ -24,7 +24,6 @@ static int             restarting;
 
 /**
  * Makes the name of a file next to the program.
- *
  * @param suffix  what to add to the program's
  * @return        the path, to be freed
  */
@@ -37,7 +36,6 @@ char *at_install_file(const char *suffix) {
 
 /**
  * Reads what the leader said of a program.
- *
  * @param suffix  of the file it is in
  * @param arena   owns it
  * @param p       set to it
@@ -78,7 +76,6 @@ void at_install_start(void) {
 
 /**
  * Tells where the program is.
- *
  * @return  its path
  */
 const char *at_install_path(void) {
@@ -87,7 +84,6 @@ const char *at_install_path(void) {
 
 /**
  * Tells which program is running.
- *
  * @return  the program
  */
 const at_program *at_install_self(void) {
@@ -96,7 +92,6 @@ const at_program *at_install_self(void) {
 
 /**
  * Tells what the leader said of the program that is running.
- *
  * @return  that, with the signature; or NULL if it was not installed that way
  */
 const at_program *at_install_record(void) {
@@ -105,7 +100,6 @@ const at_program *at_install_record(void) {
 
 /**
  * Checks whether a program has been tried here, and did not work.
- *
  * @param p  the program
  * @return   nonzero if so
  */
@@ -121,7 +115,6 @@ int at_install_refused(const at_program *p) {
 /**
  * Checks whether a program is in place already: another part of Atlas on this
  * machine may have been upgraded.
- *
  * @param p  the program
  * @return   nonzero if so
  */
@@ -141,7 +134,6 @@ typedef struct {
 
 /**
  * Called when the new program has ended.
- *
  * @param p       its process
  * @param status  its exit status
  * @param sig     the signal that ended it, or 0
@@ -155,7 +147,6 @@ static void on_trial_exit(uv_process_t *p, int64_t status, int sig) {
 
 /**
  * Called when the new program takes too long.
- *
  * @param timer  the timer
  */
 static void on_trial_timeout(uv_timer_t *timer) {
@@ -166,7 +157,6 @@ static void on_trial_timeout(uv_timer_t *timer) {
 /**
  * Makes a program's file one that can be run, and checks that this machine
  * can: it may be for another kind, or lack a library.
- *
  * @param file  the file
  * @return      nonzero if it can
  */
@@ -196,7 +186,6 @@ int at_install_make_runnable(const char *file) {
 
 /**
  * Saves what the leader said of a program.
- *
  * @param suffix  of the file to save it in
  * @param p       the program
  * @return        nonzero on success
@@ -212,7 +201,6 @@ static int write_record(const char *suffix, const at_program *p) {
 
 /**
  * Remembers what the leader said of the program that will be running.
- *
  * @param p  the program
  * @return   nonzero on success
  */
@@ -251,7 +239,6 @@ void at_install_restart(void) {
 
 /**
  * Chooses the exit status of a part.
- *
  * @param status  what it would be
  * @return        what it is
  */

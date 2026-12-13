@@ -5,7 +5,6 @@
 
 /**
  * Checks whether a task in this state has ended.
- *
  * @param state  an at_task_state
  * @return       nonzero if it has
  */
@@ -15,7 +14,6 @@ int at_task_final(int state) {
 
 /**
  * Checks whether a task may move from one state to another.
- *
  * @param from  the state it is in
  * @param to    the state it would move to
  * @return      an at_transition
@@ -32,7 +30,6 @@ int at_task_transition(int from, int to) {
 
 /**
  * Names a task's state.
- *
  * @param state  an at_task_state
  * @return       the name
  */
@@ -54,7 +51,6 @@ struct at_fence {
 
 /**
  * Creates a fence that knows no identities yet.
- *
  * @return  the fence, or NULL if out of memory
  */
 at_fence *at_fence_create(void) {
@@ -63,7 +59,6 @@ at_fence *at_fence_create(void) {
 
 /**
  * Frees a fence.
- *
  * @param f  the fence, or NULL
  */
 void at_fence_free(at_fence *f) {
@@ -76,7 +71,6 @@ void at_fence_free(at_fence *f) {
 
 /**
  * Finds an identity.
- *
  * @param f     the fence
  * @param role  the at_role
  * @param id    the ID within that role
@@ -94,7 +88,6 @@ static fence_entry *find(const at_fence *f, int role, const char *id) {
 /**
  * Decides whether an instance may act for an identity. An epoch higher than
  * any we know is believed: we may have lost our state, the peer has not.
- *
  * @param f        the fence
  * @param role     the at_role
  * @param id       the ID within that role
@@ -137,23 +130,8 @@ int at_fence_admit(at_fence *f, int role, const char *id, uint64_t epoch, uint64
 }
 
 /**
- * Checks whether an epoch is higher than any that was given to an identity.
- *
- * @param f      the fence
- * @param role   the at_role
- * @param id     the ID within that role
- * @param epoch  the epoch, or 0 for none
- * @return       nonzero if it is
- */
-int at_fence_unknown(const at_fence *f, int role, const char *id, uint64_t epoch) {
-    const fence_entry *e = find(f, role, id);
-    return epoch && (!e || epoch > e->epoch);
-}
-
-/**
  * Checks whether this is still the newest instance, as must be done when
  * applying a claim.
- *
  * @param f      the fence
  * @param role   the at_role
  * @param id     the ID within that role
@@ -167,7 +145,6 @@ int at_fence_current(const at_fence *f, int role, const char *id, uint64_t epoch
 
 /**
  * Lists the identities.
- *
  * @param f      the fence
  * @param i      which identity, from 0
  * @param role   set to its role

@@ -44,7 +44,6 @@ static uint64_t logs_since;
 
 /**
  * Returns the time.
- *
  * @return  milliseconds since some moment
  */
 static uint64_t now_ms(void) {
@@ -55,7 +54,6 @@ static uint64_t now_ms(void) {
 
 /**
  * Answers with JSON, or other text.
- *
  * @param r       the request
  * @param status  the HTTP status
  * @param json    the text
@@ -66,7 +64,6 @@ static void answer_json(at_http_request *r, int status, const char *json) {
 
 /**
  * Answers that something is wrong.
- *
  * @param r       the request
  * @param status  the HTTP status
  * @param error   what is wrong, for the person
@@ -88,7 +85,6 @@ static void refuse(at_http_request *r, int status, const char *error) {
 /**
  * Finds what shows that someone is logged in, among a browser's cookies. The
  * port is in its name, as cookies do not tell ports apart.
- *
  * @param r      the request
  * @param token  set to it, or to ""
  */
@@ -109,7 +105,6 @@ static void find_token(const at_http_request *r, char token[AT_TOKEN_LEN + 1]) {
 
 /**
  * Answers with a cookie.
- *
  * @param r      the request
  * @param token  what to put in it, or "" to remove it
  */
@@ -121,7 +116,6 @@ static void give_token(at_http_request *r, const char *token) {
 
 /**
  * Logs someone in.
- *
  * @param r     the request
  * @param body  its JSON
  */
@@ -148,7 +142,6 @@ static void log_in(at_http_request *r, yyjson_val *body) {
 
 /**
  * Answers someone who is not logged in.
- *
  * @param r  the request
  */
 static void ask_password(at_http_request *r) {
@@ -162,7 +155,6 @@ static void ask_password(at_http_request *r) {
 
 /**
  * Tells why nothing can be changed now.
- *
  * @return  the reason, or NULL
  */
 static const char *why_fixed(void) {
@@ -172,7 +164,6 @@ static const char *why_fixed(void) {
 /**
  * Sends the new description of the services to the masters. The answer follows
  * when it comes back from there.
- *
  * @param r     the request
  * @param text  the description
  * @param len   its length
@@ -193,7 +184,6 @@ static void save(at_http_request *r, const char *text, size_t len) {
 
 /**
  * Checks whether a change can be made.
- *
  * @param name  the service
  * @param body  the request's JSON
  * @return      NULL, or why not
@@ -222,7 +212,6 @@ static const char *check_change(const char *name, yyjson_val *body) {
 
 /**
  * Changes, adds or removes a service.
- *
  * @param r     the request
  * @param body  its JSON
  */
@@ -250,7 +239,6 @@ static void change_service(at_http_request *r, yyjson_val *body) {
 
 /**
  * Replaces all copies of a service.
- *
  * @param r     the request
  * @param body  its JSON
  */
@@ -308,7 +296,6 @@ static void ask_log(void) {
 
 /**
  * Puts someone in line for the output of a container.
- *
  * @param r     the request
  * @param task  the container's task
  */
@@ -326,7 +313,6 @@ static void want_log(at_http_request *r, const char *task) {
 
 /**
  * Takes the first in line out of it, and goes on with the next.
- *
  * @return  the request, or NULL if they have gone
  */
 static at_http_request *next_log(void) {
@@ -340,7 +326,6 @@ static at_http_request *next_log(void) {
 
 /**
  * Handles the output of a container.
- *
  * @param f  the master's message
  */
 void at_web_log(const at_frame *f) {
@@ -363,7 +348,6 @@ void at_web_log(const at_frame *f) {
 
 /**
  * Answers with all that the page shows.
- *
  * @param r  the request
  */
 static void send_state(at_http_request *r) {
@@ -381,7 +365,6 @@ static void send_state(at_http_request *r) {
 
 /**
  * Answers with the description of the services, as a file to keep.
- *
  * @param r  the request
  */
 static void send_description(at_http_request *r) {
@@ -393,7 +376,6 @@ static void send_description(at_http_request *r) {
 
 /**
  * Handles a request to see something, of someone who is logged in.
- *
  * @param r  the request
  */
 static void handle_get(at_http_request *r) {
@@ -412,7 +394,6 @@ static void handle_get(at_http_request *r) {
 /**
  * Checks that a request to do something comes from our own page. A cookie does
  * not show that: browsers send it along with requests of other sites too.
- *
  * @param r  the request
  * @return   nonzero if it does
  */
@@ -424,7 +405,6 @@ static int from_our_page(const at_http_request *r) {
 
 /**
  * Handles a request to do something.
- *
  * @param r      the request
  * @param token  what shows that they are logged in, or ""
  */
@@ -455,7 +435,6 @@ static void handle_post(at_http_request *r, const char *token) {
 /**
  * Answers a request when another supervisor does the work, and this one is
  * its spare: sends the browser there.
- *
  * @param r  the request
  */
 static void handle_spare(at_http_request *r) {
@@ -475,7 +454,6 @@ static void handle_spare(at_http_request *r) {
 
 /**
  * Answers with one of the page's own files, if that is what is asked.
- *
  * @param r  the request
  * @return   nonzero if it is
  */
@@ -501,7 +479,6 @@ static int send_file(at_http_request *r) {
 
 /**
  * Handles a request.
- *
  * @param r  the request
  */
 static void on_request(at_http_request *r) {
@@ -525,7 +502,6 @@ static void on_request(at_http_request *r) {
 
 /**
  * Called when nobody waits for an answer any more.
- *
  * @param r  the request
  */
 static void on_gone(at_http_request *r) {
@@ -543,7 +519,6 @@ static void on_gone(at_http_request *r) {
 
 /**
  * Loads the certificate of the page, or makes it.
- *
  * @return  the certificate, or NULL
  */
 static at_tls *get_certificate(void) {
@@ -588,7 +563,6 @@ static void open_page(void) {
 
 /**
  * Starts the page. Without certificates, only this machine can open it.
- *
  * @param h  what this needs from the supervisor, which is copied
  */
 void at_web_start(const at_web_host *h) {
@@ -621,7 +595,6 @@ void at_web_stop(void) {
 
 /**
  * Handles the password.
- *
  * @param m  the document with it
  */
 void at_web_password(const at_document *m) {

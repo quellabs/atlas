@@ -53,6 +53,8 @@ add_library(atlas_net STATIC
   src/core/state.c
   src/core/util.c
   src/core/view.c
+  src/net/block.c
+  src/net/proof.c
   src/net/cert.c
   src/net/frame.c
   src/net/instance.c
@@ -88,7 +90,9 @@ add_executable(atlas
   src/worker/login.c
   src/worker/main.c
   src/worker/label.c
+  src/cli/ask.c
   src/cli/init.c
+  src/cli/recover.c
   src/cli/config.c
   src/cli/create.c
   src/cli/dev.c
@@ -103,6 +107,7 @@ add_executable(atlas
   src/manager/lines.c
   src/manager/main.c
   src/master/journal.c
+  src/master/census.c
   src/master/logins.c
   src/master/main.c
   src/master/record.c
@@ -133,7 +138,7 @@ target_link_libraries(atlas PRIVATE atlas_net llhttp_static yyjson)
 target_compile_options(atlas PRIVATE -Wall -Wextra -Wshadow)
 
 enable_testing()
-foreach(name test_cluster test_config test_frame test_instance test_journal test_logins test_manager test_msg test_names test_label test_raft test_services test_session test_settings test_tls test_transport test_web)
+foreach(name test_block test_census test_cluster test_config test_frame test_instance test_journal test_logins test_manager test_msg test_names test_label test_raft test_services test_session test_settings test_tls test_transport test_web)
   add_executable(${name} tests/${name}.c)
   target_include_directories(${name} PRIVATE src)
   target_link_libraries(${name} PRIVATE atlas_net)
@@ -142,6 +147,7 @@ foreach(name test_cluster test_config test_frame test_instance test_journal test
   set_tests_properties(${name} PROPERTIES TIMEOUT 60)
 endforeach()
 
+target_sources(test_census PRIVATE src/master/census.c)
 target_sources(test_journal PRIVATE src/master/journal.c)
 target_sources(test_logins PRIVATE src/cli/files.c src/master/logins.c src/worker/login.c)
 target_link_libraries(test_logins PRIVATE yyjson)
