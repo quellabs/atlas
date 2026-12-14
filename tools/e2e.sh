@@ -141,13 +141,16 @@ check "it cannot say that it is another" grep -q "^other-id: 403" api.out
 check "a call names its stream" grep -q "^call: 202" api.out
 check "a worker's certificate does not make a manager" grep -q "^worker: 403" api.out
 
-# A manager of one's own: the example, which runs jobs.
+# A manager of one's own: the example, which runs jobs. It reads its folder's
+# config.json, and uses the API as any manager does; Atlas does not start it.
 examples=${script%/*}/../examples
-admin manager --create-config batch -- $python batch.py jobs.json results.txt >/dev/null
+admin manager --create-config batch --master $api1 >/dev/null
+check "its folder says who it is and where the master is" grep -q '"master": "'$api1'"' batch/config.json
 cp "$examples/batch.py" batch/
 job() { echo "{ \"id\": \"$1\", \"image\": \"$image\", \"cpu\": 0.5, \"memory\": 16777216, \"args\": [\"sh\", \"-c\", \"sleep $2; exit $3\"] }"; }
 echo "[$(job j1 1 0), $(job j2 1 0), $(job j3 1 0), $(job j4 1 0), $(job j5 1 0), $(job j6 1 3)]" >batch/jobs.json
-run_batch() { timeout 120 "$bin/atlas" manager batch "$@" 2>>batch.log; }
+batch_args="batch/batch.py batch batch/jobs.json batch/results.txt"
+run_batch() { timeout 120 $python $batch_args 2>>batch.log; }
 ran() { grep -v ' started ' "batch/results.txt" | sort | tr -d '\r' | sed 's/ *$//' | tr '\n' ','; }
 check "a manager of one's own runs" run_batch
 check "it has run every job once" [ "$(ran)" = "j1 exited 0,j2 exited 0,j3 exited 0,j4 exited 0,j5 exited 0,j6 exited 3," ]
@@ -157,7 +160,7 @@ check "without running anything again" [ "$(ran | tr ',' '\n' | wc -l)" = 6 ]
 # It is killed, and later the master, while jobs run.
 rm batch/results.txt
 echo "[$(job k1 6 0), $(job k2 6 0), $(job k3 1 0), $(job k4 12 0), $(job k5 1 0), $(job k6 1 0)]" >batch/jobs.json
-"$bin/atlas" manager batch 2>>batch.log &
+$python $batch_args 2>>batch.log &
 batch=$!
 check "it runs other jobs" within 15 "batch/k4 .* running" atlas tasks
 kill -9 $batch; wait $batch 2>/dev/null
@@ -171,32 +174,29 @@ wait $batch; code=$?
 check "it goes on when the master returns" [ $code = 0 ]
 check "every job has run once" [ "$(ran)" = "k1 exited 0,k2 exited 0,k3 exited 0,k4 exited 0,k5 exited 0,k6 exited 0," ]
 
-# Mistakes, and two with the same ID.
-cat >batch/wrong.py <<'END'
-import sys
-print("oops")
-print('{"claim": {"id": 7, "tasks": [{"id": "x", "node": "e2e-1"}]}}')
-print('{"claim": {"id": 8, "tasks": [{"id": "x", "node": "nowhere", "image": "x"}]}}')
-print('{"log": {"task": "nothing"}}')
-for line in sys.stdin:
-    if '"error"' in line or '"claim"' in line:
-        print(line.strip(), file=sys.stderr, flush=True)
-END
-"$bin/atlas" manager batch -- $python batch/wrong.py 2>wrong.log &
+# Mistakes are refused at once, or answered on the stream.
+api_call wrong $api1 apitest >wrong.out
+check "a manager is told what it did wrong" grep -q '^notjson: 400 .*"invalid"' wrong.out
+check "also with a claim" grep -q '^noimage: 400 .*"invalid".*has no ."image' wrong.out
+check "or if the master refuses one" grep -q '^event: .*"claim".*"id":8.*no_node.*"task":"x"' wrong.out
+check "or if there is no such task" grep -q '^event: .*"log".*"task":"nothing","error"' wrong.out
+
+# Two with the same ID: the second stands by until the first is gone.
+rm batch/results.txt
+echo "[$(job w1 20 0)]" >batch/jobs.json
+$python $batch_args 2>>batch.log &
 batch=$!
-check "it is told what it did wrong" within 5 "error.:.*JSON" cat wrong.log
-check "also with a claim" within 5 'id":7.*invalid.*no .."?image' cat wrong.log
-check "or if the master refuses one" within 5 'id":8.*no_node.*"task":"x"' cat wrong.log
-check "or if there is no such task" within 5 'task":"nothing","error"' cat wrong.log
-timeout 60 "$bin/atlas" manager batch -- $python -c 'import sys; sys.exit(9)' 2>>batch.log & second=$!
+check "one runs a job" within 15 "batch/w1 .* running" atlas tasks
+run_batch & second=$!
 check "a second one waits" within 10 "standing by" tail -n 3 batch.log
 kill -9 $batch; wait $batch 2>/dev/null
 wait $second; code=$?
-check "until the first is gone, and passes on how its program ends" [ $code = 9 ]
+check "until the first is gone, and then takes over" [ $code = 0 ]
+check "and the job" [ "$(ran)" = "w1 exited 0," ]
 
 # Managers are listed, and one that is gone can be removed.
 echo "[$(job r1 600 0)]" >batch/jobs.json
-"$bin/atlas" manager batch 2>>batch.log &
+$python $batch_args 2>>batch.log &
 batch=$!
 check "a manager is listed" within 15 "batch +connected +1 +0.50 +16" atlas managers
 check "it is not removed while it runs" within 1 "cannot remove batch: it is running, at 127.0.0.1" atlas managers remove batch
@@ -878,12 +878,15 @@ atlas stop cli/f >/dev/null # if a master that is blocked now signed them, a rec
 atlas stop cli/d >/dev/null
 
 # All masters lose everything. What runs is still there, and is taken over.
-echo '{ "services": { "web": { "image": "'$image'", "count": 2, "memory": "16m",
+# A new version replaces every copy, so that none was started while the
+# master that is blocked now led: a recovery would not take that over.
+echo '{ "services": { "web": { "image": "'$image'", "count": 2, "memory": "16m", "env": { "V": "before-loss" },
     "args": ["sh", "-c", "trap exit TERM; while :; do sleep 0.2; done"] } } }' >"$dir/services.json"
 atlas deploy --replace services.json >/dev/null
 atlas run --name early --memory 16m $image sleep 900 >/dev/null
+fresh() { echo "fresh: $(versions | grep -c V=before-loss) of $(containers | grep -c T-web)"; }
+check "two copies, before everything is lost" within 40 "fresh: 2 of 2" fresh
 atlas run --name late --memory 16m $image sh -c 'sleep 15; exit 3' >/dev/null
-check "two copies, before everything is lost" within 15 "copies: 2" copies
 check "and a task that will end" task 10 late running
 sleep 5 # what has been replaced is cleaned up
 before=$(containers | grep -v T-late | sort); ids=$(docker ps -q --filter "name=services-T-web" --filter "$label" | sort)
@@ -905,8 +908,8 @@ check "a new master finds the nodes" within 30 "e2e-1 +up" atlas nodes
 check "and a person follows it" within 1 "e2e-1 +up" person nodes
 check "both" within 30 "e2e-2 +up" atlas nodes
 check "claims wait while it recovers" within 0 "being recovered" atlas run --name refused --memory 16m $image true
-check "until the admin says it is done" within 0 "claims are accepted again" admin recover --done
 check "the supervisor follows the instance that the recovery made" within 15 "the masters lead instance .* which a recovery made from" cat "$dir/standby1.log" "$dir/standby2.log"
+check "until the admin says it is done" within 0 "claims are accepted again" admin recover --done
 check "the supervisor waited for that, and was told" within 5 "the cluster is recovered: claims are accepted again" cat "$dir/standby1.log" "$dir/standby2.log"
 check "without claiming meanwhile" [ "$(cat "$dir/standby1.log" "$dir/standby2.log" | grep -c 'starting web')" -lt 100 ] # in all, also before
 check "the new masters have the blocks" within 0 "^eve +blocked" atlas cert blocked

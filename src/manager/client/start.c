@@ -3,9 +3,10 @@
 #include "cli/config.h"
 #include "core/util.h"
 
+#include <signal.h>
 #include <string.h>
 
-#define DEFAULT_MASTER "127.0.0.1:7401" /* the API of a master on this machine */
+#define TICK_MS 1000
 
 static at_net *connected; /* the network of the connection */
 static int     refused;
@@ -50,7 +51,7 @@ void at_start_options(const char *help, at_upstream_options *o) {
         at_misuse(help, "the ID %s is for tasks that people run", o->id);
     }
 
-    o->master        = o->master ? o->master : DEFAULT_MASTER;
+    o->master        = o->master ? o->master : AT_API_LISTEN;
     o->identity_file = at_config_instance_file("manager");
 }
 
@@ -99,4 +100,31 @@ void at_start_lost(const char *why) {
  */
 int at_start_status(void) {
     return refused;
+}
+
+/**
+ * Runs until the network is stopped.
+ * @param net        the network
+ * @param on_tick    called every second
+ * @param on_signal  called when we are asked to stop
+ */
+void at_start_loop(at_net *net, uv_timer_cb on_tick, uv_signal_cb on_signal) {
+    /* Closing them takes longer than this function. */
+    static uv_timer_t  tick;
+    static uv_signal_t signals[2];
+    uv_loop_t         *loop = at_net_loop(net);
+    uv_timer_init(loop, &tick);
+    uv_timer_start(&tick, on_tick, TICK_MS, TICK_MS);
+
+    /* Ctrl-C and SIGTERM ask us to stop. */
+    for (int i = 0; i < 2; i++) {
+        uv_signal_init(loop, &signals[i]);
+        uv_signal_start(&signals[i], on_signal, i ? SIGTERM : SIGINT);
+    }
+
+    at_net_run(net);
+
+    uv_close((uv_handle_t *)&tick, NULL);
+    uv_close((uv_handle_t *)&signals[0], NULL);
+    uv_close((uv_handle_t *)&signals[1], NULL);
 }

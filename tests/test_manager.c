@@ -26,8 +26,6 @@ static int ask(const char *line) {
 }
 
 static void test_telling(void) {
-    at_line_start(&out, "batch", "prod");
-    CHECK(told("{\"start\":{\"id\":\"batch\",\"cluster\":\"prod\"}}\n"));
     at_line_ready(&out);
     CHECK(told("{\"ready\":{}}\n"));
 

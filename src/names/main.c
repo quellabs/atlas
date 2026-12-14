@@ -3,7 +3,6 @@
 #include "cli/programs.h"
 #include "core/util.h"
 #include "manager/client/start.h"
-#include "manager/common.h"
 #include "names/access.h"
 #include "names/names.h"
 #include "names/server.h"
@@ -332,7 +331,7 @@ int at_names_main(int argc, char **argv) {
     start_server();
     upstream = at_start_connect(net, &o, &handlers);
 
-    at_manager_loop(net, on_tick, on_signal);
+    at_start_loop(net, on_tick, on_signal);
 
     at_log("stopping");
     at_dns_stop();

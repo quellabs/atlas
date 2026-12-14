@@ -6,6 +6,7 @@ the cluster's CA and the name atlas-master, whatever address it connects to.
   e2e-api.py tls ADDR MANAGER WORKER   tries what a manager may and may not do
   e2e-api.py probe ADDR MANAGER        says whether that master leads, or where it sends managers
   e2e-api.py hold ADDR MANAGER SECS    subscribes, and prints what comes
+  e2e-api.py wrong ADDR MANAGER        makes mistakes, and prints how each is answered
 
 ADDR is one master's API address, as in a manager's settings.
 """
@@ -38,13 +39,13 @@ def connect(addr, ctx, name=NAME, timeout=10):
 
 
 def post(addr, ctx, body, stream="", name=NAME, timeout=10):
-    """Sends a request; returns the response, still open. A stream waits
-    longer: there is a heartbeat every 15 seconds."""
+    """Sends a request, of JSON or of text as it is; returns the response,
+    still open. A stream waits longer: there is a heartbeat every 15 seconds."""
     conn = connect(addr, ctx, name, timeout)
     headers = {"Content-Type": "application/json"}
     if stream:
         headers["Atlas-Stream-Id"] = stream
-    conn.request("POST", PATH, json.dumps(body), headers)
+    conn.request("POST", PATH, body if isinstance(body, str) else json.dumps(body), headers)
     return conn.getresponse()
 
 
@@ -128,6 +129,33 @@ def hold(addr, manager, secs):
     print("ended", flush=True)
 
 
+def wrong(addr, manager):
+    """Makes mistakes in calls, and prints how each is answered: at once, or
+    by an event on the stream, which is printed too."""
+    ctx = context(manager)
+    r = post(addr, ctx, {"subscribe": {}}, timeout=30)
+    stream = json.loads(r.readline())["subscribed"]["stream"]
+    told_everything(r)
+    calls = (("notjson", "oops"),
+             ("noimage", {"claim": {"id": 7, "tasks": [{"id": "x", "node": "e2e-1"}]}}),
+             ("nonode", {"claim": {"id": 8, "tasks": [{"id": "x", "node": "nowhere", "image": "x"}]}}),
+             ("nolog", {"log": {"task": "nothing"}}))
+    for name, body in calls:
+        a = post(addr, ctx, body, stream)
+        print(f"{name}: {a.status} {a.read().decode().strip()}", flush=True)
+
+    # The answers to what was taken come on the stream.
+    waiting = {"claim", "log"}
+    for _ in range(10000):
+        line = r.readline()
+        kind = next(iter(json.loads(line)), "") if line else ""
+        if kind in waiting:
+            print("event:", line.decode().strip(), flush=True)
+            waiting.discard(kind)
+        if not line or not waiting:
+            break
+
+
 if __name__ == "__main__":
     mode, args = sys.argv[1], sys.argv[2:]
-    {"tls": tls, "probe": probe, "hold": hold}[mode](*args)
+    {"tls": tls, "probe": probe, "hold": hold, "wrong": wrong}[mode](*args)

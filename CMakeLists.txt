@@ -121,14 +121,12 @@ add_executable(atlas
   src/cli/progress.c
   src/cli/settings.c
   src/core/json.c
-  src/manager/common.c
   src/manager/client/identity.c
   src/manager/client/inbound.c
   src/manager/client/outbound.c
   src/manager/client/start.c
   src/manager/client/upstream.c
   src/manager/lines.c
-  src/manager/main.c
   src/master/state/journal.c
   src/master/recovery/census.c
   src/master/security/logins.c

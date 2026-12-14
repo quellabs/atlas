@@ -4,7 +4,6 @@
 #include "cli/programs.h"
 #include "core/util.h"
 #include "manager/client/start.h"
-#include "manager/common.h"
 #include "services/plan.h"
 #include "upgrade/install.h"
 #include "upgrade/keeper.h"
@@ -675,7 +674,7 @@ static void run(const at_upstream_options *o) {
         at_web_start(&(at_web_host){ net, upstream, at_net_cluster(net), id, web_addr, tls_dir, path != NULL, &whole, &services, &synced, description, restart });
     }
 
-    at_manager_loop(net, on_tick, on_signal);
+    at_start_loop(net, on_tick, on_signal);
 
     at_log("stopping; the services keep running");
     at_web_stop();

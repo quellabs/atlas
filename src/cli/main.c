@@ -105,15 +105,16 @@ static void print_usage(FILE *out) {
                  "  master FOLDER              keeps the state of the cluster\n"
                  "  worker FOLDER              runs containers\n"
                  "  manager supervisor FOLDER  keeps the services running\n"
-                 "  manager names FOLDER       lets services find each other by name\n"
-                 "  manager NAME -- PROGRAM    a manager of your own, see atlas manager --help\n");
+                 "  manager names FOLDER       lets services find each other by name\n");
 
     fprintf(out, "The FOLDER has its settings. These make one of the current cluster, to copy to the\n"
                  "server:\n"
                  "  master --create-config NAME [--new-cluster] [--address ADDR]\n"
                  "  worker --create-config NAME\n"
                  "  manager supervisor --create-config services\n"
-                 "  manager names --create-config names-1 ADDRESS --forward ADDRESS\n");
+                 "  manager names --create-config names-1 ADDRESS --forward ADDRESS\n"
+                 "  manager --create-config NAME   a manager of your own, which starts itself; see\n"
+                 "                                 atlas manager --help\n");
 
     fprintf(out, "For their options: atlas worker --help, and so on. All three, to try Atlas on this\n"
                  "machine, without a FOLDER: atlas dev [WORKER OPTION]...\n"

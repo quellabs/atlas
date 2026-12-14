@@ -364,14 +364,20 @@ static void hello_fenced(at_link *l, uint64_t epoch, int standby) {
  */
 void at_peers_hello(at_peer *p, uint64_t epoch, void *ctx) {
     (void)ctx;
-    at_link    *l  = add_link(p, at_peer_role(p));
-    const char *id = at_peer_id(p);
+    at_link *l = add_link(p, at_peer_role(p));
     if (at_peers_is_blocked(at_peer_conn(p), NULL)) {
         refuse_blocked(l);
         return;
     }
 
-    /* Only a leader lets workers, managers and admins in. */
+    /* Every manager uses the API (docs/managers.md); no master lets one in
+     * through a session, so it learns that wherever it connects. */
+    if (l->role == AT_ROLE_MANAGER) {
+        at_peer_reject(p, AT_REJECT_DENIED, NULL, "managers use the master's API, not a session");
+        return;
+    }
+
+    /* Only a leader lets workers and admins in. */
     if (l->role == AT_ROLE_MASTER) {
         hello_master(l);
         return;
@@ -383,10 +389,6 @@ void at_peers_hello(at_peer *p, uint64_t epoch, void *ctx) {
 
     if (l->role == AT_ROLE_ADMIN) {
         at_peer_accept(p, 1);
-        return;
-    }
-    if (l->role == AT_ROLE_MANAGER && (strcmp(id, AT_ADMIN_OWNER) == 0 || at_managers_is_reserved(id))) {
-        at_peer_reject(p, AT_REJECT_DENIED, NULL, "this manager ID is reserved");
         return;
     }
     hello_fenced(l, epoch, at_peer_standby(p));

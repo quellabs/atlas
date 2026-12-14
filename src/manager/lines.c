@@ -43,20 +43,6 @@ static void add_line(at_buf *out, yyjson_mut_doc *doc) {
 }
 
 /**
- * Says that everything about the cluster follows.
- * @param out      the buffer
- * @param id       the manager's ID
- * @param cluster  the cluster's name
- */
-void at_line_start(at_buf *out, const char *id, const char *cluster) {
-    yyjson_mut_doc *doc;
-    yyjson_mut_val *o = begin("start", &doc);
-    yyjson_mut_obj_add_str(doc, o, "id", id);
-    yyjson_mut_obj_add_str(doc, o, "cluster", cluster);
-    add_line(out, doc);
-}
-
-/**
  * Adds the instances that a cluster's instance came from, from generation 0
  * on, and itself last; in hexadecimal, as JSON numbers cannot hold them.
  * @param doc      the JSON

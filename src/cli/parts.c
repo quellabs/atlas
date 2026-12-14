@@ -24,14 +24,13 @@ typedef struct {
 } part_entry;
 
 /**
- * Checks whether a part is asked to leave its cluster. What follows "--" is
- * the program that a manager runs, and has its own options.
+ * Checks whether a part is asked to leave its cluster.
  * @param argc  number of arguments
  * @param argv  the arguments
  * @return      nonzero if so
  */
 static int asks_to_leave(int argc, char **argv) {
-    for (int i = 1; i < argc && strcmp(argv[i], "--") != 0; i++) {
+    for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--leave") == 0) {
             return 1;
         }
@@ -63,51 +62,39 @@ static int leave(const char *part) {
 }
 
 /**
- * Finds the folder with settings of a manager of one's own, and reads them.
- * @param argc  number of arguments, updated
- * @param argv  the arguments, replaced if there is a folder
- * @return      the folder, or NULL if the manager is named instead
+ * Explains what atlas manager does, other than starting the supervisor or
+ * names.
+ * @return  the exit status
  */
-static const char *manager_folder(int *argc, char ***argv) {
-    char       *config = at_path_join((*argv)[1], "config.json");
-    const char *folder = at_path_exists(config) ? (*argv)[1] : NULL;
-    free(config);
-    if (folder) {
-        *argv = at_config_args("manager", argc, *argv);
-    }
-    return folder;
+static int manager_usage(void) {
+    printf("usage: atlas manager supervisor ...   keeps the services running\n"
+           "       atlas manager names ...        lets services find each other by name\n"
+           "       atlas manager --create-config NAME [--master ADDR]\n"
+           "\n");
+
+    printf("The last makes a folder for a manager of your own: a program, in any language, that\n"
+           "decides what runs, through a master's API. Its config.json says the manager's ID, the\n"
+           "folder with its certificate, and the master it reaches; without --master, 127.0.0.1:7401.\n"
+           "The manager reads it itself, and is started however its operator likes: see\n"
+           "docs/managers.md.\n");
+    return 0;
 }
 
 /**
- * Runs a manager of one's own.
+ * Handles atlas manager with something else than the supervisor or names:
+ * making a folder for a manager of one's own, or explaining that.
  * @param argc  number of arguments
- * @param argv  "manager", its name or its folder with settings, and the rest
+ * @param argv  "manager", and the rest
  * @return      the exit status
  */
 static int run_manager(int argc, char **argv) {
-    const char *help = "atlas manager --help";
     if (argc > 1 && strcmp(argv[1], "--create-config") == 0) {
         return at_create_command("manager", argc - 1, argv + 1);
     }
     if (argc > 1 && strcmp(argv[1], "--help") == 0) {
-        return at_manager_main(argc, argv, NULL);
+        return manager_usage();
     }
-    at_log_as("manager");
-    if (argc < 2 || argv[1][0] == '-') {
-        at_misuse(help, "which manager? Such as: atlas manager supervisor, or atlas manager batch -- python batch.py");
-    }
-
-    const char *folder = manager_folder(&argc, &argv);
-    if (asks_to_leave(argc, argv)) {
-        return leave("manager");
-    }
-    if (!folder && !at_id_valid(argv[1])) {
-        at_misuse(help, "\"%s\" is not a folder with settings, nor a name for a manager, of small letters, digits, dots and dashes", argv[1]);
-    }
-
-    at_install_start();
-    at_keeper_child();
-    return at_manager_main(argc, argv, folder);
+    at_misuse("atlas manager --help", "which manager? Atlas has atlas manager supervisor and atlas manager names. A manager of your own runs by itself, with a folder from atlas manager --create-config NAME");
 }
 
 /**
@@ -151,7 +138,7 @@ int at_parts_run(int argc, char **argv) {
         { "dev",        at_dev_main,        0 },
     };
 
-    /* A manager's name follows; one that Atlas does not have is the person's own. */
+    /* A manager's name follows: the supervisor or names. */
     int manager = argc > 1 && strcmp(argv[1], "manager") == 0;
     if (manager) {
         argc--;

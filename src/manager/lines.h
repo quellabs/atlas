@@ -1,4 +1,4 @@
-/* What Atlas and a manager of one's own tell each other: lines of JSON, as in
+/* What a master's API and a manager tell each other: lines of JSON, as in
  * docs/managers.md. Nothing here does input or output. */
 #ifndef ATLAS_LINES_H
 #define ATLAS_LINES_H
@@ -21,7 +21,6 @@ typedef struct {
 } at_line_subscription;
 
 /* Each adds a line to a buffer. */
-void at_line_start(at_buf *out, const char *id, const char *cluster);
 void at_line_subscribed(at_buf *out, const at_line_subscription *s);
 void at_line_heartbeat(at_buf *out);
 void at_line_error(at_buf *out, const char *code, const char *message, const char *where);
