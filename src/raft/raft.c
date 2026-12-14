@@ -110,6 +110,7 @@ static int read_list(at_raft_members *l, const uint8_t *data, size_t len) {
             at_raft_member *to = &l->members[i];
             snprintf(to->id, sizeof to->id, "%s", m.masters[i].id);
             snprintf(to->addr, sizeof to->addr, "%s", m.masters[i].addr);
+            snprintf(to->api, sizeof to->api, "%s", m.masters[i].api);
             to->voter = m.masters[i].voter;
         }
     }
@@ -127,6 +128,7 @@ static void write_list(const at_raft_members *l, at_buf *out) {
     for (size_t i = 0; i < l->n; i++) {
         items[i].id    = l->members[i].id;
         items[i].addr  = l->members[i].addr;
+        items[i].api   = l->members[i].api;
         items[i].voter = (uint8_t)l->members[i].voter;
     }
 
@@ -1143,10 +1145,11 @@ static uint64_t change(at_raft *r, const at_raft_members *list) {
  * @param r      the raft
  * @param id     its ID
  * @param addr   its address
+ * @param api    where managers reach it
  * @param index  set to the number of the entry
  * @return       NULL, or why it cannot be done
  */
-const char *at_raft_add(at_raft *r, const char *id, const char *addr, uint64_t *index) {
+const char *at_raft_add(at_raft *r, const char *id, const char *addr, const char *api, uint64_t *index) {
     const char *why = can_change(r);
     if (why) {
         return why;
@@ -1163,6 +1166,7 @@ const char *at_raft_add(at_raft *r, const char *id, const char *addr, uint64_t *
     memset(m, 0, sizeof *m);
     snprintf(m->id, sizeof m->id, "%s", id);
     snprintf(m->addr, sizeof m->addr, "%s", addr);
+    snprintf(m->api, sizeof m->api, "%s", api);
     *index = change(r, &list);
     return NULL;
 }
@@ -1190,10 +1194,11 @@ static void forget_progress(peer *p, uint64_t next) {
  * @param r      the raft
  * @param id     its ID
  * @param addr   its address
+ * @param api    where managers reach it
  * @param index  set to the number of the entry, or 0 if none was needed
  * @return       NULL, or why it cannot be done
  */
-const char *at_raft_rejoin(at_raft *r, const char *id, const char *addr, uint64_t *index) {
+const char *at_raft_rejoin(at_raft *r, const char *id, const char *addr, const char *api, uint64_t *index) {
     const char *why = can_change(r);
     if (why) {
         return why;
@@ -1205,7 +1210,7 @@ const char *at_raft_rejoin(at_raft *r, const char *id, const char *addr, uint64_
 
     *index                      = 0;
     const at_raft_member *m     = &r->list.members[i];
-    int                   moved = strcmp(m->addr, addr) != 0;
+    int                   moved = strcmp(m->addr, addr) != 0 || strcmp(m->api, api) != 0;
     if (!m->voter && !moved && !r->peers[i].match) {
         return NULL;
     }
@@ -1217,6 +1222,35 @@ const char *at_raft_rejoin(at_raft *r, const char *id, const char *addr, uint64_
     at_raft_members list  = r->list;
     list.members[i].voter = 0;
     snprintf(list.members[i].addr, sizeof list.members[i].addr, "%s", addr);
+    snprintf(list.members[i].api, sizeof list.members[i].api, "%s", api);
+    *index = change(r, &list);
+    return NULL;
+}
+
+/**
+ * Changes where managers reach a master, which it has told us.
+ * @param r      the raft
+ * @param id     its ID
+ * @param api    the address
+ * @param index  set to the number of the entry, or 0 if none was needed
+ * @return       NULL, or why it cannot be done
+ */
+const char *at_raft_set_api(at_raft *r, const char *id, const char *api, uint64_t *index) {
+    *index = 0;
+    int i  = find(&r->list, id);
+    if (i < 0) {
+        return "there is no master with that name";
+    }
+    if (strcmp(r->list.members[i].api, api) == 0) {
+        return NULL;
+    }
+
+    const char *why = can_change(r);
+    if (why) {
+        return why;
+    }
+    at_raft_members list = r->list;
+    snprintf(list.members[i].api, sizeof list.members[i].api, "%s", api);
     *index = change(r, &list);
     return NULL;
 }
@@ -1348,14 +1382,16 @@ int at_raft_load_entry(at_raft *r, uint64_t index, const at_entry *e) {
  * @param list     set to the list
  * @param cluster  the cluster's number
  * @param addr     our address
+ * @param api      where managers reach us
  */
-static void only_us(const at_raft *r, at_raft_members *list, uint64_t cluster, const char *addr) {
+static void only_us(const at_raft *r, at_raft_members *list, uint64_t cluster, const char *addr, const char *api) {
     memset(list, 0, sizeof *list);
     list->cluster          = cluster;
     list->n                = 1;
     list->members[0].voter = 1;
     snprintf(list->members[0].id, sizeof list->members[0].id, "%s", r->id);
     snprintf(list->members[0].addr, sizeof list->members[0].addr, "%s", addr);
+    snprintf(list->members[0].api, sizeof list->members[0].api, "%s", api);
 }
 
 /**
@@ -1363,11 +1399,12 @@ static void only_us(const at_raft *r, at_raft_members *list, uint64_t cluster, c
  * @param r        the raft, which must know nothing
  * @param cluster  a random number
  * @param addr     our address
+ * @param api      where managers reach us
  */
-void at_raft_init(at_raft *r, uint64_t cluster, const char *addr) {
+void at_raft_init(at_raft *r, uint64_t cluster, const char *addr, const char *api) {
     at_raft_members list;
     at_buf          b = { 0 };
-    only_us(r, &list, cluster ? cluster : 1, addr);
+    only_us(r, &list, cluster ? cluster : 1, addr, api);
 
     write_list(&list, &b);
     set_vote(r, 1, "");
@@ -1385,12 +1422,13 @@ void at_raft_init(at_raft *r, uint64_t cluster, const char *addr) {
  * @param r        the raft
  * @param cluster  the new cluster's number
  * @param addr     our address
+ * @param api      where managers reach us
  * @param data     the record that is its first entry
  * @param len      its length
  */
-void at_raft_restart(at_raft *r, uint64_t cluster, const char *addr, const uint8_t *data, size_t len) {
+void at_raft_restart(at_raft *r, uint64_t cluster, const char *addr, const char *api, const uint8_t *data, size_t len) {
     at_raft_members list;
-    only_us(r, &list, cluster, addr);
+    only_us(r, &list, cluster, addr, api);
 
     /* The state is a snapshot of the new cluster, in a new term. */
     uint64_t base = r->applied, term = r->term + 1;

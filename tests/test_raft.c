@@ -502,7 +502,7 @@ static void change_members(void) {
                 return;
             }
         }
-        if (at_raft_add(l->raft, names[i], "x", &index) == NULL) {
+        if (at_raft_add(l->raft, names[i], "x", "a", &index) == NULL) {
             totals.changes++;
             wipe(&nodes[i]);
             nodes[i].start_at = now + 1;
@@ -612,7 +612,7 @@ static void simulate(uint64_t number) {
         nodes[i].start_at = 1;
         start(&nodes[i]);
     }
-    at_raft_init(nodes[0].raft, 1234, "x");
+    at_raft_init(nodes[0].raft, 1234, "x", "a");
     while (nodes[0].ops) { /* until it is on disk there is no cluster */
         step();
     }
@@ -664,7 +664,7 @@ static void test_alone(void) {
     }
     CHECK(at_raft_term(n->raft) == 0 && !n->ops); /* not part of a cluster */
 
-    at_raft_init(n->raft, 1, "x");
+    at_raft_init(n->raft, 1, "x", "a");
     at_raft_tick(n->raft);
     CHECK(at_raft_is_leader(n->raft) && !at_raft_leading(n->raft)); /* nothing is on disk */
     CHECK(at_raft_propose(n->raft, NULL, 0) == 0);
@@ -676,27 +676,44 @@ static void test_alone(void) {
     uint64_t index = at_raft_propose(n->raft, (const uint8_t *)"x", 1), other;
     CHECK(index == 3 && at_raft_applied(n->raft) == 2);
     CHECK(at_raft_remove(n->raft, "m0", &other) && at_raft_remove(n->raft, "m1", &other));
-    CHECK(at_raft_add(n->raft, "m0", "x", &other));
+    CHECK(at_raft_add(n->raft, "m0", "x", "a", &other));
 
     /* Someone who never shows up takes nothing away. */
     strcpy(names[1], "m1");
-    CHECK(!at_raft_add(n->raft, "m1", "x", &other));
-    CHECK(at_raft_add(n->raft, "m2", "x", &other)); /* one at a time */
+    CHECK(!at_raft_add(n->raft, "m1", "x", "a", &other));
+    CHECK(at_raft_add(n->raft, "m2", "x", "a", &other)); /* one at a time */
     pass(n, 2000);
     CHECK(at_raft_leading(n->raft) && at_raft_applied(n->raft) == 4);
     CHECK(!at_raft_list(n->raft)->members[1].voter);
 
     /* One that has lost its journal takes part again, at its new address. */
-    CHECK(!at_raft_rejoin(n->raft, "m1", "x", &other) && other == 0); /* still being caught up */
-    CHECK(at_raft_rejoin(n->raft, "m0", "x", &other) && at_raft_rejoin(n->raft, "m9", "x", &other));
-    CHECK(!at_raft_rejoin(n->raft, "m1", "y", &other) && other == 5);
-    CHECK(at_raft_rejoin(n->raft, "m1", "z", &other)); /* one at a time */
+    CHECK(!at_raft_rejoin(n->raft, "m1", "x", "a", &other) && other == 0); /* still being caught up */
+    CHECK(at_raft_rejoin(n->raft, "m0", "x", "a", &other) && at_raft_rejoin(n->raft, "m9", "x", "a", &other));
+    CHECK(!at_raft_rejoin(n->raft, "m1", "y", "a", &other) && other == 5);
+    CHECK(at_raft_rejoin(n->raft, "m1", "z", "a", &other)); /* one at a time */
     for (int i = 0; i < 200; i++) {
         now += STEP_MS;
         run_disk(n);
     }
     CHECK(at_raft_applied(n->raft) == 5 && !strcmp(at_raft_list(n->raft)->members[1].addr, "y"));
-    CHECK(!at_raft_remove(n->raft, "m1", &other) && other == 6);
+
+    /* Masters have API addresses of their own, and one that has changed is
+     * written down without taking anything else away. */
+    CHECK(at_raft_set_api(n->raft, "m9", "b", &other));
+    CHECK(!at_raft_set_api(n->raft, "m0", "a", &other) && other == 0); /* nothing has changed */
+    CHECK(!at_raft_set_api(n->raft, "m0", "b", &other) && other == 6);
+    CHECK(at_raft_set_api(n->raft, "m1", "c", &other)); /* one at a time */
+    pass(n, 2000);
+    const at_raft_members *list = at_raft_list(n->raft);
+    CHECK(at_raft_applied(n->raft) == 6 && !strcmp(list->members[0].api, "b") && !strcmp(list->members[1].api, "a"));
+    CHECK(!strcmp(list->members[0].addr, "x") && list->members[0].voter);
+
+    /* It is in the journal: after a crash it is still there. */
+    crash(n);
+    start(n);
+    pass(n, 2000);
+    CHECK(at_raft_leading(n->raft) && !strcmp(at_raft_list(n->raft)->members[0].api, "b"));
+    CHECK(!at_raft_remove(n->raft, "m1", &other) && other > 6);
     wipe(n);
     drop_packets(-1);
 }
@@ -711,7 +728,7 @@ static void test_restart(void) {
     memset(known, 0, sizeof known);
     n->tail = &n->ops;
     start(n);
-    at_raft_init(n->raft, 1, "x");
+    at_raft_init(n->raft, 1, "x", "a");
     pass(n, 400);
     CHECK(at_raft_propose(n->raft, (const uint8_t *)"a", 1) == 3);
     pass(n, 200);
@@ -719,7 +736,7 @@ static void test_restart(void) {
     CHECK(before == 3);
 
     /* The state stays; the record follows it, in a new term, with only us. */
-    at_raft_restart(n->raft, 7, "y", (const uint8_t *)"recovery", 8);
+    at_raft_restart(n->raft, 7, "y", "a", (const uint8_t *)"recovery", 8);
     CHECK(at_raft_term(n->raft) == term + 1 && !at_raft_leader(n->raft) && !at_raft_leading(n->raft));
     CHECK(at_raft_list(n->raft)->n == 1 && !strcmp(at_raft_list(n->raft)->members[0].addr, "y") && at_raft_list(n->raft)->cluster == 7);
     const at_entry *e = at_raft_entry(n->raft, before + 1);
@@ -822,9 +839,9 @@ static void tell(const char *from, int kind, uint64_t term, uint64_t index, uint
 static void make_raft(uint32_t n) {
     at_raft_host h       = { hear, no_vote, no_entry, on_all, count, on_save, on_restore, on_random, note };
     at_master    items[] = {
-        { "m0", "x", 1, 0 },
-        { "m1", "x", 1, 0 },
-        { "m2", "x", 1, 0 }
+        { "m0", "x", "a", 1, 0 },
+        { "m1", "x", "a", 1, 0 },
+        { "m2", "x", "a", 1, 0 }
     };
     at_master_list list = { 1, items, n };
     at_buf         b    = { 0 };
@@ -898,7 +915,7 @@ static void test_following(void) {
 
     /* A list that is replaced does not count any more. */
     at_master items[] = {
-        { "m0", "x", 1, 0 }
+        { "m0", "x", "a", 1, 0 }
     };
     at_master_list list = { 1, items, 1 };
     at_buf         b    = { 0 };

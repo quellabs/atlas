@@ -25,6 +25,7 @@
 #include <uv.h>
 
 static const char *listen_addr = "127.0.0.1:7400";
+static const char *api_listen  = AT_API_LISTEN; /* for managers */
 static const char *tls_dir;
 static uint64_t    lost_ms = 60000;
 
@@ -57,14 +58,14 @@ static void on_signal(uv_signal_t *s, int sig) {
 
 #define HELP "atlas master --help"
 
-static const char *const option_names[] = { "--name", "--listen", "--address", "--master", "--tls", "--journal", "--lost-after", "--compact", NULL };
+static const char *const option_names[] = { "--name", "--listen", "--address", "--api", "--api-advertise", "--master", "--tls", "--journal", "--lost-after", "--compact", NULL };
 
 /**
  * Explains the options and exits.
  */
 static void usage(void) {
     printf("usage: atlas master [FOLDER] [options]\n"
-           "       atlas master --create-config NAME [--new-cluster] [--address ADDR]\n"
+           "       atlas master --create-config NAME [--new-cluster] [--address ADDR] [--api ADDR] [--api-advertise ADDR]\n"
            "The first starts a master, with the settings in FOLDER. The second makes such a folder\n"
            "of the current cluster (see atlas connect), to copy to a server.\n"
            "\n");
@@ -74,7 +75,9 @@ static void usage(void) {
            "  --master ADDR       where those are; repeatable\n"
            "  --name ID           this master's ID, as in its certificate; default m1\n"
            "  --listen ADDR       default 127.0.0.1:7400\n"
-           "  --address ADDR      where others reach it, if that is different\n");
+           "  --address ADDR      where others reach it, if that is different\n"
+           "  --api ADDR          where it listens for managers; default 127.0.0.1:7401\n"
+           "  --api-advertise ADDR  where managers reach it, if that is different\n");
 
     printf("  --tls DIR           certificates; default $ATLAS_TLS\n"
            "  --journal FILE      default atlas.journal\n"
@@ -105,6 +108,17 @@ static int set_option(const char *name, const char *value) {
         options->address = options->join_address = value;
         return 1;
     }
+
+    /* Where managers reach us. */
+    if (strcmp(name, "--api") == 0 && strlen(value) <= AT_ADDR_MAX) {
+        api_listen = value;
+        return 1;
+    }
+    if (strcmp(name, "--api-advertise") == 0 && strlen(value) <= AT_ADDR_MAX) {
+        options->api = value;
+        return 1;
+    }
+
     if (strcmp(name, "--master") == 0 && at_addr_valid(value)) {
         return at_members_add_address(value);
     }
@@ -155,6 +169,30 @@ static void parse_args(int argc, char **argv) {
 }
 
 /**
+ * Checks the addresses for managers. Every master's record says where they
+ * reach it, so it has to be one that they can.
+ */
+static void check_api(void) {
+    const at_net       *net     = at_master_net();
+    at_replica_options *options = at_master_options();
+    if (!at_addr_allowed(net, api_listen)) {
+        at_die("cannot listen for managers on %s: it is not valid, or it is not on this machine only, which takes --tls", api_listen);
+    }
+
+    /* What it advertises has to go with where it listens. */
+    const char *why = at_addr_advertised(api_listen, options->api);
+    if (why) {
+        at_die("managers could not reach this master (--api %s, --api-advertise %s): %s", api_listen, options->api ? options->api : "not given", why);
+    }
+    if (!options->api) {
+        options->api = api_listen;
+    }
+    if (!at_addr_allowed(net, options->api)) {
+        at_die("%s is not a valid address", options->api);
+    }
+}
+
+/**
  * Checks the addresses.
  */
 static void check_addresses(void) {
@@ -174,9 +212,10 @@ static void check_addresses(void) {
     }
 
     /* Everyone would be sent to their own machine. */
-    if (options->new_cluster && (strncmp(options->address, "0.0.0.0:", 8) == 0 || strncmp(options->address, "[::]:", 5) == 0)) {
+    if (options->new_cluster && at_addr_anywhere(options->address)) {
         at_die("with --new-cluster and --listen %s, give the address where others can reach this master: --address ADDR", listen_addr);
     }
+    check_api();
 }
 
 /**

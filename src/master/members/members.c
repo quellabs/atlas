@@ -69,7 +69,7 @@ void at_members_tell(void) {
     const at_raft_members *list = at_replica_members(at_master_replica());
     at_master              all[AT_MAX_MASTERS];
     for (size_t i = 0; i < list->n; i++) {
-        all[i] = (at_master){ list->members[i].id, list->members[i].addr, (uint8_t)(list->members[i].voter != 0), AT_MASTER_DOWN };
+        all[i] = (at_master){ list->members[i].id, list->members[i].addr, list->members[i].api, (uint8_t)(list->members[i].voter != 0), AT_MASTER_DOWN };
     }
     at_server_set_masters(at_master_server(), all, (uint32_t)list->n);
 
@@ -182,8 +182,29 @@ static void consider_join(at_peer *p, const at_frame *f) {
 }
 
 /**
+ * Takes note of where managers reach a master now, which it tells the leader.
+ * @param p  the master
+ * @param f  its MASTER_API
+ */
+static void consider_api(at_peer *p, const at_frame *f) {
+    at_arena      arena = { 0 };
+    at_master_api m;
+    if (at_decode_master_api(&arena, f->data, f->len, &m) != AT_OK) {
+        at_peer_reject(p, AT_REJECT_DENIED, NULL, "unacceptable message");
+        at_arena_free(&arena);
+        return;
+    }
+
+    /* It sends it again to whoever leads next. */
+    if (at_master_leading()) {
+        at_replica_set_api(at_master_replica(), at_peer_id(p), m.api);
+    }
+    at_arena_free(&arena);
+}
+
+/**
  * Handles a message from a master that has connected to us: about Raft,
- * joining, or an upgrade.
+ * joining, where managers reach it, or an upgrade.
  * @param p  the master
  * @param f  the message
  */
@@ -194,6 +215,11 @@ void at_members_message(at_peer *p, const at_frame *f) {
     }
     if (f->type == AT_MSG_JOIN) {
         consider_join(p, f);
+        return;
+    }
+
+    if (f->type == AT_MSG_MASTER_API) {
+        consider_api(p, f);
         return;
     }
     at_rollout_message(p, f);

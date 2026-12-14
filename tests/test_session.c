@@ -459,14 +459,14 @@ static void step_other_instance(uv_timer_t *t) {
     check_kept(0xa1, 2);
     at_peer_reject(m.accepted, AT_REJECT_NOT_LEADER, NULL, NULL);
     at_server_set_instance(server, 0xb2, 0, NULL);
-    at_server_set_masters(server, &(at_master){ "m9", "127.0.0.1:17499", 1, 0 }, 1);
+    at_server_set_masters(server, &(at_master){ "m9", "127.0.0.1:17499", "", 1, 0 }, 1);
 }
 
 /* The masters change while the client is connected. */
 static void step_new_list(uv_timer_t *t) {
     at_master both[] = {
-        { "m1", ADDR,  1, 0 },
-        { "m2", ADDR2, 1, 0 }
+        { "m1", ADDR,  "", 1, 0 },
+        { "m2", ADDR2, "", 1, 0 }
     };
     CHECK(a.ready == 1);
     check_kept(0xa1, 1);
@@ -478,7 +478,7 @@ static void test_instances(void) {
     remove("session-instance.json");
     setup();
     at_server_set_instance(server, 0xa1, 0, NULL);
-    at_server_set_masters(server, &(at_master){ "m1", ADDR, 1, 0 }, 1);
+    at_server_set_masters(server, &(at_master){ "m1", ADDR, "", 1, 0 }, 1);
     instance_file = "session-instance.json";
     start(&a, 0);
     instance_file = NULL;

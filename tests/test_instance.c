@@ -168,10 +168,10 @@ static void test_file(void) {
 
     /* The masters: a new list replaces the old one, and is kept. */
     at_master old[] = {
-        { "m1", "10.0.0.1:7400", 1, 0 },
-        { "m2", "10.0.0.2:7400", 1, 0 }
+        { "m1", "10.0.0.1:7400", "", 1, 0 },
+        { "m2", "10.0.0.2:7400", "", 1, 0 }
     },
-              now[] = { { "m3", "10.0.0.3:7400", 1, 0 } };
+              now[] = { { "m3", "10.0.0.3:7400", "", 1, 0 } };
     CHECK(at_instance_set_masters(&have, old, 2));
     CHECK(!at_instance_set_masters(&have, old, 2)); /* the same again */
     CHECK(at_instance_set_masters(&have, now, 1) && have.nmasters == 1);

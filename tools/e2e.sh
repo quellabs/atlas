@@ -9,6 +9,7 @@ script=$(cd "$(dirname "$0")" && pwd)/e2e.sh
 dir=$(mktemp -d)
 cluster=atlas-e2e
 port=17700
+api1=127.0.0.1:17711 api2=127.0.0.1:17712 api3=127.0.0.1:17713 # where managers reach each master
 label="label=atlas.cluster=$cluster"
 image=busybox:1.36.0-musl
 failures=0
@@ -27,7 +28,7 @@ admin() { (unset ATLAS_MASTER ATLAS_TLS; HOME=$admin_home USERPROFILE=$admin_hom
 person() { (cd /; unset ATLAS_MASTER ATLAS_TLS; HOME=$home USERPROFILE=$home "$bin/atlas" "$@" 2>&1 | tr -d '\r'); }
 
 start_master() {
-    (cd "$dir" && exec "$bin/atlas" master --new-cluster --listen 127.0.0.1:$port --tls m1 --lost-after $patience --compact 4k 2>>master.log) &
+    (cd "$dir" && exec "$bin/atlas" master --new-cluster --listen 127.0.0.1:$port --api $api1 --tls m1 --lost-after $patience --compact 4k 2>>master.log) &
     master=$!
 }
 # The second node has volumes. Docker for Windows wants Windows paths.
@@ -279,6 +280,15 @@ check "a folder without settings is of no use" within 1 "there is no ca/config.j
 check "a new one needs a cluster" within 1 "which cluster" person worker --create-config new
 check "and a name" within 1 "needs a name" admin worker --create-config
 check "it is never replaced" within 1 "e2e-1 here already" admin worker --create-config e2e-1
+# A master's addresses for managers are only what is given, and have to go together.
+check "a master's folder has no API address unless one is given" within 1 "Made the folder api-1" admin master --create-config api-1 --address 10.0.0.5
+check "none comes from its other address" [ -z "$(grep -E '"api(_advertise)?":' api-1/config.json)" ]
+check "one that listens everywhere has to say where it is reached" within 1 "has to say which one others reach it at" admin master --create-config api-2 --api 0.0.0.0:7401
+check "advertising does not make it listen elsewhere" within 1 "it listens on this machine only" admin master --create-config api-3 --api-advertise 10.0.0.5:7401
+check "both together are fine" within 1 "Made the folder api-4" admin master --create-config api-4 --api 0.0.0.0:7401 --api-advertise 10.0.0.5:7401
+check "and are written as they are" [ "$(grep -c '"api": "0.0.0.0:7401"\|"api_advertise": "10.0.0.5:7401"' api-4/config.json)" = 2 ]
+check "a master checks them too" within 0 "it listens on this machine only" timeout 3 "$bin/atlas" master --listen 127.0.0.1:17719 --api-advertise 10.0.0.5:7401 --tls m3 --journal none.journal
+rm -rf api-1 api-2 api-3 api-4
 check "help is there" within 1 "^usage: atlas worker" "$bin/atlas" worker --help
 check "nothing is deployed yet" within 1 "nothing has been deployed" atlas status
 
@@ -427,7 +437,7 @@ all=$first,$second,$third
 m1=$master m2= m3=
 start_m1() { start_master; m1=$master; }
 start_m() { # number: 2 or 3
-    "$bin/atlas" master --name m$1 --listen 127.0.0.1:$((port + $1 - 1)) --master $first --tls m$1 \
+    "$bin/atlas" master --name m$1 --listen 127.0.0.1:$((port + $1 - 1)) --api "$(eval echo \$api$1)" --master $first --tls m$1 \
         --journal m$1.journal --lost-after $patience --compact 4k 2>>"$dir/m$1.log" &
     eval "m$1=$!"
 }
@@ -438,6 +448,8 @@ log_of() { if [ $1 = 1 ]; then echo "$dir/master.log"; else echo "$dir/m$1.log";
 
 (cd "$dir" && timeout 3 "$bin/atlas" master --listen $third --tls m3 --journal none.journal 2>blank.log)
 check "a master does not start a new cluster by accident" grep -q "no master to ask to join" "$dir/blank.log"
+(cd "$dir" && timeout 3 "$bin/atlas" master --listen $third --api 0.0.0.0:17719 --tls m3 --journal none.journal 2>blank.log)
+check "a master says where managers reach it" grep -q "managers could not reach this master (--api 0.0.0.0:17719, --api-advertise not given): it listens on every address" "$dir/blank.log"
 
 # From here on, the workers and the supervisor know all three. Finding the next
 # leader can take them more than five seconds.
@@ -500,6 +512,20 @@ check "a master joins by itself" within 10 "^m2 .* up +yes" atlas masters
 check "at the address it connects from" grep -q "master m2 joins at $second" "$dir/master.log"
 start_m 3
 check "a third too" within 10 "^m3 .* up +yes" atlas masters
+check "each master has an API address of its own" within 0 "^m1 +$first +$api1 " atlas masters
+check "the second" within 0 "^m2 +$second +$api2 " atlas masters
+check "the third" within 0 "^m3 +$third +$api3 " atlas masters
+follower=$(for i in 1 2 3; do [ $i = "$(leader)" ] || echo $i; done | head -n 1)
+kill_master $follower
+eval "api$follower=127.0.0.1:1772$follower"
+restart_master $follower
+check "a master that comes back with another API address says so" within 10 "^m$follower .* 127.0.0.1:1772$follower +up +yes" atlas --master $all masters
+check "the leader writes it down" grep -q "managers reach master m$follower at 127.0.0.1:1772$follower now" "$(log_of $(leader))"
+old=$(leader)
+kill_master $old
+eval "api$old=127.0.0.1:1772$old"
+restart_master $old
+check "so does one that led" within 15 "^m$old .* 127.0.0.1:1772$old +up +yes" atlas --master $all masters
 check "a master that does not lead knows who does" within 1 "e2e-1 +up" atlas --master $third nodes
 check "a certificate of a worker does not make a master" [ -z "$(atlas masters | grep e2e)" ]
 
@@ -827,7 +853,7 @@ kill -9 $worker1; wait $worker1 2>/dev/null # this one has to learn it from the 
 rm -f "$dir"/*.journal "$dir"/*.journal.key
 check "a task ends with no master there" absent 25 T-late containers
 # m1 starts again with an empty journal, and asks the others to let it join: none answers.
-(cd "$dir" && exec "$bin/atlas" master --listen $first --master $second --tls m1 --lost-after $patience --compact 4k 2>>master.log) &
+(cd "$dir" && exec "$bin/atlas" master --listen $first --api $api1 --master $second --tls m1 --lost-after $patience --compact 4k 2>>master.log) &
 m1=$!
 start_worker 1
 check "a master that no master leads hears the workers" within 30 "e2e-2 +instance" admin recover $first </dev/null

@@ -11,7 +11,8 @@
 #include <uv.h>
 #include <yyjson.h>
 
-#define PORT 17480
+#define PORT    17480
+#define ADDRESS "127.0.0.1:17480"
 
 /* ---- passwords ---- */
 
@@ -336,7 +337,7 @@ static void test_late(void) {
 }
 
 int main(void) {
-    const at_http_handlers h = { on_request, on_gone };
+    const at_http_handlers h = { on_request, on_gone, 1 };
     test_password();
     test_lock();
     test_guessing();
@@ -345,7 +346,7 @@ int main(void) {
 
     uv_loop_init(&loop);
     uv_timer_init(&loop, &limit);
-    server = at_http_start(&loop, "127.0.0.1", PORT, NULL, &h);
+    server = at_http_start(&loop, ADDRESS, NULL, &h);
     CHECK(server);
     test_http();
     test_bad_http();

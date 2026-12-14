@@ -50,6 +50,7 @@
 #define AT_MAX_CENSUS         4096           /* workers that report to a master that has lost its cluster, and nodes that do not */
 #define AT_MAX_ENTRIES        1024           /* of Raft's log, in a message */
 #define AT_ADDR_MAX           63
+#define AT_API_LISTEN         "127.0.0.1:7401"               /* where a master listens for managers, unless told */
 #define AT_MAX_RECORD         (AT_FRAME_MAX_PAYLOAD - 4096u) /* a claim or such; a little less than fits in a frame, so that it fits in other messages */
 #define AT_MAX_DOCUMENT       (512u * 1024u)
 #define AT_MAX_LOG            (512u * 1024u)
@@ -149,6 +150,9 @@ enum at_msg_type {
     AT_MSG_RAFT = 0x0500, /* an at_raft_message */
     AT_MSG_KEY  = 0x0501, /* the leader -> the others: the key of the logins */
     AT_MSG_JOIN = 0x0502, /* a master without a journal -> master: an at_join, again and again; see docs/setup.md */
+    /* A master whose API address has changed -> master: an at_master_api, again and again
+     * until its record says so. */
+    AT_MSG_MASTER_API = 0x0503,
     /* Upgrading: see docs/upgrade.md. A program is fetched
      * piece by piece, by whoever is told of it. */
     AT_MSG_UPGRADE        = 0x0600, /* admin -> master, and master -> server: an at_program */
@@ -199,6 +203,7 @@ enum at_master_status {
 
 typedef struct {
     const char *id, *addr;
+    const char *api;    /* where managers reach it: see docs/managers.md */
     uint8_t     voter;  /* 0 = still catching up */
     uint8_t     status; /* enum at_master_status; not used in Raft's log */
 } at_master;
@@ -549,7 +554,13 @@ typedef struct {
     const char *addr;     /* where the other masters reach it; or "": at the address that it
                            * connects from, at this port */
     uint16_t    port;
+    const char *api; /* where managers reach it */
 } at_join;
+
+/* A master whose record has another API address than it now has. */
+typedef struct {
+    const char *api;
+} at_master_api;
 
 typedef struct {
     uint8_t     ok;
@@ -789,6 +800,7 @@ AT_DECLARE_MESSAGE(recovery_state)
 AT_DECLARE_MESSAGE(saved_task)
 AT_DECLARE_MESSAGE(master_list)
 AT_DECLARE_MESSAGE(join)
+AT_DECLARE_MESSAGE(master_api)
 AT_DECLARE_MESSAGE(master_result)
 AT_DECLARE_MESSAGE(raft_message)
 AT_DECLARE_MESSAGE(document)

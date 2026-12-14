@@ -577,7 +577,7 @@ int at_send(at_conn *c, uint16_t type, uint64_t request_id, const void *data, si
  * @param out   set to the address
  * @return      AT_OK or AT_ERR_INVALID
  */
-static int parse_addr(const char *addr, struct sockaddr_storage *out) {
+int at_addr_parse(const char *addr, struct sockaddr_storage *out) {
     const char *colon = strrchr(addr, ':');
     if (!colon || colon[1] < '0' || colon[1] > '9') {
         return AT_ERR_INVALID;
@@ -618,7 +618,7 @@ static int parse_addr(const char *addr, struct sockaddr_storage *out) {
  */
 int at_addr_valid(const char *addr) {
     struct sockaddr_storage sa;
-    return parse_addr(addr, &sa) == AT_OK;
+    return at_addr_parse(addr, &sa) == AT_OK;
 }
 
 /**
@@ -626,13 +626,57 @@ int at_addr_valid(const char *addr) {
  * @param sa  the address
  * @return    nonzero if it is
  */
-static int is_loopback(const struct sockaddr_storage *sa) {
+int at_addr_loopback(const struct sockaddr_storage *sa) {
     if (sa->ss_family == AF_INET) {
         const uint8_t *ip = (const uint8_t *)&((const struct sockaddr_in *)sa)->sin_addr;
         return ip[0] == 127;
     }
     static const uint8_t one[16] = { [15] = 1 }; /* ::1 */
     return memcmp(&((const struct sockaddr_in6 *)sa)->sin6_addr, one, sizeof one) == 0;
+}
+
+/**
+ * Checks whether an address stands for every address of this machine, as one
+ * listens on: valid to listen on, but not an address to connect to.
+ * @param addr  the address
+ * @return      nonzero if it does
+ */
+int at_addr_anywhere(const char *addr) {
+    struct sockaddr_storage sa;
+    static const uint8_t    any[16] = { 0 }; /* :: */
+    if (at_addr_parse(addr, &sa) != AT_OK) {
+        return 0;
+    }
+    if (sa.ss_family == AF_INET) {
+        return ((const struct sockaddr_in *)&sa)->sin_addr.s_addr == 0;
+    }
+    return memcmp(&((const struct sockaddr_in6 *)&sa)->sin6_addr, any, sizeof any) == 0;
+}
+
+/**
+ * Checks that others can reach a server at the address that it tells them,
+ * given where it listens. They need not be the same, as behind NAT, but one
+ * that listens on this machine only cannot be reached from elsewhere.
+ * @param listen     where it listens
+ * @param advertise  where it says it is reached; or NULL: where it listens
+ * @return           NULL, or what is wrong
+ */
+const char *at_addr_advertised(const char *listen, const char *advertise) {
+    struct sockaddr_storage at, to;
+    if (at_addr_parse(listen, &at) != AT_OK) {
+        return "where it listens is not a valid address";
+    }
+    if (!advertise) {
+        return at_addr_anywhere(listen) ? "it listens on every address of the machine, so it has to say which one others reach it at" : NULL;
+    }
+
+    if (at_addr_parse(advertise, &to) != AT_OK || at_addr_anywhere(advertise)) {
+        return "where it says it is reached is not an address that others can connect to";
+    }
+    if (at_addr_loopback(&at) && !at_addr_loopback(&to)) {
+        return "it listens on this machine only, so it cannot be reached from elsewhere";
+    }
+    return NULL;
 }
 
 /**
@@ -644,7 +688,7 @@ static int is_loopback(const struct sockaddr_storage *sa) {
  */
 int at_addr_allowed(const at_net *net, const char *addr) {
     struct sockaddr_storage sa;
-    return parse_addr(addr, &sa) == AT_OK && (net->opt.tls || is_loopback(&sa));
+    return at_addr_parse(addr, &sa) == AT_OK && (net->opt.tls || at_addr_loopback(&sa));
 }
 
 /**
@@ -743,7 +787,7 @@ static int check_addr(const at_net *net, const char *addr, struct sockaddr_stora
     if (net->stopping) {
         return AT_ERR_NOT_OPEN;
     }
-    if (parse_addr(addr, out) != AT_OK) {
+    if (at_addr_parse(addr, out) != AT_OK) {
         return AT_ERR_INVALID;
     }
     return at_addr_allowed(net, addr) ? AT_OK : AT_ERR_INSECURE;

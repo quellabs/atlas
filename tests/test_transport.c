@@ -329,6 +329,25 @@ static void test_addresses(void) {
     teardown();
 }
 
+/* -- where a server says that it is reached, given where it listens -- */
+
+static void test_advertised(void) {
+    CHECK(at_addr_anywhere("0.0.0.0:7401") && at_addr_anywhere("[::]:7401"));
+    CHECK(!at_addr_anywhere("127.0.0.1:7401") && !at_addr_anywhere("10.0.0.1:7401") && !at_addr_anywhere("nonsense"));
+
+    /* Where it listens is enough, unless that is everywhere. */
+    CHECK(!at_addr_advertised("127.0.0.1:7401", NULL) && !at_addr_advertised("10.0.0.1:7401", NULL));
+    CHECK(at_addr_advertised("0.0.0.0:7401", NULL) && at_addr_advertised("[::]:7401", NULL));
+    CHECK(at_addr_advertised("nonsense", NULL) && at_addr_advertised("nonsense", "10.0.0.1:7401"));
+
+    /* Another address or port is fine, as behind NAT; nobody connects to
+     * "everywhere", and only this machine reaches one that listens here. */
+    CHECK(!at_addr_advertised("0.0.0.0:7401", "10.0.0.1:7401") && !at_addr_advertised("[::]:7401", "[fe80::1]:7401"));
+    CHECK(!at_addr_advertised("10.0.0.1:7401", "192.0.2.1:17401") && !at_addr_advertised("127.0.0.1:7401", "127.0.0.2:7401"));
+    CHECK(at_addr_advertised("0.0.0.0:7401", "0.0.0.0:7401") && at_addr_advertised("0.0.0.0:7401", "nonsense"));
+    CHECK(at_addr_advertised("127.0.0.1:7401", "10.0.0.1:7401") && at_addr_advertised("[::1]:7401", "10.0.0.1:7401"));
+}
+
 static void remove_certificates(void) {
     static const char *const files[] = { "transport-ca/ca.pem", "transport-ca/ca-key.pem", "transport-cert/ca.pem", "transport-cert/cert.pem", "transport-cert/key.pem" };
     for (size_t i = 0; i < sizeof files / sizeof *files; i++) {
@@ -350,6 +369,7 @@ static void test_all(void) {
     test_stall();
     test_garbage();
     test_addresses();
+    test_advertised();
 }
 
 int main(void) {

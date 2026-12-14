@@ -614,7 +614,7 @@ static at_tls *get_certificate(void) {
  * Tries to open the page, if it is not open.
  */
 static void open_page(void) {
-    static const at_http_handlers handlers = { on_request, on_gone };
+    static const at_http_handlers handlers = { on_request, on_gone, 1 };
     static int                    complained;
     char                          name[UV_MAXHOSTNAMESIZE] = "this-server";
     size_t                        size                     = sizeof name;
@@ -631,7 +631,9 @@ static void open_page(void) {
         uv_os_gethostname(name, &size);
     }
 
-    server = at_http_start(at_net_loop(host.net), ip, port, tls, &handlers);
+    char addr[96];
+    snprintf(addr, sizeof addr, "%s:%d", ip, port);
+    server = at_http_start(at_net_loop(host.net), addr, tls, &handlers);
     if (server) {
         at_log("the web page is at %s://%s:%d", secure ? "https" : "http", strcmp(ip, "0.0.0.0") == 0 ? name : ip, port);
     } else if (!complained) {

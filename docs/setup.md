@@ -63,10 +63,18 @@ atlas manager supervisor services
 
 `m1` starts the cluster; the others keep trying until it is there.
 
-### A master's address
+### A master's addresses
 
-The other masters, the workers and the managers reach a master at its address. Nobody has to type it
-twice:
+A master has two addresses, each with a port of its own:
+
+| Address | Option | Who uses it | How |
+|---|---|---|---|
+| Its address | `--listen`, `--address` | The other masters, the workers and the `atlas` command | Atlas's own binary protocol, also for Raft |
+| Its API address | `--api`, `--api-advertise` | Managers | The [manager API](managers.md): HTTP |
+
+Neither is worked out from the other: each is set on its own, and the list of masters has both.
+
+Nobody has to type a master's address twice:
 
 - **The master that starts the cluster** has the address that `atlas connect` remembers: the admin
   connects to where it will be. If `atlas connect` remembers none, or several, `--create-config
@@ -77,6 +85,44 @@ twice:
 A wrong address does no harm to the others. A new master gets a vote only once the leader has reached
 it at that address, and it has caught up; until then it does not count for a majority.
 `atlas masters` shows that it has no vote.
+
+### A master's API address
+
+- `--api` is where the master listens for managers: by default `127.0.0.1:7401`, on this machine only.
+- `--api-advertise` is where managers reach it, which the master tells the others. Without it, that is
+  the address in `--api`.
+
+The two differ when managers cannot reach the master where it listens: behind NAT, or on a machine with
+several interfaces that listens on all of them. An address that stands for every interface, such as
+`0.0.0.0:7401` or `[::]:7401`, is a valid address to listen on, but not one to connect to: managers
+cannot be sent there. So with such an `--api` a master does not start without `--api-advertise`, and
+`--api-advertise` itself can never be one. A concrete address, such as `10.0.0.1:7401`, is advertised
+as it is. In a settings file these are `api` and `api_advertise`.
+
+Giving `--api-advertise` never changes where the master listens. Atlas checks only what it can see on
+the machine itself, when a master starts and when `--create-config` makes its folder:
+
+- `--api-advertise` is an address that can be connected to: not one for every interface.
+- A master that listens on this machine only, as it does by default, does not advertise an address
+  of another machine: nobody there could reach it.
+
+Anything else is accepted, another address or port included. Whether managers can really reach the
+advertised address depends on NAT, firewalls and routing, which Atlas cannot see, so it does not
+guarantee that. A wrong one shows when managers cannot connect.
+
+`atlas master --create-config` takes `--api` and `--api-advertise` too, and writes only what it was
+given. Neither comes from `--address` or from `atlas connect`: those are about the other address. So a
+master whose managers run on other machines needs both, such as:
+
+```
+atlas master --create-config m2 --api 0.0.0.0:7401 --api-advertise 10.0.0.2:7401
+```
+
+Without them the master listens for managers on its own machine only.
+
+Every master has its own: two masters on one machine have different ports, and no master assumes that
+another uses the same port as it does. Unlike its address, a master's API address may change: see
+[below](#masters).
 
 `m1` is not the leader for good. The masters choose one, and another when it fails; `atlas masters`
 shows which. After the start, `m1` is a master like the others.
@@ -97,9 +143,11 @@ So `new_cluster` counts only the first time. A master that loses its journal lat
 cluster: it knows that it belongs to one.
 
 Asking means: the master connects to the masters in its folder and in its `cluster.json`, is sent on
-to the leader, and sends `JOIN` with the instance in its `cluster.json`, if any, and where the other
-masters reach it: its `--address`, or else the address that it connects from, with the port that it
-listens on. It asks again every two seconds, until the leader has taken it in. The leader decides:
+to the leader, and sends `JOIN` with the instance in its `cluster.json`, if any, where the other
+masters reach it, and its API address. Where the others reach it is its `--address`, or else the
+address that it connects from, with the port that it listens on. Its API address is always the one it
+advertises: the leader refuses one that is not valid. It asks again every two seconds, until the leader
+has taken it in. The leader decides:
 
 | The master that asks | The leader |
 |---|---|
@@ -122,17 +170,36 @@ added again. A master that is refused is told why, logs it, and asks no more.
 Until it is in a committed list of members, a new master has no vote and does not count for a
 majority. One of another cluster cannot join: Raft keeps clusters apart by their number.
 
+### A changed API address
+
+A master that starts with its journal does not ask to join, so it does not send `JOIN`. If the API
+address that it advertises is not the one in its record, it tells the leader with `MASTER_API`, every
+five seconds, until the committed list says so; when it leads itself, it makes the change. The leader
+changes only that address, through Raft, as one change of the list of members, which every master
+then has. Its vote and its address stay as they were. `JOIN` cannot be used for this: from a member it
+means that the master has lost its journal, which costs it its vote.
+
+A master's own address cannot change this way: see [left out on purpose](#left-out-on-purpose).
+
 ## Workers and managers
 
-A worker joins by connecting: the master adds its machine. A manager joins by connecting too, and gets
-an epoch. Their certificate says what they are, as it does now.
+A worker joins by connecting to a master's address: the master adds its machine. Its certificate says
+what it is.
+
+A manager joins by subscribing through a master's API address, and gets an epoch: see
+[managers](managers.md). It talks HTTP with the master directly, with no Atlas program in between, and
+does for itself what that takes: TLS with its own certificate, following a master that does not lead
+to the leader, and connecting again when the connection is gone. So its settings list API addresses,
+not the masters' own addresses.
 
 ## Finding the masters
 
 The addresses in a part's folder are only where it starts to look. Once a master has passed the
 [check of the instance](recovery.md#accepting-a-master), the part keeps the list of masters that the
 cluster has in its `cluster.json`, and uses that from then on, with the addresses in its folder as
-well. A master sends the list with `WELCOME`, and again whenever it changes.
+well. A master sends the list with `WELCOME`, and again whenever it changes. The list has both
+addresses of each master: a part uses the one that it needs, and a changed API address reaches
+everyone in the same way as a new master does.
 
 A new list replaces the old one; addresses of masters that are gone are dropped. A master that is
 refused never gets to send a list. The masters' own list is the one that counts: `cluster.json` only
@@ -218,7 +285,7 @@ masters they mean with `--master`, or `ATLAS_MASTER`.
 | Where | What |
 |---|---|
 | The admin's computer | `ca-prod` for each cluster, where `atlas init` made it. In `.atlas`: which cluster is current; for each, where its masters are, a copy of the admin's certificate, and `cluster.json` |
-| A master | Its folder, its journal (the members, their addresses, the state), and `cluster.json` |
+| A master | Its folder, its journal (the members, with the address and the API address of each, and the state), and `cluster.json` |
 | A worker | Its folder, and `cluster.json`: see [recovery.md](recovery.md#what-workers-and-managers-keep) |
 | A manager with a folder | The same, without `from` |
 
@@ -227,5 +294,6 @@ masters they mean with `--master`, or `ATLAS_MASTER`.
 - **Asking for a certificate from a server.** The folders are made on the admin's computer.
 - **Approving each master.** Making its folder is the approval.
 - **A fixed leader.** The masters choose one, as Raft does.
-- **Moving a master to another address.** Remove it, and let it join again as a new one.
+- **Moving a master to another address.** Remove it, and let it join again as a new one. Only its API
+  address can change in place: the masters do not use it to reach each other.
 - **Finding masters through DNS, multicast or the like.** One address that works is enough.

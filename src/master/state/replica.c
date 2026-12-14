@@ -72,6 +72,21 @@ struct at_replica {
 /* ---- sending to other masters ---- */
 
 /**
+ * Finds the link to a master that is ready to send on.
+ * @param r   the replica
+ * @param id  the master
+ * @return    the link, or NULL
+ */
+static const link *ready_link(const at_replica *r, const char *id) {
+    for (const link *l = r->links; l; l = l->next) {
+        if (l->ready && strcmp(l->id, id) == 0) {
+            return l;
+        }
+    }
+    return NULL;
+}
+
+/**
  * Sends a message to another master, if it is connected. If not the message
  * is lost, which Raft can deal with.
  * @param r   the replica
@@ -79,11 +94,10 @@ struct at_replica {
  * @param b   the message
  */
 static void transmit(const at_replica *r, const char *to, const at_buf *b) {
-    for (const link *l = r->links; l; l = l->next) {
-        if (l->ready && strcmp(l->id, to) == 0) {
-            at_client_send(l->client, AT_MSG_RAFT, 0, b);
-            return;
-        }
+    const link *l = ready_link(r, to);
+    if (l) {
+        at_client_send(l->client, AT_MSG_RAFT, 0, b);
+        return;
     }
     r->h.send(to, b, r->ctx);
 }
@@ -685,6 +699,7 @@ static void free_old_links(at_replica *r) {
 }
 
 static void keep_joining(at_replica *r);
+static void keep_api(at_replica *r);
 
 /**
  * Called ten times a second.
@@ -697,6 +712,7 @@ static void on_tick(uv_timer_t *timer) {
     if (++r->ticks % RETRY_TICKS == 0) {
         update_links(r);
         free_old_links(r);
+        keep_api(r);
     }
     settle(r);
 }
@@ -756,6 +772,17 @@ const char *at_replica_leader_address(const at_replica *r) {
 }
 
 /**
+ * Tells where managers reach the leader.
+ * @param r  the replica
+ * @return   its API address, or NULL if it is not known, or is us
+ */
+const char *at_replica_leader_api(const at_replica *r) {
+    const char           *id = at_raft_leader(r->raft);
+    const at_raft_member *m  = id && strcmp(id, r->options.id) != 0 ? find_member(r, id) : NULL;
+    return m ? m->api : NULL;
+}
+
+/**
  * Checks whether some master leads, as far as we know: we, or another.
  * @param r  the replica
  * @return   nonzero if so
@@ -775,7 +802,7 @@ int at_replica_has_leader(const at_replica *r) {
 void at_replica_recover(at_replica *r, uint64_t instance, const char *addr, const at_record *record) {
     at_buf b = { 0 };
     at_record_write(&b, record);
-    at_raft_restart(r->raft, instance, addr, b.data, b.len);
+    at_raft_restart(r->raft, instance, addr, r->options.api, b.data, b.len);
     at_buf_free(&b);
     settle(r);
 }
@@ -809,11 +836,9 @@ int at_replica_list(const at_replica *r, at_buf *out) {
     const at_raft_members *list                  = at_raft_list(r->raft);
     at_master              items[AT_MAX_MASTERS] = { 0 };
     for (size_t i = 0; i < list->n; i++) {
-        const at_raft_member *m = &list->members[i];
-        items[i].id             = m->id;
-        items[i].addr           = m->addr;
-        items[i].voter          = (uint8_t)m->voter;
-        items[i].status         = at_raft_heard(r->raft, m->id) ? AT_MASTER_UP : AT_MASTER_DOWN;
+        const at_raft_member *m      = &list->members[i];
+        uint8_t               status = at_raft_heard(r->raft, m->id) ? AT_MASTER_UP : AT_MASTER_DOWN;
+        items[i]                     = (at_master){ m->id, m->addr, m->api, (uint8_t)m->voter, status };
 
         /* Only the leader describes them. */
         if (strcmp(m->id, r->options.id) == 0) {
@@ -880,6 +905,12 @@ int at_replica_join(at_replica *r, const char *id, const at_join *join, const ch
         snprintf(why, size, "the other masters cannot reach it at %s", *join->addr ? join->addr : from);
         return 1;
     }
+
+    /* Managers have to reach it too, at an address of its own. */
+    if (!at_addr_allowed(r->net, join->api)) {
+        snprintf(why, size, "managers cannot reach it at %s", join->api);
+        return 1;
+    }
     if (!m && list->n == AT_MAX_MASTERS) {
         snprintf(why, size, "there are too many masters");
         return 1;
@@ -888,11 +919,56 @@ int at_replica_join(at_replica *r, const char *id, const at_join *join, const ch
     /* A member that asks has lost its journal. A change that is busy now is
      * made when it asks again. */
     uint64_t    index = 0;
-    const char *busy  = m ? at_raft_rejoin(r->raft, id, addr, &index) : at_raft_add(r->raft, id, addr, &index);
+    const char *busy  = m ? at_raft_rejoin(r->raft, id, addr, join->api, &index) : at_raft_add(r->raft, id, addr, join->api, &index);
     if (!busy && index) {
         at_log(m ? "master %s has lost its journal; it takes part again at %s, with a vote once it has caught up" : "master %s joins at %s; it gets a vote once it has caught up", id, addr);
     }
     return 0;
+}
+
+/**
+ * Changes where managers reach a master, as it has told us while we lead. A
+ * change that cannot be made now, while another is under way, is made when it
+ * tells us again.
+ * @param r    the replica
+ * @param id   the master
+ * @param api  its API address
+ */
+void at_replica_set_api(at_replica *r, const char *id, const char *api) {
+    uint64_t index = 0;
+    if (!at_addr_allowed(r->net, api)) {
+        at_log("master %s says that managers reach it at %s, which is not a valid address", id, api);
+        return;
+    }
+    if (!at_raft_set_api(r->raft, id, api, &index) && index) {
+        at_log("managers reach master %s at %s now", id, api);
+    }
+}
+
+/**
+ * Sees that our record says where managers reach us now, which may have
+ * changed since we last ran. Only the leader changes the list of masters, so
+ * another master tells it, again and again until the record says so.
+ * @param r  the replica
+ */
+static void keep_api(at_replica *r) {
+    const at_raft_member *m      = find_member(r, r->options.id);
+    const char           *leader = at_raft_leader(r->raft);
+    if (!m || !leader || strcmp(m->api, r->options.api) == 0) {
+        return;
+    }
+    if (at_replica_leading(r)) {
+        at_replica_set_api(r, r->options.id, r->options.api);
+        return;
+    }
+
+    const link   *l = ready_link(r, leader);
+    at_master_api a = { r->options.api };
+    at_buf        b = { 0 };
+    if (l && at_encode_master_api(&b, &a) == AT_OK) {
+        at_client_send(l->client, AT_MSG_MASTER_API, 0, &b);
+    }
+    at_buf_free(&b);
 }
 
 /* ---- starting and stopping ---- */
@@ -906,7 +982,7 @@ int at_replica_join(at_replica *r, const char *id, const at_join *join, const ch
  */
 static void send_join(at_replica *r) {
     const at_replica_options *o = &r->options;
-    at_join                   m = { o->instance, o->join_address ? o->join_address : "", o->port };
+    at_join                   m = { o->instance, o->join_address ? o->join_address : "", o->port, o->api };
     at_buf                    b = { 0 };
     if (at_encode_join(&b, &m) == AT_OK) {
         at_client_send(r->joiner, AT_MSG_JOIN, 0, &b);
@@ -1007,7 +1083,7 @@ static void check_cluster(at_replica *r) {
     }
     if (o->new_cluster && !o->instance) {
         at_log("starting a new cluster");
-        at_raft_init(r->raft, at_random64(), o->address);
+        at_raft_init(r->raft, at_random64(), o->address, o->api);
         return;
     }
 

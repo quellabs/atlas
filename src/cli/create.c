@@ -1,6 +1,7 @@
 #include "cli/create.h"
 
 #include "atlas/msg.h"
+#include "atlas/net.h"
 #include "atlas/tls.h"
 #include "cli/config.h"
 #include "cli/files.h"
@@ -19,6 +20,7 @@ typedef struct {
     const char       *host;                     /* names: where it is asked; a master: where others reach it */
     char              address[AT_ADDR_MAX + 1]; /* a master: the same, with a port */
     int               new_cluster;              /* a master that starts the cluster */
+    const char       *api, *api_advertise;      /* a master: for managers, if they were given */
     char             *ca;                       /* the CA's folder */
     const char       *dns, *forward;            /* addresses, separated by commas; or NULL */
     at_settings       from;                     /* what this computer remembers */
@@ -58,6 +60,31 @@ static const char *name_there(const job *j) {
 /* ---- what is asked ---- */
 
 /**
+ * Reads an option that only a master has.
+ * @param j      the job
+ * @param name   the option
+ * @param value  what follows it
+ * @return       nonzero if it was one
+ */
+static int read_master_option(job *j, const char *name, const char *value) {
+    if (strcmp(name, "--address") == 0) {
+        j->host = value;
+        return 1;
+    }
+
+    /* Where it listens for managers, and where they reach it. */
+    if (strcmp(name, "--api") == 0) {
+        j->api = value;
+        return 1;
+    }
+    if (strcmp(name, "--api-advertise") == 0) {
+        j->api_advertise = value;
+        return 1;
+    }
+    return 0;
+}
+
+/**
  * Reads an option. Exits if it is not valid.
  * @param j      the job
  * @param name   the option
@@ -65,15 +92,16 @@ static const char *name_there(const job *j) {
  * @return       1 if it took that as its value, else 0
  */
 static int read_option(job *j, const char *name, const char *value) {
-    static const char *const known[] = { "--new-cluster", "--address", "--dns", "--forward", NULL };
+    static const char *const known[] = { "--new-cluster", "--address", "--api", "--api-advertise", "--dns", "--forward", NULL };
     if (is(j, "master") && strcmp(name, "--new-cluster") == 0) {
         j->new_cluster = 1;
         return 0;
     }
 
-    if (value && strcmp(name, "--address") == 0 && is(j, "master")) {
-        j->host = value;
-    } else if (value && strcmp(name, "--dns") == 0 && is(j, "worker")) {
+    if (value && is(j, "master") && read_master_option(j, name, value)) {
+        return 1;
+    }
+    if (value && strcmp(name, "--dns") == 0 && is(j, "worker")) {
         j->dns = value;
     } else if (value && strcmp(name, "--forward") == 0 && is(j, "names")) {
         j->forward = value;
@@ -105,6 +133,21 @@ static void find_address(job *j) {
     int         has  = port && !strchr(port, ']');
     if (snprintf(j->address, sizeof j->address, "%s%s", j->host, has ? "" : ":7400") >= (int)sizeof j->address) {
         at_misuse(j->help, "\"%s\" is too long for an address", j->host);
+    }
+}
+
+/**
+ * Checks where a new master listens for managers, and where it tells them to
+ * reach it. Each is only what was given: neither comes from the other address,
+ * and giving the second does not change the first. Exits if they do not go
+ * together.
+ * @param j  the job
+ */
+static void check_api(const job *j) {
+    const char *listen = j->api ? j->api : AT_API_LISTEN;
+    const char *why    = at_addr_advertised(listen, j->api_advertise);
+    if (why) {
+        at_misuse(j->help, "managers could not reach this master: %s. Say where it listens with --api, and where they reach it with --api-advertise, such as: --api 0.0.0.0:7401 --api-advertise 10.0.0.1:7401", why);
     }
 }
 
@@ -186,6 +229,7 @@ static void read_args(job *j, const char *part, int argc, char **argv) {
     find_cluster(j);
     if (is(j, "master")) {
         find_address(j);
+        check_api(j);
     }
 }
 
@@ -234,6 +278,14 @@ static void add_master(const job *j, yyjson_mut_doc *doc, yyjson_mut_val *root) 
     yyjson_mut_obj_add_strcpy(doc, root, "listen", listen);
     if (j->host) {
         yyjson_mut_obj_add_str(doc, root, "address", j->address);
+    }
+
+    /* Managers reach it only where it was told: see check_api. */
+    if (j->api) {
+        yyjson_mut_obj_add_str(doc, root, "api", j->api);
+    }
+    if (j->api_advertise) {
+        yyjson_mut_obj_add_str(doc, root, "api_advertise", j->api_advertise);
     }
     yyjson_mut_obj_add_str(doc, root, "journal", "atlas.journal");
     if (j->new_cluster) {
