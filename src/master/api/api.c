@@ -165,6 +165,24 @@ static void on_heartbeat(uv_timer_t *timer) {
 /* ---- what the rest of the master does with a stream's link ---- */
 
 /**
+ * Lists the instances that the cluster's instance came from, from generation
+ * 0 on, and itself last. Their statements were checked before this master
+ * led the instance: a manager trusts this list rather than check them itself.
+ * @param n  set to how many, one more than its generation
+ * @return   the instances, to be freed
+ */
+static uint64_t *instance_history(size_t *n) {
+    const at_chain *chain   = &at_master_cluster()->chain;
+    uint64_t       *history = at_xcalloc(chain->n + 1, sizeof *history);
+    history[0]              = chain->n ? chain->statements[0].previous : at_replica_members(at_master_replica())->cluster;
+    for (uint32_t i = 0; i < chain->n; i++) {
+        history[i + 1] = chain->statements[i].instance;
+    }
+    *n = chain->n + 1;
+    return history;
+}
+
+/**
  * Lets a manager in: its events begin, with which instance of it it is and of
  * which instance of the cluster, and then all there is.
  * @param l      its link
@@ -177,9 +195,12 @@ int at_api_accept(at_link *l, uint64_t epoch) {
         return 0;
     }
 
-    at_line_subscription m = { s->id, l->api.id, epoch, at_net_cluster(at_master_net()), at_replica_members(at_master_replica())->cluster, at_master_cluster()->chain.n };
-    at_buf               b = { 0 };
+    size_t               n;
+    uint64_t            *history = instance_history(&n);
+    at_line_subscription m       = { s->id, l->api.id, epoch, at_net_cluster(at_master_net()), history[n - 1], n - 1, history, n };
+    at_buf               b       = { 0 };
     at_line_subscribed(&b, &m);
+    free(history);
 
     /* It is in before it is told so, as that may fail. */
     l->api.epoch = epoch;

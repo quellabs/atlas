@@ -1,15 +1,14 @@
 /* atlas manager names: lets containers find services by name. It is a manager
  * that only watches the cluster, and answers questions of DNS about it. */
-#include "atlas/session.h"
 #include "cli/programs.h"
 #include "core/util.h"
+#include "manager/client/start.h"
 #include "manager/common.h"
 #include "names/access.h"
 #include "names/names.h"
 #include "names/server.h"
 #include "upgrade/install.h"
 #include "upgrade/keeper.h"
-#include "upgrade/updater.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,12 +19,12 @@
 #define ADDRESSES_MAX 25
 #define REFRESH       10 /* seconds */
 
-static at_net     *net;
-static at_client  *client;
-static const char *id = "names", *tls_dir, *listen_on;
-static at_dns_host server;
-static uint32_t    ttl   = 5;
-static uint64_t    stale = 3600; /* seconds; 0 = forever */
+static at_net      *net;
+static at_upstream *upstream;
+static const char  *id = "names", *tls_dir, *listen_on;
+static at_dns_host  server;
+static uint32_t     ttl   = 5;
+static uint64_t     stale = 3600; /* seconds; 0 = forever */
 
 static at_names names;   /* what we answer with */
 static at_names coming;  /* what the master is telling us after a connect, until that is all */
@@ -79,21 +78,20 @@ static size_t answer(uint8_t out[AT_DNS_ANSWER], const uint8_t *packet, const at
     return at_dns_answer(out, packet, q, AT_DNS_OK, ttl, ips, n);
 }
 
-/* ---- session ---- */
+/* ---- the masters ---- */
 
 /**
- * Called after every connect: asks for the state of the cluster. Until that is
- * complete, we answer with what we knew.
- * @param c    the session with the master
+ * Called after every subscription: the state of the cluster follows. Until
+ * that is complete, we answer with what we knew.
+ * @param u    the connection to the masters
  * @param ctx  not used
  */
-static void on_ready(at_client *c, void *ctx) {
+static void on_ready(at_upstream *u, void *ctx) {
+    (void)u;
     (void)ctx;
-    at_buf empty = { 0 };
     at_log("connected to the master");
     at_keeper_ready();
     at_names_clear(&coming);
-    at_client_send(c, AT_MSG_WATCH, 0, &empty);
 }
 
 /**
@@ -117,18 +115,15 @@ static void use(void) {
 
 /**
  * Handles a message from the master.
- * @param c    the session with the master
+ * @param u    the connection to the masters
  * @param f    the message
  * @param ctx  not used
  */
-static void on_message(at_client *c, const at_frame *f, void *ctx) {
-    (void)ctx;
+static void on_message(at_upstream *u, const at_frame *f, void *ctx) {
     at_names *to = synced ? &names : &coming;
     int       ok = 1;
-    if (at_updater_message(net, c, f) == AT_UPDATER_RESTART) {
-        at_net_stop(net);
-        return;
-    }
+    (void)u;
+    (void)ctx;
 
     if (f->type == AT_MSG_NODE) {
         ok = at_names_got_node(to, f);
@@ -143,19 +138,19 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
 }
 
 /**
- * Called when the connection to the master is lost.
- * @param c       the session with the master
- * @param reason  why, an at_close_reason
- * @param ctx     not used
+ * Called when the connection to the masters is lost.
+ * @param u    the connection to the masters
+ * @param why  what happened
+ * @param ctx  not used
  */
-static void on_down(at_client *c, int reason, void *ctx) {
-    (void)c;
+static void on_down(at_upstream *u, const char *why, void *ctx) {
+    (void)u;
     (void)ctx;
     if (synced) {
         lost_at = uv_now(at_net_loop(net));
     }
     synced = 0;
-    at_manager_lost(reason);
+    at_start_lost(why);
 }
 
 /**
@@ -194,7 +189,7 @@ static const char *const options[] = { "--master", "--tls", "--id", "--listen", 
  */
 static void usage(void) {
     printf("usage: atlas manager names [FOLDER] [options]\n"
-           "       atlas manager names --create-config NAME ADDRESS --forward ADDRESS[,ADDRESS]...\n"
+           "       atlas manager names --create-config NAME ADDRESS --forward ADDRESS[,ADDRESS]... [--master ADDR]\n"
            "The first starts a DNS server, with the settings in FOLDER. Containers of workers that\n"
            "have its address as \"dns\" find a service at the name SERVICE.services.atlas. The\n"
            "second makes such a folder, to copy to the server that has this ADDRESS.\n");
@@ -205,7 +200,7 @@ static void usage(void) {
            "  --ttl SECS        how long programs may remember an answer; default 5\n"
            "  --stale SECS      how long to go on without a master; default 3600, 0 = forever\n"
            "  --id ID           tells them apart; default names\n"
-           "  --master ADDR     may be repeated; default 127.0.0.1:7400\n"
+           "  --master ADDR     the API of a master; default 127.0.0.1:7401\n"
            "  --tls DIR         certificates; default $ATLAS_TLS\n");
 
     exit(0);
@@ -278,12 +273,11 @@ static int read_option(const char *name, const char *value) {
 
 /**
  * Reads the arguments.
- * @param argc     number of arguments
- * @param argv     the arguments
- * @param masters  set to the masters' addresses; has room for argc of them
- * @param o        set to the client's options
+ * @param argc  number of arguments
+ * @param argv  the arguments
+ * @param o     set to the options of the connection
  */
-static void parse_args(int argc, char **argv, const char **masters, at_client_options *o) {
+static void parse_args(int argc, char **argv, at_upstream_options *o) {
     for (int i = 1; i < argc; i += 2) {
         const char *name = argv[i], *value = argv[i + 1];
         if (strcmp(name, "--help") == 0) {
@@ -292,7 +286,7 @@ static void parse_args(int argc, char **argv, const char **masters, at_client_op
         if (value && read_option(name, value)) {
             continue;
         }
-        if (!at_manager_option(name, value, masters, o, &id, &tls_dir)) {
+        if (!at_start_option(name, value, o, &tls_dir)) {
             at_bad_option(HELP, options, name, value);
         }
     }
@@ -306,7 +300,8 @@ static void parse_args(int argc, char **argv, const char **masters, at_client_op
         }
         at_misuse(HELP, "--forward is the address of this server itself");
     }
-    at_manager_options(HELP, o, masters, id);
+    o->id = o->id ? o->id : id;
+    at_start_options(HELP, o);
 }
 
 /**
@@ -330,24 +325,21 @@ static void start_server(void) {
  * @return      the exit status
  */
 int at_names_main(int argc, char **argv) {
-    static const at_client_handlers handlers = { on_ready, on_message, on_down, at_manager_refused };
-    const char                    **masters  = at_xcalloc((size_t)argc + 1, sizeof *masters);
-    at_client_options               o        = { 0 };
-    parse_args(argc, argv, masters, &o);
+    static const at_upstream_handlers handlers = { on_ready, on_message, on_down, at_start_fatal };
+    at_upstream_options               o        = { 0 };
+    parse_args(argc, argv, &o);
     net = at_open_net(tls_dir);
     start_server();
-    client = at_manager_connect(net, &o, &handlers);
+    upstream = at_start_connect(net, &o, &handlers);
 
     at_manager_loop(net, on_tick, on_signal);
 
     at_log("stopping");
     at_dns_stop();
-    at_client_stop(client);
+    at_upstream_stop(upstream);
     at_net_destroy(net);
 
-    at_client_free(client);
     at_names_clear(&names);
     at_names_clear(&coming);
-    free(masters);
-    return at_install_status(at_manager_status());
+    return at_install_status(at_start_status());
 }

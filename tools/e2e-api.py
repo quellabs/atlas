@@ -89,6 +89,9 @@ def tls(addr, manager, worker):
     sub = first.get("subscribed", {})
     print("subscribe:", r.status, sub.get("id"))
     print("masters:", "none" if "masters" not in sub else sub["masters"])
+    history = sub.get("history", [])
+    whole = len(history) == sub.get("generation", -1) + 1 and history[-1:] == [sub.get("instance")]
+    print("history:", "whole" if whole else history, len(history))
     print("ready:", told_everything(r) if r.status == 200 else False)
 
     print("other-id:", post(addr, ctx, {"subscribe": {"id": "someone-else"}}).status)

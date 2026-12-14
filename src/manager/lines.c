@@ -57,6 +57,23 @@ void at_line_start(at_buf *out, const char *id, const char *cluster) {
 }
 
 /**
+ * Adds the instances that a cluster's instance came from, from generation 0
+ * on, and itself last; in hexadecimal, as JSON numbers cannot hold them.
+ * @param doc      the JSON
+ * @param o        where to add them
+ * @param history  the instances
+ * @param n        how many
+ */
+static void add_history(yyjson_mut_doc *doc, yyjson_mut_val *o, const uint64_t *history, size_t n) {
+    yyjson_mut_val *list = yyjson_mut_obj_add_arr(doc, o, "history");
+    for (size_t i = 0; i < n; i++) {
+        char hex[17];
+        snprintf(hex, sizeof hex, "%016llx", (unsigned long long)history[i]);
+        yyjson_mut_arr_add_strcpy(doc, list, hex);
+    }
+}
+
+/**
  * Says that a manager has subscribed through the HTTP API, as which instance,
  * and of which instance of the cluster. Everything about the cluster follows.
  * The cluster's instance is in hexadecimal, as JSON numbers cannot hold it.
@@ -75,6 +92,7 @@ void at_line_subscribed(at_buf *out, const at_line_subscription *s) {
     yyjson_mut_obj_add_str(doc, o, "cluster", s->cluster);
     yyjson_mut_obj_add_strcpy(doc, o, "instance", instance);
     yyjson_mut_obj_add_uint(doc, o, "generation", s->generation);
+    add_history(doc, o, s->history, s->nhistory);
     add_line(out, doc);
 }
 
@@ -179,9 +197,8 @@ void at_line_node(at_buf *out, const at_node_info *n) {
 static void add_ports(yyjson_mut_doc *doc, yyjson_mut_val *o, const at_task_info *t) {
     yyjson_mut_val *list = yyjson_mut_obj_add_arr(doc, o, "ports");
     for (uint32_t i = 0; i < t->nports; i++) {
-        const at_port *p = &t->ports[i];
-        char           text[32];
-        snprintf(text, sizeof text, "%u:%u%s%s", (unsigned)p->host, (unsigned)p->container, p->protocol == AT_UDP ? "/udp" : "", p->local ? "/local" : "");
+        char text[AT_PORT_TEXT];
+        at_json_port_text(&t->ports[i], text);
         yyjson_mut_arr_add_strcpy(doc, list, text);
     }
 }

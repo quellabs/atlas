@@ -47,7 +47,7 @@ END
     eval "worker$1=$!"
 }
 start_services() {
-    (cd "$dir" && exec "$bin/atlas" manager supervisor --master $ATLAS_MASTER --tls services --no-web --services services.json 2>>services.log) &
+    (cd "$dir" && exec "$bin/atlas" manager supervisor --master $api1 --tls services --no-web --services services.json 2>>services.log) &
     services=$!
 }
 # Describes a service that stops quickly when asked to.
@@ -135,6 +135,7 @@ check "nor a manager without a certificate" grep -q "^nocert: refused" api.out
 check "a master's certificate is not checked by its address" grep -q "^address-name: refused" api.out
 check "a manager subscribes, as its certificate says" grep -q "^subscribe: 200 apitest" api.out
 check "it is told no list of masters" grep -q "^masters: none" api.out
+check "but the instances that the cluster has been, up to this one" grep -q "^history: whole 1" api.out
 check "and then that it has been told everything" grep -q "^ready: True" api.out
 check "it cannot say that it is another" grep -q "^other-id: 403" api.out
 check "a call names its stream" grep -q "^call: 202" api.out
@@ -476,8 +477,8 @@ start_worker() {
     "$bin/atlas" worker --master $first --master $second --master $third --tls e2e-$1 --name e2e-$1 --cpu 1 --memory 512m --keep 4 --address 10.9.0.$1 $(volumes $1) 2>>"$dir/worker$1.log" &
     eval "worker$1=$!"
 }
-start_services() {
-    (cd "$dir" && exec "$bin/atlas" manager supervisor --master $first --master $second --master $third --tls services --no-web --services services.json 2>>services.log) &
+start_services() { # the API of the master it enters at; m1's if not given
+    (cd "$dir" && exec "$bin/atlas" manager supervisor --master ${1:-$api1} --tls services --no-web --services services.json 2>>services.log) &
     services=$!
 }
 service 2 $image one
@@ -497,7 +498,7 @@ END
 ask() { $python ask.py $1 2>&1 | tr -d '\r'; }
 admin manager names --create-config names 127.0.0.1:17753 --forward 127.0.0.1:17754 >/dev/null
 start_names() { # more options
-    "$bin/atlas" manager names --master $first --master $second --master $third --tls names --listen 127.0.0.1:17753 --forward 127.0.0.1:17754 "$@" 2>>"$dir/names.log" &
+    "$bin/atlas" manager names --master $api1 --tls names --listen 127.0.0.1:17753 --forward 127.0.0.1:17754 "$@" 2>>"$dir/names.log" &
     names=$!
 }
 start_names
@@ -565,7 +566,13 @@ check "without the CA no folders are made" within 1 "does not have the CA of the
 check "a cluster that is not known cannot be made current" within 0 "does not know the cluster staging" person connect staging
 check "naming a master means another cluster" within 1 "takes --tls" person --master 192.0.2.1:7700 nodes
 
-old=$(leader)
+# A manager enters the cluster at the one master it was given: here the leader.
+# When that one is gone, the other masters elect a leader, and the workers and
+# people find it. The manager does not: it waits for its own master.
+old=$(leader); eval "boot=\$api$old"
+kill $services; wait $services 2>/dev/null
+start_services $boot
+check "a supervisor enters at the leader" within 10 "connected to the master" sh -c "tail -n 1 '$dir/services.log'"
 kill_master $old
 check "another one takes over" within 10 "^m[^$old] .* leader" atlas --master $all masters
 check "the workers find it" within 12 "e2e-1 +up" atlas --master $all nodes
@@ -575,12 +582,14 @@ export ATLAS_MASTER=$all
 check "and nothing has happened to the service" within 2 "copies: 2" copies
 check "it accepts claims" within 1 "cli/f on e2e-1: running" atlas run --name f --node e2e-1 $image sleep 600
 docker kill $(containers | grep T-web | head -n 1) >/dev/null
-check "a copy that dies is replaced" within 25 "copies: 2" copies
-sleep 12
-check "no node was lost in between" [ -z "$(atlas nodes | grep -E "lost|down")" ]
-
+check "the supervisor knows it has lost its master" within 5 "lost the master at $boot" cat "$dir/services.log"
+sleep 15
+check "and does not look for another one" [ "$(copies)" = "copies: 1" ]
 restart_master $old
 check "the old one returns" within 10 "^m$old .* up +yes" atlas masters
+check "and the supervisor with it: a copy that died is replaced" within 25 "copies: 2" copies
+sleep 12
+check "no node was lost in between" [ -z "$(atlas nodes | grep -E "lost|down")" ]
 old=$(leader)
 kill_master $old
 check "and can be needed at once" within 15 "cli/f .* running" atlas tasks
@@ -601,7 +610,7 @@ check "three again" within 15 "^m$old .* up +yes" atlas masters
 # The services move into the cluster.
 kill -9 $services
 standby() { # number
-    "$bin/atlas" manager supervisor --master $first --master $second --master $third --tls services --web 127.0.0.1:1778$1 --standby 2>>"$dir/standby$1.log" &
+    "$bin/atlas" manager supervisor --master $api1 --tls services --web 127.0.0.1:1778$1 --standby 2>>"$dir/standby$1.log" &
     eval "s$1=$!"
 }
 standby 1
@@ -897,6 +906,7 @@ check "and a person follows it" within 1 "e2e-1 +up" person nodes
 check "both" within 30 "e2e-2 +up" atlas nodes
 check "claims wait while it recovers" within 0 "being recovered" atlas run --name refused --memory 16m $image true
 check "until the admin says it is done" within 0 "claims are accepted again" admin recover --done
+check "the supervisor follows the instance that the recovery made" within 15 "the masters lead instance .* which a recovery made from" cat "$dir/standby1.log" "$dir/standby2.log"
 check "the supervisor waited for that, and was told" within 5 "the cluster is recovered: claims are accepted again" cat "$dir/standby1.log" "$dir/standby2.log"
 check "without claiming meanwhile" [ "$(cat "$dir/standby1.log" "$dir/standby2.log" | grep -c 'starting web')" -lt 100 ] # in all, also before
 check "the new masters have the blocks" within 0 "^eve +blocked" atlas cert blocked

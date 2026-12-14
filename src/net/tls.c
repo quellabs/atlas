@@ -393,21 +393,44 @@ static int on_receive(void *ctx, unsigned char *buf, size_t size) {
  * Starts a session.
  * @param t       the certificates, which must outlive it
  * @param server  nonzero for the end that accepted the connection
+ * @param name    for a client, the name that the server's certificate must
+ *                have; or NULL
  * @return        the session, or NULL
  */
-at_tls_session *at_tls_open(at_tls *t, int server) {
+static at_tls_session *open_session(at_tls *t, int server, const char *name) {
     at_tls_session *s = at_xcalloc(1, sizeof *s);
     mbedtls_ssl_init(&s->ssl);
     s->page = t->page;
 
-    /* There is no host name to check: what matters is the role, which the
-     * session layer looks at. mbedTLS wants to be told so. */
-    if (mbedtls_ssl_setup(&s->ssl, server ? &t->server : &t->client) != 0 || (!server && mbedtls_ssl_set_hostname(&s->ssl, NULL) != 0)) {
+    /* A client that checks no name says so: mbedTLS wants to be told. */
+    if (mbedtls_ssl_setup(&s->ssl, server ? &t->server : &t->client) != 0 || (!server && mbedtls_ssl_set_hostname(&s->ssl, name) != 0)) {
         at_tls_close(s);
         return NULL;
     }
     mbedtls_ssl_set_bio(&s->ssl, s, on_send, on_receive, NULL);
     return s;
+}
+
+/**
+ * Starts a session of the session layer. There is no host name to check: what
+ * matters is the role, which the session layer looks at.
+ * @param t       the certificates, which must outlive it
+ * @param server  nonzero for the end that accepted the connection
+ * @return        the session, or NULL
+ */
+at_tls_session *at_tls_open(at_tls *t, int server) {
+    return open_session(t, server, NULL);
+}
+
+/**
+ * Starts the session of a client that checks the server's certificate by its
+ * name, as HTTPS does: a manager that connects to a master's API.
+ * @param t     the certificates, which must outlive it
+ * @param name  the name, such as AT_MASTER_NAME
+ * @return      the session, or NULL
+ */
+at_tls_session *at_tls_open_to(at_tls *t, const char *name) {
+    return open_session(t, 0, name);
 }
 
 /**

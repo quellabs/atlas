@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <uv.h>
 #include <yyjson.h>
 
 /* What to make. */
@@ -23,6 +24,7 @@ typedef struct {
     const char       *api, *api_advertise;      /* a master: for managers, if they were given */
     char             *ca;                       /* the CA's folder */
     const char       *dns, *forward;            /* addresses, separated by commas; or NULL */
+    const char       *master;                   /* the supervisor and names: a master's API, or NULL */
     at_settings       from;                     /* what this computer remembers */
     at_known_cluster *cluster;                  /* the current one, of which it is */
     char            **program;                  /* a manager of your own: what to start, or NULL */
@@ -85,6 +87,20 @@ static int read_master_option(job *j, const char *name, const char *value) {
 }
 
 /**
+ * Reads where the supervisor or names reaches a master's API. Exits if that
+ * is not an address.
+ * @param j      the job
+ * @param value  the address
+ */
+static void read_api(job *j, const char *value) {
+    struct sockaddr_storage sa;
+    if (at_addr_parse(value, &sa) != AT_OK) {
+        at_misuse(j->help, "--master is the address of a master's API, such as 10.0.0.1:7401");
+    }
+    j->master = value;
+}
+
+/**
  * Reads an option. Exits if it is not valid.
  * @param j      the job
  * @param name   the option
@@ -92,7 +108,7 @@ static int read_master_option(job *j, const char *name, const char *value) {
  * @return       1 if it took that as its value, else 0
  */
 static int read_option(job *j, const char *name, const char *value) {
-    static const char *const known[] = { "--new-cluster", "--address", "--api", "--api-advertise", "--dns", "--forward", NULL };
+    static const char *const known[] = { "--new-cluster", "--address", "--api", "--api-advertise", "--dns", "--forward", "--master", NULL };
     if (is(j, "master") && strcmp(name, "--new-cluster") == 0) {
         j->new_cluster = 1;
         return 0;
@@ -101,6 +117,11 @@ static int read_option(job *j, const char *name, const char *value) {
     if (value && is(j, "master") && read_master_option(j, name, value)) {
         return 1;
     }
+    if (value && strcmp(name, "--master") == 0 && (is(j, "supervisor") || is(j, "names"))) {
+        read_api(j, value);
+        return 1;
+    }
+
     if (value && strcmp(name, "--dns") == 0 && is(j, "worker")) {
         j->dns = value;
     } else if (value && strcmp(name, "--forward") == 0 && is(j, "names")) {
@@ -312,6 +333,29 @@ static void add_list(yyjson_mut_doc *doc, yyjson_mut_val *root, const char *key,
 }
 
 /**
+ * Writes where the part connects to the masters. The supervisor and names use
+ * one master's API, and only one that they were given: without it, they use
+ * the one on their own machine. The others use the masters that this
+ * computer knows.
+ * @param j     the job
+ * @param doc   the settings
+ * @param root  their object
+ */
+static void add_masters(const job *j, yyjson_mut_doc *doc, yyjson_mut_val *root) {
+    if (is(j, "supervisor") || is(j, "names")) {
+        if (j->master) {
+            yyjson_mut_obj_add_str(doc, root, "master", j->master);
+        }
+        return;
+    }
+
+    yyjson_mut_val *list = j->cluster->nmasters ? yyjson_mut_obj_add_arr(doc, root, "masters") : NULL;
+    for (size_t i = 0; i < j->cluster->nmasters; i++) {
+        yyjson_mut_arr_add_str(doc, list, j->cluster->masters[i]);
+    }
+}
+
+/**
  * Writes the settings.
  * @param j  the job
  */
@@ -325,13 +369,7 @@ static void write_settings(const job *j) {
         add_master(j, doc, root);
     }
 
-    /* The masters to connect to, as this computer knows them. */
-    if (j->cluster->nmasters) {
-        yyjson_mut_val *list = yyjson_mut_obj_add_arr(doc, root, "masters");
-        for (size_t i = 0; i < j->cluster->nmasters; i++) {
-            yyjson_mut_arr_add_str(doc, list, j->cluster->masters[i]);
-        }
-    }
+    add_masters(j, doc, root);
 
     if (is(j, "worker")) {
         yyjson_mut_obj_add_obj(doc, root, "volumes"); /* to be filled in */

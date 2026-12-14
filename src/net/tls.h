@@ -27,6 +27,7 @@ int at_tls_signed(at_tls *t, const uint8_t hash[32], const uint8_t *signature, s
 int at_tls_check_signer(at_tls *t, const uint8_t *der, size_t len, const uint8_t hash[32], const uint8_t *signature, size_t sig_len, at_signer *who);
 
 at_tls_session *at_tls_open(at_tls *t, int server);
+at_tls_session *at_tls_open_to(at_tls *t, const char *name);
 void            at_tls_close(at_tls_session *s);
 
 void     at_tls_feed(at_tls_session *s, const uint8_t *data, size_t n);

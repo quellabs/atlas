@@ -207,6 +207,14 @@ worker, or outside the cluster.
 That is all a manager knows of the masters. It keeps no list of them, and is not told one: the
 leader's address comes with each redirect.
 
+The supervisor and the names manager take that address as `--master ADDR`, or as `"master"` in their
+folder's `config.json`. Without it they use `127.0.0.1:7401`: a master on the same machine. Their folder
+gets an address only when one is given:
+
+```
+atlas manager supervisor --create-config services --master 10.0.0.1:7401
+```
+
 The price is on purpose: while the master at that address is down, the manager cannot connect
 again, even if the other masters still have a quorum and a leader. Its containers keep running
 meanwhile. Each deployment chooses what it needs:
@@ -281,7 +289,8 @@ the certificate of one that may come back: blocks last through a recovery.
 ## After a recovery
 
 Start the new master at an address that the parts know, if you can: then no address has to change. At a
-new address, run `atlas connect NEW prod`, and put the new address in the `masters` of each part's folder. The
+new address, run `atlas connect NEW prod`, and put the new address in the `masters` of each part's folder, or
+in the `master` of the supervisor and the names manager. The
 instance is checked as always: a new address lets no master skip that. The parts and the `atlas`
 command accept the new instance by themselves, as the CA signed that it follows theirs; see
 [recovery](recovery.md). Only a part that belongs to an instance off that chain refuses it, and has to
@@ -326,7 +335,7 @@ masters they mean with `--master`, or `ATLAS_MASTER`.
 | The admin's computer | `ca-prod` for each cluster, where `atlas init` made it. In `.atlas`: which cluster is current; for each, where its masters are, a copy of the admin's certificate, and `cluster.json` |
 | A master | Its folder, its journal (the members, with the address and the API address of each, and the state), and `cluster.json` |
 | A worker | Its folder, and `cluster.json`: see [recovery.md](recovery.md#what-workers-and-managers-keep) |
-| A manager with a folder | The same, without `from` |
+| A manager with a folder | Its folder, and `cluster.json` with the instance and the generation it accepted last |
 
 ## Left out on purpose
 

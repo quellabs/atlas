@@ -27,7 +27,8 @@ static const struct {
     { "name",          "--name",          "mw",    TEXT   },
     { "id",            "--id",            "son",   TEXT   },
     { "tls",           "--tls",           "mwson", PATH   },
-    { "masters",       "--master",        "mwson", LIST   },
+    { "masters",       "--master",        "mwo",   LIST   },
+    { "master",        "--master",        "sn",    TEXT   }, /* the API of one */
     { "listen",        "--listen",        "mn",    TEXT   },
     { "address",       "--address",       "mw",    TEXT   },
     { "api",           "--api",           "m",     TEXT   },

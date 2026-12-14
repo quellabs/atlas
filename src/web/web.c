@@ -178,7 +178,7 @@ static const char *why_fixed(void) {
 static void save(at_http_request *r, const char *text, size_t len) {
     at_document m = { host.id, (const uint8_t *)text, (uint32_t)len };
     at_buf      b = { 0 };
-    if (at_encode_document(&b, &m) != AT_OK || at_client_send(host.client, AT_MSG_DOCUMENT_SET, 0, &b) != AT_OK) {
+    if (at_encode_document(&b, &m) != AT_OK || at_upstream_send(host.upstream, AT_MSG_DOCUMENT_SET, 0, &b) != AT_OK) {
         refuse(r, 503, "The masters cannot be reached.");
     } else {
         /* It is saved once the masters have it, see at_web_saved. */
@@ -307,7 +307,7 @@ static void ask_log(void) {
     at_buf b   = { 0 };
     logs_since = now_ms();
     if (nlogs && at_encode_log_request(&b, &m) == AT_OK) {
-        at_client_send(host.client, AT_MSG_LOGS, 0, &b);
+        at_upstream_send(host.upstream, AT_MSG_LOGS, 0, &b);
     }
     at_buf_free(&b);
 }
@@ -496,7 +496,7 @@ static void handle_post(at_http_request *r, const char *token) {
  */
 static void handle_spare(at_http_request *r) {
     static const char text[] = "This supervisor is a spare. Open the page of the one that is working.\n";
-    const char       *other  = at_client_other(host.client);
+    const char       *other  = at_upstream_other(host.upstream);
     if (strncmp(r->url, "/api/", 5) == 0) { /* a page that was opened before */
         refuse(r, 503, "Another supervisor has taken over. Reload this page.");
         return;
@@ -549,7 +549,7 @@ static void on_request(at_http_request *r) {
     char token[AT_TOKEN_LEN + 1];
     int  get = strcmp(r->method, "GET") == 0;
     find_token(r, token);
-    if (at_client_waiting(host.client)) {
+    if (at_upstream_waiting(host.upstream)) {
         handle_spare(r);
         return;
     }

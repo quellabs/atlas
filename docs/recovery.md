@@ -80,9 +80,10 @@ The file is written as a new file, flushed to disk, renamed over the old one, an
 flushed too (on Windows, where that cannot be done, the rename is made durable with a flag). Only then
 does the worker go on. Otherwise a power cut could undo what the protocol relies on.
 
-The supervisor, the names manager and `atlas manager` keep the same file in their folders, without
-`from`. A manager that speaks the protocol itself gets the same in `WELCOME`, and should keep it too;
-nothing forces it. The `atlas` command remembers the instance of each cluster in its settings, and only
+`atlas manager` keeps the same file in its folder, without `from`. The supervisor and the names manager
+use the masters' API, and keep only `instance` and `generation`: see
+[managers that use the API](#managers-that-use-the-api). A manager of one's own gets the same in
+`subscribed`, and should keep it too; nothing forces it. The `atlas` command remembers the instance of each cluster in its settings, and only
 warns.
 
 ## Accepting a master
@@ -111,6 +112,28 @@ by every worker that has joined the new one: it cannot make a statement.
 
 A new cluster, made with `--new-cluster`, has generation 0 and no chain. A worker that already has an instance
 refuses it. That also catches a master whose folder was made with `--new-cluster` again by accident.
+
+### Managers that use the API
+
+A manager that subscribes through the API is told, in `subscribed`, the master's `instance`, its
+`generation`, and its `history`: the instance of each generation, from 0 to this one, so that the last
+is the instance itself. The masters checked the statements that make that history; the manager trusts
+it, as it trusts the master that its certificate shows to be one. It decides:
+
+| The manager has | The master has | |
+|---|---|---|
+| Nothing | A history of `generation` + 1 instances that ends with its own | Accept it, and keep it |
+| Instance N, generation g | Instance N, generation g or higher | Accept it |
+| Instance N, generation g | Instance N, a lower generation | Refuse it |
+| Instance N, generation g | Another instance, of a higher generation, whose history has N at g | Accept it, and keep it |
+| Anything else | | Refuse it |
+
+A higher generation alone is not enough: the history has to show that the master's instance was made
+from the manager's own, by recoveries. A history that does not hold together is refused as well.
+
+Refusing means: the manager logs why, and tries again at the address in its settings. It does not
+stop. To let it join another instance, remove `cluster.json` from its folder while it is stopped, or
+run it with `--leave`. A manager without a folder keeps the instance only while it runs.
 
 ### Moving a worker to another cluster
 

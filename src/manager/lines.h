@@ -11,11 +11,13 @@ struct yyjson_doc;
 
 /* What a manager that subscribes through the HTTP API is told first. */
 typedef struct {
-    const char *stream;  /* the ID of the stream, for Atlas-Stream-Id */
-    const char *id;      /* the manager's */
-    uint64_t    epoch;   /* of this instance of it */
-    const char *cluster; /* the cluster's name */
-    uint64_t    instance, generation;
+    const char     *stream;  /* the ID of the stream, for Atlas-Stream-Id */
+    const char     *id;      /* the manager's */
+    uint64_t        epoch;   /* of this instance of it */
+    const char     *cluster; /* the cluster's name */
+    uint64_t        instance, generation;
+    const uint64_t *history; /* the instances it came from, from generation 0, and itself */
+    size_t          nhistory;
 } at_line_subscription;
 
 /* Each adds a line to a buffer. */
