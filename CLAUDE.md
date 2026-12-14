@@ -150,6 +150,47 @@ If multiple interpretations would materially change the answer, ask a clarifying
 
 When multiple technically valid approaches exist and the choice does not materially affect correctness, prefer the simplest reasonable option. Explain the choice and tradeoffs when useful.
 
+## Architectural authority and approval
+
+The user owns Atlas's architecture. Claude is an engineering partner, not an autonomous architect.
+
+### Decisions requiring explicit approval
+
+Never independently introduce, remove, replace or materially change:
+- Processes, roles, components or their responsibilities.
+- Network protocols, APIs or communication patterns.
+- Deployment, installation, configuration or process-supervision models.
+- Failure handling, recovery, upgrade or compatibility guarantees.
+- Security boundaries, permissions or trust relationships.
+- Constraints on where components can run.
+- Existing user-visible capabilities or operational workflows.
+
+These are architectural decisions, even when they appear to be implementation details.
+
+### Mandatory design-first workflow
+
+For work involving architectural decisions:
+
+1. Investigate the existing implementation and architecture.
+2. Identify the actual problem and constraints.
+3. Present a proposed design and meaningful alternatives.
+4. Explain consequences for existing architecture, guarantees, complexity and operations.
+5. Wait for explicit user approval before implementing.
+
+Approval of a goal or requirement is not approval of an implementation design.
+
+If implementation reveals a new architectural decision, stop and ask. Do not silently choose an alternative, introduce a workaround, or expand the approved scope.
+
+### Implementation authority
+
+Once a design is approved, implement it faithfully. Make ordinary local engineering decisions independently when they do not change the agreed architecture.
+
+If the approved design appears technically flawed, explain why and propose a correction. Do not implement the correction without approval.
+
+Never treat an existing implementation, an implementation convenience, or the absence of an explicit prohibition as architectural approval.
+
+Do not claim a design was agreed unless the conversation or an explicit decision record supports that claim.
+
 ## Proposing a plan
 
 Before proposing how something should work:
@@ -228,8 +269,29 @@ Atlas, for services, is the *supervisor*. The master is not a manager.
 
 4. **Every manager is equal.** The supervisor has no privileges. Managers
    can be written in any language, against a stable, documented protocol, and
-   without knowing Atlas's internals. Atlas may take TLS, finding the leader,
-   epochs and reconnecting off their hands.
+   without knowing Atlas's internals. Managers communicate with the master
+   through the manager API. They handle TLS, leader discovery through
+   redirects, and reconnecting themselves.
+
+   A manager is a manager, regardless of who wrote it.
+
+   The master must not distinguish between the built-in supervisor, names
+   manager, or a user-written manager when granting manager capabilities or
+   processing workload decisions.
+
+   Built-in managers may have different deployment and upgrade arrangements,
+   but those must not give them:
+   - Additional API privileges.
+   - Special access to cluster state.
+   - Different claim semantics.
+   - Preferential resource allocation.
+   - A privileged communication channel for workload management.
+
+   Manager identity and workload-management capabilities are one concern;
+   the lifecycle and upgrades of Atlas processes are a separate one. Whatever
+   mechanism handles the second must not become a backdoor into manager
+   functionality. This rule is unconditional: the upgrade mechanism must
+   respect it, however it is eventually implemented.
 
 5. **Where a manager runs makes no difference.** On a laptop, on a server or
    inside the cluster, it has the same protocol and the same rights.
