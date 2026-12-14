@@ -123,8 +123,24 @@ start_master; start_worker 1; start_worker 2
 check "both nodes connect" within 15 "e2e-1 +up" atlas nodes
 check "both nodes connect (2)" within 15 "e2e-2 +up" atlas nodes
 
-# A manager of one's own: the example, which runs jobs.
+# The manager API, over TLS. The test's manager checks a master's certificate
+# as every manager does: by the cluster's CA and the name atlas-master.
 python=$(command -v python >/dev/null && echo python || echo python3)
+cp "${script%/*}/e2e-api.py" .
+api_call() { $python e2e-api.py "$@" 2>&1 | tr -d '\r'; }
+admin manager --create-config apitest >/dev/null
+api_call tls $api1 apitest e2e-1 >api.out
+check "the manager API takes no plain HTTP" grep -q "^plain: refused" api.out
+check "nor a manager without a certificate" grep -q "^nocert: refused" api.out
+check "a master's certificate is not checked by its address" grep -q "^address-name: refused" api.out
+check "a manager subscribes, as its certificate says" grep -q "^subscribe: 200 apitest" api.out
+check "it is told no list of masters" grep -q "^masters: none" api.out
+check "and then that it has been told everything" grep -q "^ready: True" api.out
+check "it cannot say that it is another" grep -q "^other-id: 403" api.out
+check "a call names its stream" grep -q "^call: 202" api.out
+check "a worker's certificate does not make a manager" grep -q "^worker: 403" api.out
+
+# A manager of one's own: the example, which runs jobs.
 examples=${script%/*}/../examples
 admin manager --create-config batch -- $python batch.py jobs.json results.txt >/dev/null
 cp "$examples/batch.py" batch/
@@ -515,6 +531,13 @@ check "a third too" within 10 "^m3 .* up +yes" atlas masters
 check "each master has an API address of its own" within 0 "^m1 +$first +$api1 " atlas masters
 check "the second" within 0 "^m2 +$second +$api2 " atlas masters
 check "the third" within 0 "^m3 +$third +$api3 " atlas masters
+lead=$(leader); eval "lead_api=\$api$lead"
+check "the leader takes managers itself" within 5 "^leads" api_call probe $lead_api apitest
+for i in 1 2 3; do
+    [ $i = $lead ] && continue
+    eval "addr=\$api$i"
+    check "master $i sends managers to the leader" within 5 "^307 https://$lead_api/api/v1/manager" api_call probe $addr apitest
+done
 follower=$(for i in 1 2 3; do [ $i = "$(leader)" ] || echo $i; done | head -n 1)
 kill_master $follower
 eval "api$follower=127.0.0.1:1772$follower"
@@ -774,6 +797,13 @@ check "then unblock oneself" within 0 "me is not blocked any more" atlas cert un
 check "and block oneself again" within 0 "me is blocked, except for" atlas cert block me
 check "what is not blocked stays so" within 0 "it was not blocked" atlas cert unblock e2e-2
 
+# That of a manager that uses the API, while its stream is open.
+$python e2e-api.py hold $api1 apitest 30 >api-hold.out 2>&1 & # not through tr, which would hold the lines back
+check "a manager subscribes" within 10 '"subscribed"' cat api-hold.out
+check "its certificate is blocked" within 0 "apitest is blocked.* 1 disconnected" atlas cert block apitest
+check "which ends its stream, saying why" within 5 "this certificate has been blocked" cat api-hold.out
+check "and keeps it out" within 0 "^status: 403" api_call hold $api1 apitest 1
+
 # That of a worker.
 before=$(containers | sort)
 check "a worker is blocked" within 0 "e2e-2 is blocked.* 1 disconnected" atlas cert block e2e-2
@@ -859,7 +889,8 @@ start_worker 1
 check "a master that no master leads hears the workers" within 30 "e2e-2 +instance" admin recover $first </dev/null
 check "all of them" within 10 "e2e-1 +instance" admin recover $first </dev/null
 check "and nothing is done without an answer" within 0 "Nothing was done" admin recover $first </dev/null
-check "the blocks that workers kept are not lost" within 0 "Blocked:.* eve" admin recover $first </dev/null
+admin recover $first </dev/null >recover.out # kept, to see what it was if this fails
+check "the blocks that workers kept are not lost" grep -q "Blocked:.* eve" recover.out
 check "the CA's key makes it lead a new instance" within 0 "leads instance .* generation 1" admin recover $first --yes </dev/null
 check "a new master finds the nodes" within 30 "e2e-1 +up" atlas nodes
 check "and a person follows it" within 1 "e2e-1 +up" person nodes

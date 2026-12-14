@@ -127,6 +127,9 @@ add_executable(atlas
   src/master/state/journal.c
   src/master/recovery/census.c
   src/master/security/logins.c
+  src/master/api/api.c
+  src/master/api/calls.c
+  src/master/api/events.c
   src/master/main.c
   src/master/master.c
   src/master/members/members.c
@@ -180,6 +183,7 @@ foreach(name test_block test_census test_cluster test_config test_frame test_ins
 endforeach()
 
 target_sources(test_census PRIVATE src/master/recovery/census.c)
+target_link_libraries(test_tls PRIVATE mbedx509 mbedtls)
 target_sources(test_journal PRIVATE src/master/state/journal.c)
 target_sources(test_logins PRIVATE src/cli/files.c src/master/security/logins.c src/worker/docker/login.c)
 target_link_libraries(test_logins PRIVATE yyjson)

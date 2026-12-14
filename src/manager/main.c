@@ -181,17 +181,6 @@ static void resend_claims(void) {
 }
 
 /**
- * Finds the task that an answer is about.
- * @param r      the answer
- * @param claim  what it answers
- * @return       the task's ID, or NULL if it is not about one in particular
- */
-static const char *task_in(const at_claim_result *r, const at_claim *claim) {
-    int one = r->code != AT_CLAIM_ACCEPTED && r->code != AT_CLAIM_CONDITION && r->code != AT_CLAIM_FENCED && r->code != AT_CLAIM_UNSEEN && r->code != AT_CLAIM_RECOVERING;
-    return one && r->index < claim->nplacements ? claim->placements[r->index].task.id : NULL;
-}
-
-/**
  * Tells the program what became of one of its claims, and forgets the claim.
  * @param i  the claim's number
  * @param r  the answer
@@ -201,7 +190,7 @@ static void tell_answer(size_t i, const at_claim_result *r) {
     at_claim claim;
     at_buf   b = { 0 };
     if (at_decode_claim(&arena, claims[i].message.data, claims[i].message.len, &claim) == AT_OK) {
-        at_line_claim(&b, claims[i].id, at_claim_reason(r->code), task_in(r, &claim), r->message);
+        at_line_claim(&b, claims[i].id, at_claim_reason(r->code), at_claim_task(r, &claim), r->message);
         tell_program(b);
     }
     at_arena_free(&arena);

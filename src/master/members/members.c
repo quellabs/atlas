@@ -168,7 +168,7 @@ static void consider_join(at_peer *p, const at_frame *f) {
         return;
     }
     if (!at_master_leading()) {
-        at_peers_to_leader(p);
+        at_peers_to_leader(at_peer_data(p));
         at_arena_free(&arena);
         return;
     }
@@ -346,10 +346,10 @@ void at_members_lead(int leading, void *ctx) {
         return;
     }
 
-    for (const at_link *l = at_peers_first(); l; l = l->next) {
+    for (at_link *l = at_peers_first(); l; l = l->next) {
         if (l->role == AT_ROLE_MASTER) {
             continue;
         }
-        at_peers_to_leader(l->peer);
+        at_peers_to_leader(l);
     }
 }

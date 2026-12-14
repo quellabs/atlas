@@ -189,17 +189,56 @@ what it is.
 A manager joins by subscribing through a master's API address, and gets an epoch: see
 [managers](managers.md). It talks HTTP with the master directly, with no Atlas program in between, and
 does for itself what that takes: TLS with its own certificate, following a master that does not lead
-to the leader, and connecting again when the connection is gone. So its settings list API addresses,
-not the masters' own addresses.
+to the leader, and connecting again when the connection is gone.
+
+### Where a manager connects
+
+A manager has one master's API address in its settings: where it enters the cluster. That master
+need not be on the same machine; a manager can run anywhere, on a laptop, on a machine with only a
+worker, or outside the cluster.
+
+1. The manager connects to that address.
+2. If that master leads, the manager subscribes there.
+3. If it does not, it answers `307 Temporary Redirect`, with the leader's API address in `Location`.
+4. The manager follows that, and from then on talks with the leader directly.
+5. When the leader changes or the connection is gone, the manager starts again at the address in its
+   settings, and follows the redirect again.
+
+That is all a manager knows of the masters. It keeps no list of them, and is not told one: the
+leader's address comes with each redirect.
+
+The price is on purpose: while the master at that address is down, the manager cannot connect
+again, even if the other masters still have a quorum and a leader. Its containers keep running
+meanwhile. Each deployment chooses what it needs:
+
+- Give the manager the address of any master, and accept that it waits while that master is down.
+- Or run another master of the same cluster on the manager's machine, and give the manager that
+  one's address, on this machine only. It is reached as long as the machine runs, and sends the
+  manager to whichever master leads. It is a master like the others, which joins the cluster as
+  any master does: not a separate service, and nothing that Atlas requires.
+
+This is about the whole cluster, not about managers: an additional master is a full voting member of
+the cluster, and so changes its quorum. A cluster of four masters needs three votes for a majority,
+and can do without only one master; one of five also needs three, and can do without two. Weigh that
+against the cluster's availability before adding a master only to give a manager a reliable
+connection.
+
+A master's certificate does not name its addresses, which may change. Every master's certificate, in
+every cluster, has the name `atlas-master`, and a manager checks it against that name and the
+cluster's CA (`ca.pem`), whichever address it connects to. That is the same check as any HTTPS
+client's, with the name given rather than taken from the address: `server_hostname` in Python,
+`ServerName` in Go, `--connect-to` in curl. The CA is what tells clusters apart: a master of another
+cluster has the same name, but not a certificate of this CA.
 
 ## Finding the masters
 
-The addresses in a part's folder are only where it starts to look. Once a master has passed the
-[check of the instance](recovery.md#accepting-a-master), the part keeps the list of masters that the
-cluster has in its `cluster.json`, and uses that from then on, with the addresses in its folder as
-well. A master sends the list with `WELCOME`, and again whenever it changes. The list has both
-addresses of each master: a part uses the one that it needs, and a changed API address reaches
-everyone in the same way as a new master does.
+For workers and the `atlas` command, the addresses in their folder are only where they start to look.
+Once a master has passed the [check of the instance](recovery.md#accepting-a-master), such a part
+keeps the list of masters that the cluster has in its `cluster.json`, and uses that from then on, with
+the addresses in its folder as well. A master sends the list with `WELCOME`, and again whenever it
+changes. The list has both addresses of each master, so that `atlas masters` can show them.
+
+Managers keep no such list: see [where a manager connects](#where-a-manager-connects).
 
 A new list replaces the old one; addresses of masters that are gone are dropped. A master that is
 refused never gets to send a list. The masters' own list is the one that counts: `cluster.json` only

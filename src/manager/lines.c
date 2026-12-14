@@ -57,6 +57,56 @@ void at_line_start(at_buf *out, const char *id, const char *cluster) {
 }
 
 /**
+ * Says that a manager has subscribed through the HTTP API, as which instance,
+ * and of which instance of the cluster. Everything about the cluster follows.
+ * The cluster's instance is in hexadecimal, as JSON numbers cannot hold it.
+ * @param out  the buffer
+ * @param s    the subscription
+ */
+void at_line_subscribed(at_buf *out, const at_line_subscription *s) {
+    yyjson_mut_doc *doc;
+    yyjson_mut_val *o = begin("subscribed", &doc);
+    char            instance[17];
+    snprintf(instance, sizeof instance, "%016llx", (unsigned long long)s->instance);
+    yyjson_mut_obj_add_str(doc, o, "stream", s->stream);
+    yyjson_mut_obj_add_str(doc, o, "id", s->id);
+    yyjson_mut_obj_add_uint(doc, o, "epoch", s->epoch);
+
+    yyjson_mut_obj_add_str(doc, o, "cluster", s->cluster);
+    yyjson_mut_obj_add_strcpy(doc, o, "instance", instance);
+    yyjson_mut_obj_add_uint(doc, o, "generation", s->generation);
+    add_line(out, doc);
+}
+
+/**
+ * Says that the master is still there, when nothing else has been said.
+ * @param out  the buffer
+ */
+void at_line_heartbeat(at_buf *out) {
+    yyjson_mut_doc *doc;
+    begin("heartbeat", &doc);
+    add_line(out, doc);
+}
+
+/**
+ * Says why something was refused, or why a stream ends.
+ * @param out      the buffer
+ * @param code     the reason, in a word
+ * @param message  for people
+ * @param where    the leader's API address, or that of another instance; or NULL
+ */
+void at_line_error(at_buf *out, const char *code, const char *message, const char *where) {
+    yyjson_mut_doc *doc;
+    yyjson_mut_val *o = begin("error", &doc);
+    yyjson_mut_obj_add_str(doc, o, "code", code);
+    yyjson_mut_obj_add_str(doc, o, "message", message);
+    if (where && *where) {
+        yyjson_mut_obj_add_str(doc, o, "where", where);
+    }
+    add_line(out, doc);
+}
+
+/**
  * Says that this was everything; from here on it is what changes.
  * @param out  the buffer
  */
@@ -231,6 +281,17 @@ void at_line_claim(at_buf *out, const char *id, const char *reason, const char *
         yyjson_mut_obj_add_str(doc, o, "task", task);
     }
     add_line(out, doc);
+}
+
+/**
+ * Finds the task that the answer to a claim is about.
+ * @param r      the answer
+ * @param claim  what it answers
+ * @return       the task's ID, or NULL if it is not about one in particular
+ */
+const char *at_claim_task(const at_claim_result *r, const at_claim *claim) {
+    int one = r->code != AT_CLAIM_ACCEPTED && r->code != AT_CLAIM_CONDITION && r->code != AT_CLAIM_FENCED && r->code != AT_CLAIM_UNSEEN && r->code != AT_CLAIM_RECOVERING;
+    return one && r->index < claim->nplacements ? claim->placements[r->index].task.id : NULL;
 }
 
 /**

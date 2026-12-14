@@ -9,8 +9,20 @@ struct yyjson_doc;
 
 /* ---- to the manager ---- */
 
+/* What a manager that subscribes through the HTTP API is told first. */
+typedef struct {
+    const char *stream;  /* the ID of the stream, for Atlas-Stream-Id */
+    const char *id;      /* the manager's */
+    uint64_t    epoch;   /* of this instance of it */
+    const char *cluster; /* the cluster's name */
+    uint64_t    instance, generation;
+} at_line_subscription;
+
 /* Each adds a line to a buffer. */
 void at_line_start(at_buf *out, const char *id, const char *cluster);
+void at_line_subscribed(at_buf *out, const at_line_subscription *s);
+void at_line_heartbeat(at_buf *out);
+void at_line_error(at_buf *out, const char *code, const char *message, const char *where);
 void at_line_ready(at_buf *out);
 void at_line_recovery(at_buf *out, const at_recovery_state *m);
 void at_line_node(at_buf *out, const at_node_info *n);
@@ -21,6 +33,7 @@ void at_line_log(at_buf *out, const char *task, int ok, const void *text, size_t
 /* The answer to a claim: accepted if there is no reason. */
 void        at_line_claim(at_buf *out, const char *id, const char *reason, const char *task, const char *message);
 const char *at_claim_reason(int code);
+const char *at_claim_task(const at_claim_result *r, const at_claim *claim);
 
 /* ---- from the manager ---- */
 

@@ -6,6 +6,7 @@
  * a cluster that has lost its masters, and security/ about blocks and logins
  * for registries. */
 #include "cli/programs.h"
+#include "master/api/api.h"
 #include "core/util.h"
 #include "master/master.h"
 #include "master/members/members.h"
@@ -238,6 +239,7 @@ static void run(void) {
     at_log("master %s of cluster %s listening on %s", at_master_options()->id, at_net_cluster(at_master_net()), listen_addr);
     at_net_run(at_master_net());
     at_log("stopping");
+    at_api_stop();
 
     uv_close((uv_handle_t *)&seconds, NULL);
     uv_close((uv_handle_t *)&sigint, NULL);
@@ -257,6 +259,9 @@ static void start(void) {
         at_die("cannot listen on %s", listen_addr);
     }
     at_master_set_server(server);
+    if (!at_api_start(api_listen)) {
+        at_die("cannot listen for managers on %s", api_listen);
+    }
 
     at_members_load();
     at_master_set_replica(at_replica_start(at_master_net(), at_master_options(), &changes, NULL));
