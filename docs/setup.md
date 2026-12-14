@@ -215,6 +215,9 @@ gets an address only when one is given:
 atlas manager supervisor --create-config services --master 10.0.0.1:7401
 ```
 
+A folder for a manager of your own gets it the same way, with `atlas manager --create-config batch
+--master 10.0.0.1:7401`. That manager reads `config.json` itself: see [managers](managers.md#its-folder).
+
 The price is on purpose: while the master at that address is down, the manager cannot connect
 again, even if the other masters still have a quorum and a leader. Its containers keep running
 meanwhile. Each deployment chooses what it needs:

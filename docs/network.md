@@ -65,14 +65,16 @@ Reasons for REJECT:
 | Wrong version | Tries again in an older version, if it knows one, or else stops |
 | Denied: the certificate is for another role or ID | Stops |
 
-The roles are worker, manager, admin (the `atlas` command) and master.
+The roles are worker, admin (the `atlas` command) and master. A manager does not use sessions: it
+uses the master's [API](managers.md), and a session with the role manager is refused.
 
 HELLO does not name the cluster. With certificates, both ends have the same CA, which names it:
 one of another cluster does not get past TLS. Without them, every program is of the cluster `atlas`.
 
-A worker, and a manager started with a folder, keep in `cluster.json` which instance of the cluster
-they belong to. After WELCOME they check that the master leads that one, or one that follows it after
-a [recovery](recovery.md#accepting-a-master). If not, they close the connection, log why once, and try
+A worker keeps in `cluster.json` which instance of the cluster it belongs to; a manager checks the
+same through the API, see [recovery](recovery.md#managers-that-use-the-api). After WELCOME the worker
+checks that the master leads that instance, or one that follows it after a
+[recovery](recovery.md#accepting-a-master). If not, it closes the connection, logs why once, and tries
 the other masters, as after a lost connection.
 
 Only a master that passed that check is believed about the masters of the cluster. Its list replaces
@@ -86,9 +88,8 @@ settings. When the masters change, the leader sends `NEW_LIST` to everyone it ha
 |---|---|---|
 | Worker | Master | `NODE_REPORT` after every connect: the node, and all its containers. `TASK_STATUS` when one changes. `LOGIN_GET`: the login for this task's image. `TASK_RECORD`: a task that it has |
 | Master | Worker | `RECORDS`: what do you have? `TASK_START`, `TASK_STOP`, and `TASK_FORGET`: the end of this task is on record. `LOGIN`. `LOGIN_CHECK`: does this login work? `LOGIN_CHECKED` comes back |
-| Manager | Master | `WATCH`, `CLAIM`, `TASK_STOP`, and `TASK_SEEN`: it knows how [its task ended](state.md#tasks); for itself only, `DOCUMENT_SET` and `LOGS` |
-| Master | Manager | After `WATCH`: a `NODE` (with what it has left) and a `TASK` for everything there is, then `RECOVERY` if the cluster was [recovered](recovery.md#what-managers-are-told), `SYNCED`, then every change as it happens. `CLAIM_RESULT`. `DOCUMENT`: what this manager should do. `SECRET`: what only it may know |
-| Admin | Master | What a manager sends, and `MASTERS`, `MASTER_REMOVE`, `DOCUMENT_SET`, `DOCUMENT_GET`, `SECRET_SET`, `LOGIN_SET`, `MANAGER` (is it connected?), `MANAGERS`, `MANAGER_REMOVE`, `NODE_REMOVE`, `BLOCK`, `BLOCKS` and `LOGS`, which the master passes on to a worker, and whose answer, `LOG`, comes back |
+| Admin | Master | `WATCH`, `CLAIM`, `TASK_STOP` and `LOGS`, for what people run, and `MASTERS`, `MASTER_REMOVE`, `DOCUMENT_SET`, `DOCUMENT_GET`, `SECRET_SET`, `LOGIN_SET`, `MANAGER` (is it connected?), `MANAGERS`, `MANAGER_REMOVE`, `NODE_REMOVE`, `BLOCK`, `BLOCKS` and `LOGS`, which the master passes on to a worker, and whose answer, `LOG`, comes back |
+| Master | Admin | After `WATCH`: a `NODE` (with what it has left) and a `TASK` for everything there is, then `RECOVERY` if the cluster was [recovered](recovery.md#what-managers-are-told), `SYNCED`, then every change as it happens. `CLAIM_RESULT`, and the answers to the rest |
 | Any | Master, or back | `UPGRADE`, `UPGRADE_RESULT`, `PIECE_GET` and `PIECE`: a new program, and fetching it. `SERVERS`: which server has which. See [upgrade.md](upgrade.md) |
 | Master | Master | `RAFT`. See [raft.md](raft.md). `KEY`: the key of the [logins](security.md#logins-for-registries). `JOIN`: a master without a journal asks to take part, see [setup.md](setup.md#masters); one that does not lead sends it on to the leader with `REJECT` |
 
