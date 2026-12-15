@@ -194,12 +194,45 @@ static void test_file(void) {
     at_instance_free(&have);
 }
 
+/* Leaving keeps the blocks, and so does joining another instance after it:
+ * they stay until a master sends its own. */
+static void test_leave_keeps_blocks(void) {
+    static const uint8_t sig[] = { 1, 2, 3 }, der[] = { 4, 5, 6 };
+    at_block             blk  = { "prod", "w9", 1, 100, 90, { 0 }, sig, sizeof sig };
+    at_cert              cert = { der, sizeof der };
+    at_block_set         set  = { &blk, 1, &cert, 1 };
+    at_buf               kept = { 0 };
+    at_instance          have = { 0 }, read = { 0 };
+    at_recovery          two[] = { s1, s2 };
+    char                 why[256];
+
+    join(&have, C, two, 2);
+    CHECK(at_encode_block_set(&kept, &set) == AT_OK && at_instance_set_blocks(&have, kept.data, kept.len));
+    CHECK(at_instance_save(&have, "inst.json"));
+    CHECK(at_instance_leave("inst.json", why, sizeof why) && at_instance_load(&read, "inst.json", why, sizeof why));
+    CHECK(!read.instance && !read.nchain && !read.from);
+    CHECK(read.blocks.len == kept.len && memcmp(read.blocks.data, kept.data, kept.len) == 0);
+
+    /* It may join any instance now; the blocks go with it. */
+    CHECK(ask(&read, D, NULL, 0) == AT_INSTANCE_NEW);
+    join(&read, D, NULL, 0);
+    CHECK(at_instance_save(&read, "inst.json"));
+    at_instance_free(&read);
+    CHECK(at_instance_load(&read, "inst.json", why, sizeof why) && read.instance == D);
+    CHECK(read.blocks.len == kept.len && memcmp(read.blocks.data, kept.data, kept.len) == 0);
+
+    at_instance_free(&read);
+    at_instance_free(&have);
+    at_buf_free(&kept);
+}
+
 int main(void) {
     setup();
     test_new_cluster();
     test_recoveries();
     test_bad_chains();
     test_file();
+    test_leave_keeps_blocks();
     at_tls_free(tls);
     clean_up();
     puts("test_instance ok");

@@ -127,7 +127,7 @@ static void print_census(const at_census *m) {
     print_missing(m);
     if (none) {
         printf("\nWorkers that cannot show where they come from are not trusted: their containers are\n"
-               "not taken over, and their nodes do not count as up.\n");
+               "not taken over, and while one of them runs, their nodes do not count as up.\n");
     }
 }
 

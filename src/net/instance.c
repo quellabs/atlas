@@ -538,7 +538,8 @@ void at_instance_free(at_instance *in) {
 
 /**
  * Forgets which instance of the cluster we belong to, so that we can join
- * another.
+ * another. The blocks stay: they are signed, so they count wherever the CA
+ * is the same (docs/recovery.md).
  * @param path  the file
  * @param why   set to what went wrong
  * @param size  room in why
@@ -549,10 +550,17 @@ int at_instance_leave(const char *path, char *why, size_t size) {
     if (!at_instance_load(&in, path, why, size)) {
         return 0;
     }
+
+    /* Everything else goes. */
+    at_buf blocks = in.blocks;
+    in.blocks     = (at_buf){ 0 };
     at_instance_free(&in);
-    if (!at_instance_save(&in, path)) {
+    in.blocks = blocks;
+
+    int ok = at_instance_save(&in, path);
+    at_buf_free(&in.blocks);
+    if (!ok) {
         snprintf(why, size, "cannot write %s", path);
-        return 0;
     }
-    return 1;
+    return ok;
 }

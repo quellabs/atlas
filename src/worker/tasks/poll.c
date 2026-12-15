@@ -2,6 +2,7 @@
 
 #include "atlas/state.h"
 #include "core/util.h"
+#include "worker/masters.h"
 #include "worker/tasks/stop.h"
 #include "worker/tasks/tasks.h"
 #include "worker/worker.h"
@@ -38,6 +39,10 @@ static void on_inspected(int status, const char *body, size_t len, void *ctx) {
         at_tasks_set_state(t, AT_TASK_EXITED, yyjson_get_int(yyjson_obj_get(state, "ExitCode")), oom ? "out of memory" : "");
     }
     yyjson_doc_free(doc);
+
+    /* Docker has told how it is now. */
+    t->unchecked = 0;
+    at_masters_checked();
 }
 
 /**
@@ -131,6 +136,7 @@ static void check_task(at_worker_task *t, const char *state) {
     }
 
     if (gone) {
+        t->unchecked = 0;
         at_tasks_set_state(t, AT_TASK_LOST, -1, "the container was removed");
         return;
     }
@@ -138,6 +144,9 @@ static void check_task(at_worker_task *t, const char *state) {
         at_tasks_request(t, "GET", "/json", AT_DOCKER_MS, on_inspected);
         return;
     }
+
+    /* It runs, as Docker says. */
+    t->unchecked = 0;
     if (t->stop) {
         at_stop_task(t);
     }
@@ -238,6 +247,7 @@ static void on_list(int status, const char *body, size_t len, void *ctx) {
     }
     yyjson_doc_free(doc);
     at_poll_count();
+    at_masters_checked();
 }
 
 /**

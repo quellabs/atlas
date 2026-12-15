@@ -92,3 +92,16 @@ int at_proof_check(at_tls *tls, const char *cluster, const char *node, const at_
     }
     return at_tls_check_signer(tls, p->master.data, p->master.len, hash, p->signature, p->signature_len, who) && strcmp(who->role, "master") == 0;
 }
+
+/**
+ * Checks whether the certificate of a master that signed a proof is valid
+ * now: a signature does not show when it was made, so a certificate that has
+ * expired, or is not valid yet, could make up proofs (docs/recovery.md).
+ * @param who  the master, as at_proof_check found it
+ * @param now  the time now, in seconds since 1970
+ * @return     nonzero if it is valid now
+ */
+int at_proof_in_time(const at_signer *who, uint64_t now) {
+    /* A certificate is valid from AT_CERT_EARLY before it was made. */
+    return now + AT_CERT_EARLY >= who->made && now <= who->expires;
+}

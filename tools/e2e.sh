@@ -62,7 +62,7 @@ versions() { docker inspect -f '{{.Config.Env}}' $(containers | grep T-web); }
 atlas() { "$bin/atlas" "$@" 2>&1 | tr -d '\r'; }
 containers() { docker ps "$@" --filter "$label" --format '{{.Names}}'; }
 cleanup() {
-    kill -9 $master ${m1:-} ${m2:-} ${m3:-} $worker1 $worker2 ${worker3:-} $services ${names:-} 2>/dev/null
+    kill -9 $master ${m1:-} ${m2:-} ${m3:-} $worker1 $worker2 ${worker3:-} ${worker4:-} ${worker5:-} $services ${names:-} 2>/dev/null
     docker rm -f $(containers -a) atlas-e2e-registry >/dev/null 2>&1
     [ $failures -gt 0 ] || { sleep 1; cd /; rm -rf "$dir"; }
 }
@@ -473,8 +473,8 @@ check "a master says where managers reach it" grep -q "managers could not reach 
 patience=15
 kill_master 1; start_m1
 kill $worker1 $services; wait $worker1 $services 2>/dev/null
-start_worker() {
-    "$bin/atlas" worker --master $first --master $second --master $third --tls e2e-$1 --name e2e-$1 --cpu 1 --memory 512m --keep 4 --address 10.9.0.$1 $(volumes $1) 2>>"$dir/worker$1.log" &
+start_worker() { # number, and how many seconds it keeps an ended container: 4 if not given
+    "$bin/atlas" worker --master $first --master $second --master $third --tls e2e-$1 --name e2e-$1 --cpu 1 --memory 512m --keep ${2:-4} --address 10.9.0.$1 $(volumes $1) 2>>"$dir/worker$1.log" &
     eval "worker$1=$!"
 }
 start_services() { # the API of the master it enters at; m1's if not given
@@ -939,6 +939,20 @@ check "the masters' state is the same" within 1 "cli/f .* running" atlas tasks
 atlas stop cli/f >/dev/null # if a master that is blocked now signed them, a recovery would not take them over
 atlas stop cli/d >/dev/null
 
+# A task whose end the masters have on record, and whose container its worker
+# still keeps when they lose everything: the second worker keeps it long.
+kill $worker2; wait $worker2 2>/dev/null
+start_worker 2 600
+check "once its node is up again" within 20 "cli/done on e2e-2" atlas run --name done --node e2e-2 --memory 16m $image sh -c 'exit 4'
+check "a task ends while the masters are there" task 30 done "exited .*code 4"
+# The record of a task that is gone when they lose everything: no master of
+# the next instance knows it.
+atlas run --name proof --node e2e-1 --memory 16m $image sleep 900 >/dev/null
+check "a task whose record outlives it" task 30 proof running
+record=$(docker inspect -f '{{index .Config.Labels "atlas.record"}}' $(docker ps -q --filter name=T-proof --filter "$label"))
+atlas stop cli/proof >/dev/null
+check "its container goes" absent 30 T-proof containers -a
+
 # All masters lose everything. What runs is still there, and is taken over.
 # A new version replaces every copy, so that none was started while the
 # master that is blocked now led: a recovery would not take that over.
@@ -948,7 +962,7 @@ atlas deploy --replace services.json >/dev/null
 atlas run --name early --memory 16m $image sleep 900 >/dev/null
 fresh() { echo "fresh: $(versions | grep -c V=before-loss) of $(containers | grep -c T-web)"; }
 check "two copies, before everything is lost" within 40 "fresh: 2 of 2" fresh
-atlas run --name late --memory 16m $image sh -c 'sleep 15; exit 3' >/dev/null
+atlas run --name late --node e2e-1 --memory 16m $image sh -c 'sleep 15; exit 3' >/dev/null
 check "and a task that will end" task 10 late running
 sleep 5 # what has been replaced is cleaned up
 before=$(containers | grep -v T-late | sort); ids=$(docker ps -q --filter "name=services-T-web" --filter "$label" | sort)
@@ -980,6 +994,7 @@ check "the new masters have the blocks" within 0 "^eve +blocked" atlas cert bloc
 check "it takes over the services" within 5 "copies: 2" copies
 check "and other tasks" task 1 early running
 check "also the end of one" task 5 late "exited .*code 3"
+check "and of one whose end was on record before" task 5 done "exited .*code 4"
 check "after which its container goes" absent 20 T-late containers -a
 check "deploying again has nothing to do" within 1 "all is well" atlas deploy services.json
 sleep 5
@@ -988,6 +1003,26 @@ check "they are the same ones" [ "$(docker ps -q --filter "name=services-T-web" 
 check "what may be secret is not in their labels" absent 0 "trap" docker inspect -f '{{json .Config.Labels}}' $ids
 docker rm -f $(docker ps -q --filter "name=services-T-web" --filter "$label" | head -1) >/dev/null
 check "a copy that fails is replaced" within 20 "copies: 2" copies
+
+# A new machine cannot show where it comes from, so no record of it is taken
+# over. Only a container that still runs makes it wait for an admin.
+newcomer() { # number, and how to run its container: as a task whose record it has, named as Atlas names it
+    n=$1; shift
+    admin worker --create-config e2e-$n >/dev/null
+    docker run --name atlas-cli-T-proof --label "$label_value" --label atlas.node=e2e-$n --label atlas.owner=cli --label atlas.task=proof --label "atlas.record=$record" "$@" >/dev/null
+    (cd e2e-$n && exec "$bin/atlas" worker --master $first --tls . --name e2e-$n --cpu 1 --memory 512m 2>>"$dir/worker$n.log") &
+    eval "worker$n=$!"
+}
+label_value=${label#label=}
+newcomer 4 $image true
+check "a machine whose container it cannot prove has ended is up" within 20 "e2e-4 +up" atlas nodes
+check "without that task being taken over" absent 0 "cli/proof" atlas tasks --all
+kill $worker4; wait $worker4 2>/dev/null
+docker rm -f atlas-cli-T-proof >/dev/null
+newcomer 5 -d $image sleep 900
+check "one whose container still runs is unverified" within 20 "e2e-5 +unverified" atlas nodes
+kill $worker5; wait $worker5 2>/dev/null
+docker rm -f atlas-cli-T-proof >/dev/null
 
 # A new machine whose container nothing shows to come from this cluster waits for an admin.
 admin worker --create-config e2e-3 >/dev/null

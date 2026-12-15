@@ -18,6 +18,8 @@
 
 #define MAX_BACKOFF_MS 5000 /* when a master fails, the others must not declare us lost */
 
+static int records_asked; /* a master asked for our tasks, which wait until Docker has told how they are */
+
 /**
  * Finds out where other machines reach this one: at the address that it uses
  * to reach the master. That of the machine itself is of no use to others.
@@ -67,7 +69,8 @@ static void send_report(at_client *c) {
 /**
  * Sends the master all tasks, and then the report again: it has lost all that
  * it knew. A task that has not started yet is given up. The master could never
- * have it started again, as we do not tell all of it.
+ * have it started again, as we do not tell all of it. One whose end the old
+ * masters had on record is sent too, as they may have lost that.
  * @param c  the session with the master
  */
 static void send_records(at_client *c) {
@@ -76,9 +79,6 @@ static void send_records(at_client *c) {
         if (t->state < AT_TASK_RUNNING) {
             t->stop = 1;
             at_stop_task(t);
-            continue;
-        }
-        if (t->forgotten) {
             continue;
         }
 
@@ -92,6 +92,19 @@ static void send_records(at_client *c) {
         at_buf_free(&b);
     }
     send_report(c);
+}
+
+/**
+ * Sends the master our tasks, once it has asked for them, and Docker has told
+ * whether each container that was taken over at startup still runs: the
+ * report after them must say so (docs/recovery.md).
+ */
+void at_masters_checked(void) {
+    if (!records_asked || at_tasks_unchecked()) {
+        return;
+    }
+    records_asked = 0;
+    send_records(at_worker_client());
 }
 
 /**
@@ -151,7 +164,8 @@ static int about_tasks(const at_frame *f) {
 static int about_cluster(at_client *c, const at_frame *f) {
     switch (f->type) {
     case AT_MSG_RECORDS:
-        send_records(c);
+        records_asked = 1;
+        at_masters_checked();
         return 1;
 
     case AT_MSG_JOINED:
@@ -199,6 +213,7 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
 static void on_down(at_client *c, int reason, void *ctx) {
     (void)c;
     (void)ctx;
+    records_asked = 0; /* the next master asks again */
     at_log("lost the master (%s); tasks keep running", at_close_reason_name(reason));
 }
 

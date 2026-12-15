@@ -5,5 +5,6 @@
 #define ATLAS_MASTERS_H
 
 void at_masters_start(void);
+void at_masters_checked(void);
 
 #endif

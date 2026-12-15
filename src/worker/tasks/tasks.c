@@ -32,6 +32,20 @@ size_t at_tasks_count(void) {
 }
 
 /**
+ * Checks whether Docker has yet to tell whether a container that was taken
+ * over at startup still runs.
+ * @return  nonzero if it has, for one or more
+ */
+int at_tasks_unchecked(void) {
+    for (const at_worker_task *t = tasks; t; t = t->next) {
+        if (t->unchecked) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/**
  * Finds a task.
  * @param owner  the manager that owns the task
  * @param id     the task's ID
