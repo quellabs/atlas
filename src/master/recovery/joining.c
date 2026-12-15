@@ -65,7 +65,9 @@ void at_joining_forget(at_link *l) {
         at_buf_free(&l->worker.records[i]);
     }
     free(l->worker.records);
+    free(l->worker.refused);
     l->worker.records  = NULL;
+    l->worker.refused  = NULL;
     l->worker.nrecords = 0;
     at_buf_free(&l->worker.report);
 }
@@ -125,8 +127,8 @@ static const char *check_record(const at_link *l, const at_task_proof *m, at_sig
     if (!at_proof_check(at_net_tls(net), at_net_cluster(net), at_peer_id(l->peer), m, who)) {
         return "it has no valid proof that a master of this cluster gave it to this node";
     }
-    if ((uint64_t)time(NULL) > who->expires) {
-        return "the certificate of the master that signed it has expired";
+    if (!at_proof_in_time(who, (uint64_t)time(NULL))) {
+        return "the certificate of the master that signed it is not valid now: it has expired, or is not valid yet";
     }
 
     /* Signed in our instance, or in one that ours follows. */
@@ -150,35 +152,36 @@ static void commit_adopt(const char *node, const at_adopt *m) {
 }
 
 /**
- * Takes over a task that a worker sent, if it may be. One that cannot be makes
- * its node unverified, unless an admin trusts it. One that is known already
- * is left alone.
+ * Takes over a task that a worker sent, if it may be. One that is known
+ * already is not: on another node, the general rule stops this container
+ * once the node is up (docs/worker.md).
  * @param l  the worker's link
  * @param m  the task
+ * @return   nonzero if it cannot be taken over, which may make its node
+ *           unverified: see at_joining_hold
  */
-static void take_record(at_link *l, const at_task_proof *m) {
+static int take_record(const at_link *l, const at_task_proof *m) {
     const char            *node  = at_peer_id(l->peer);
     const at_cluster_task *known = at_cluster_find_task(at_master_cluster(), m->start.owner, m->start.task.id);
     at_adopt               a     = { m->start, "", 0 };
     at_signer              who;
     if (known) {
         if (strcmp(known->node->id, node) != 0) {
-            at_log("warning: node %s has a container of task %s/%s, which node %s has: it is left alone", node, m->start.owner, m->start.task.id, known->node->id);
+            at_log("warning: node %s has a container of task %s/%s, which node %s has: it is not taken over, and is stopped", node, m->start.owner, m->start.task.id, known->node->id);
         }
-        return;
+        return 0;
     }
 
     /* An admin vouches for it instead of a proof. */
     if (is_trusted(l)) {
         commit_adopt(node, &a);
-        return;
+        return 0;
     }
 
     const char *why = check_record(l, m, &who);
     if (why) {
         at_log("warning: task %s/%s on node %s is not taken over: %s", m->start.owner, m->start.task.id, node, why);
-        l->worker.unverified = 1;
-        return;
+        return 1;
     }
 
     /* A block after the recovery does not stop it, but an admin should know. */
@@ -188,6 +191,7 @@ static void take_record(at_link *l, const at_task_proof *m) {
         at_log("warning: task %s/%s on node %s is taken over, but master %s, which signed it, was blocked after the recovery: look at it", m->start.owner, m->start.task.id, node, who.id);
     }
     commit_adopt(node, &a);
+    return 0;
 }
 
 /**
@@ -210,32 +214,61 @@ int at_joining_record(at_link *l, const at_frame *f, at_arena *arena) {
         return 1;
     }
 
-    if (w->nrecords < AT_MAX_REPORTED_TASKS) {
-        w->records = at_xrealloc(w->records, (w->nrecords + 1) * sizeof *w->records);
-        at_buf *b  = &w->records[w->nrecords++];
-        *b         = (at_buf){ 0 };
-        at_buf_add(b, f->data, f->len);
+    /* Whether it was refused only counts once the report says if it runs.
+     * One too many to keep counts as if it did. */
+    int refused = take_record(l, &m);
+    if (w->nrecords >= AT_MAX_REPORTED_TASKS) {
+        w->unverified |= refused;
+        return 1;
     }
-    take_record(l, &m);
+
+    w->records              = at_xrealloc(w->records, (w->nrecords + 1) * sizeof *w->records);
+    w->refused              = at_xrealloc(w->refused, (w->nrecords + 1) * sizeof *w->refused);
+    w->refused[w->nrecords] = (uint8_t)refused;
+    at_buf *b               = &w->records[w->nrecords++];
+    *b                      = (at_buf){ 0 };
+    at_buf_add(b, f->data, f->len);
     return 1;
 }
 
 /**
- * Checks whether a worker sent a task for a container.
+ * Finds the task that a worker sent for a container.
  * @param l      its link
  * @param s      a container, from its report
  * @param arena  owns what is decoded
- * @return       nonzero if it did
+ * @return       its index in the worker's records, or -1 if it sent none
  */
-static int has_record(const at_link *l, const at_task_status *s, at_arena *arena) {
+static long find_record(const at_link *l, const at_task_status *s, at_arena *arena) {
     for (size_t i = 0; i < l->worker.nrecords; i++) {
         const at_buf *b = &l->worker.records[i];
         at_task_proof m;
         if (at_decode_task_proof(arena, b->data, b->len, &m) == AT_OK && strcmp(m.start.owner, s->task.owner) == 0 && strcmp(m.start.task.id, s->task.id) == 0) {
-            return 1;
+            return (long)i;
         }
     }
-    return 0;
+    return -1;
+}
+
+/**
+ * Counts the containers that run, and whose task cannot be taken over. One
+ * that has ended does not count: nothing of it runs (docs/recovery.md).
+ * @param l  the worker's link
+ * @param m  its report
+ * @return   how many
+ */
+static uint32_t count_refused(const at_link *l, const at_node_report *m) {
+    at_arena arena = { 0 };
+    uint32_t n     = 0;
+    for (uint32_t i = 0; i < m->ntasks; i++) {
+        if (m->tasks[i].state != AT_TASK_RUNNING) {
+            continue;
+        }
+        long r = find_record(l, &m->tasks[i], &arena);
+        n += r >= 0 && l->worker.refused[r];
+    }
+
+    at_arena_free(&arena);
+    return n;
 }
 
 /**
@@ -251,7 +284,7 @@ static uint32_t count_unknown(const at_link *l, const at_node_report *m) {
     uint32_t n     = 0;
     for (uint32_t i = 0; i < m->ntasks; i++) {
         const at_task_status *s = &m->tasks[i];
-        if (s->state == AT_TASK_RUNNING && !at_cluster_find_task(at_master_cluster(), s->task.owner, s->task.id) && !has_record(l, s, &arena)) {
+        if (s->state == AT_TASK_RUNNING && !at_cluster_find_task(at_master_cluster(), s->task.owner, s->task.id) && find_record(l, s, &arena) < 0) {
             n++;
         }
     }
@@ -273,7 +306,8 @@ int at_joining_hold(at_link *l, const at_frame *f, const at_node_report *m) {
     if (!l->worker.asked || is_trusted(l)) {
         return 0;
     }
-    if (!l->worker.unverified && !count_unknown(l, m)) {
+    /* Only containers that run count; once unverified, it stays so. */
+    if (!l->worker.unverified && !count_unknown(l, m) && !count_refused(l, m)) {
         return 0;
     }
 

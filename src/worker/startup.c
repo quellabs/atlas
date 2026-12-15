@@ -27,9 +27,11 @@ static int adopt(yyjson_val *c) {
         return 0;
     }
 
-    /* If it has exited, the first poll finds out how. */
+    /* If it has exited, the first poll finds out how. Until then a master
+     * that asks for our tasks waits: see at_masters_checked. */
     at_worker_task *t = at_tasks_add(owner, id);
     t->state          = strcmp(state, "created") == 0 ? AT_TASK_STARTING : AT_TASK_RUNNING;
+    t->unchecked      = t->state == AT_TASK_RUNNING;
     t->health         = at_poll_health(c);
 
     const char *record = at_poll_label(c, "atlas.record");

@@ -17,7 +17,7 @@ Workers that reached it but cannot show where they come from:
 10.0.0.5:7400 has no journal, so it cannot tell which machines did not report.
 
 Workers that cannot show where they come from are not trusted: their containers are
-not taken over, and their nodes do not count as up.
+not taken over, and while one of them runs, their nodes do not count as up.
 
 Every machine not listed above must be switched off, or unable to reach the old masters.
 So must the old masters themselves. Atlas cannot check either. Is that so? yes
@@ -83,8 +83,9 @@ does the worker go on. Otherwise a power cut could undo what the protocol relies
 The supervisor and the names manager
 use the masters' API, and keep only `instance` and `generation`: see
 [managers that use the API](#managers-that-use-the-api). A manager of one's own gets the same in
-`subscribed`, and should keep it too; nothing forces it. The `atlas` command remembers the instance of each cluster in its settings, and only
-warns.
+`subscribed`, and should keep it too; nothing forces it. The `atlas` command keeps the same file for each
+cluster in its settings, and refuses a master of another instance as a worker does. After a recovery,
+`atlas connect NAME --leave` lets it accept the new instance: see [setup.md](setup.md).
 
 ## Accepting a master
 
@@ -234,10 +235,13 @@ generation: if m1 crashed after writing it, running `atlas recover` again finds 
    refuses the old masters, even if it crashes before step 5.
 3. The master may take over its tasks only if `from`, or the instance in `HELLO`, is in the chain
    before the current one. Otherwise see [below](#workers-that-cannot-show-where-they-come-from).
-4. The master asks it for its tasks. The worker sends a `TASK_RECORD` for every Atlas container that
+4. The master asks it for its tasks. A worker that has just started answers once Docker has told it
+   whether each container it found still runs. It sends a `TASK_RECORD` for every Atlas container that
    Docker has on that machine, running or ended, also one whose end the old masters had already on
    record, as they may have lost that. Then it reports again, with the state of each: for an ended one,
-   its exit code, from Docker. A container that is gone has no record, as nothing is left of it.
+   its exit code, from Docker. A container that is gone has no record, as nothing is left of it. One
+   that has not started yet is stopped instead: its label does not say all of the task, so no master
+   could start it.
 5. The master records every task that it does not know as taken over (`ADOPT`), and then the node as up
    (`NODE_UP`). Both are committed in that order, and managers hear of them in that order. So a node is
    never up for a manager before all its tasks are there. Once `NODE_UP` is applied, the master tells
@@ -273,7 +277,7 @@ would see their tasks there as absent, and start them again while the originals 
 
 So in an instance that was recovered (generation 1 or higher), a node that has never been up in this
 instance, and whose worker cannot show where it comes from, becomes **unverified** if it has any Atlas
-containers:
+containers that run:
 
 - The containers that it cannot show are not taken over. Those with a valid proof are.
 - It is not up: managers see it as `unverified`, and its tasks as unknown, never as absent. Nothing can be
@@ -291,11 +295,11 @@ cluster; one whose `cluster.json` was lost has lost exactly what would have fenc
 instance. So first make sure that the other side is not active any more, and that these containers may
 run here. After you confirm (or with `--yes`), the master records that you trust it (`TRUST`, with your name),
 and takes over its containers as in step 4, without the proof of the next section: your word takes its
-place. Every other check is made, and a task that is known already is left alone. Then the node is up.
+place. Every other check is made, and a task that is known already is not taken over. Then the node is up.
 Its worker must be connected, as only it says what it has. What is taken over is what it reports when
 you confirm, which may differ from what was shown if containers ended in between.
 
-A node without any Atlas containers is up as usual. That is a choice about what a worker's certificate
+A node without any Atlas containers that run is up as usual. That is a choice about what a worker's certificate
 is trusted with, and it is the same as now: a worker is trusted to say **what Docker has on its own
 machine**: which containers, whether they run, how they ended. It can already say that a task there
 has exited, which makes its manager act on it. What it is not trusted with is **which task of which
@@ -339,9 +343,10 @@ The master checks every `TASK_RECORD` before it records `ADOPT`:
   the reporting worker's, the ID in its certificate.
 - No task with that owner and ID is known yet. If one is, on any node, the record changes nothing. If it
   is known on another node, the container is a second one with the same identity: after a fork, or made
-  up. It is left alone, with a warning, and not stopped, as it is not clear which of the two is real.
+  up. The task that is known keeps it, and the second container is stopped once its node is up, as a
+  task found on the wrong node always is ([worker.md](worker.md)), with a warning.
 
-A record that fails any of these is not taken over, and its worker's node becomes
+A record that fails any of these is not taken over. If its container runs, its worker's node becomes
 [unverified](#workers-that-cannot-show-where-they-come-from), so that its manager sees the task as
 unknown rather than absent. So does a running container that sends no record: its label is missing,
 or of a version before the proofs. Containers that have ended, or never started, do not make a node
@@ -519,7 +524,7 @@ Everything in a recovery happens in this order, and nothing depends on which wor
 Three things still depend on order, on purpose:
 
 - **Two workers with the same task.** The first whose `ADOPT` is committed has it; the other's container
-  is left alone. That can only happen after a fork or with a made-up container, which both need a person
+  is stopped. That can only happen after a fork or with a made-up container, which both need a person
   anyway.
 - **A worker that is newer than the census showed.** If the census missed every worker of a newer
   instance, the statement follows an older one. Those workers then refuse the new master, as their chain

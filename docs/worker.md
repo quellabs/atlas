@@ -138,8 +138,8 @@ takes over what runs:
    and the owner that they had. Only then the node is up. It tells the worker `JOINED`, and the worker
    forgets `from`.
 
-A worker that cannot show where it comes from (it has no instance, or one off the chain), or that has
-a running container whose task it cannot prove, makes its node
+A worker with a running container whose task it cannot prove, also because it cannot show where it
+comes from (it has no instance, or one off the chain), makes its node
 [unverified](recovery.md#workers-that-cannot-show-where-they-come-from): not up, and its tasks not
 lost, until an admin decides with `atlas nodes trust NODE`. Nothing is asked of a node that has joined
 the instance already: what it has too many is left alone. Otherwise someone with a stolen certificate

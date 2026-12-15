@@ -13,13 +13,14 @@
 
 /* What only a worker has. */
 typedef struct {
-    int     reported;   /* it sent its node report */
-    int     asked;      /* it is to send its tasks, and then that report again */
-    int     unverified; /* it cannot show where some of its containers come from */
-    int     trusted;    /* an admin trusts it; its tasks are taken over without proof */
-    at_buf *records;    /* once asked: the tasks that it sent, each an at_task_proof */
-    size_t  nrecords;
-    at_buf  report; /* while unverified: its last report */
+    int      reported;   /* it sent its node report */
+    int      asked;      /* it is to send its tasks, and then that report again */
+    int      unverified; /* it cannot show where some of its containers come from */
+    int      trusted;    /* an admin trusts it; its tasks are taken over without proof */
+    at_buf  *records;    /* once asked: the tasks that it sent, each an at_task_proof */
+    uint8_t *refused;    /* for each of those: it cannot be taken over */
+    size_t   nrecords;
+    at_buf   report; /* while unverified: its last report */
 } at_link_worker;
 
 /* What only an admin has. */

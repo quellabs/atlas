@@ -26,12 +26,14 @@ typedef struct at_worker_task {
     uint64_t               login_id; /* it waits for a login, which it asked for with this ID; or 0 */
     int                    stop;
     int                    forgotten;  /* the master has recorded how it ended */
+    int                    unchecked;  /* taken over at startup: Docker has not told yet whether it still runs */
     uint64_t               forget_at;  /* when to remove the container */
     uint64_t               settled_at; /* older container lists do not apply */
 } at_worker_task;
 
 at_worker_task *at_tasks_first(void);
 size_t          at_tasks_count(void);
+int             at_tasks_unchecked(void);
 at_worker_task *at_tasks_find(const char *owner, const char *id);
 at_worker_task *at_tasks_add(const char *owner, const char *id);
 void            at_tasks_remove(at_worker_task *t);

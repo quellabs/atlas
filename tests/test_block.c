@@ -157,6 +157,13 @@ static void test_proofs(void) {
     CHECK(at_proof_sign(&p, "prod", "node-1", &cert, "blk-master", signature));
     CHECK(at_proof_check(tls, "prod", "node-1", &p, &who) && !strcmp(who.id, "m1") && !strcmp(who.role, "master"));
 
+    /* Its certificate must be valid now: not before it starts, nor after it
+     * expires. It starts AT_CERT_EARLY before it was made. */
+    uint64_t starts = who.made - AT_CERT_EARLY;
+    CHECK(at_proof_in_time(&who, (uint64_t)time(NULL)));
+    CHECK(at_proof_in_time(&who, starts) && !at_proof_in_time(&who, starts - 1));
+    CHECK(at_proof_in_time(&who, who.expires) && !at_proof_in_time(&who, who.expires + 1));
+
     /* What a label leaves out is not signed: the worker keeps the rest. */
     at_task_strip(&p.start);
     CHECK(at_proof_check(tls, "prod", "node-1", &p, &who));
