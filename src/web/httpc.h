@@ -26,5 +26,6 @@ typedef struct {
 at_httpc *at_httpc_open(uv_loop_t *loop, const char *addr, at_tls *tls, const at_httpc_handlers *h, void *ctx);
 void      at_httpc_post(at_httpc *c, const char *path, const char *headers, const void *body, size_t len);
 void      at_httpc_close(at_httpc *c);
+int       at_httpc_where(const char *location, char *out, size_t size);
 
 #endif

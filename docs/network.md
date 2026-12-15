@@ -67,7 +67,9 @@ Reasons for REJECT:
 | Removed: to a master that was removed from the cluster. The leader says so; see [raft.md](raft.md) | Takes no part any more; its API answers `410 removed` |
 
 The roles are worker, admin (the `atlas` command) and master. A manager does not use sessions: it
-uses the master's [API](managers.md), and a session with the role manager is refused.
+uses the master's [API](managers.md), and a session with the role manager is refused. A supervisor
+or names manager is not upgraded over a session either, but on a path of the API of its own
+([upgrade.md](upgrade.md#who-is-upgraded)).
 
 HELLO does not name the cluster. With certificates, both ends have the same CA, which names it:
 one of another cluster does not get past TLS. Without them, every program is of the cluster `atlas`.

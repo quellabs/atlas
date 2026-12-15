@@ -1,6 +1,7 @@
 #include "master/members/version.h"
 
 #include "core/util.h"
+#include "master/api/processes.h"
 #include "master/master.h"
 #include "master/peers/peers.h"
 #include "upgrade/rollout.h"
@@ -90,16 +91,25 @@ void at_version_reset(void) {
  * @return  how many there are at most
  */
 static size_t count_servers(void) {
-    size_t total = at_replica_members(at_master_replica())->n + at_master_cluster()->nnodes;
-    for (const at_link *l = at_peers_first(); l; l = l->next) {
-        total++;
-    }
-    return total;
+    return at_replica_members(at_master_replica())->n + at_master_cluster()->nnodes + at_processes_list(NULL);
+}
+
+/**
+ * Describes a server that is connected with a session, if it is.
+ * @param role   its role
+ * @param id     its ID
+ * @param l      its link, or NULL
+ * @param ready  whether it does its work
+ * @return       the server
+ */
+static at_rollout_server with_session(int role, const char *id, const at_link *l, int ready) {
+    at_peer *peer = l ? l->peer : NULL;
+    return (at_rollout_server){ role, id, "", "", peer, peer, peer ? at_peer_program(peer) : NULL, 0, ready };
 }
 
 /**
  * Lists all servers of the cluster, for upgrades: the masters, the workers of
- * all nodes, and the managers that are connected.
+ * all nodes, and the processes of managers that have registered.
  * @param n  set to how many
  * @return   the servers, to be freed
  */
@@ -108,22 +118,19 @@ static at_rollout_server *list_servers(size_t *n) {
     const at_cluster      *c    = at_master_cluster();
     at_rollout_server     *all  = at_xcalloc(count_servers() + 1, sizeof *all);
     *n                          = 0;
+
     for (size_t i = 0; i < list->n; i++) {
         const char    *id = list->members[i].id;
         const at_link *l  = at_peers_find(AT_ROLE_MASTER, id);
-        all[(*n)++]       = (at_rollout_server){ AT_ROLE_MASTER, id, l ? l->peer : NULL, strcmp(id, at_master_options()->id) == 0, at_replica_heard(at_master_replica(), id) };
+        all[(*n)++]       = with_session(AT_ROLE_MASTER, id, l, at_replica_heard(at_master_replica(), id));
+        all[*n - 1].us    = strcmp(id, at_master_options()->id) == 0;
     }
 
     for (size_t i = 0; i < c->nnodes; i++) {
         const at_link *l = at_peers_worker(c->nodes[i]->id);
-        all[(*n)++]      = (at_rollout_server){ AT_ROLE_WORKER, c->nodes[i]->id, l ? l->peer : NULL, 0, l && l->worker.reported };
+        all[(*n)++]      = with_session(AT_ROLE_WORKER, c->nodes[i]->id, l, l && l->worker.reported);
     }
-    for (const at_link *l = at_peers_first(); l; l = l->next) {
-        if (l->role != AT_ROLE_MANAGER || !at_peers_accepted(l) || !l->peer) {
-            continue;
-        }
-        all[(*n)++] = (at_rollout_server){ AT_ROLE_MANAGER, at_peer_id(l->peer), l->peer, 0, 1 };
-    }
+    *n += at_processes_list(all + *n);
     return all;
 }
 
@@ -131,5 +138,5 @@ static at_rollout_server *list_servers(size_t *n) {
  * Starts the rollout, which upgrades the servers of the cluster.
  */
 void at_version_start(void) {
-    at_rollout_start(&(at_rollout_host){ at_master_net(), list_servers, get_version, at_master_stop });
+    at_rollout_start(&(at_rollout_host){ at_master_net(), list_servers, get_version, at_master_stop, at_processes_order, at_processes_forget });
 }

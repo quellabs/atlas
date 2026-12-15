@@ -7,6 +7,7 @@
  * for registries. */
 #include "cli/programs.h"
 #include "master/api/api.h"
+#include "master/api/processes.h"
 #include "core/util.h"
 #include "master/master.h"
 #include "master/members/members.h"
@@ -44,6 +45,7 @@ static void on_second(uv_timer_t *timer) {
         at_version_raise(uv_now(timer->loop));
     }
     at_rollout_tick(leading);
+    at_processes_tick(leading);
 }
 
 /**

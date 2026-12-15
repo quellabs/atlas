@@ -32,16 +32,13 @@ static at_peer  *sender;
 static uint64_t  request;
 
 /* The server that is being upgraded. */
-static int            busy;
-static int            busy_role;
-static char           busy_id[AT_ID_MAX + 1];
-static const at_peer *busy_peer; /* NULL once that session has ended */
-static uint64_t       busy_since;
-static char           stopped[512]; /* why no other follows, or "" */
-
-/* The managers that go without. They may be programs of someone else. */
-static char   (*skipped)[AT_ID_MAX + 1];
-static size_t nskipped;
+static int         busy;
+static int         busy_role;
+static char        busy_id[AT_ID_MAX + 1];
+static char        busy_process[17];
+static const void *busy_link; /* NULL once that connection has ended */
+static uint64_t    busy_since;
+static char        stopped[512]; /* why no other follows, or "" */
 
 /* ---- packages ---- */
 
@@ -73,23 +70,14 @@ static package **find_package(const char *platform) {
 }
 
 /**
- * Forgets which managers go without.
- */
-static void forget_skipped(void) {
-    free(skipped);
-    skipped  = NULL;
-    nskipped = 0;
-}
-
-/**
  * Starts using a package, in place of the one for the same platform.
  * @param p  the package, which is taken over
  */
 static void use_package(package *p) {
     /* A new program starts a new upgrade: what stopped the last one, and
-     * which managers went without it, no longer count. */
+     * the processes that were away during it, no longer count. */
     stopped[0] = '\0';
-    forget_skipped();
+    host.begin();
 
     /* It takes the place of the one for its platform, or else a free one,
      * if there is one. */
@@ -167,7 +155,6 @@ static void stop_loading(void) {
  */
 void at_rollout_stop(void) {
     stop_loading();
-    forget_skipped();
     while (npackages) {
         free_package(packages[--npackages]);
     }
@@ -270,7 +257,7 @@ static int have_program(package *p) {
  * @return      0 if the message is not acceptable
  */
 static int got_program(at_peer *from, const at_frame *f) {
-    at_line  line = { NULL, from };
+    at_line  line = { .peer = from };
     package *p    = make_package(f->data, f->len);
     if (!p) {
         return 0;
@@ -319,7 +306,7 @@ static void got_piece(const at_peer *from, const at_frame *f) {
 
     /* The admin learns whether the program arrived whole; if it did, the
      * servers are to have it. */
-    at_line_answer((at_line){ NULL, sender }, AT_MSG_UPGRADE_RESULT, request, result == AT_FETCH_DONE ? NULL : "the program did not arrive in one piece");
+    at_line_answer((at_line){ .peer = sender }, AT_MSG_UPGRADE_RESULT, request, result == AT_FETCH_DONE ? NULL : "the program did not arrive in one piece");
     if (result == AT_FETCH_DONE) {
         at_log("upgrading the cluster to Atlas %s", loading->info.release);
         use_package(loading);
@@ -332,26 +319,11 @@ static void got_piece(const at_peer *from, const at_frame *f) {
 
 /**
  * Checks whether a server is the one that is being upgraded.
- * @param role  its role
- * @param id    its ID
- * @return      nonzero if it is
- */
-static int is_busy(int role, const char *id) {
-    return busy && role == busy_role && strcmp(id, busy_id) == 0;
-}
-
-/**
- * Checks whether a server goes without the upgrade.
  * @param s  the server
- * @return   nonzero if it does
+ * @return   nonzero if it is
  */
-static int is_skipped(const at_rollout_server *s) {
-    for (size_t i = 0; s->role == AT_ROLE_MANAGER && i < nskipped; i++) {
-        if (strcmp(skipped[i], s->id) == 0) {
-            return 1;
-        }
-    }
-    return 0;
+static int is_busy(const at_rollout_server *s) {
+    return busy && s->role == busy_role && strcmp(s->id, busy_id) == 0 && strcmp(s->process, busy_process) == 0;
 }
 
 /**
@@ -362,16 +334,16 @@ static int is_skipped(const at_rollout_server *s) {
  */
 static int state_of(const at_rollout_server *s, const at_program *p) {
     if (!p) {
-        return is_busy(s->role, s->id) ? AT_SERVER_BUSY : AT_SERVER_AWAY;
+        return is_busy(s) ? AT_SERVER_BUSY : AT_SERVER_AWAY;
     }
     package *const *wanted = find_package(p->platform);
     if (same(p, wanted ? &(*wanted)->info : at_install_self())) {
         return s->ready ? AT_SERVER_DONE : AT_SERVER_BUSY;
     }
-    if (!wanted || p->made > (*wanted)->info.made || is_skipped(s)) {
+    if (!wanted || p->made > (*wanted)->info.made) {
         return AT_SERVER_OTHER;
     }
-    return is_busy(s->role, s->id) ? AT_SERVER_BUSY : AT_SERVER_WAITS;
+    return is_busy(s) ? AT_SERVER_BUSY : AT_SERVER_WAITS;
 }
 
 /**
@@ -380,10 +352,7 @@ static int state_of(const at_rollout_server *s, const at_program *p) {
  * @return   the program, or NULL if it is not connected
  */
 static const at_program *program_of(const at_rollout_server *s) {
-    if (s->us) {
-        return at_install_self();
-    }
-    return s->peer ? at_peer_program(s->peer) : NULL;
+    return s->us ? at_install_self() : s->program;
 }
 
 /**
@@ -397,7 +366,7 @@ static void send_servers(at_peer *to, const at_frame *f) {
     at_server_info    *infos = at_xcalloc(n + 1, sizeof *infos);
     for (size_t i = 0; i < n; i++) {
         const at_program *p = program_of(&all[i]);
-        infos[i]            = (at_server_info){ (uint8_t)all[i].role, all[i].id, p ? p->release : "", p ? p->platform : "", (uint8_t)state_of(&all[i], p) };
+        infos[i]            = (at_server_info){ (uint8_t)all[i].role, all[i].id, all[i].process, all[i].address, p ? p->release : "", p ? p->platform : "", (uint8_t)state_of(&all[i], p) };
     }
 
     at_server_list m = { stopped, infos, (uint32_t)n };
@@ -418,28 +387,29 @@ static void send_servers(at_peer *to, const at_frame *f) {
  */
 static void stop_upgrading(const char *why) {
     static const char *const roles[] = { [AT_ROLE_WORKER] = "worker", [AT_ROLE_MANAGER] = "manager", [AT_ROLE_ADMIN] = "admin", [AT_ROLE_MASTER] = "master" };
-    snprintf(stopped, sizeof stopped, "%s %s: %s", roles[busy_role], busy_id, why);
+    if (busy_process[0]) {
+        snprintf(stopped, sizeof stopped, "%s %s, process %s: %s", roles[busy_role], busy_id, busy_process, why);
+    } else {
+        snprintf(stopped, sizeof stopped, "%s %s: %s", roles[busy_role], busy_id, why);
+    }
     at_log("the upgrade has stopped: %s", stopped);
     busy = 0;
 }
 
 /**
- * Gives up on a server that has not come back. A manager may be a program
- * that does not know about upgrades, which must not keep the others from it.
+ * Handles what a server says is wrong: if it is the one that is being
+ * upgraded, the upgrade stops.
+ * @param link  how it is connected
+ * @param why   what is wrong
  */
-static void give_up(void) {
-    if (busy_role != AT_ROLE_MANAGER) {
-        stop_upgrading("it has not come back as the new program");
-        return;
+void at_rollout_refused(const void *link, const char *why) {
+    if (busy && link && link == busy_link) {
+        stop_upgrading(why);
     }
-    at_log("manager %s has not come back as the new program; the upgrade goes on without it", busy_id);
-    skipped = at_xrealloc(skipped, (nskipped + 1) * sizeof *skipped);
-    snprintf(skipped[nskipped++], sizeof *skipped, "%s", busy_id);
-    busy = 0;
 }
 
 /**
- * Handles what a server says is wrong.
+ * Handles what a server with a session says went wrong.
  * @param from  the server
  * @param f     the message
  * @return      0 if the message is not acceptable
@@ -448,11 +418,27 @@ static int got_result(const at_peer *from, const at_frame *f) {
     at_arena         arena = { 0 };
     at_master_result m;
     int              ok = at_decode_master_result(&arena, f->data, f->len, &m) == AT_OK;
-    if (ok && !m.ok && busy && from == busy_peer) {
-        stop_upgrading(m.message);
+    if (ok && !m.ok) {
+        at_rollout_refused(from, m.message);
     }
     at_arena_free(&arena);
     return ok;
+}
+
+/**
+ * Reads a piece of a program that servers are to have.
+ * @param want  which piece
+ * @param data  set to it; room for AT_MAX_PIECE
+ * @return      how long it is; 0 if there is no such piece
+ */
+uint32_t at_rollout_read(const at_piece *want, uint8_t *data) {
+    for (size_t i = 0; i < npackages; i++) {
+        uint32_t len = at_fetch_read(want, &packages[i]->info, packages[i]->path, data);
+        if (len) {
+            return len;
+        }
+    }
+    return 0;
 }
 
 /**
@@ -462,7 +448,7 @@ static int got_result(const at_peer *from, const at_frame *f) {
  */
 static void give_piece(at_peer *to, const at_frame *f) {
     for (size_t i = 0; i < npackages; i++) {
-        if (at_fetch_give(f, &packages[i]->info, packages[i]->path, (at_line){ NULL, to })) {
+        if (at_fetch_give(f, &packages[i]->info, packages[i]->path, (at_line){ .peer = to })) {
             return;
         }
     }
@@ -503,15 +489,15 @@ int at_rollout_message(at_peer *p, const at_frame *f) {
 }
 
 /**
- * Called when a peer has disconnected.
- * @param p  the peer
+ * Called when a server or admin has disconnected.
+ * @param link  its session, or its registration
  */
-void at_rollout_closed(const at_peer *p) {
-    if (p == sender) {
+void at_rollout_closed(const void *link) {
+    if (link == sender) {
         stop_loading();
     }
-    if (p == busy_peer) {
-        busy_peer = NULL;
+    if (link == busy_link) {
+        busy_link = NULL;
     }
 }
 
@@ -521,22 +507,29 @@ void at_rollout_closed(const at_peer *p) {
  */
 static void order(const at_rollout_server *s) {
     at_buf          b      = { 0 };
-    package *const *wanted = find_package(at_peer_program(s->peer)->platform);
+    package *const *wanted = find_package(s->program->platform);
     if (!wanted || at_encode_program(&b, &(*wanted)->info) != AT_OK) {
         return;
     }
 
     /* The time that it has to come back counts from the first order, not
      * from one that is repeated. */
-    if (!is_busy(s->role, s->id)) {
+    if (!is_busy(s)) {
         busy_since = uv_now(at_net_loop(host.net));
     }
     busy      = 1;
     busy_role = s->role;
-    busy_peer = s->peer;
+    busy_link = s->link;
     snprintf(busy_id, sizeof busy_id, "%s", s->id);
+    snprintf(busy_process, sizeof busy_process, "%s", s->process);
 
-    at_peer_send(s->peer, AT_MSG_UPGRADE, 0, &b);
+    /* A master or worker hears it on its session; a process on its
+     * registration. */
+    if (s->peer) {
+        at_peer_send(s->peer, AT_MSG_UPGRADE, 0, &b);
+    } else {
+        host.order(s->link, &b);
+    }
     at_buf_free(&b);
 }
 
@@ -549,11 +542,10 @@ static void watch_busy(const at_rollout_server *s) {
     if (p && state_of(s, p) == AT_SERVER_DONE) {
         busy = 0;
     } else if (uv_now(at_net_loop(host.net)) - busy_since > RETURN_MS) {
-        give_up();
-    } else if (p && s->peer != busy_peer && s->ready && state_of(s, p) == AT_SERVER_BUSY) {
-        /* It was disconnected for another reason; or the spare of a
-         * manager has taken over; or else it will say that the program
-         * did not work. */
+        stop_upgrading("it has not come back as the new program");
+    } else if (p && s->link != busy_link && s->ready && state_of(s, p) == AT_SERVER_BUSY) {
+        /* It was disconnected for another reason; or else it will say
+         * that the program did not work. */
         order(s);
     }
 }
@@ -569,7 +561,8 @@ static void upgrade_us(void) {
 
     /* From here on, what goes wrong is told as this master's; a program
      * that did not work here before is not tried again. */
-    busy_role = AT_ROLE_MASTER;
+    busy_role       = AT_ROLE_MASTER;
+    busy_process[0] = '\0';
     snprintf(busy_id, sizeof busy_id, "%s", "that leads");
     if (at_install_refused(&(*wanted)->info)) {
         stop_upgrading("the new program did not work there, so the old one was put back");
@@ -647,7 +640,6 @@ void at_rollout_tick(int leading) {
     if (!leading) {
         busy = 0;
         stop_loading();
-        forget_skipped();
         return;
     }
     if (!npackages || loading || stopped[0]) {
@@ -660,7 +652,7 @@ void at_rollout_tick(int leading) {
 
     /* Find the server that is being upgraded, if it is still there. */
     for (size_t i = 0; i < n; i++) {
-        that = is_busy(all[i].role, all[i].id) ? &all[i] : that;
+        that = is_busy(&all[i]) ? &all[i] : that;
     }
 
     if (busy) {

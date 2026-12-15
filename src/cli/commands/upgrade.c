@@ -24,6 +24,7 @@ static int             quiet; /* for how many seconds nothing has happened */
 typedef struct {
     uint8_t role;
     char    id[AT_ID_MAX + 1];
+    char    process[AT_ID_MAX + 1]; /* of a manager; or "" */
     int     behind;
 } seen;
 
@@ -103,11 +104,25 @@ static const char *state_text(const at_server_info *s, int stopped) {
     case AT_SERVER_BUSY:
         return "is being upgraded";
     case AT_SERVER_AWAY:
-        return "not connected; it is upgraded once it is back";
+        return *s->process ? "away, not upgraded; a process that registers is upgraded then" : "not connected; it is upgraded once it is back";
 
     default:
         return "has another program; if it is Atlas, upgrade with one for its kind of machine, or by hand";
     }
+}
+
+/**
+ * Says which process of a manager a server is: its number, and where it is.
+ * @param s  the server
+ * @return   the same in words, or "-" for a master or worker
+ */
+static const char *process_text(const at_server_info *s) {
+    static char text[AT_ID_MAX + AT_ADDR_MAX + 8];
+    if (!*s->process) {
+        return "-";
+    }
+    snprintf(text, sizeof text, "%s at %s", s->process, *s->address ? s->address : "?");
+    return text;
 }
 
 /**
@@ -116,7 +131,7 @@ static const char *state_text(const at_server_info *s, int stopped) {
  * @param stopped  whether the upgrade has stopped
  */
 static void print_server(const at_server_info *s, int stopped) {
-    printf("%-10s  %-20s  %-10s  %-14s  %s\n", role_name(s->role), s->id, *s->release ? s->release : "-", *s->platform ? s->platform : "-", state_text(s, stopped));
+    printf("%-10s  %-20s  %-34s  %-10s  %-14s  %s\n", role_name(s->role), s->id, process_text(s), *s->release ? s->release : "-", *s->platform ? s->platform : "-", state_text(s, stopped));
 }
 
 /**
@@ -126,7 +141,7 @@ static void print_server(const at_server_info *s, int stopped) {
  */
 static seen *remember(const at_server_info *s) {
     for (size_t i = 0; i < nservers; i++) {
-        if (servers[i].role == s->role && strcmp(servers[i].id, s->id) == 0) {
+        if (servers[i].role == s->role && strcmp(servers[i].id, s->id) == 0 && strcmp(servers[i].process, s->process) == 0) {
             return &servers[i];
         }
     }
@@ -137,6 +152,7 @@ static seen *remember(const at_server_info *s) {
     memset(n, 0, sizeof *n);
     n->role = s->role;
     snprintf(n->id, sizeof n->id, "%s", s->id);
+    snprintf(n->process, sizeof n->process, "%s", s->process);
     return n;
 }
 
@@ -151,7 +167,7 @@ static void note(const at_server_info *s) {
     } else if (s->state == AT_SERVER_DONE && known->behind) {
         known->behind = 0;
         quiet         = 0;
-        printf("Upgraded %s %s.\n", role_name(s->role), s->id);
+        printf("Upgraded %s %s%s%s.\n", role_name(s->role), s->id, *s->process ? ", process " : "", s->process);
         fflush(stdout);
     }
 }
@@ -207,7 +223,7 @@ static int got_servers(const at_frame *f) {
     if (path) {
         result = follow(&m);
     } else {
-        printf("%-10s  %-20s  %-10s  %-14s  %s\n", "SERVER", "NAME", "ATLAS", "MACHINE", "STATE");
+        printf("%-10s  %-20s  %-34s  %-10s  %-14s  %s\n", "SERVER", "NAME", "PROCESS", "ATLAS", "MACHINE", "STATE");
         for (uint32_t i = 0; i < m.nservers; i++) {
             print_server(&m.servers[i], *m.stopped != 0);
         }
@@ -300,7 +316,7 @@ static int got_result(at_client *c, const at_frame *f) {
  */
 static int handle(at_client *c, const at_frame *f) {
     if (f->type == AT_MSG_PIECE_GET && path) {
-        at_fetch_give(f, &program.info, path, (at_line){ c, NULL });
+        at_fetch_give(f, &program.info, path, (at_line){ .client = c });
         return GOES_ON;
     }
     if (f->type == AT_MSG_UPGRADE_RESULT) {

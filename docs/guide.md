@@ -490,6 +490,9 @@ atlas upgrade ./atlas-new
 at a time. Containers keep running. If the new program does not work on a server, that server goes
 back to the old one within a minute, and the upgrade stops there.
 
+This covers the masters, the workers, the supervisors and the names managers. A manager of your own
+is not upgraded: you do that yourself, when you choose. It keeps working with old and new masters.
+
 A server that is switched off is upgraded when it is back. `atlas upgrade` without a file shows
 which version every server has. It signs the program with the CA of the current cluster, so run it
 where `atlas init` made that.

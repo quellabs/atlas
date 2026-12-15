@@ -4,9 +4,11 @@
 #include "manager/lines.h"
 #include "master/api/calls.h"
 #include "master/api/events.h"
+#include "master/api/processes.h"
 #include "master/api/stream.h"
 #include "master/master.h"
 #include "master/peers/watch.h"
+#include "upgrade/register.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,18 +31,18 @@ static uv_timer_t     heartbeat, reaper;
 /* ---- answering ---- */
 
 /**
- * Answers a request with an error.
+ * Answers a request with an error. A redirect leads to the same path.
  * @param r        the request
  * @param status   the HTTP status
  * @param code     why, in a word
  * @param message  for people
  * @param where    the leader's API address, or that of another instance; or NULL
  */
-static void answer_error(at_http_request *r, int status, const char *code, const char *message, const char *where) {
-    char   location[AT_ADDR_MAX + 64] = "";
-    at_buf b                          = { 0 };
+void at_api_error(at_http_request *r, int status, const char *code, const char *message, const char *where) {
+    char   location[AT_ADDR_MAX + sizeof r->url + 32] = "";
+    at_buf b                                          = { 0 };
     if (status == 307) {
-        snprintf(location, sizeof location, "Location: %s://%s" API_PATH "\r\n", secure ? "https" : "http", where);
+        snprintf(location, sizeof location, "Location: %s://%s%s\r\n", secure ? "https" : "http", where, r->url);
     }
     at_line_error(&b, code, message, where);
     at_http_answer(r, status, JSON, location, b.data, b.len);
@@ -54,10 +56,10 @@ static void answer_error(at_http_request *r, int status, const char *code, const
 static void to_leader(at_http_request *r) {
     const char *leader = at_replica_leader_api(at_master_replica());
     if (!leader) {
-        answer_error(r, 503, "no_leader", "no master leads at the moment; try again", NULL);
+        at_api_error(r, 503, "no_leader", "no master leads at the moment; try again", NULL);
         return;
     }
-    answer_error(r, 307, "not_leader", "this master is not the leader", leader);
+    at_api_error(r, 307, "not_leader", "this master is not the leader", leader);
 }
 
 /**
@@ -139,18 +141,18 @@ static void end(at_api_stream *s) {
 
 /**
  * Called when the connection of a request has gone: if it is a subscription,
- * its stream has ended.
+ * its stream has ended; if it is a registration, its process is away.
  * @param r  the request
  */
 static void on_gone(at_http_request *r) {
-    at_api_stream *s = find_request(r);
+    at_api_stream *s = at_processes_gone(r) ? NULL : find_request(r);
     if (s) {
         end(s);
     }
 }
 
 /**
- * Tells every stream that the master is still there.
+ * Tells every stream and every registration that the master is still there.
  * @param timer  the timer
  */
 static void on_heartbeat(uv_timer_t *timer) {
@@ -160,6 +162,7 @@ static void on_heartbeat(uv_timer_t *timer) {
     for (at_api_stream *s = streams; s; s = s->next) {
         put(s, &b);
     }
+    at_processes_send_all(&b);
     at_buf_free(&b);
 }
 
@@ -258,7 +261,7 @@ static void removed(at_api_stream *s) {
         last_event(s, "removed", REMOVED, NULL);
         return;
     }
-    answer_error(s->r, 410, "removed", REMOVED, NULL);
+    at_api_error(s->r, 410, "removed", REMOVED, NULL);
 }
 
 /**
@@ -287,7 +290,7 @@ void at_api_reject(at_link *l, int code, const char *where, const char *message)
     } else if (!s->started && code == AT_REJECT_NOT_LEADER) {
         to_leader(s->r);
     } else if (!s->started) {
-        answer_error(s->r, status, word, message, where);
+        at_api_error(s->r, status, word, message, where);
     } else {
         last_event(s, word, message, where);
     }
@@ -369,16 +372,16 @@ static void subscribe(at_http_request *r, yyjson_val *v) {
     yyjson_val *given = yyjson_obj_get(v, "id"), *epoch = yyjson_obj_get(v, "epoch"), *standby = yyjson_obj_get(v, "standby");
     const char *id = secure ? r->id : yyjson_get_str(given);
     if (!yyjson_is_obj(v) || (given && !yyjson_is_str(given)) || (epoch && !yyjson_is_uint(epoch)) || (standby && !yyjson_is_bool(standby))) {
-        answer_error(r, 400, "invalid", "subscribe takes an \"id\", an \"epoch\" and whether it is \"standby\"", NULL);
+        at_api_error(r, 400, "invalid", "subscribe takes an \"id\", an \"epoch\" and whether it is \"standby\"", NULL);
         return;
     }
     if (!id || !at_id_valid(id)) {
-        answer_error(r, 400, "invalid", "subscribe needs the manager's \"id\"", NULL);
+        at_api_error(r, 400, "invalid", "subscribe needs the manager's \"id\"", NULL);
         return;
     }
 
     if (secure && given && strcmp(yyjson_get_str(given), id) != 0) {
-        answer_error(r, 403, "denied", "that is not the ID of this certificate", NULL);
+        at_api_error(r, 403, "denied", "that is not the ID of this certificate", NULL);
         return;
     }
     start_stream(r, id, epoch ? yyjson_get_uint(epoch) : 0, standby && yyjson_get_bool(standby));
@@ -392,47 +395,56 @@ static void call(at_http_request *r) {
     at_api_stream *s = find_stream(r->stream);
     at_call_answer a;
     if (!s || !s->started) {
-        answer_error(r, 404, "no_stream", r->stream[0] ? "there is no such stream here: subscribe again" : "a call names its stream, in Atlas-Stream-Id", NULL);
+        at_api_error(r, 404, "no_stream", r->stream[0] ? "there is no such stream here: subscribe again" : "a call names its stream, in Atlas-Stream-Id", NULL);
         return;
     }
     if (secure && strcmp(s->link->api.id, r->id) != 0) {
-        answer_error(r, 403, "denied", "that stream is of another manager", NULL);
+        at_api_error(r, 403, "denied", "that stream is of another manager", NULL);
         return;
     }
 
     at_calls_handle(s, r->body, r->len, &a);
     if (a.code) {
-        answer_error(r, a.status, a.code, a.message, NULL);
+        at_api_error(r, a.status, a.code, a.message, NULL);
         return;
     }
     at_http_answer(r, 202, JSON, "", "{}", 2);
 }
 
 /**
- * Handles a request: a subscription, or a call. Only the leader answers.
+ * Handles a request: a subscription, or a call; or one of a process that is
+ * upgraded. Only the leader answers.
  * @param r  the request
  */
 static void on_request(at_http_request *r) {
-    const char *why = who_may_not(r);
-    if (strcmp(r->url, API_PATH) != 0 || strcmp(r->method, "POST") != 0) {
-        answer_error(r, 404, "not_found", "managers POST to " API_PATH, NULL);
+    const char *why     = who_may_not(r);
+    int         process = strcmp(r->url, AT_REGISTER_PATH) == 0;
+    if ((strcmp(r->url, API_PATH) != 0 && !process) || strcmp(r->method, "POST") != 0) {
+        at_api_error(r, 404, "not_found", "managers POST to " API_PATH, NULL);
         return;
     }
     if (why) {
-        answer_error(r, 403, "denied", why, NULL);
+        at_api_error(r, 403, "denied", why, NULL);
+        return;
+    }
+
+    /* A process is upgraded with a program that the CA has signed, and is
+     * known by its certificate. */
+    if (process && !secure) {
+        at_api_error(r, 403, "denied", "without TLS, nothing is upgraded", NULL);
         return;
     }
 
     /* One that was removed knows no leader any more, and sends nobody on
      * with what it last knew. */
     if (at_replica_removed(at_master_replica())) {
-        answer_error(r, 410, "removed", REMOVED, NULL);
+        at_api_error(r, 410, "removed", REMOVED, NULL);
         return;
     }
 
     /* Only the leader answers. */
     if (at_master_stopping()) {
-        answer_error(r, 503, "stopping", "this master is stopping", NULL);
+        at_api_error(r, 503, "stopping", "this master is stopping", NULL);
         return;
     }
     if (!at_master_leading()) {
@@ -444,7 +456,10 @@ static void on_request(at_http_request *r) {
     yyjson_doc *doc   = r->body ? yyjson_read(r->body, r->len, 0) : NULL;
     yyjson_val *root  = yyjson_doc_get_root(doc);
     yyjson_val *start = yyjson_obj_size(root) == 1 ? yyjson_obj_get(root, "subscribe") : NULL;
-    if (start) {
+
+    if (process) {
+        at_processes_request(r, root);
+    } else if (start) {
         subscribe(r, start);
     } else {
         call(r);
@@ -484,6 +499,7 @@ int at_api_start(const char *addr) {
  */
 void at_api_stop(void) {
     stopping = 1;
+    at_processes_stop();
     at_http_stop(server);
     uv_close((uv_handle_t *)&heartbeat, NULL);
     uv_close((uv_handle_t *)&reaper, NULL);
