@@ -133,6 +133,13 @@ static void test_round_trips(void) {
     CHECK(claim2.seq == 42 && claim2.nplacements == 2 && claim2.nconditions == 1);
     CHECK(!strcmp(claim2.placements[1].node, "node-2") && !strcmp(claim2.placements[1].task.env[0], "A=1"));
 
+    at_execute execute = {
+        43, { "node-2", sample_task() }
+    },
+               execute2;
+    ROUND_TRIP(execute, &execute, &execute2);
+    CHECK(execute2.seq == 43 && !strcmp(execute2.placement.node, "node-2") && !strcmp(execute2.placement.task.image, execute.placement.task.image));
+
     at_claim_result result = { 42, 1001, AT_CLAIM_NO_FIT, 1, "node-2 is full" }, result2;
     ROUND_TRIP(claim_result, &result, &result2);
     CHECK(result2.code == AT_CLAIM_NO_FIT && result2.index == 1 && result2.revision == 1001);
@@ -197,6 +204,18 @@ static void test_invalid(void) {
 
     at_claim empty = { 0 };
     CHECK(at_encode_claim(&b, &empty) == AT_ERR_INVALID);
+
+    /* A task that a person runs has a number, a node and a task. */
+    at_execute run = {
+        0, { "node-1", sample_task() }
+    };
+    CHECK(at_encode_execute(&b, &run) == AT_ERR_INVALID);
+    run.seq            = 1;
+    run.placement.node = "Node 1";
+    CHECK(at_encode_execute(&b, &run) == AT_ERR_INVALID);
+    run.placement.node       = "node-1";
+    run.placement.task.image = "";
+    CHECK(at_encode_execute(&b, &run) == AT_ERR_INVALID);
     at_placement p     = { "node-1", sample_task() };
     at_claim     claim = { 1, &p, NULL, 1, 0 };
     p.task.image       = "";

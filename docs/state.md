@@ -27,7 +27,7 @@ Nothing changes it directly:
 | `NODE_UNVERIFIED` | After a recovery, a worker [cannot show where its containers come from](recovery.md#workers-that-cannot-show-where-they-come-from) |
 | `TRUST` | An admin trusts such a node |
 | `TASK_STATUS` | A worker says what became of a task |
-| `CLAIM` | A manager wants to start tasks |
+| `CLAIM` | A manager wants to start tasks; or an admin one task, for `cli` (`atlas execute`) |
 | `TASK_STOP` | A manager wants to stop one |
 | `TASK_SEEN` | A manager knows how one has ended |
 | `DOCUMENT` | An admin, or a manager itself, stores its text. The encrypted logins for registries are one too |
@@ -88,7 +88,7 @@ counts as one of those that are only there for people.
 
 - Say it only once the result is safe, for instance written down. Saying it again does no harm.
 - Whoever leaves 1000 ended tasks like this cannot claim any more, until it says so of some.
-- Tasks of people (`atlas run`) are not kept like this, as nobody would say so.
+- Tasks of people (`atlas execute`, owner `cli`) are not kept like this, as nobody would say so.
 
 ## Claims
 

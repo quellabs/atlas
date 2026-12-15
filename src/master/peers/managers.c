@@ -20,11 +20,9 @@ int at_managers_is_reserved(const char *name) {
 }
 
 /**
- * Tells whoever made a claim what became of it: the manager with that epoch,
- * or, for epoch 0, every admin. Admins share an owner; they tell results apart
- * by seq.
- * @param owner   who made it
- * @param epoch   its epoch, or 0 for an admin
+ * Tells a manager what became of its claim: the instance with that epoch.
+ * @param owner   the manager
+ * @param epoch   its epoch
  * @param result  what became of it
  */
 void at_managers_tell_result(const char *owner, uint64_t epoch, const at_claim_result *result) {
@@ -35,9 +33,7 @@ void at_managers_tell_result(const char *owner, uint64_t epoch, const at_claim_r
     }
 
     for (const at_link *l = at_peers_first(); l; l = l->next) {
-        int theirs = epoch == 0 ? l->role == AT_ROLE_ADMIN
-                                : l->role == AT_ROLE_MANAGER && at_link_epoch(l) == epoch && strcmp(at_link_id(l), owner) == 0;
-        if (!theirs) {
+        if (l->role != AT_ROLE_MANAGER || at_link_epoch(l) != epoch || strcmp(at_link_id(l), owner) != 0) {
             continue;
         }
         at_link_send(l, AT_MSG_CLAIM_RESULT, result->seq, &b);
@@ -46,7 +42,8 @@ void at_managers_tell_result(const char *owner, uint64_t epoch, const at_claim_r
 }
 
 /**
- * Handles a claim.
+ * Handles a claim. Only managers claim: an admin runs a task with
+ * AT_MSG_EXECUTE (peers/admins.c).
  * @param l      the link of who makes it
  * @param f      the message
  * @param arena  owns what is decoded
@@ -54,12 +51,8 @@ void at_managers_tell_result(const char *owner, uint64_t epoch, const at_claim_r
  */
 static int got_claim(const at_link *l, const at_frame *f, at_arena *arena) {
     at_claim m;
-    if (f->len > AT_MAX_RECORD || at_decode_claim(arena, f->data, f->len, &m) != AT_OK) {
+    if (l->role != AT_ROLE_MANAGER || f->len > AT_MAX_RECORD || at_decode_claim(arena, f->data, f->len, &m) != AT_OK) {
         return 0;
-    }
-    if (l->role == AT_ROLE_ADMIN) {
-        at_master_commit(R_CLAIM, AT_ADMIN_OWNER, 0, f->data, f->len);
-        return 1;
     }
     at_master_commit(R_CLAIM, at_link_id(l), at_link_epoch(l), f->data, f->len);
     return 1;

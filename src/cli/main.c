@@ -13,7 +13,8 @@
 #include "cli/commands/look.h"
 #include "cli/commands/membership.h"
 #include "cli/commands/recover.h"
-#include "cli/commands/run.h"
+#include "cli/commands/stop.h"
+#include "cli/commands/execute.h"
 #include "cli/commands/tail.h"
 #include "cli/commands/upgrade.h"
 #include "cli/files.h"
@@ -60,18 +61,11 @@ static void print_usage(FILE *out) {
 
     fprintf(out, "\n"
                  "Tasks, which run once:\n"
-                 "  run [options] IMAGE [ARG]...\n"
-                 "      --name ID              default: random\n"
-                 "      --node NODE            default: the one with the most free memory\n");
-
-    fprintf(out, "      --cpu N                default 0.1\n"
-                 "      --memory SIZE          default 64m\n"
-                 "      --port HOST:CONTAINER[/udp][/local]\n"
-                 "                             local: only that machine can reach it\n"
-                 "      --mount VOLUME:PATH[:ro]\n"
-                 "      --stop-timeout SECS    default 10\n"
-                 "      --env NAME=VALUE\n"
-                 "      --wait                 until it has ended, and exit with its code\n");
+                 "  execute --docker-image=IMAGE [--command=COMMAND]\n"
+                 "                             run IMAGE once, with 0.1 CPU and 64 MiB, on the node\n"
+                 "                             with the most free memory; /bin/sh -c runs COMMAND,\n"
+                 "                             or else the image's own. Waits until it has ended, and\n"
+                 "                             exits with its code; if interrupted, the task goes on\n");
 
     fprintf(out, "  stop TASK                  as shown by atlas tasks\n"
                  "  tasks [--all]              list the tasks; with --all also those that ended\n");
@@ -165,8 +159,8 @@ static int parse_options(int argc, char **argv) {
  */
 static const at_command *parse_command(int argc, char **argv) {
     typedef const at_command *parser(int argc, char **argv);
-    static parser *const      parsers[]  = { at_look_parse, at_run_parse, at_deploy_parse, at_tail_parse, at_certs_parse, at_membership_parse, at_upgrade_parse };
-    static const char *const  commands[] = { "nodes", "tasks", "masters", "managers", "remove", "cert", "services", "status", "logs", "run", "stop", "deploy", "connect", "password", "upgrade", "master", "worker", "manager", "dev" };
+    static parser *const      parsers[]  = { at_look_parse, at_execute_parse, at_stop_parse, at_deploy_parse, at_tail_parse, at_certs_parse, at_membership_parse, at_upgrade_parse };
+    static const char *const  commands[] = { "nodes", "tasks", "masters", "managers", "remove", "cert", "services", "status", "logs", "execute", "stop", "deploy", "connect", "password", "upgrade", "master", "worker", "manager", "dev" };
     for (size_t i = 0; i < sizeof parsers / sizeof *parsers; i++) {
         const at_command *cmd = parsers[i](argc, argv);
         if (cmd) {

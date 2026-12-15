@@ -35,10 +35,13 @@ same state; one of them, the leader, does the talking.
 to, and reports what became of them.
 
 **Managers** decide what runs where; Mesos calls them frameworks. `atlas manager supervisor` is one: it gets a
-description of services and keeps them running. The `atlas` command is one too,
-in a small way: `atlas run` picks a node. `atlas manager names` only watches, and lets containers
+description of services and keeps them running. `atlas manager names` only watches, and lets containers
 [find services by name](names.md). You can [write one](managers.md) in any language, without
 changing the master.
+
+**`atlas execute`** is not a manager: it is a person who runs one task, as an admin. It picks the node
+itself, the one with the most free memory, and the master checks that claim as it checks any. Such
+tasks belong to `cli`, a name that no manager can have.
 
 ## Small kernel, independent managers
 
@@ -62,7 +65,7 @@ by then, tries again.
 What a node has is part of that shared state: its resources, its platform, and the names of
 the [volumes](worker.md#volumes) it offers. A claim always names a node, but how a manager
 picks one is its own business. `atlas manager supervisor` goes by what a service needs, and has no way
-to name a node; a person may, with `atlas run --node`.
+to name a node; nor has `atlas execute`.
 
 ## Rules that the rest follows from
 

@@ -247,7 +247,7 @@ generation: if m1 crashed after writing it, running `atlas recover` again finds 
    (`NODE_UP`). Both are committed in that order, and managers hear of them in that order. So a node is
    never up for a manager before all its tasks are there. Once `NODE_UP` is applied, the master tells
    the worker `JOINED`, and the worker removes `from`.
-6. Every **claim** is refused, with the reason `recovering`, also those of `atlas run`. The master
+6. Every **claim** is refused, with the reason `recovering`, also those of `atlas execute`. The master
    forgets a refused claim: it is not a queue. A manager claims again once it hears `done`. Stopping a
    task is allowed, as is everything else.
 7. You press Enter in `atlas recover`, or later run `atlas recover --done`. The master records

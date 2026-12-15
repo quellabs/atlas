@@ -726,6 +726,19 @@ static void x_claim(codec *x, at_claim *m) {
 }
 
 /**
+ * Encodes or decodes EXECUTE.
+ * @param x  the codec
+ * @param m  the message
+ */
+static void x_execute(codec *x, at_execute *m) {
+    x_u64(x, &m->seq);
+    x_placement(x, &m->placement);
+    if (!x->err && !m->seq) {
+        fail(x, AT_ERR_INVALID);
+    }
+}
+
+/**
  * Encodes or decodes CLAIM_RESULT.
  * @param x  the codec
  * @param m  the message
@@ -1268,6 +1281,7 @@ DEFINE_MESSAGE(task_ref)
 DEFINE_MESSAGE(task_status)
 DEFINE_MESSAGE(claim)
 DEFINE_MESSAGE(claim_result)
+DEFINE_MESSAGE(execute)
 DEFINE_MESSAGE(node_info)
 DEFINE_MESSAGE(task_info)
 DEFINE_MESSAGE(synced)
