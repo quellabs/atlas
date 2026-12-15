@@ -67,8 +67,8 @@ static void test_round_trips(void) {
     at_welcome welcome = { 7, 3, 0, 0, NULL, 0, NULL, 0 }, welcome2;
     ROUND_TRIP(welcome, &welcome, &welcome2);
     at_master masters[] = {
-        { "m1", "10.0.0.1:7400", 1, AT_MASTER_DOWN },
-        { "m2", "10.0.0.2:7400", 0, AT_MASTER_DOWN }
+        { "m1", "10.0.0.1:7400", "10.0.0.1:7401", 1, AT_MASTER_DOWN },
+        { "m2", "10.0.0.2:7400", "",              0, AT_MASTER_DOWN }
     };
     at_welcome recovered = { 7, 3, 0xc3, 2, chain, 2, masters, 2 };
     ROUND_TRIP(welcome, &recovered, &welcome2);
@@ -301,17 +301,21 @@ static void test_masters(void) {
     at_buf    b       = { 0 };
     at_arena  owner   = { 0 };
     at_master items[] = {
-        { "m1", "10.0.0.1:7400", 1, AT_MASTER_LEADER },
-        { "m2", "[::1]:7400",    0, AT_MASTER_DOWN   }
+        { "m1", "10.0.0.1:7400", "10.0.0.1:7401", 1, AT_MASTER_LEADER },
+        { "m2", "[::1]:7400",    "[::1]:7411",    0, AT_MASTER_DOWN   }
     };
     at_master_list   list   = { 1ull << 63, items, 2 }, list2;
-    at_join          join   = { 42, "", 7400 }, join2;
+    at_join          join   = { 42, "", 7400, "10.0.0.3:7401" }, join2;
+    at_master_api    api    = { "10.0.0.3:7402" }, api2;
     at_master_result result = { 0, "no" }, result2;
     CHECK(at_encode_master_list(&b, &list) == AT_OK && at_decode_master_list(&owner, b.data, b.len, &list2) == AT_OK);
     CHECK(list2.cluster == list.cluster && list2.nmasters == 2 && !list2.masters[1].voter);
     CHECK(strcmp(list2.masters[0].addr, "10.0.0.1:7400") == 0 && list2.masters[0].status == AT_MASTER_LEADER);
+    CHECK(strcmp(list2.masters[0].api, "10.0.0.1:7401") == 0 && strcmp(list2.masters[1].api, "[::1]:7411") == 0);
     CHECK(at_encode_join(&b, &join) == AT_OK && at_decode_join(&owner, b.data, b.len, &join2) == AT_OK);
-    CHECK(join2.instance == 42 && !*join2.addr && join2.port == 7400);
+    CHECK(join2.instance == 42 && !*join2.addr && join2.port == 7400 && strcmp(join2.api, "10.0.0.3:7401") == 0);
+    CHECK(at_encode_master_api(&b, &api) == AT_OK && at_decode_master_api(&owner, b.data, b.len, &api2) == AT_OK);
+    CHECK(strcmp(api2.api, "10.0.0.3:7402") == 0);
     CHECK(at_encode_master_result(&b, &result) == AT_OK && at_decode_master_result(&owner, b.data, b.len, &result2) == AT_OK);
     CHECK(!result2.ok && strcmp(result2.message, "no") == 0);
 

@@ -139,7 +139,7 @@ leader, and one that cannot reach most masters is not the leader.
 
 **A master** can be blocked when there are enough without it, and it does not lead. It then gets no
 more records or keys, and its vote does not count. If it will not come back, also remove it:
-`atlas masters remove`.
+`atlas remove master`.
 
 **Who did what** is on record: for each block, the ID in the admin's certificate, when that
 certificate was made, and the time, all signed by the admin. Of the last 4096 only those that still

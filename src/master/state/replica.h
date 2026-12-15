@@ -36,6 +36,7 @@ typedef struct {
 typedef struct {
     const char *id;          /* our own */
     const char *address;     /* for a new cluster: where others can reach us */
+    const char *api;         /* where managers reach us; our record is kept up to date */
     const char *path;        /* of the journal */
     int         new_cluster; /* without a journal: start a new cluster, instead of asking to join one */
     size_t      compact_size;
@@ -56,15 +57,19 @@ void        at_replica_free(at_replica *r);
 
 int  at_replica_propose(at_replica *r, const at_record *record);
 void at_replica_receive(at_replica *r, const char *from, const at_frame *f);
+int  at_replica_gone(const at_replica *r, const char *id, uint64_t cluster);
 
 int         at_replica_leading(const at_replica *r);
 int         at_replica_has_leader(const at_replica *r);
+int         at_replica_removed(const at_replica *r);
 void        at_replica_recover(at_replica *r, uint64_t instance, const char *addr, const at_record *record);
 const char *at_replica_leader_address(const at_replica *r);
+const char *at_replica_leader_api(const at_replica *r);
 int         at_replica_heard(const at_replica *r, const char *id);
 int         at_replica_list(const at_replica *r, at_buf *out);
 const char *at_replica_remove(at_replica *r, const char *id, uint64_t *index);
 int         at_replica_join(at_replica *r, const char *id, const at_join *join, const char *from, char *why, size_t size);
+void        at_replica_set_api(at_replica *r, const char *id, const char *api);
 
 const at_raft_members *at_replica_members(const at_replica *r);
 

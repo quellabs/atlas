@@ -9,6 +9,7 @@ script=$(cd "$(dirname "$0")" && pwd)/e2e.sh
 dir=$(mktemp -d)
 cluster=atlas-e2e
 port=17700
+api1=127.0.0.1:17711 api2=127.0.0.1:17712 api3=127.0.0.1:17713 # where managers reach each master
 label="label=atlas.cluster=$cluster"
 image=busybox:1.36.0-musl
 failures=0
@@ -27,7 +28,7 @@ admin() { (unset ATLAS_MASTER ATLAS_TLS; HOME=$admin_home USERPROFILE=$admin_hom
 person() { (cd /; unset ATLAS_MASTER ATLAS_TLS; HOME=$home USERPROFILE=$home "$bin/atlas" "$@" 2>&1 | tr -d '\r'); }
 
 start_master() {
-    (cd "$dir" && exec "$bin/atlas" master --new-cluster --listen 127.0.0.1:$port --tls m1 --lost-after $patience --compact 4k 2>>master.log) &
+    (cd "$dir" && exec "$bin/atlas" master --new-cluster --listen 127.0.0.1:$port --api $api1 --tls m1 --lost-after $patience --compact 4k 2>>master.log) &
     master=$!
 }
 # The second node has volumes. Docker for Windows wants Windows paths.
@@ -46,7 +47,7 @@ END
     eval "worker$1=$!"
 }
 start_services() {
-    (cd "$dir" && exec "$bin/atlas" manager supervisor --master $ATLAS_MASTER --tls services --no-web --services services.json 2>>services.log) &
+    (cd "$dir" && exec "$bin/atlas" manager supervisor --master $api1 --tls services --no-web --services services.json 2>>services.log) &
     services=$!
 }
 # Describes a service that stops quickly when asked to.
@@ -122,14 +123,34 @@ start_master; start_worker 1; start_worker 2
 check "both nodes connect" within 15 "e2e-1 +up" atlas nodes
 check "both nodes connect (2)" within 15 "e2e-2 +up" atlas nodes
 
-# A manager of one's own: the example, which runs jobs.
+# The manager API, over TLS. The test's manager checks a master's certificate
+# as every manager does: by the cluster's CA and the name atlas-master.
 python=$(command -v python >/dev/null && echo python || echo python3)
+cp "${script%/*}/e2e-api.py" .
+api_call() { $python e2e-api.py "$@" 2>&1 | tr -d '\r'; }
+admin manager --create-config apitest >/dev/null
+api_call tls $api1 apitest e2e-1 >api.out
+check "the manager API takes no plain HTTP" grep -q "^plain: refused" api.out
+check "nor a manager without a certificate" grep -q "^nocert: refused" api.out
+check "a master's certificate is not checked by its address" grep -q "^address-name: refused" api.out
+check "a manager subscribes, as its certificate says" grep -q "^subscribe: 200 apitest" api.out
+check "it is told no list of masters" grep -q "^masters: none" api.out
+check "but the instances that the cluster has been, up to this one" grep -q "^history: whole 1" api.out
+check "and then that it has been told everything" grep -q "^ready: True" api.out
+check "it cannot say that it is another" grep -q "^other-id: 403" api.out
+check "a call names its stream" grep -q "^call: 202" api.out
+check "a worker's certificate does not make a manager" grep -q "^worker: 403" api.out
+
+# A manager of one's own: the example, which runs jobs. It reads its folder's
+# config.json, and uses the API as any manager does; Atlas does not start it.
 examples=${script%/*}/../examples
-admin manager --create-config batch -- $python batch.py jobs.json results.txt >/dev/null
+admin manager --create-config batch --master $api1 >/dev/null
+check "its folder says who it is and where the master is" grep -q '"master": "'$api1'"' batch/config.json
 cp "$examples/batch.py" batch/
 job() { echo "{ \"id\": \"$1\", \"image\": \"$image\", \"cpu\": 0.5, \"memory\": 16777216, \"args\": [\"sh\", \"-c\", \"sleep $2; exit $3\"] }"; }
 echo "[$(job j1 1 0), $(job j2 1 0), $(job j3 1 0), $(job j4 1 0), $(job j5 1 0), $(job j6 1 3)]" >batch/jobs.json
-run_batch() { timeout 120 "$bin/atlas" manager batch "$@" 2>>batch.log; }
+batch_args="batch/batch.py batch batch/jobs.json batch/results.txt"
+run_batch() { timeout 120 $python $batch_args 2>>batch.log; }
 ran() { grep -v ' started ' "batch/results.txt" | sort | tr -d '\r' | sed 's/ *$//' | tr '\n' ','; }
 check "a manager of one's own runs" run_batch
 check "it has run every job once" [ "$(ran)" = "j1 exited 0,j2 exited 0,j3 exited 0,j4 exited 0,j5 exited 0,j6 exited 3," ]
@@ -139,7 +160,7 @@ check "without running anything again" [ "$(ran | tr ',' '\n' | wc -l)" = 6 ]
 # It is killed, and later the master, while jobs run.
 rm batch/results.txt
 echo "[$(job k1 6 0), $(job k2 6 0), $(job k3 1 0), $(job k4 12 0), $(job k5 1 0), $(job k6 1 0)]" >batch/jobs.json
-"$bin/atlas" manager batch 2>>batch.log &
+$python $batch_args 2>>batch.log &
 batch=$!
 check "it runs other jobs" within 15 "batch/k4 .* running" atlas tasks
 kill -9 $batch; wait $batch 2>/dev/null
@@ -153,43 +174,40 @@ wait $batch; code=$?
 check "it goes on when the master returns" [ $code = 0 ]
 check "every job has run once" [ "$(ran)" = "k1 exited 0,k2 exited 0,k3 exited 0,k4 exited 0,k5 exited 0,k6 exited 0," ]
 
-# Mistakes, and two with the same ID.
-cat >batch/wrong.py <<'END'
-import sys
-print("oops")
-print('{"claim": {"id": 7, "tasks": [{"id": "x", "node": "e2e-1"}]}}')
-print('{"claim": {"id": 8, "tasks": [{"id": "x", "node": "nowhere", "image": "x"}]}}')
-print('{"log": {"task": "nothing"}}')
-for line in sys.stdin:
-    if '"error"' in line or '"claim"' in line:
-        print(line.strip(), file=sys.stderr, flush=True)
-END
-"$bin/atlas" manager batch -- $python batch/wrong.py 2>wrong.log &
+# Mistakes are refused at once, or answered on the stream.
+api_call wrong $api1 apitest >wrong.out
+check "a manager is told what it did wrong" grep -q '^notjson: 400 .*"invalid"' wrong.out
+check "also with a claim" grep -q '^noimage: 400 .*"invalid".*has no ."image' wrong.out
+check "or if the master refuses one" grep -q '^event: .*"claim".*"id":8.*no_node.*"task":"x"' wrong.out
+check "or if there is no such task" grep -q '^event: .*"log".*"task":"nothing","error"' wrong.out
+
+# Two with the same ID: the second stands by until the first is gone.
+rm batch/results.txt
+echo "[$(job w1 20 0)]" >batch/jobs.json
+$python $batch_args 2>>batch.log &
 batch=$!
-check "it is told what it did wrong" within 5 "error.:.*JSON" cat wrong.log
-check "also with a claim" within 5 'id":7.*invalid.*no .."?image' cat wrong.log
-check "or if the master refuses one" within 5 'id":8.*no_node.*"task":"x"' cat wrong.log
-check "or if there is no such task" within 5 'task":"nothing","error"' cat wrong.log
-timeout 60 "$bin/atlas" manager batch -- $python -c 'import sys; sys.exit(9)' 2>>batch.log & second=$!
+check "one runs a job" within 15 "batch/w1 .* running" atlas tasks
+run_batch & second=$!
 check "a second one waits" within 10 "standing by" tail -n 3 batch.log
 kill -9 $batch; wait $batch 2>/dev/null
 wait $second; code=$?
-check "until the first is gone, and passes on how its program ends" [ $code = 9 ]
+check "until the first is gone, and then takes over" [ $code = 0 ]
+check "and the job" [ "$(ran)" = "w1 exited 0," ]
 
 # Managers are listed, and one that is gone can be removed.
 echo "[$(job r1 600 0)]" >batch/jobs.json
-"$bin/atlas" manager batch 2>>batch.log &
+$python $batch_args 2>>batch.log &
 batch=$!
 check "a manager is listed" within 15 "batch +connected +1 +0.50 +16" atlas managers
-check "it is not removed while it runs" within 1 "cannot remove batch: it is running, at 127.0.0.1" atlas managers remove batch
+check "it is not removed while it runs" within 1 "cannot remove batch: it is running, at 127.0.0.1" atlas remove manager batch
 kill -9 $batch; wait $batch 2>/dev/null
 check "nor does it vanish by itself" within 10 "batch +away +1 " atlas managers
 check "its task runs" within 10 "batch/r1 .* running" atlas tasks
-check "it can be removed" within 1 "batch removed; its task is being stopped" atlas managers remove batch
+check "it can be removed" within 1 "batch removed; its task is being stopped" atlas remove manager batch
 check "which stops its task" absent 20 "batch/r1" atlas tasks
 check "and then it is gone" absent 2 "batch" atlas managers
-check "so it cannot be removed again" within 1 "no such manager" atlas managers remove batch
-check "nor what people run" within 1 "no such manager" atlas managers remove cli
+check "so it cannot be removed again" within 1 "no such manager" atlas remove manager batch
+check "nor what people run" within 1 "no such manager" atlas remove manager cli
 
 with() { # certificates, command...
     tls=$1; shift
@@ -279,6 +297,15 @@ check "a folder without settings is of no use" within 1 "there is no ca/config.j
 check "a new one needs a cluster" within 1 "which cluster" person worker --create-config new
 check "and a name" within 1 "needs a name" admin worker --create-config
 check "it is never replaced" within 1 "e2e-1 here already" admin worker --create-config e2e-1
+# A master's addresses for managers are only what is given, and have to go together.
+check "a master's folder has no API address unless one is given" within 1 "Made the folder api-1" admin master --create-config api-1 --address 10.0.0.5
+check "none comes from its other address" [ -z "$(grep -E '"api(_advertise)?":' api-1/config.json)" ]
+check "one that listens everywhere has to say where it is reached" within 1 "has to say which one others reach it at" admin master --create-config api-2 --api 0.0.0.0:7401
+check "advertising does not make it listen elsewhere" within 1 "it listens on this machine only" admin master --create-config api-3 --api-advertise 10.0.0.5:7401
+check "both together are fine" within 1 "Made the folder api-4" admin master --create-config api-4 --api 0.0.0.0:7401 --api-advertise 10.0.0.5:7401
+check "and are written as they are" [ "$(grep -c '"api": "0.0.0.0:7401"\|"api_advertise": "10.0.0.5:7401"' api-4/config.json)" = 2 ]
+check "a master checks them too" within 0 "it listens on this machine only" timeout 3 "$bin/atlas" master --listen 127.0.0.1:17719 --api-advertise 10.0.0.5:7401 --tls m3 --journal none.journal
+rm -rf api-1 api-2 api-3 api-4
 check "help is there" within 1 "^usage: atlas worker" "$bin/atlas" worker --help
 check "nothing is deployed yet" within 1 "nothing has been deployed" atlas status
 
@@ -315,9 +342,9 @@ check "a returning node stops lost tasks" absent 30 "T-c$" containers
 check "a lost task stays lost" task 1 c lost
 
 atlas run --name e --node e2e-1 $image sleep 600 >/dev/null
-check "a connected node cannot be removed" within 1 "its worker is connected" atlas nodes remove e2e-1
+check "a connected node cannot be removed" within 1 "its worker is connected" atlas remove node e2e-1
 kill -9 $worker1
-check "a disconnected one can" within 5 "e2e-1 removed" atlas nodes remove e2e-1
+check "a disconnected one can" within 5 "e2e-1 removed" atlas remove node e2e-1
 check "it is no longer listed" [ -z "$(atlas nodes | grep e2e-1)" ]
 check "its tasks are lost" task 1 e "lost .*the node was removed"
 start_worker 1
@@ -427,7 +454,7 @@ all=$first,$second,$third
 m1=$master m2= m3=
 start_m1() { start_master; m1=$master; }
 start_m() { # number: 2 or 3
-    "$bin/atlas" master --name m$1 --listen 127.0.0.1:$((port + $1 - 1)) --master $first --tls m$1 \
+    "$bin/atlas" master --name m$1 --listen 127.0.0.1:$((port + $1 - 1)) --api "$(eval echo \$api$1)" --master $first --tls m$1 \
         --journal m$1.journal --lost-after $patience --compact 4k 2>>"$dir/m$1.log" &
     eval "m$1=$!"
 }
@@ -438,6 +465,8 @@ log_of() { if [ $1 = 1 ]; then echo "$dir/master.log"; else echo "$dir/m$1.log";
 
 (cd "$dir" && timeout 3 "$bin/atlas" master --listen $third --tls m3 --journal none.journal 2>blank.log)
 check "a master does not start a new cluster by accident" grep -q "no master to ask to join" "$dir/blank.log"
+(cd "$dir" && timeout 3 "$bin/atlas" master --listen $third --api 0.0.0.0:17719 --tls m3 --journal none.journal 2>blank.log)
+check "a master says where managers reach it" grep -q "managers could not reach this master (--api 0.0.0.0:17719, --api-advertise not given): it listens on every address" "$dir/blank.log"
 
 # From here on, the workers and the supervisor know all three. Finding the next
 # leader can take them more than five seconds.
@@ -448,8 +477,8 @@ start_worker() {
     "$bin/atlas" worker --master $first --master $second --master $third --tls e2e-$1 --name e2e-$1 --cpu 1 --memory 512m --keep 4 --address 10.9.0.$1 $(volumes $1) 2>>"$dir/worker$1.log" &
     eval "worker$1=$!"
 }
-start_services() {
-    (cd "$dir" && exec "$bin/atlas" manager supervisor --master $first --master $second --master $third --tls services --no-web --services services.json 2>>services.log) &
+start_services() { # the API of the master it enters at; m1's if not given
+    (cd "$dir" && exec "$bin/atlas" manager supervisor --master ${1:-$api1} --tls services --no-web --services services.json 2>>services.log) &
     services=$!
 }
 service 2 $image one
@@ -469,7 +498,7 @@ END
 ask() { $python ask.py $1 2>&1 | tr -d '\r'; }
 admin manager names --create-config names 127.0.0.1:17753 --forward 127.0.0.1:17754 >/dev/null
 start_names() { # more options
-    "$bin/atlas" manager names --master $first --master $second --master $third --tls names --listen 127.0.0.1:17753 --forward 127.0.0.1:17754 "$@" 2>>"$dir/names.log" &
+    "$bin/atlas" manager names --master $api1 --tls names --listen 127.0.0.1:17753 --forward 127.0.0.1:17754 "$@" 2>>"$dir/names.log" &
     names=$!
 }
 start_names
@@ -500,6 +529,31 @@ check "a master joins by itself" within 10 "^m2 .* up +yes" atlas masters
 check "at the address it connects from" grep -q "master m2 joins at $second" "$dir/master.log"
 start_m 3
 check "a third too" within 10 "^m3 .* up +yes" atlas masters
+check "each master has an API address of its own" within 0 "^m1 +$first +$api1 " atlas masters
+check "the second" within 0 "^m2 +$second +$api2 " atlas masters
+check "the third" within 0 "^m3 +$third +$api3 " atlas masters
+lead=$(leader); eval "lead_api=\$api$lead"
+check "the leader takes managers itself" within 5 "^leads" api_call probe $lead_api apitest
+for i in 1 2 3; do
+    [ $i = $lead ] && continue
+    eval "addr=\$api$i"
+    check "master $i sends managers to the leader" within 5 "^307 https://$lead_api/api/v1/manager" api_call probe $addr apitest
+done
+follower=$(for i in 1 2 3; do [ $i = "$(leader)" ] || echo $i; done | head -n 1)
+kill_master $follower
+eval "api$follower=127.0.0.1:1772$follower"
+restart_master $follower
+check "a master that comes back with another API address says so" within 10 "^m$follower .* 127.0.0.1:1772$follower +up +yes" atlas --master $all masters
+check "the leader writes it down" grep -q "managers reach master m$follower at 127.0.0.1:1772$follower now" "$(log_of $(leader))"
+old=$(leader)
+kill_master $old
+eval "api$old=127.0.0.1:1772$old"
+restart_master $old
+# What each try saw is kept, and shown if it fails. It may win the election again.
+masters_seen() { out=$(atlas --master $all masters); printf '%s\n%s\n' "$(date '+%T')" "$out" >>"$dir/masters-led.out"; echo "$out"; }
+failed=$failures
+check "so does one that led" within 15 "^m$old .* 127.0.0.1:1772$old +(up|leader) +yes" masters_seen
+[ $failures = $failed ] || sed 's/^/      /' "$dir/masters-led.out"
 check "a master that does not lead knows who does" within 1 "e2e-1 +up" atlas --master $third nodes
 check "a certificate of a worker does not make a master" [ -z "$(atlas masters | grep e2e)" ]
 
@@ -516,7 +570,13 @@ check "without the CA no folders are made" within 1 "does not have the CA of the
 check "a cluster that is not known cannot be made current" within 0 "does not know the cluster staging" person connect staging
 check "naming a master means another cluster" within 1 "takes --tls" person --master 192.0.2.1:7700 nodes
 
-old=$(leader)
+# A manager enters the cluster at the one master it was given: here the leader.
+# When that one is gone, the other masters elect a leader, and the workers and
+# people find it. The manager does not: it waits for its own master.
+old=$(leader); eval "boot=\$api$old"
+kill $services; wait $services 2>/dev/null
+start_services $boot
+check "a supervisor enters at the leader" within 10 "connected to the master" sh -c "tail -n 1 '$dir/services.log'"
 kill_master $old
 check "another one takes over" within 10 "^m[^$old] .* leader" atlas --master $all masters
 check "the workers find it" within 12 "e2e-1 +up" atlas --master $all nodes
@@ -526,12 +586,14 @@ export ATLAS_MASTER=$all
 check "and nothing has happened to the service" within 2 "copies: 2" copies
 check "it accepts claims" within 1 "cli/f on e2e-1: running" atlas run --name f --node e2e-1 $image sleep 600
 docker kill $(containers | grep T-web | head -n 1) >/dev/null
-check "a copy that dies is replaced" within 25 "copies: 2" copies
-sleep 12
-check "no node was lost in between" [ -z "$(atlas nodes | grep -E "lost|down")" ]
-
+check "the supervisor knows it has lost its master" within 5 "lost the master at $boot" cat "$dir/services.log"
+sleep 15
+check "and does not look for another one" [ "$(copies)" = "copies: 1" ]
 restart_master $old
 check "the old one returns" within 10 "^m$old .* up +yes" atlas masters
+check "and the supervisor with it: a copy that died is replaced" within 25 "copies: 2" copies
+sleep 12
+check "no node was lost in between" [ -z "$(atlas nodes | grep -E "lost|down")" ]
 old=$(leader)
 kill_master $old
 check "and can be needed at once" within 15 "cli/f .* running" atlas tasks
@@ -551,9 +613,10 @@ check "three again" within 15 "^m$old .* up +yes" atlas masters
 
 # The services move into the cluster.
 kill -9 $services
-standby() { # number
-    "$bin/atlas" manager supervisor --master $first --master $second --master $third --tls services --web 127.0.0.1:1778$1 --standby 2>>"$dir/standby$1.log" &
+standby() { # number, the master's API: m1's if not given
+    "$bin/atlas" manager supervisor --master ${2:-$api1} --tls services --web 127.0.0.1:1778$1 --standby 2>>"$dir/standby$1.log" &
     eval "s$1=$!"
+    services="${s1:-} ${s2:-}" # for cleanup, and the end
 }
 standby 1
 check "a supervisor without services says so" within 25 "no services have been deployed" cat "$dir/standby1.log"
@@ -707,7 +770,6 @@ check "and replaces a copy" within 25 "copies: 2" copies
 page=https://127.0.0.1:17782
 check "its page takes over too" within 5 " 200" login "the second password"
 standby 1
-services="$s1 $s2"
 check "the first now stands by" within 10 "standing by" sh -c "tail -n 1 '$dir/standby1.log'"
 old=$(leader)
 kill_master $old
@@ -748,6 +810,13 @@ check "then unblock oneself" within 0 "me is not blocked any more" atlas cert un
 check "and block oneself again" within 0 "me is blocked, except for" atlas cert block me
 check "what is not blocked stays so" within 0 "it was not blocked" atlas cert unblock e2e-2
 
+# That of a manager that uses the API, while its stream is open.
+$python e2e-api.py hold $api1 apitest 30 >api-hold.out 2>&1 & # not through tr, which would hold the lines back
+check "a manager subscribes" within 10 '"subscribed"' cat api-hold.out
+check "its certificate is blocked" within 0 "apitest is blocked.* 1 disconnected" atlas cert block apitest
+check "which ends its stream, saying why" within 5 "this certificate has been blocked" cat api-hold.out
+check "and keeps it out" within 0 "^status: 403" api_call hold $api1 apitest 1
+
 # That of a worker.
 before=$(containers | sort)
 check "a worker is blocked" within 0 "e2e-2 is blocked.* 1 disconnected" atlas cert block e2e-2
@@ -783,7 +852,7 @@ restart_master $third_one
 check "it is back" within 15 "^m$third_one .* up +yes" atlas masters
 check "now it can be" within 0 "m$other is blocked" atlas cert block m$other
 check "but not another right after it" within 0 "too few of the other masters" atlas cert block m$third_one
-check "nor removed" within 0 "too few of the other masters" atlas masters remove m$third_one
+check "nor removed" within 0 "too few of the other masters" atlas remove master m$third_one
 check "that master takes no part any more" within 10 "^m$other .* down" atlas masters
 check "the others do not talk to it" grep -q "the certificate of master m$other has been blocked" "$(log_of $lead)" "$(log_of $third_one)"
 check "nor it to them" within 10 "refused us: this certificate has been blocked" cat "$(log_of $other)"
@@ -802,10 +871,68 @@ start_m $lost
 check "a master without its journal asks to take part again" within 10 "master m$lost has lost its journal; it takes part again" cat "$(log_of $(leader))"
 check "it gets the whole state, and its vote back" within 15 "^m$lost .* up +yes" atlas masters
 
+# Removing masters. A manager enters the cluster at one master, which sends it
+# on to the leader: removing another master, even the leader, changes nothing
+# for it. The supervisors enter at m1, so m1 is not the one removed.
+if [ "$(leader)" = 1 ]; then
+    kill_master 1
+    check "another leads while m1 is away" within 15 "^m[23] .* leader" atlas masters
+    restart_master 1
+    check "m1 is back" within 15 "^m1 .* up +yes" atlas masters
+    check "and the supervisors with it" within 20 "^services +connected" atlas managers
+fi
+mark() { mark1=$(wc -l <"$dir/standby1.log"); mark2=$(wc -l <"$dir/standby2.log"); }
+since() { tail -n +$((mark1 + 1)) "$dir/standby1.log"; tail -n +$((mark2 + 1)) "$dir/standby2.log"; } # what the supervisors said since mark
+admin manager --create-config prober >/dev/null # apitest is blocked by now
+mark
 old=$(leader)
-check "a leader can be removed" within 5 "m$old removed" atlas masters remove m$old
+check "a leader can be removed" within 5 "m$old removed" atlas remove master m$old
 check "another takes its place" within 15 "^m[^$old] .* leader" atlas masters
 check "and it is not in the list" [ -z "$(atlas masters | grep "^m$old ")" ]
+check "a leader that was removed knows it" within 5 "this master was removed from the cluster" cat "$(log_of $old)"
+check "and tells managers so, and sends them nowhere" within 5 "^410 $" api_call probe "$(eval echo \$api$old)" prober
+check "it ends the supervisor's stream, saying why" within 10 "the master ended the stream: this master was removed from the cluster" since
+check "the supervisors carry on through m1" within 15 "^services +connected" atlas managers
+check "the service has not noticed" within 15 "copies: 2" copies
+
+# Without its journal, a master that was removed can join again.
+kill_master $old
+rm "$dir/m$old.journal"
+start_m $old
+check "a master that was removed joins again without its journal" within 30 "^m$old .* up +yes" atlas masters
+
+# A manager whose own master is removed has to be given another. That master
+# is a follower, which Raft does not send the list without it: the leader tells
+# it, and again when it connects after a restart.
+lead=$(leader)
+gone=2; [ "$lead" = 2 ] && gone=3 # neither m1 nor the leader
+api_gone=$(eval echo \$api$gone)
+told() { echo "told: $(grep -c "master m$gone was removed from the cluster, and is told so" "$(log_of $lead)")"; }
+kill -9 $s1 $s2; wait $s1 $s2 2>/dev/null
+check "the supervisors are away" within 20 "^services +away" atlas managers
+mark
+standby 1 $api_gone; standby 2 $api_gone
+check "they can enter at another master" within 20 "^services +connected" atlas managers
+check "a follower can be removed" within 5 "m$gone removed" atlas remove master m$gone
+check "the leader tells it" within 10 "^told: 1$" told
+check "so it knows" within 10 "this master was removed from the cluster" cat "$(log_of $gone)"
+check "and does not lead managers astray" within 5 "^410 $" api_call probe $api_gone prober
+check "a stream that the leader has stays" within 0 "^services +connected" atlas managers
+kill -9 $s1 $s2; wait $s1 $s2 2>/dev/null
+check "the supervisors are away again" within 20 "^services +away" atlas managers
+mark
+standby 1 $api_gone; standby 2 $api_gone
+check "restarted, they say why they cannot enter" within 20 "the master at $api_gone was removed from the cluster; give this manager the address of another master" since
+check "they keep running" kill -0 $s1 $s2
+check "and so do their containers" [ "$(containers | grep -c T-web)" = 2 ]
+check "they are outside the cluster" within 0 "^services +away" atlas managers
+n=$(told | cut -d' ' -f2)
+kill_master $gone; restart_master $gone
+check "restarted with its journal, it is told when it connects" within 20 "^told: $((n + 1))$" told
+check "and knows it again" within 10 "^410 $" api_call probe $api_gone prober
+kill -9 $s1 $s2; wait $s1 $s2 2>/dev/null
+standby 1; standby 2
+check "given another master, they enter again" within 20 "^services +connected" atlas managers
 check "the service has not noticed" within 15 "copies: 2" copies
 sleep 2
 check "the masters' state is the same" within 1 "cli/f .* running" atlas tasks
@@ -813,12 +940,15 @@ atlas stop cli/f >/dev/null # if a master that is blocked now signed them, a rec
 atlas stop cli/d >/dev/null
 
 # All masters lose everything. What runs is still there, and is taken over.
-echo '{ "services": { "web": { "image": "'$image'", "count": 2, "memory": "16m",
+# A new version replaces every copy, so that none was started while the
+# master that is blocked now led: a recovery would not take that over.
+echo '{ "services": { "web": { "image": "'$image'", "count": 2, "memory": "16m", "env": { "V": "before-loss" },
     "args": ["sh", "-c", "trap exit TERM; while :; do sleep 0.2; done"] } } }' >"$dir/services.json"
 atlas deploy --replace services.json >/dev/null
 atlas run --name early --memory 16m $image sleep 900 >/dev/null
+fresh() { echo "fresh: $(versions | grep -c V=before-loss) of $(containers | grep -c T-web)"; }
+check "two copies, before everything is lost" within 40 "fresh: 2 of 2" fresh
 atlas run --name late --memory 16m $image sh -c 'sleep 15; exit 3' >/dev/null
-check "two copies, before everything is lost" within 15 "copies: 2" copies
 check "and a task that will end" task 10 late running
 sleep 5 # what has been replaced is cleaned up
 before=$(containers | grep -v T-late | sort); ids=$(docker ps -q --filter "name=services-T-web" --filter "$label" | sort)
@@ -827,18 +957,22 @@ kill -9 $worker1; wait $worker1 2>/dev/null # this one has to learn it from the 
 rm -f "$dir"/*.journal "$dir"/*.journal.key
 check "a task ends with no master there" absent 25 T-late containers
 # m1 starts again with an empty journal, and asks the others to let it join: none answers.
-(cd "$dir" && exec "$bin/atlas" master --listen $first --master $second --tls m1 --lost-after $patience --compact 4k 2>>master.log) &
+(cd "$dir" && exec "$bin/atlas" master --listen $first --api $api1 --master $second --tls m1 --lost-after $patience --compact 4k 2>>master.log) &
 m1=$!
 start_worker 1
 check "a master that no master leads hears the workers" within 30 "e2e-2 +instance" admin recover $first </dev/null
 check "all of them" within 10 "e2e-1 +instance" admin recover $first </dev/null
 check "and nothing is done without an answer" within 0 "Nothing was done" admin recover $first </dev/null
-check "the blocks that workers kept are not lost" within 0 "Blocked:.* eve" admin recover $first </dev/null
+admin recover $first </dev/null >recover.out # kept, to see what it was if this fails
+failed=$failures
+check "the blocks that workers kept are not lost" grep -q "Blocked:.* eve" recover.out
+[ $failures = $failed ] || sed 's/^/      /' recover.out
 check "the CA's key makes it lead a new instance" within 0 "leads instance .* generation 1" admin recover $first --yes </dev/null
 check "a new master finds the nodes" within 30 "e2e-1 +up" atlas nodes
 check "and a person follows it" within 1 "e2e-1 +up" person nodes
 check "both" within 30 "e2e-2 +up" atlas nodes
 check "claims wait while it recovers" within 0 "being recovered" atlas run --name refused --memory 16m $image true
+check "the supervisor follows the instance that the recovery made" within 15 "the masters lead instance .* which a recovery made from" cat "$dir/standby1.log" "$dir/standby2.log"
 check "until the admin says it is done" within 0 "claims are accepted again" admin recover --done
 check "the supervisor waited for that, and was told" within 5 "the cluster is recovered: claims are accepted again" cat "$dir/standby1.log" "$dir/standby2.log"
 check "without claiming meanwhile" [ "$(cat "$dir/standby1.log" "$dir/standby2.log" | grep -c 'starting web')" -lt 100 ] # in all, also before

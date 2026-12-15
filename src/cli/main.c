@@ -79,14 +79,14 @@ static void print_usage(FILE *out) {
     fprintf(out, "\n"
                  "The cluster:\n"
                  "  nodes                      list the nodes\n"
-                 "  nodes remove ID            forget a machine that is gone; its tasks are lost\n"
                  "  nodes trust ID [--yes]     take over the containers of an unverified node, after\n"
-                 "                             a recovery: see docs/recovery.md\n");
+                 "                             a recovery: see docs/recovery.md\n"
+                 "  masters                    list the masters\n"
+                 "  managers                   list the managers, and what they use\n");
 
-    fprintf(out, "  masters                    list the masters\n"
-                 "  masters remove ID          take a master out; a new one joins by itself\n"
-                 "  managers                   list the managers, and what they use\n"
-                 "  managers remove ID         stop the tasks of a manager that is gone, and forget it\n"
+    fprintf(out, "  remove node ID             forget a machine that is gone; its tasks are lost\n"
+                 "  remove master ID           take a master out; a new one joins by itself\n"
+                 "  remove manager ID          stop the tasks of a manager that is gone, and forget it\n"
                  "  cert block ID              one was lost or stolen: none that was made for ID until\n"
                  "                             now works any more; a new one does\n"
                  "  cert unblock ID\n"
@@ -105,15 +105,16 @@ static void print_usage(FILE *out) {
                  "  master FOLDER              keeps the state of the cluster\n"
                  "  worker FOLDER              runs containers\n"
                  "  manager supervisor FOLDER  keeps the services running\n"
-                 "  manager names FOLDER       lets services find each other by name\n"
-                 "  manager NAME -- PROGRAM    a manager of your own, see atlas manager --help\n");
+                 "  manager names FOLDER       lets services find each other by name\n");
 
     fprintf(out, "The FOLDER has its settings. These make one of the current cluster, to copy to the\n"
                  "server:\n"
                  "  master --create-config NAME [--new-cluster] [--address ADDR]\n"
                  "  worker --create-config NAME\n"
                  "  manager supervisor --create-config services\n"
-                 "  manager names --create-config names-1 ADDRESS --forward ADDRESS\n");
+                 "  manager names --create-config names-1 ADDRESS --forward ADDRESS\n"
+                 "  manager --create-config NAME   a manager of your own, which starts itself; see\n"
+                 "                                 atlas manager --help\n");
 
     fprintf(out, "For their options: atlas worker --help, and so on. All three, to try Atlas on this\n"
                  "machine, without a FOLDER: atlas dev [WORKER OPTION]...\n"
@@ -165,7 +166,7 @@ static int parse_options(int argc, char **argv) {
 static const at_command *parse_command(int argc, char **argv) {
     typedef const at_command *parser(int argc, char **argv);
     static parser *const      parsers[]  = { at_look_parse, at_run_parse, at_deploy_parse, at_tail_parse, at_certs_parse, at_membership_parse, at_upgrade_parse };
-    static const char *const  commands[] = { "nodes", "tasks", "masters", "managers", "cert", "services", "status", "logs", "run", "stop", "deploy", "connect", "password", "upgrade", "master", "worker", "manager", "dev" };
+    static const char *const  commands[] = { "nodes", "tasks", "masters", "managers", "remove", "cert", "services", "status", "logs", "run", "stop", "deploy", "connect", "password", "upgrade", "master", "worker", "manager", "dev" };
     for (size_t i = 0; i < sizeof parsers / sizeof *parsers; i++) {
         const at_command *cmd = parsers[i](argc, argv);
         if (cmd) {

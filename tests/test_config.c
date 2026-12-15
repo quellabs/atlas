@@ -30,7 +30,7 @@ static void test_valid(void) {
     CHECK(parse("names", "{\"id\": \"n\", \"listen\": \"a\", \"forward\": [\"b\", \"c\"], \"stale\": 0}") && are("--id n --listen a --forward b --forward c --stale 0"));
     CHECK(parse("worker", "{\"address\": \"a\", \"dns\": [\"b\"]}") && are("--address a --dns b"));
     CHECK(parse("master", "{}") && are(""));
-    CHECK(parse("manager", "{\"id\": \"b\", \"program\": [\"python\", \"b.py\"]}") && are("--id b --program python --program b.py"));
+    CHECK(parse("supervisor", "{\"master\": \"a:1\", \"id\": \"s\"}") && are("--master a:1 --id s"));
     CHECK(parse("supervisor", "{\"web\": false}") && are("--no-web"));
     CHECK(parse("supervisor", "{\"web\": true}") && are(""));
     CHECK(parse("supervisor", "{\"web\": \"10.0.0.1:80\"}") && are("--web 10.0.0.1:80"));

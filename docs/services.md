@@ -112,7 +112,7 @@ disconnected, nobody knows whether it has ended, and the replacement waits until
 declared lost. From then on the two could overlap: a lost node may still be running the old one.
 That is better than too few copies for most services. For one where two copies at once do harm, say
 `"overlap": false`: then a copy that was lost with its node is replaced only once the node is back,
-when its worker stops the copy, or has been removed with `atlas nodes remove`. Until then the service
+when its worker stops the copy, or has been removed with `atlas remove node`. Until then the service
 is stuck, and `atlas status` says why. After a [recovery](recovery.md#what-managers-are-told) without
 a journal it cannot hold a copy that nobody knows of: one on a machine that has not reported.
 

@@ -99,7 +99,7 @@ C11, and four libraries, all built from source at a fixed version:
 |---|---|
 | libuv | Event loop, network, files |
 | mbedTLS | TLS and certificates |
-| llhttp | Reading Docker's HTTP responses |
+| llhttp | HTTP: Docker's responses, the managers' API, and the web page |
 | yyjson | JSON, for Docker and the services file |
 
 Linux is the main platform; Windows works too.
@@ -113,6 +113,7 @@ Linux is the main platform; Windows works too.
 | `src/net` | Frames, connections, TLS, sessions, message encoding |
 | `src/core` | The cluster state and its rules; shared helpers |
 | `src/raft` | Raft itself, without any input or output |
-| `src/master`, `src/worker`, `src/services`, `src/manager`, `src/cli` | The parts, and the commands |
-| `src/web` | The supervisor's [web page](web.md) |
+| `src/master`, `src/worker`, `src/services`, `src/names`, `src/cli` | The parts, and the commands |
+| `src/manager` | The JSON of the [managers' API](managers.md), and the client of it that the supervisor and names use |
+| `src/web` | HTTP, for the managers' API and the supervisor's [web page](web.md) |
 | `tests` | Unit tests; `tools/e2e.sh` tests everything with real containers |

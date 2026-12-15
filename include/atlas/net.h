@@ -89,10 +89,15 @@ void              at_net_run(at_net *net);
 void              at_net_stop(at_net *net);
 void              at_net_destroy(at_net *net);
 
-int at_addr_valid(const char *addr);
-int at_addr_allowed(const at_net *net, const char *addr);
-int at_listen(at_net *net, const char *addr, const at_handlers *h, void *ctx);
-int at_dial(at_net *net, const char *addr, const at_handlers *h, void *ctx);
+struct sockaddr_storage;
+int         at_addr_parse(const char *addr, struct sockaddr_storage *out);
+int         at_addr_loopback(const struct sockaddr_storage *sa);
+int         at_addr_valid(const char *addr);
+int         at_addr_allowed(const at_net *net, const char *addr);
+int         at_addr_anywhere(const char *addr);
+const char *at_addr_advertised(const char *listen, const char *advertise);
+int         at_listen(at_net *net, const char *addr, const at_handlers *h, void *ctx);
+int         at_dial(at_net *net, const char *addr, const at_handlers *h, void *ctx);
 
 int  at_send(at_conn *c, uint16_t type, uint64_t request_id, const void *data, size_t len);
 void at_close(at_conn *c);

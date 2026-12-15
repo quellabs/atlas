@@ -87,6 +87,10 @@ typedef struct {
     /* An admin that is to recover the cluster: a master that does not lead
      * accepts it. */
     int recover;
+    /* A master: the instance of the cluster that it belongs to, which it says
+     * in HELLO, so that the leader can tell it if it was removed; 0 if it
+     * belongs to none yet. It keeps no instance_file. */
+    uint64_t instance;
 } at_client_options;
 
 /* All are required. Any of them may call at_client_stop. */

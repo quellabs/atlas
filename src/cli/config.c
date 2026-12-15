@@ -21,35 +21,37 @@ enum kind {
 
 static const struct {
     const char *key, *option;
-    const char *parts; /* their letters, see letter_of */
+    const char *parts; /* the first letters of the parts that have it */
     enum kind   kind;
 } keys[] = {
-    { "name",        "--name",        "mw",    TEXT   },
-    { "id",          "--id",          "son",   TEXT   },
-    { "tls",         "--tls",         "mwson", PATH   },
-    { "masters",     "--master",      "mwson", LIST   },
-    { "listen",      "--listen",      "mn",    TEXT   },
-    { "address",     "--address",     "mw",    TEXT   },
-    { "journal",     "--journal",     "m",     PATH   },
-    { "new_cluster", "--new-cluster", "m",     SWITCH },
-    { "lost_after",  "--lost-after",  "m",     TEXT   },
-    { "docker",      "--docker",      "w",     TEXT   },
-    { "cpu",         "--cpu",         "w",     TEXT   },
-    { "memory",      "--memory",      "w",     TEXT   },
-    { "volumes",     "--volume",      "w",     PAIRS  },
-    { "keep",        "--keep",        "w",     TEXT   },
-    { "standby",     "--standby",     "so",    SWITCH },
-    { "web",         "--web",         "s",     PAGE   },
-    { "dns",         "--dns",         "w",     LIST   },
-    { "forward",     "--forward",     "n",     LIST   },
-    { "ttl",         "--ttl",         "n",     TEXT   },
-    { "stale",       "--stale",       "n",     TEXT   },
-    { "program",     "--program",     "o",     LIST   },
+    { "name",          "--name",          "mw",   TEXT   },
+    { "id",            "--id",            "sn",   TEXT   },
+    { "tls",           "--tls",           "mwsn", PATH   },
+    { "masters",       "--master",        "mw",   LIST   },
+    { "master",        "--master",        "sn",   TEXT   }, /* the API of one */
+    { "listen",        "--listen",        "mn",   TEXT   },
+    { "address",       "--address",       "mw",   TEXT   },
+    { "api",           "--api",           "m",    TEXT   },
+    { "api_advertise", "--api-advertise", "m",    TEXT   },
+    { "journal",       "--journal",       "m",    PATH   },
+    { "new_cluster",   "--new-cluster",   "m",    SWITCH },
+    { "lost_after",    "--lost-after",    "m",    TEXT   },
+    { "docker",        "--docker",        "w",    TEXT   },
+    { "cpu",           "--cpu",           "w",    TEXT   },
+    { "memory",        "--memory",        "w",    TEXT   },
+    { "volumes",       "--volume",        "w",    PAIRS  },
+    { "keep",          "--keep",          "w",    TEXT   },
+    { "standby",       "--standby",       "s",    SWITCH },
+    { "web",           "--web",           "s",    PAGE   },
+    { "dns",           "--dns",           "w",    LIST   },
+    { "forward",       "--forward",       "n",    LIST   },
+    { "ttl",           "--ttl",           "n",    TEXT   },
+    { "stale",         "--stale",         "n",    TEXT   },
 };
 
 /**
  * Returns the command that starts a part.
- * @param part  the part; "manager" is one of your own
+ * @param part  the part
  * @return      the command, without "atlas"
  */
 const char *at_part_command(const char *part) {
@@ -57,16 +59,6 @@ const char *at_part_command(const char *part) {
         return "manager names";
     }
     return strcmp(part, "supervisor") == 0 ? "manager supervisor" : part;
-}
-
-/**
- * Returns the letter that stands for a part.
- * @param part  the part
- * @return      m for master, w for worker, s for supervisor, o for a manager of
- *              your own
- */
-static char letter_of(const char *part) {
-    return strcmp(part, "manager") == 0 ? 'o' : part[0];
 }
 
 /* ---- from keys to options ---- */
@@ -217,7 +209,7 @@ static int read_all(at_config *c, const char *part, const char *dir, yyjson_val 
         size_t      k    = 0;
 
         /* Find the key among those of this part. */
-        while (k < nkeys && (strcmp(keys[k].key, name) != 0 || !strchr(keys[k].parts, letter_of(part)))) {
+        while (k < nkeys && (strcmp(keys[k].key, name) != 0 || !strchr(keys[k].parts, part[0]))) {
             k++;
         }
         if (k == nkeys) {

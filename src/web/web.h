@@ -3,7 +3,7 @@
 #ifndef ATLAS_WEB_H
 #define ATLAS_WEB_H
 
-#include "atlas/session.h"
+#include "manager/client/upstream.h"
 #include "core/view.h"
 #include "services/spec.h"
 
@@ -11,7 +11,7 @@
 
 typedef struct {
     at_net            *net;
-    at_client         *client;
+    at_upstream       *upstream;
     const char        *cluster, *id;
     const char        *addr;    /* HOST:PORT to listen on, or NULL for the default */
     const char        *tls_dir; /* or NULL */

@@ -371,6 +371,110 @@ void at_task_release(at_task *t) {
 
 /* ---- a node ---- */
 
+/* ---- writing a task ---- */
+
+/**
+ * Writes a port as a claim has it, such as "8080:80" or "53:53/udp/local".
+ * @param p    the port
+ * @param out  set to the text
+ */
+void at_json_port_text(const at_port *p, char out[AT_PORT_TEXT]) {
+    snprintf(out, AT_PORT_TEXT, "%u:%u%s%s", (unsigned)p->host, (unsigned)p->container, p->protocol == AT_UDP ? "/udp" : "", p->local ? "/local" : "");
+}
+
+/**
+ * Adds a list of text.
+ * @param doc    the JSON
+ * @param o      where to add it
+ * @param key    its name
+ * @param items  the text
+ * @param n      how many
+ */
+static void write_texts(yyjson_mut_doc *doc, yyjson_mut_val *o, const char *key, const char *const *items, uint32_t n) {
+    yyjson_mut_val *list = yyjson_mut_obj_add_arr(doc, o, key);
+    for (uint32_t i = 0; i < n; i++) {
+        yyjson_mut_arr_add_str(doc, list, items[i]);
+    }
+}
+
+/**
+ * Adds the environment of a task, as an object.
+ * @param doc  the JSON
+ * @param o    where to add it
+ * @param t    the task
+ */
+static void write_env(yyjson_mut_doc *doc, yyjson_mut_val *o, const at_task *t) {
+    yyjson_mut_val *env = yyjson_mut_obj_add_obj(doc, o, "env");
+    for (uint32_t i = 0; i < t->nenv; i++) {
+        const char *is = strchr(t->env[i], '=');
+        if (!is) {
+            continue;
+        }
+        yyjson_mut_obj_add(env, yyjson_mut_strncpy(doc, t->env[i], (size_t)(is - t->env[i])), yyjson_mut_strcpy(doc, is + 1));
+    }
+}
+
+/**
+ * Adds the ports and the mounts of a task, as text.
+ * @param doc  the JSON
+ * @param o    where to add them
+ * @param t    the task
+ */
+static void write_places(yyjson_mut_doc *doc, yyjson_mut_val *o, const at_task *t) {
+    yyjson_mut_val *ports = yyjson_mut_obj_add_arr(doc, o, "ports");
+    for (uint32_t i = 0; i < t->nports; i++) {
+        char text[AT_PORT_TEXT];
+        at_json_port_text(&t->ports[i], text);
+        yyjson_mut_arr_add_strcpy(doc, ports, text);
+    }
+
+    yyjson_mut_val *mounts = yyjson_mut_obj_add_arr(doc, o, "mounts");
+    for (uint32_t i = 0; i < t->nmounts; i++) {
+        const at_mount *m = &t->mounts[i];
+        char            text[AT_ID_MAX + AT_PATH_MAX + 8];
+        snprintf(text, sizeof text, "%s:%s%s", m->volume, m->path, m->read_only ? ":ro" : "");
+        yyjson_mut_arr_add_strcpy(doc, mounts, text);
+    }
+}
+
+/**
+ * Adds a task's health check, if it has one.
+ * @param doc  the JSON
+ * @param o    where to add it
+ * @param t    the task
+ */
+static void write_health(yyjson_mut_doc *doc, yyjson_mut_val *o, const at_task *t) {
+    if (!t->ncheck) {
+        return;
+    }
+    yyjson_mut_val *health = yyjson_mut_obj_add_obj(doc, o, "health");
+    write_texts(doc, health, "command", t->check, t->ncheck);
+    yyjson_mut_obj_add_uint(doc, health, "every", t->check_ms / 1000);
+    yyjson_mut_obj_add_uint(doc, health, "grace", t->grace_ms / 1000);
+}
+
+/**
+ * Writes a task as people write it, which at_task_read reads back the same:
+ * what a manager that uses the API puts in a claim.
+ * @param doc  the JSON
+ * @param o    the object to add it to
+ * @param t    the task
+ */
+void at_task_write(yyjson_mut_doc *doc, yyjson_mut_val *o, const at_task *t) {
+    yyjson_mut_obj_add_str(doc, o, "image", t->image);
+    yyjson_mut_obj_add_real(doc, o, "cpu", t->resources.cpu_milli / 1000.0);
+    yyjson_mut_obj_add_uint(doc, o, "memory", t->resources.memory);
+    write_texts(doc, o, "args", t->args, t->nargs);
+    write_env(doc, o, t);
+    write_places(doc, o, t);
+
+    /* Only what differs from the default. */
+    if (t->stop_ms) {
+        yyjson_mut_obj_add_uint(doc, o, "stop_timeout", t->stop_ms / 1000);
+    }
+    write_health(doc, o, t);
+}
+
 /**
  * Names how a node is doing.
  * @param status  an at_node_status

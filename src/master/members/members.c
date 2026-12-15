@@ -69,7 +69,7 @@ void at_members_tell(void) {
     const at_raft_members *list = at_replica_members(at_master_replica());
     at_master              all[AT_MAX_MASTERS];
     for (size_t i = 0; i < list->n; i++) {
-        all[i] = (at_master){ list->members[i].id, list->members[i].addr, (uint8_t)(list->members[i].voter != 0), AT_MASTER_DOWN };
+        all[i] = (at_master){ list->members[i].id, list->members[i].addr, list->members[i].api, (uint8_t)(list->members[i].voter != 0), AT_MASTER_DOWN };
     }
     at_server_set_masters(at_master_server(), all, (uint32_t)list->n);
 
@@ -100,14 +100,45 @@ static void answer_change(at_link *l, const char *error) {
 }
 
 /**
+ * Refuses a master, if we lead and it was removed from the cluster: it says
+ * that it belongs to this one, and the committed list of masters does not
+ * have it. Raft does not send it that list, so this is how it learns.
+ * @param l  the master's link
+ * @return   nonzero if it was refused
+ */
+int at_members_refuse_removed(at_link *l) {
+    const char *id = at_peer_id(l->peer);
+    if (l->role != AT_ROLE_MASTER || !at_replica_gone(at_master_replica(), id, at_peer_instance(l->peer)->instance)) {
+        return 0;
+    }
+    at_log("master %s was removed from the cluster, and is told so", id);
+    at_link_reject(l, AT_REJECT_REMOVED, NULL, "this master was removed from the cluster");
+    return 1;
+}
+
+/**
+ * Refuses the masters that are connected and were removed: see
+ * at_members_refuse_removed.
+ */
+static void refuse_all_removed(void) {
+    for (at_link *l = at_peers_first(); l; l = l->next) {
+        if (!l->peer) {
+            continue;
+        }
+        at_members_refuse_removed(l);
+    }
+}
+
+/**
  * Called when a list of masters has been committed. Admins that waited for
- * that change are told.
+ * that change are told, and masters that it removed.
  * @param index  the number of its entry
  * @param ctx    not used
  */
 void at_members_committed(uint64_t index, void *ctx) {
     (void)ctx;
     at_members_tell();
+    refuse_all_removed();
     for (at_link *l = at_peers_first(); l; l = l->next) {
         if (l->admin.change != index) {
             continue;
@@ -168,7 +199,7 @@ static void consider_join(at_peer *p, const at_frame *f) {
         return;
     }
     if (!at_master_leading()) {
-        at_peers_to_leader(p);
+        at_peers_to_leader(at_peer_data(p));
         at_arena_free(&arena);
         return;
     }
@@ -182,8 +213,29 @@ static void consider_join(at_peer *p, const at_frame *f) {
 }
 
 /**
+ * Takes note of where managers reach a master now, which it tells the leader.
+ * @param p  the master
+ * @param f  its MASTER_API
+ */
+static void consider_api(at_peer *p, const at_frame *f) {
+    at_arena      arena = { 0 };
+    at_master_api m;
+    if (at_decode_master_api(&arena, f->data, f->len, &m) != AT_OK) {
+        at_peer_reject(p, AT_REJECT_DENIED, NULL, "unacceptable message");
+        at_arena_free(&arena);
+        return;
+    }
+
+    /* It sends it again to whoever leads next. */
+    if (at_master_leading()) {
+        at_replica_set_api(at_master_replica(), at_peer_id(p), m.api);
+    }
+    at_arena_free(&arena);
+}
+
+/**
  * Handles a message from a master that has connected to us: about Raft,
- * joining, or an upgrade.
+ * joining, where managers reach it, or an upgrade.
  * @param p  the master
  * @param f  the message
  */
@@ -194,6 +246,11 @@ void at_members_message(at_peer *p, const at_frame *f) {
     }
     if (f->type == AT_MSG_JOIN) {
         consider_join(p, f);
+        return;
+    }
+
+    if (f->type == AT_MSG_MASTER_API) {
+        consider_api(p, f);
         return;
     }
     at_rollout_message(p, f);
@@ -315,15 +372,16 @@ void at_members_lead(int leading, void *ctx) {
     if (leading) {
         at_server_set_instance(at_master_server(), at_replica_members(at_master_replica())->cluster, c->chain.n, c->chain.statements);
         at_members_tell();
+        refuse_all_removed();
         start_leading();
         at_credentials_send_keys();
         return;
     }
 
-    for (const at_link *l = at_peers_first(); l; l = l->next) {
+    for (at_link *l = at_peers_first(); l; l = l->next) {
         if (l->role == AT_ROLE_MASTER) {
             continue;
         }
-        at_peers_to_leader(l->peer);
+        at_peers_to_leader(l);
     }
 }

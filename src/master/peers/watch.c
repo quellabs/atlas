@@ -82,7 +82,7 @@ static void tell_watchers(uint16_t type, const at_buf *b) {
         if (!l->watching) {
             continue;
         }
-        at_peer_send(l->peer, type, 0, b);
+        at_link_send(l, type, 0, b);
     }
 }
 
@@ -128,48 +128,48 @@ void at_watch_task_changed(const at_cluster_task *t, void *ctx) {
 /**
  * Sends a new watcher everything there is: every node, every task, whether
  * the cluster is being recovered, and then SYNCED.
- * @param p  the peer
+ * @param l  its link
  */
-static void send_snapshot(at_peer *p) {
+static void send_snapshot(const at_link *l) {
     const at_cluster *c = at_master_cluster();
     at_buf            b = { 0 };
     for (size_t i = 0; i < c->nnodes; i++) {
         if (!encode_node(&b, c->nodes[i])) {
             continue;
         }
-        at_peer_send(p, AT_MSG_NODE, 0, &b);
+        at_link_send(l, AT_MSG_NODE, 0, &b);
     }
 
     for (size_t i = 0; i < c->ntasks; i++) {
         if (!encode_task(&b, c->tasks[i])) {
             continue;
         }
-        at_peer_send(p, AT_MSG_TASK, 0, &b);
+        at_link_send(l, AT_MSG_TASK, 0, &b);
     }
 
     if (encode_recovery(&b)) {
-        at_peer_send(p, AT_MSG_RECOVERY, 0, &b);
+        at_link_send(l, AT_MSG_RECOVERY, 0, &b);
     }
     at_synced m = { c->revision };
     if (at_encode_synced(&b, &m) == AT_OK) {
-        at_peer_send(p, AT_MSG_SYNCED, 0, &b);
+        at_link_send(l, AT_MSG_SYNCED, 0, &b);
     }
     at_buf_free(&b);
 }
 
 /**
  * Sends a peer a document.
- * @param p           the peer
+ * @param l           its link
  * @param type        the message type
  * @param request_id  the request ID
  * @param name        the document's name
  * @param d           the document; NULL is sent as an empty one
  */
-void at_watch_send_document(at_peer *p, uint16_t type, uint64_t request_id, const char *name, const at_stored_document *d) {
+void at_watch_send_document(const at_link *l, uint16_t type, uint64_t request_id, const char *name, const at_stored_document *d) {
     at_document m = { name, d ? d->data : NULL, d ? (uint32_t)d->len : 0 };
     at_buf      b = { 0 };
     if (at_encode_document(&b, &m) == AT_OK) {
-        at_peer_send(p, type, request_id, &b);
+        at_link_send(l, type, request_id, &b);
     }
     at_buf_free(&b);
 }
@@ -179,9 +179,9 @@ void at_watch_send_document(at_peer *p, uint16_t type, uint64_t request_id, cons
  * @param l  the manager's link
  */
 static void send_own_document(const at_link *l) {
-    const at_stored_document *d = at_cluster_document(at_master_cluster(), at_peer_id(l->peer));
+    const at_stored_document *d = at_cluster_document(at_master_cluster(), at_link_id(l));
     if (d) {
-        at_watch_send_document(l->peer, AT_MSG_DOCUMENT, 0, d->name, d);
+        at_watch_send_document(l, AT_MSG_DOCUMENT, 0, d->name, d);
     }
 }
 
@@ -190,9 +190,9 @@ static void send_own_document(const at_link *l) {
  * @param l  the manager's link
  */
 static void send_secret(const at_link *l) {
-    const at_stored_document *d = at_cluster_secret(at_master_cluster(), at_peer_id(l->peer));
+    const at_stored_document *d = at_cluster_secret(at_master_cluster(), at_link_id(l));
     if (d) {
-        at_watch_send_document(l->peer, AT_MSG_SECRET, 0, d->name, d);
+        at_watch_send_document(l, AT_MSG_SECRET, 0, d->name, d);
     }
 }
 
@@ -207,7 +207,7 @@ void at_watch_start(at_link *l) {
         send_own_document(l);
         send_secret(l);
     }
-    send_snapshot(l->peer);
+    send_snapshot(l);
 }
 
 /**

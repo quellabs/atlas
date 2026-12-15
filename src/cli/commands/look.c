@@ -135,12 +135,12 @@ static int print_masters(const at_frame *f) {
         at_die("bad message from the master");
     }
 
-    printf("%-20s %-24s %-7s %s\n", "MASTER", "ADDRESS", "STATUS", "VOTES");
+    printf("%-20s %-24s %-24s %-7s %s\n", "MASTER", "ADDRESS", "API", "STATUS", "VOTES");
     for (uint32_t i = 0; i < list.nmasters; i++) {
         const at_master *m     = &list.masters[i];
         const char      *state = m->status == AT_MASTER_LEADER ? "leader" : m->status == AT_MASTER_UP ? "up"
                                                                                                       : "down";
-        printf("%-20s %-24s %-7s %s\n", m->id, m->addr, state, m->voter ? "yes" : "not yet");
+        printf("%-20s %-24s %-24s %-7s %s\n", m->id, m->addr, m->api, state, m->voter ? "yes" : "not yet");
     }
 
     at_arena_free(&arena);

@@ -31,6 +31,7 @@ typedef struct {
     mbedtls_pk_context *key, *issuer_key;
     int                 is_ca, is_server;
     int                 days;
+    const char         *dns; /* a name to add, or NULL */
 } request;
 
 /**
@@ -113,6 +114,26 @@ static int set_usage(mbedtls_x509write_cert *w, const request *q) {
 }
 
 /**
+ * Adds the name that a certificate is checked against, if it has one: that
+ * of masters, for clients that check names, as HTTPS ones do.
+ * @param w  the certificate
+ * @param q  the request
+ * @return   nonzero on success
+ */
+static int set_name(mbedtls_x509write_cert *w, const request *q) {
+    mbedtls_x509_san_list san;
+    if (!q->dns) {
+        return 1;
+    }
+
+    memset(&san, 0, sizeof san);
+    san.node.type                      = MBEDTLS_X509_SAN_DNS_NAME;
+    san.node.san.unstructured_name.p   = (unsigned char *)(uintptr_t)q->dns;
+    san.node.san.unstructured_name.len = strlen(q->dns);
+    return mbedtls_x509write_crt_set_subject_alternative_name(w, &san) == 0;
+}
+
+/**
  * Makes a certificate.
  * @param q    the request
  * @param pem  set to the certificate
@@ -137,7 +158,7 @@ static int make_cert(const request *q, unsigned char pem[PEM_MAX]) {
     ok = ok && mbedtls_x509write_crt_set_basic_constraints(&w, q->is_ca, q->is_ca ? 0 : -1) == 0;
     ok = ok && mbedtls_x509write_crt_set_subject_key_identifier(&w) == 0;
     ok = ok && mbedtls_x509write_crt_set_authority_key_identifier(&w) == 0;
-    ok = ok && set_validity(&w, q->days) && set_usage(&w, q);
+    ok = ok && set_validity(&w, q->days) && set_usage(&w, q) && set_name(&w, q);
 
     /* Signs it with the issuer's key. */
     ok = ok && mbedtls_x509write_crt_pem(&w, pem, PEM_MAX) == 0;
@@ -360,14 +381,15 @@ int at_cert_issue(const char *ca_dir, const char *role, const char *id, const ch
     unsigned char      ca[PEM_MAX];
     char               issuer[128];
     mbedtls_pk_context key;
+    char               subject[128];
+    int                master = strcmp(role, "master") == 0;
     mbedtls_pk_init(&key);
 
     /* Signs with the CA's key; the CA's certificate goes into the directory
-     * along with the new one. */
+     * along with the new one. Only masters' certificates have a name. */
     int ok = read_ca(ca_dir, ca, issuer, &key, &r);
     if (ok) {
-        char    subject[128];
-        request q = { .subject = subject, .issuer = issuer, .issuer_key = &key, .is_server = strcmp(role, "master") == 0, .days = days };
+        request q = { .subject = subject, .issuer = issuer, .issuer_key = &key, .is_server = master, .days = days, .dns = master ? AT_MASTER_NAME : NULL };
         snprintf(subject, sizeof subject, "OU=%s,CN=%s", role, id);
         ok = make_files(&q, dir, "cert.pem", "key.pem", &r) && write_file(dir, "ca.pem", ca, &r);
     }

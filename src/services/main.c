@@ -1,14 +1,12 @@
 /* atlas manager supervisor: keeps services running. It is told what should run, by a
  * file or through the cluster, compares that with what does run, and starts and stops tasks to match. */
-#include "atlas/session.h"
 #include "atlas/state.h"
 #include "cli/programs.h"
 #include "core/util.h"
-#include "manager/common.h"
+#include "manager/client/start.h"
 #include "services/plan.h"
 #include "upgrade/install.h"
 #include "upgrade/keeper.h"
-#include "upgrade/updater.h"
 #include "web/web.h"
 
 #include <signal.h>
@@ -19,10 +17,10 @@
 
 #define ENDED_MAX 5 /* tasks of a service that have ended, for the web page */
 
-static at_net     *net;
-static at_client  *client;
-static const char *id = "services";
-static const char *tls_dir;
+static at_net      *net;
+static at_upstream *upstream;
+static const char  *id = "services";
+static const char  *tls_dir;
 
 static at_view           view;
 static at_view           whole;  /* the same with everything, for the web page */
@@ -158,7 +156,7 @@ static void stop(at_view_task *t, const char *why) {
     at_buf             b   = { 0 };
     at_log("stopping %s on %s: %s", ref->id, t->info.node, why);
     if (at_encode_task_ref(&b, ref) == AT_OK) {
-        at_client_send(client, AT_MSG_TASK_STOP, 0, &b);
+        at_upstream_send(upstream, AT_MSG_TASK_STOP, 0, &b);
     }
     at_buf_free(&b);
     t->stopping = 1;
@@ -188,7 +186,7 @@ static void claim_copy(const at_service *s, const char *node) {
     }
 
     at_log("starting %s on %s", task_id, node);
-    at_client_send(client, AT_MSG_CLAIM, claimed.seq, &b);
+    at_upstream_send(upstream, AT_MSG_CLAIM, claimed.seq, &b);
     at_buf_free(&b);
 }
 
@@ -231,7 +229,7 @@ static void start_copy(const at_service *s, at_service_state *state) {
 static void say_seen(const at_task_ref *ref) {
     at_buf b = { 0 };
     if (at_encode_task_ref(&b, ref) == AT_OK) {
-        at_client_send(client, AT_MSG_TASK_SEEN, 0, &b);
+        at_upstream_send(upstream, AT_MSG_TASK_SEEN, 0, &b);
     }
     at_buf_free(&b);
 }
@@ -494,36 +492,32 @@ static void got_synced(void) {
     }
 }
 
-/* ---- session ---- */
+/* ---- the masters ---- */
 
 /**
- * Called after every connect: asks for the state of the cluster.
- * @param c    the session with the master
+ * Called after every subscription: the state of the cluster follows.
+ * @param u    the connection to the masters
  * @param ctx  not used
  */
-static void on_ready(at_client *c, void *ctx) {
+static void on_ready(at_upstream *u, void *ctx) {
+    (void)u;
     (void)ctx;
-    at_buf empty = { 0 };
     at_log("connected to the master");
     at_keeper_ready();
     at_view_clear(&view);
     at_view_clear(&whole);
     recovering = 0; /* a cluster that is being recovered says so first */
-    at_client_send(c, AT_MSG_WATCH, 0, &empty);
 }
 
 /**
  * Handles a message from the master.
- * @param c    the session with the master
+ * @param u    the connection to the masters
  * @param f    the message
  * @param ctx  not used
  */
-static void on_message(at_client *c, const at_frame *f, void *ctx) {
+static void on_message(at_upstream *u, const at_frame *f, void *ctx) {
+    (void)u;
     (void)ctx;
-    if (at_updater_message(net, c, f) == AT_UPDATER_RESTART) {
-        at_net_stop(net);
-        return;
-    }
 
     switch (f->type) {
     case AT_MSG_NODE:
@@ -559,19 +553,19 @@ static void on_message(at_client *c, const at_frame *f, void *ctx) {
 }
 
 /**
- * Called when the connection to the master is lost. Whether a claim got
+ * Called when the connection to the masters is lost. Whether a claim got
  * through will show after reconnecting.
- * @param c       the session with the master
- * @param reason  why, an at_close_reason
- * @param ctx     not used
+ * @param u    the connection to the masters
+ * @param why  what happened
+ * @param ctx  not used
  */
-static void on_down(at_client *c, int reason, void *ctx) {
-    (void)c;
+static void on_down(at_upstream *u, const char *why, void *ctx) {
+    (void)u;
     (void)ctx;
     synced      = 0;
     claimed.seq = 0;
     at_web_disconnected();
-    at_manager_lost(reason);
+    at_start_lost(why);
 }
 
 /**
@@ -580,7 +574,7 @@ static void on_down(at_client *c, int reason, void *ctx) {
  */
 static void on_tick(uv_timer_t *timer) {
     (void)timer;
-    if (at_client_waiting(client)) {
+    if (at_upstream_waiting(upstream)) {
         at_keeper_ready(); /* as good as connected */
     }
     load();
@@ -610,12 +604,12 @@ static const char *const options[] = { "--master", "--tls", "--id", "--services"
  */
 static void usage(void) {
     printf("usage: atlas manager supervisor [FOLDER] [options]\n"
-           "       atlas manager supervisor --create-config services\n"
+           "       atlas manager supervisor --create-config services [--master ADDR]\n"
            "The first starts a supervisor, with the settings in FOLDER: it keeps the services running\n"
            "that were deployed with atlas deploy. The second makes such a folder, to copy to a server.\n"
            "\n");
 
-    printf("  --master ADDR     may be repeated; default 127.0.0.1:7400\n"
+    printf("  --master ADDR     the API of a master; default 127.0.0.1:7401\n"
            "  --tls DIR         certificates; default $ATLAS_TLS\n"
            "  --id ID           tells supervisors apart; default services. One that starts with an\n"
            "                    ID that is in use takes over from the other\n"
@@ -631,12 +625,11 @@ static void usage(void) {
 
 /**
  * Reads the arguments.
- * @param argc     number of arguments
- * @param argv     the arguments
- * @param masters  set to the masters' addresses; has room for argc of them
- * @param o        set to the client's options
+ * @param argc  number of arguments
+ * @param argv  the arguments
+ * @param o     set to the options of the connection
  */
-static void parse_args(int argc, char **argv, const char **masters, at_client_options *o) {
+static void parse_args(int argc, char **argv, at_upstream_options *o) {
     for (int i = 1; i < argc; i += 2) {
         if (strcmp(argv[i], "--help") == 0) {
             usage();
@@ -658,34 +651,35 @@ static void parse_args(int argc, char **argv, const char **masters, at_client_op
             web_addr = argv[i + 1];
         } else if (i + 1 < argc && strcmp(argv[i], "--services") == 0) {
             path = argv[i + 1];
-        } else if (!at_manager_option(argv[i], argv[i + 1], masters, o, &id, &tls_dir)) {
+        } else if (!at_start_option(argv[i], argv[i + 1], o, &tls_dir)) {
             at_bad_option(HELP, options, argv[i], argv[i + 1]);
         }
     }
 
     o->standby = standby;
-    at_manager_options(HELP, o, masters, id);
+    o->id      = o->id ? o->id : id;
+    id         = o->id;
+    at_start_options(HELP, o);
 }
 
 /**
- * Connects to the master, and runs until told to stop.
- * @param o  the client's options
+ * Connects to the masters, and runs until told to stop.
+ * @param o  the options of the connection
  */
-static void run(const at_client_options *o) {
-    static const at_client_handlers handlers = { on_ready, on_message, on_down, at_manager_refused };
-    net                                      = at_open_net(tls_dir);
-    client                                   = at_manager_connect(net, o, &handlers);
+static void run(const at_upstream_options *o) {
+    static const at_upstream_handlers handlers = { on_ready, on_message, on_down, at_start_fatal };
+    net                                        = at_open_net(tls_dir);
+    upstream                                   = at_start_connect(net, o, &handlers);
     if (!no_web) {
-        at_web_start(&(at_web_host){ net, client, at_net_cluster(net), id, web_addr, tls_dir, path != NULL, &whole, &services, &synced, description, restart });
+        at_web_start(&(at_web_host){ net, upstream, at_net_cluster(net), id, web_addr, tls_dir, path != NULL, &whole, &services, &synced, description, restart });
     }
 
-    at_manager_loop(net, on_tick, on_signal);
+    at_start_loop(net, on_tick, on_signal);
 
     at_log("stopping; the services keep running");
     at_web_stop();
-    at_client_stop(client);
+    at_upstream_stop(upstream);
     at_net_destroy(net);
-    at_client_free(client);
 }
 
 /**
@@ -695,9 +689,8 @@ static void run(const at_client_options *o) {
  * @return      the exit status
  */
 int at_supervisor_main(int argc, char **argv) {
-    const char      **masters = at_xcalloc((size_t)argc + 1, sizeof *masters);
-    at_client_options o       = { 0 };
-    parse_args(argc, argv, masters, &o);
+    at_upstream_options o = { 0 };
+    parse_args(argc, argv, &o);
     if (!load()) {
         at_die("cannot read the services from %s", path);
     }
@@ -712,6 +705,5 @@ int at_supervisor_main(int argc, char **argv) {
     free(states);
     at_services_free(&services);
     free(text);
-    free(masters);
-    return at_install_status(at_manager_status());
+    return at_install_status(at_start_status());
 }

@@ -141,9 +141,26 @@ cluster: one with a folder keeps that in its `cluster.json`. A master that has n
 `--new-cluster` asks to join: creating a new, empty cluster by accident is worse. Until it is taken
 in it takes no part in anything, so it does no harm if it should have had a journal.
 
-A master that is gone for good is removed with `atlas masters remove m2`. If it comes back, its
+A master that is gone for good is removed with `atlas remove master m2`. If it comes back, its
 `cluster.json` says that it belonged to this cluster, and it is refused; to let it join again,
 delete its journal and its `cluster.json`.
+
+A master is removed in one change of the list, which the masters that remain commit; the one removed
+takes no part in that, and is not waited for. Raft sends entries only to the masters in the list, so a
+follower that is removed never gets the list without itself. The leader tells it instead:
+
+- Once the change is committed, the leader refuses the session that the master has with it, with the
+  reason *removed* (see [network.md](network.md)).
+- A master says in its `HELLO` which cluster it belongs to. When one of this cluster that is not in the
+  committed list connects to the leader, also after it was away or restarted, it is refused the same
+  way. Only the leader decides that: another master may not have the newest list yet.
+
+A leader that is removed learns it from the list itself, and steps down. A master that knows that it
+was removed takes no part any more, and its [API](managers.md) answers `410 removed`. That differs
+from a member that knows no leader for the moment, during an election: that one answers `503
+no_leader`, and will know a leader again. A removed master learns it only from a leader that it
+connects to, which is one in the list that it last had: if all of those have been replaced since, it
+does not learn it.
 
 A first master that has lost its journal does not start a cluster of its own: its `cluster.json` says
 that it belonged to one, so it asks to take part again. A master without a folder keeps no

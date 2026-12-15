@@ -43,17 +43,16 @@ static void apply_admit(const at_record *r) {
 
     if (result == AT_ERR_FENCED) {
         at_log("refused %s: a newer instance has taken over", r->id);
-        at_peer_reject(l->peer, AT_REJECT_FENCED, NULL, "a newer instance has taken over");
+        at_link_reject(l, AT_REJECT_FENCED, NULL, "a newer instance has taken over");
         return;
     }
     if (result != AT_OK) {
-        at_peer_reject(l->peer, AT_REJECT_DENIED, NULL, "cannot be admitted");
+        at_link_reject(l, AT_REJECT_DENIED, NULL, "cannot be admitted");
         return;
     }
 
-    if (at_peer_accept(l->peer, granted) == AT_OK) {
+    if (at_peers_admitted(l, granted)) {
         at_log("%s %s connected, epoch %llu", l->role == AT_ROLE_WORKER ? "worker" : "manager", r->id, (unsigned long long)granted);
-        at_blocks_send(l);
     }
 }
 
@@ -234,7 +233,7 @@ static void apply_document(const at_record *r) {
     const at_link *l     = at_peers_asked(r->num);
     at_buf         empty = { 0 };
     if (l) {
-        at_peer_send(l->peer, AT_MSG_DOCUMENT_SET, 0, &empty);
+        at_link_send(l, AT_MSG_DOCUMENT_SET, 0, &empty);
     }
     at_watch_document_changed(r->id);
 }

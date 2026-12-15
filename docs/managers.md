@@ -1,27 +1,24 @@
 # Writing a manager
 
 A manager is a program that decides what runs on the cluster, and where. It can be written in any
-language: it reads lines of JSON from its standard input, and prints lines of JSON. Nothing else is
-needed, no library either.
+language: it talks to a master's API, JSON over HTTPS. Nothing else is needed, no library either. A
+complete example, which runs jobs until all are done, is [examples/batch.py](../examples/batch.py).
 
-```
-atlas manager batch -- python batch.py
-```
-
-This starts `python batch.py` as the manager `batch`. Atlas connects it to the cluster, finds the
-leader, and connects again when that is needed. A complete example, which runs jobs until all are
-done, is [examples/batch.py](../examples/batch.py).
+The API follows the scheduler API of Apache Mesos: one long request on which the master tells
+everything (the *stream*), and short requests that ask for something (*calls*). Atlas differs where it
+was meant to: managers claim resources instead of being offered them, and a manager reaches the
+cluster through one master address instead of ZooKeeper.
 
 To see what a manager is told:
 
 ```
-atlas dev                                  # leave this running
-atlas manager look -- python -c "import sys; [sys.stderr.write(l) for l in sys.stdin]"
+atlas dev        # leave this running; its master takes plain HTTP from this machine
+curl -sN -d '{"subscribe": {"id": "look"}}' http://127.0.0.1:7401/api/v1/manager
 ```
 
 ## What a manager does
 
-1. It reads lines until `ready`. Then it knows everything there is.
+1. It **subscribes**, and reads the stream until `ready`. Then it knows everything there is.
 2. It **claims** a place for its tasks: "this task, on that node". The first valid claim wins. If
    someone else was first, it chooses again.
 3. It reads on: what becomes of its tasks, and everything else that changes.
@@ -30,24 +27,115 @@ atlas manager look -- python -c "import sys; [sys.stderr.write(l) for l in sys.s
 
 A task never starts again by itself. What to do when one ends, is up to the manager.
 
+## Its folder
+
+`atlas manager --create-config NAME [--master ADDR]` makes a folder `NAME` for a manager. Like the
+folders of the other parts it takes the CA's key, so the admin makes it (see [setup](setup.md)):
+
+| File | |
+|---|---|
+| `cert.pem`, `key.pem` | The manager's certificate and key. The certificate says its ID, `NAME` |
+| `ca.pem` | The cluster's CA, which signs the masters' certificates |
+| `config.json` | What follows |
+
+```json
+{
+  "id": "batch",
+  "tls": ".",
+  "master": "10.0.0.1:7401"
+}
+```
+
+| Key | |
+|---|---|
+| `id` | The manager's ID: the same as in its certificate |
+| `tls` | The folder with `cert.pem`, `key.pem` and `ca.pem`, relative to this one. Without it, the manager uses plain HTTP, which a master only takes from its own machine (`atlas dev`) |
+| `master` | One master's API address, where the manager enters the cluster; without it, `127.0.0.1:7401` |
+
+The manager reads this file itself. Atlas does not start or watch it: start it as you start any
+program, with systemd, in a container, or by hand. The supervisor and the names manager read the same
+keys from their own folders. A manager should skip keys that it does not know.
+
+## Connecting
+
+Every request is a `POST` to `/api/v1/manager` of a master, with a body of JSON.
+
+**TLS.** The manager connects with its certificate, and checks the master's against `ca.pem` and the
+name `atlas-master`, whatever address it connects to: every master's certificate has that name, so
+that a master can move without new certificates. A master without TLS (`atlas dev`) takes only
+connections from its own machine.
+
+**The leader.** Only the master that leads answers. Another one answers `307`, with the leader's API
+in `Location`, such as `https://10.0.0.2:7401/api/v1/manager`; the manager follows it, and sends its
+calls there too. While no master leads, the answer is `503` with the code `no_leader`: try again a
+moment later, at the address in `config.json`.
+
+**One address.** A manager knows one master, and enters the cluster there. While that master is down
+it cannot subscribe, even if another one leads: it waits, and tries again. What runs keeps running
+meanwhile. A master that was [removed](setup.md#removing) from the cluster answers `410` with the code
+`removed`, and sends nobody on: the manager needs the address of another master. The supervisor and
+names read it at the start, so they are restarted with it. Removing the leader,
+or any other master, changes nothing for a manager that enters elsewhere. See
+[where a manager connects](setup.md#where-a-manager-connects) for why, and what to do instead.
+
+## Subscribing
+
+```json
+{"subscribe": {"id": "batch", "epoch": 7, "standby": true}}
+```
+
+| Key | |
+|---|---|
+| `id` | The manager's ID. With TLS it is the certificate's, and may be left out; another one is refused |
+| `epoch` | Left out by a new instance of the manager. One that subscribes again, after a lost connection, gives the epoch that it was told, and goes on as the same instance |
+| `standby` | `true`: if another instance of this manager is connected, wait instead of taking over |
+
+The answer is `200`, and a stream of events: lines of JSON (`application/x-ndjson`), each an object with
+one key. The first is `subscribed`:
+
+```json
+{"subscribed": {"stream": "4f0c...", "id": "batch", "epoch": 7, "cluster": "prod",
+                "instance": "9a3e5b7c1d2f4a6b", "generation": 0, "history": ["9a3e5b7c1d2f4a6b"]}}
+```
+
+`stream` names the stream in calls. `epoch` is this instance's. `instance`, `generation` and `history`
+say which instance of the cluster the master leads; a manager that keeps state should check them as in
+[recovery](recovery.md#managers-that-use-the-api).
+
+There is only one instance of a manager at a time. A new one (without `epoch`) takes over: the master
+ends the other's stream. With `standby` it waits instead: the answer is `409` with the code `busy`,
+and `where` says from which address the other one is connected. It tries again a while later, and gets
+in once the other is gone.
+
+| Refused | | |
+|---|---|---|
+| `400` | `invalid` | The body is not valid |
+| `403` | `denied` | The certificate is not a manager's, it is blocked, the ID is not its own, or reserved |
+| `409` | `busy` | Another instance is connected, and this one stands by |
+| `409` | `fenced` | Its `epoch` is out of date: a newer instance has taken over. This is final |
+| `410` | `removed` | This master was removed from the cluster. Give the manager another master's address (the supervisor and names: and restart them); until then it may try again, in case a master is at this address again |
+| `503` | `no_leader`, `stopping` | Try again later |
+
+A refusal is `{"error": {"code": "...", "message": "...", "where": "..."}}`; `where` only when there
+is one.
+
 ## What it is told
 
-Each line is an object with one key.
-
-| Line | |
+| Event | |
 |---|---|
-| `{"start": {"id": "batch", "cluster": "atlas"}}` | Forget everything: all of it follows. This is the first line, and it comes again after a lost connection |
+| `{"subscribed": {...}}` | The first. Everything follows, also after subscribing again |
 | `{"node": {...}}` | A node, as it is now |
 | `{"task": {...}}` | A task, as it is now; also those of other managers |
-| `{"document": "..."}` | Its [document](state.md#documents), if it has one |
+| `{"document": "..."}` | Its [document](state.md#documents), if it has one, and again when it changes |
 | `{"secret": "..."}` | Its secret, if it has one |
 | `{"recovery": {"generation": 2, "state": "recovering"}}` | Only in a cluster that was [recovered](recovery.md): whether claims are refused until an admin says that it is done (`recovering`), or not any more (`done`). It comes before `ready`, and again when it changes |
 | `{"ready": {}}` | That was everything. From here on, what changes |
 | `{"claim": {...}}` | The answer to a claim |
 | `{"log": {"task": "job-1", "text": "..."}}` | What a task has written; or an `error` instead of the `text` |
-| `{"error": "..."}` | It has printed something that is not valid. It is in Atlas's log too |
+| `{"heartbeat": {}}` | Every 15 seconds, so that the manager knows that the master is there |
+| `{"error": {...}}` | The last event: why the master ends the stream |
 
-A manager should skip lines and keys that it does not know.
+A manager should skip events and keys that it does not know.
 
 A node:
 
@@ -56,7 +144,7 @@ A node:
           "free": {"cpu": 3.5, "memory": 7000000000}, "volumes": ["data"], "ports": ["8080", "53/udp"], "address": "10.0.0.1"}}
 ```
 
-`status` is `up`, `down`, `lost`, `removed` (a person said that the machine is gone, with `atlas nodes remove`; it is up again if it comes back) or `unverified` (after a recovery its worker cannot show where its containers come from, and an admin has to decide: see [recovery](recovery.md#workers-that-cannot-show-where-they-come-from); its tasks are not lost); tasks can only be placed on a node that is up. `cpu` is in CPUs,
+`status` is `up`, `down`, `lost`, `removed` (a person said that the machine is gone, with `atlas remove node`; it is up again if it comes back) or `unverified` (after a recovery its worker cannot show where its containers come from, and an admin has to decide: see [recovery](recovery.md#workers-that-cannot-show-where-they-come-from); its tasks are not lost); tasks can only be placed on a node that is up. `cpu` is in CPUs,
 `memory` in bytes. `volumes` are those that it offers, `ports` those that are taken. `address` is where other
 machines reach it, or empty if that is not known.
 
@@ -74,9 +162,17 @@ whether it is one of the last. `stopping` is whether it has been asked to stop. 
 true, if it was taken over with the proof of a master that was blocked later: see
 [recovery](recovery.md#the-boundary).
 
+The last event says why the stream ends: `fenced` (another instance has taken over; this one should
+stop), `denied` (its certificate has been blocked), `not_leader` (this master leads no more;
+`where` is the new leader's API, if it is known), or `removed` (this master was removed from the
+cluster; it answers `410` from now on, and the manager needs the address of another master). Without a last event the connection was lost.
+
 ## What it can say
 
-| Line | |
+A call is a `POST` to the same path, at the master that the stream comes from, with the header
+`Atlas-Stream-Id` set to the stream's ID. Its body is an object with one key:
+
+| Call | |
 |---|---|
 | `{"claim": {"id": 1, "tasks": [...]}}` | Start these tasks |
 | `{"stop": "job-1"}` | Stop one of its tasks |
@@ -84,8 +180,16 @@ true, if it was taken over with the proof of a master that was blocked later: se
 | `{"log": {"task": "job-1", "lines": 100}}` | What has this task written last? One at a time |
 | `{"document": "..."}` | Keep this text, at most 512 KiB. The masters store it, so it survives any machine |
 
-What it prints must not stay in a buffer. Atlas sees to that for Python; elsewhere, flush the output after each
-line. Standard error is free to use, and ends up in the same log as Atlas's own.
+The answer is `202`: the call was taken, and what becomes of it comes on the stream. Or it is refused
+at once:
+
+| Refused | | |
+|---|---|---|
+| `400` | `invalid` | The call is not valid, such as a claim without an `image` |
+| `403` | `denied` | The stream is another manager's |
+| `404` | `no_stream` | There is no such stream here. It has ended, or this master does not lead any more: subscribe again |
+| `409` | `busy` | It asks for the output of a task while it waits for that of another |
+| `429` | `too_many` | 1024 claims of this stream wait for an answer |
 
 ### Claims
 
@@ -93,15 +197,16 @@ line. Standard error is free to use, and ends up in the same log as Atlas's own.
 {"claim": {"id": 1, "tasks": [{"id": "job-1", "node": "node-1", "image": "busybox", "args": ["echo", "hi"], "cpu": 0.5, "memory": "64m"}]}}
 ```
 
-It must be on a single line. A task needs an `id`, a `node` and an `image`. It may have a `group`, and all that
-a [service](services.md) may have: `cpu`, `memory`, `args`, `env`, `ports`, `mounts`,
-`stop_timeout` and `health`. Memory may be a number of bytes too.
+The claim's `id` is a number above 0, new for each claim of this instance of the manager. A task needs
+an `id`, a `node` and an `image`. It may have a `group`, and all that a [service](services.md) may have:
+`cpu`, `memory`, `args`, `env`, `ports`, `mounts`, `stop_timeout` and `health`. Memory may be a number
+of bytes too.
 
 Several tasks in one claim start together, or not at all. With
 `"unless": [{"node": "node-1", "group": "web"}]` the claim only counts if this manager has no task in
 that group on that node.
 
-The answer has the same `id`:
+The answer comes on the stream, with the same `id`:
 
 ```json
 {"claim": {"id": 1, "accepted": true}}
@@ -121,19 +226,19 @@ The answer has the same `id`:
 | `recovering` | The cluster is being [recovered](recovery.md). Claim again once it is done: the master does not keep the claim |
 | `invalid` | There is a mistake in the claim |
 
-Accepted means that the place is taken. What becomes of the task comes as `task` lines.
+Accepted means that the place is taken. What becomes of the task comes as `task` events.
 
 ## When something fails
 
-**The connection.** The manager does not notice, except that it gets a new `start` and everything that follows.
-What it prints meanwhile waits. A claim without an answer is sent again, and starts nothing twice.
+**The connection.** The stream ends, or nothing comes for longer than a few heartbeats: about a minute, as the
+supervisor and names wait. The manager subscribes again, at the address in its `config.json`, with its `epoch`, and
+gets everything again after `subscribed`. A claim whose answer did not come may be sent again with the
+same `id`: it starts nothing twice. One that was accepted is accepted again; one that was refused is
+decided again, and may now be accepted. The answer may then lack the `task` that it is about.
 
-**The manager.** When it ends, so does Atlas, with the same exit status. Its tasks keep running. When
-it starts again it gets all its tasks, also the ones that ended meanwhile, as long as it has not
-said that it has seen them. So it only needs to store what it wants to keep.
-
-**Stopping.** When Atlas is stopped or upgraded, the manager's standard input ends, and on Linux it
-gets a `SIGTERM`. It has five seconds.
+**The manager.** When it ends, its tasks keep running. When it starts again, as a new instance, it gets
+all its tasks, also the ones that ended meanwhile, as long as it has not said that it has seen them. So
+it only needs to store what it wants to keep.
 
 **All masters.** After a [recovery](recovery.md#what-managers-are-told) the master knows only the
 tasks whose containers are still there. A task that the manager started, and that is not in the list,
@@ -141,14 +246,14 @@ is *unknown* while its node is not up: its machine may still be running it. Once
 *absent*: its container is gone, and how it ended is not known. Only a manager that keeps what it
 started can tell these apart; [examples/batch.py](../examples/batch.py) does.
 
-**Two with one ID.** The newest takes over, and the other is stopped. With `--standby` it waits instead,
-until the other is gone; its program is not started before that.
+**Two with one ID.** The newest takes over, and the stream of the other ends with `fenced`. One that
+subscribes with `standby` waits instead, until the other is gone.
 
 ## Listing and removing managers
 
 ```
 atlas managers                 # those that are connected, or have something in the cluster
-atlas managers remove batch
+atlas remove manager batch
 ```
 
 A manager that is gone for good leaves its tasks running. Removing it stops them, and the masters
@@ -159,21 +264,3 @@ It has to be stopped first: a manager that runs would start everything again. If
 somewhere, cut off from the cluster, it is refused when it returns. A new one may connect as if it
 had never been there before. To prevent that too, [block its certificate](security.md#blocking-certificates):
 `atlas cert block batch`.
-
-## On a server
-
-On your own computer:
-
-```
-atlas manager --create-config batch -- python batch.py
-```
-
-This makes a folder `batch`, with a certificate, the settings and a file for systemd. Put `batch.py` in it,
-copy it to a server, and start it there:
-
-```
-atlas manager batch
-```
-
-The program is started in that folder. To have systemd start it, and again if it fails, see the top of
-`atlas-batch.service` in there.

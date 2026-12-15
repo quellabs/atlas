@@ -14,7 +14,7 @@ static void refuse_logs(const at_link *l, const char *why) {
     at_log_lines m = { 0, (const uint8_t *)why, (uint32_t)strlen(why) };
     at_buf       b = { 0 };
     if (at_encode_log_lines(&b, &m) == AT_OK) {
-        at_peer_send(l->peer, AT_MSG_LOG, 0, &b);
+        at_link_send(l, AT_MSG_LOG, 0, &b);
     }
     at_buf_free(&b);
 }
@@ -32,7 +32,7 @@ int at_logs_ask(at_link *l, const at_frame *f, at_arena *arena) {
     if (at_decode_log_request(arena, f->data, f->len, &m) != AT_OK) {
         return 0;
     }
-    if (l->role != AT_ROLE_ADMIN && strcmp(m.task.owner, at_peer_id(l->peer)) != 0) {
+    if (l->role != AT_ROLE_ADMIN && strcmp(m.task.owner, at_link_id(l)) != 0) {
         return 0;
     }
 
@@ -79,7 +79,7 @@ int at_logs_pass(const char *node, const at_frame *f, at_arena *arena) {
             continue;
         }
         l->logs_of[0] = '\0';
-        at_peer_send(l->peer, AT_MSG_LOG, 0, &b);
+        at_link_send(l, AT_MSG_LOG, 0, &b);
     }
     at_buf_free(&b);
     return 1;

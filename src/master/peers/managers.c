@@ -36,11 +36,11 @@ void at_managers_tell_result(const char *owner, uint64_t epoch, const at_claim_r
 
     for (const at_link *l = at_peers_first(); l; l = l->next) {
         int theirs = epoch == 0 ? l->role == AT_ROLE_ADMIN
-                                : l->role == AT_ROLE_MANAGER && at_peer_epoch(l->peer) == epoch && strcmp(at_peer_id(l->peer), owner) == 0;
+                                : l->role == AT_ROLE_MANAGER && at_link_epoch(l) == epoch && strcmp(at_link_id(l), owner) == 0;
         if (!theirs) {
             continue;
         }
-        at_peer_send(l->peer, AT_MSG_CLAIM_RESULT, result->seq, &b);
+        at_link_send(l, AT_MSG_CLAIM_RESULT, result->seq, &b);
     }
     at_buf_free(&b);
 }
@@ -61,7 +61,7 @@ static int got_claim(const at_link *l, const at_frame *f, at_arena *arena) {
         at_master_commit(R_CLAIM, AT_ADMIN_OWNER, 0, f->data, f->len);
         return 1;
     }
-    at_master_commit(R_CLAIM, at_peer_id(l->peer), at_peer_epoch(l->peer), f->data, f->len);
+    at_master_commit(R_CLAIM, at_link_id(l), at_link_epoch(l), f->data, f->len);
     return 1;
 }
 
@@ -79,19 +79,19 @@ static int about_task(const at_link *l, const at_frame *f, at_arena *arena) {
     if (at_decode_task_ref(arena, f->data, f->len, &m) != AT_OK || (admin && seen)) {
         return 0;
     }
-    if (!admin && strcmp(m.owner, at_peer_id(l->peer)) != 0) {
+    if (!admin && strcmp(m.owner, at_link_id(l)) != 0) {
         return 0;
     }
 
     if (!seen) {
-        at_master_commit(R_TASK_STOP, "", admin ? 0 : at_peer_epoch(l->peer), f->data, f->len);
+        at_master_commit(R_TASK_STOP, "", admin ? 0 : at_link_epoch(l), f->data, f->len);
         return 1;
     }
 
     /* It is said of every task that has ended, also if nobody asked. */
     const at_cluster_task *t = at_cluster_find_task(at_master_cluster(), m.owner, m.id);
     if (t && t->unseen) {
-        at_master_commit(R_TASK_SEEN, "", at_peer_epoch(l->peer), f->data, f->len);
+        at_master_commit(R_TASK_SEEN, "", at_link_epoch(l), f->data, f->len);
     }
     return 1;
 }
@@ -108,11 +108,11 @@ int at_managers_document(const at_link *l, const at_frame *f, at_arena *arena) {
     if (at_decode_document(arena, f->data, f->len, &m) != AT_OK) {
         return 0;
     }
-    if (at_managers_is_reserved(m.name) || (l->role != AT_ROLE_ADMIN && strcmp(m.name, at_peer_id(l->peer)) != 0)) {
+    if (at_managers_is_reserved(m.name) || (l->role != AT_ROLE_ADMIN && strcmp(m.name, at_link_id(l)) != 0)) {
         return 0;
     }
     if (f->type == AT_MSG_DOCUMENT_GET) {
-        at_watch_send_document(l->peer, AT_MSG_DOCUMENT_GET, f->request_id, m.name, at_cluster_document(at_master_cluster(), m.name));
+        at_watch_send_document(l, AT_MSG_DOCUMENT_GET, f->request_id, m.name, at_cluster_document(at_master_cluster(), m.name));
         return 1;
     }
 
@@ -217,7 +217,7 @@ void at_managers_list(const at_link *l, const at_frame *f) {
 
     at_buf b = { 0 };
     if (at_encode_manager_list(&b, &list) == AT_OK) {
-        at_peer_send(l->peer, AT_MSG_MANAGERS, f->request_id, &b);
+        at_link_send(l, AT_MSG_MANAGERS, f->request_id, &b);
     }
     at_buf_free(&b);
     free(list.managers);
@@ -241,7 +241,7 @@ int at_managers_remove(const at_link *l, const at_frame *f, at_arena *arena) {
     const at_link *there = at_peers_find(AT_ROLE_MANAGER, m.name);
     if (there) {
         char where[64], why[256];
-        at_peer_address(there->peer, where, sizeof where);
+        at_link_address(there, where, sizeof where);
         snprintf(why, sizeof why, "it is running, at %s, and would start everything again; stop it first, or block it: atlas cert block %s", where, m.name);
         at_peers_outcome(l, AT_MSG_MANAGER_REMOVE, f->request_id, 0, why);
         return 1;

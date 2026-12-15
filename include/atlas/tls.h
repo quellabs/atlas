@@ -13,6 +13,11 @@
 #define AT_CERT_EARLY   86400 /* seconds that they are valid before they are made */
 #define AT_CERT_DAYS    1825  /* how long certificates are valid: five years */
 
+/* The name in every master's certificate, in every cluster. A manager that
+ * uses the API checks a master's certificate against its cluster's CA and
+ * this name, whatever address it connects to (docs/managers.md). */
+#define AT_MASTER_NAME "atlas-master"
+
 /* The web page has one that it has signed itself, which browsers warn about. */
 #define AT_PAGE_CERT "page-cert.pem"
 #define AT_PAGE_KEY  "page-key.pem"

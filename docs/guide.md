@@ -87,7 +87,7 @@ usually on different machines:
 | `atlas master` | Knows the state of the cluster and decides on claims | 1, or 3 so that one may fail |
 | `atlas worker` | Starts and stops containers on its machine | One per machine |
 | `atlas manager supervisor` | Keeps your services running | 1, or 2 so that one may fail |
-| `atlas manager NAME` | Runs a [manager of your own](#your-own-managers) | As many as you like, or none |
+| A [manager of your own](#your-own-managers) | Decides what runs, for other work | As many as you like, or none |
 
 All other commands, such as `atlas run`, do something and are done. You can use them from anywhere.
 
@@ -405,8 +405,8 @@ goes ahead. [web.md](web.md) has the details.
 ## Your own managers
 
 Not everything is a service that should always be running. A *manager* of your own decides what runs,
-for work that is different. It is a program in any language: it reads lines of JSON that say what
-there is in the cluster, and prints lines of JSON that say what it wants.
+for work that is different. It is a program in any language, that talks to a master's API over HTTP:
+it is told what there is in the cluster, and asks for what it wants.
 
 [examples/batch.py](../examples/batch.py) is one that runs jobs, each of them once. Give it a list of
 jobs, `jobs.json`:
@@ -418,22 +418,23 @@ jobs, `jobs.json`:
 ]
 ```
 
-With `atlas dev` running in another terminal:
+With `atlas dev` running in another terminal, give it a folder whose `config.json` says its ID:
 
 ```
-atlas manager batch -- python3 examples/batch.py jobs.json results.txt
+mkdir batch && echo '{"id": "batch"}' > batch/config.json
+python3 examples/batch.py batch jobs.json results.txt
 ```
 
 It finds a machine for each job, and ends when all are done. How they ended is in `results.txt`.
 
-- **Atlas does the rest**: certificates, finding the master that leads, and connecting again when
-  the connection is lost.
 - **It has the same rights as the supervisor**, and can run anywhere: on your laptop or on a server.
+  It finds the master that leads, and connects again when the connection is lost, by itself.
 - **If it stops, its tasks keep running.** When it starts again it hears what became of them.
 
-`atlas manager --create-config batch -- python3 batch.py jobs.json results.txt` makes a folder to copy
-to a server, as for the other parts. `atlas managers` shows the managers. When one is gone for good,
-`atlas managers remove batch` stops its tasks and forgets it.
+For a real cluster, `atlas manager --create-config batch --master ADDR` makes its folder: a
+certificate, and a `config.json` with its ID and the master it reaches. You start the manager
+yourself, however you like. `atlas managers` shows the managers. When one is gone for good,
+`atlas remove manager batch` stops its tasks and forgets it.
 
 [managers.md](managers.md) explains how to write one.
 
@@ -447,16 +448,16 @@ to a server, as for the other parts. `atlas managers` shows the managers. When o
 | See and change the services in a browser | `atlas password`, then [the web page](#the-web-page) |
 | See the masters, and which one leads | `atlas masters` |
 | See the managers, and what they use | `atlas managers` |
-| Remove a manager that is gone, and stop its tasks | `atlas managers remove NAME` |
+| Remove a manager that is gone, and stop its tasks | `atlas remove manager NAME` |
 | Use private images | [Add the login](#private-images) and deploy |
 | Read the output of a service or task | `atlas logs NAME` |
 | Stop a task | `atlas stop OWNER/ID`. One of a service is started again |
 | Stop a service | Remove it from the file and deploy |
 | Add a machine | `atlas worker --create-config NAME`, copy the folder, start it |
-| Forget a machine that is gone | `atlas nodes remove NAME`, once its worker is not connected: its tasks are lost, and are replaced. See [setup.md](setup.md#removing) |
+| Forget a machine that is gone | `atlas remove node NAME`, once its worker is not connected: its tasks are lost, and are replaced. See [setup.md](setup.md#removing) |
 | Change what a machine offers | Restart its worker with other options; its tasks keep running |
 | Upgrade Atlas on all servers | `atlas upgrade FILE` |
-| Replace a master | Start the new one without a journal; one that is gone for good: `atlas masters remove m2` |
+| Replace a master | Start the new one without a journal; one that is gone for good: `atlas remove master m2` |
 | Block a certificate that was lost or stolen | `atlas cert block NAME`, see [security.md](security.md#blocking-certificates) |
 
 In `atlas tasks` a task is shown as `OWNER/ID`; for a task `services/web.1a2b3c4d.5e6f7a8b` the

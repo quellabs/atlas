@@ -1,9 +1,12 @@
 /* Who may connect to whom. The bytes themselves are covered by test_transport. */
 #include "atlas/session.h"
+#include "atlas/tls.h"
 #include "certs.h"
 #include "check.h"
 #include "net/program.h"
 
+#include <mbedtls/x509_crt.h>
+#include <stdio.h>
 #include <string.h>
 #include <time.h>
 #include <uv.h>
@@ -39,6 +42,34 @@ static at_tls *load(const char *dir) {
         CHECK(*error);
     }
     return t;
+}
+
+/* Checks a certificate as an HTTPS client does: against the CA, and a name. */
+static int checks_out(const char *dir, const char *name) {
+    mbedtls_x509_crt ca, cert;
+    char             path[64];
+    uint32_t         flags = 0;
+    mbedtls_x509_crt_init(&ca);
+    mbedtls_x509_crt_init(&cert);
+    snprintf(path, sizeof path, "%s/ca.pem", dir);
+    int ok = mbedtls_x509_crt_parse_file(&ca, path) == 0;
+
+    snprintf(path, sizeof path, "%s/cert.pem", dir);
+    ok = ok && mbedtls_x509_crt_parse_file(&cert, path) == 0;
+    ok = ok && mbedtls_x509_crt_verify(&cert, &ca, NULL, name, &flags, NULL, NULL) == 0;
+    mbedtls_x509_crt_free(&ca);
+    mbedtls_x509_crt_free(&cert);
+    return ok;
+}
+
+/* Managers that use the API check a master's certificate by its name, which
+ * is the same in every cluster; only masters have it. */
+static void test_master_name(void) {
+    CHECK(checks_out("tls-master", AT_MASTER_NAME));
+    CHECK(!checks_out("tls-master", "127.0.0.1"));
+    CHECK(!checks_out("tls-master", "m1"));
+    CHECK(!checks_out("tls-worker", AT_MASTER_NAME));
+    CHECK(!checks_out("tls-manager", AT_MASTER_NAME));
 }
 
 static void test_certificates(void) {
@@ -240,6 +271,7 @@ static void test_signatures(void) {
 int main(void) {
     clean_up();
     test_certificates();
+    test_master_name();
     test_roles();
     test_signatures();
     clean_up();

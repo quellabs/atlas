@@ -1037,6 +1037,9 @@ at_client *at_client_start(at_net *net, const at_client_options *o,
 
     /* The masters to try come from the instance we keep, and the options. */
     load_instance(c, o->instance_file);
+    if (!o->instance_file) {
+        c->instance.instance = o->instance;
+    }
     c->leave = o->leave ? strcpy(at_xcalloc(1, strlen(o->leave) + 1), o->leave) : NULL;
     use_masters(c);
 

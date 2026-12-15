@@ -198,29 +198,28 @@ static const at_command master  = { .ready = remove_master, .message = got_maste
 static const at_command trusts  = { .ready = ask_trust, .message = trust_message, .answer = on_answer };
 
 /**
- * Reads atlas nodes remove or trust, masters remove, or managers remove.
+ * Reads atlas remove master, node or manager, or atlas nodes trust.
  * @param argc  number of arguments after its name
  * @param argv  the name, and the arguments
  * @return      the command, or NULL if it is not one of these, or its
  *              arguments are not right
  */
 const at_command *at_membership_parse(int argc, char **argv) {
-    const char *what     = argv[0];
-    int         removing = argc == 2 && strcmp(argv[1], "remove") == 0;
-    name                 = argc >= 2 ? argv[2] : NULL;
-    if (strcmp(what, "nodes") == 0 && removing) {
-        return &node;
-    }
-    if (strcmp(what, "nodes") == 0 && (argc == 2 || (argc == 3 && strcmp(argv[3], "--yes") == 0)) && strcmp(argv[1], "trust") == 0) {
+    const char *what = argc == 2 ? argv[1] : "";
+    name             = argc >= 2 ? argv[2] : NULL;
+    if (strcmp(argv[0], "nodes") == 0 && (argc == 2 || (argc == 3 && strcmp(argv[3], "--yes") == 0)) && strcmp(argv[1], "trust") == 0) {
         yes = argc == 3;
         return &trusts;
     }
+    if (strcmp(argv[0], "remove") != 0) {
+        return NULL;
+    }
 
-    if (strcmp(what, "masters") == 0 && removing) {
+    if (strcmp(what, "master") == 0) {
         return &master;
     }
-    if (strcmp(what, "managers") == 0 && removing) {
-        return &manager;
+    if (strcmp(what, "node") == 0) {
+        return &node;
     }
-    return NULL;
+    return strcmp(what, "manager") == 0 ? &manager : NULL;
 }

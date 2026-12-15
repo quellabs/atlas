@@ -141,7 +141,7 @@ static void describe(const counts *c, const at_view *v, const at_service *s, int
 
     if (c->held) {
         out->kind = AT_STATUS_STUCK;
-        snprintf(out->text, sizeof out->text, "waiting: node %s is lost, and may still run a copy; once it is gone for good: atlas nodes remove %s", c->held, c->held);
+        snprintf(out->text, sizeof out->text, "waiting: node %s is lost, and may still run a copy; once it is gone for good: atlas remove node %s", c->held, c->held);
         return;
     }
     if (c->running == s->count && !c->starting && !c->old) {

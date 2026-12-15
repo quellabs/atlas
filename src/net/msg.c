@@ -619,7 +619,7 @@ static void x_welcome(codec *x, at_welcome *m) {
  * @param m  the message
  */
 static void x_reject(codec *x, at_reject *m) {
-    x_enum(x, &m->code, AT_REJECT_NOT_LEADER, AT_REJECT_BUSY);
+    x_enum(x, &m->code, AT_REJECT_NOT_LEADER, AT_REJECT_REMOVED);
     x_text(x, &m->leader);
     x_text(x, &m->message);
 }
@@ -844,6 +844,7 @@ static void x_saved_task(codec *x, at_saved_task *m) {
 static void x_master(codec *x, at_master *m) {
     x_id(x, &m->id);
     x_str(x, &m->addr, AT_ADDR_MAX);
+    x_str(x, &m->api, AT_ADDR_MAX);
     x_enum(x, &m->voter, 0, 1);
     x_enum(x, &m->status, AT_MASTER_DOWN, AT_MASTER_LEADER);
 }
@@ -867,6 +868,16 @@ static void x_join(codec *x, at_join *m) {
     x_u64(x, &m->instance);
     x_str(x, &m->addr, AT_ADDR_MAX);
     x_u16(x, &m->port);
+    x_str(x, &m->api, AT_ADDR_MAX);
+}
+
+/**
+ * Encodes or decodes MASTER_API.
+ * @param x  the codec
+ * @param m  the message
+ */
+static void x_master_api(codec *x, at_master_api *m) {
+    x_str(x, &m->api, AT_ADDR_MAX);
 }
 
 /**
@@ -1263,6 +1274,7 @@ DEFINE_MESSAGE(recovery_state)
 DEFINE_MESSAGE(saved_task)
 DEFINE_MESSAGE(master_list)
 DEFINE_MESSAGE(join)
+DEFINE_MESSAGE(master_api)
 DEFINE_MESSAGE(master_result)
 DEFINE_MESSAGE(raft_message)
 DEFINE_MESSAGE(document)

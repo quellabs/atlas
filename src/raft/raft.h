@@ -20,6 +20,7 @@ typedef struct at_raft at_raft;
 typedef struct {
     char id[AT_ID_MAX + 1];
     char addr[AT_ADDR_MAX + 1];
+    char api[AT_ADDR_MAX + 1]; /* where managers reach it */
     int  voter;
 } at_raft_member;
 
@@ -57,17 +58,18 @@ void     at_raft_free(at_raft *r);
 void at_raft_load_vote(at_raft *r, uint64_t term, const char *vote);
 int  at_raft_load_snapshot(at_raft *r, uint64_t index, uint64_t term, const uint8_t *members, size_t len);
 int  at_raft_load_entry(at_raft *r, uint64_t index, const at_entry *e);
-void at_raft_init(at_raft *r, uint64_t cluster, const char *addr);
-void at_raft_restart(at_raft *r, uint64_t cluster, const char *addr, const uint8_t *data, size_t len);
+void at_raft_init(at_raft *r, uint64_t cluster, const char *addr, const char *api);
+void at_raft_restart(at_raft *r, uint64_t cluster, const char *addr, const char *api, const uint8_t *data, size_t len);
 
 void at_raft_tick(at_raft *r);
 void at_raft_receive(at_raft *r, const char *from, const at_raft_message *m);
 void at_raft_stored(at_raft *r, uint64_t index, uint64_t term);
 
 uint64_t    at_raft_propose(at_raft *r, const uint8_t *data, size_t len);
-const char *at_raft_add(at_raft *r, const char *id, const char *addr, uint64_t *index);
+const char *at_raft_add(at_raft *r, const char *id, const char *addr, const char *api, uint64_t *index);
 const char *at_raft_remove(at_raft *r, const char *id, uint64_t *index);
-const char *at_raft_rejoin(at_raft *r, const char *id, const char *addr, uint64_t *index);
+const char *at_raft_rejoin(at_raft *r, const char *id, const char *addr, const char *api, uint64_t *index);
+const char *at_raft_set_api(at_raft *r, const char *id, const char *api, uint64_t *index);
 
 /* What to store instead of everything stored so far: the vote, a snapshot of
  * the state after entry *index, and the entries after that. */
@@ -83,6 +85,8 @@ const at_entry *at_raft_entry(const at_raft *r, uint64_t index);
 void            at_raft_trim(at_raft *r, uint64_t keep);
 
 int                    at_raft_leading(const at_raft *r);
+int                    at_raft_removed(const at_raft *r);
+int                    at_raft_gone(const at_raft *r, const char *id, uint64_t cluster);
 int                    at_raft_is_leader(const at_raft *r);
 const char            *at_raft_leader(const at_raft *r);
 uint64_t               at_raft_term(const at_raft *r);
