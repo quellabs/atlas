@@ -8,14 +8,17 @@
  * A subscription is a link, as a session is (master/peers/peers.h): the rest
  * of the master handles a manager the same way, whichever it uses. This
  * module turns what the master sends a link into events, and calls into the
- * messages that the master handles. */
+ * messages that the master handles. The same server takes the registrations
+ * of processes that are upgraded (master/api/processes.h). */
 #ifndef ATLAS_API_H
 #define ATLAS_API_H
 
 #include "master/peers/peers.h"
+#include "web/http.h"
 
 int  at_api_start(const char *addr);
 void at_api_stop(void);
+void at_api_error(at_http_request *r, int status, const char *code, const char *message, const char *where);
 
 int  at_api_accept(at_link *l, uint64_t epoch);
 void at_api_reject(at_link *l, int code, const char *where, const char *message);

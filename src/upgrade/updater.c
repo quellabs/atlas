@@ -87,26 +87,26 @@ static const char *refuse(const at_net *net, const at_program *p) {
 
 /**
  * Tells the leader what is wrong.
- * @param c    the session
- * @param why  what is
+ * @param line  the connection to the leader
+ * @param why   what is
  * @return     an at_updater_result
  */
-static int give_up(at_client *c, const char *why) {
+static int give_up(at_line line, const char *why) {
     at_log("not upgrading: %s", why);
-    at_line_answer((at_line){ c, NULL }, AT_MSG_UPGRADE_RESULT, 0, why);
+    at_line_answer(line, AT_MSG_UPGRADE_RESULT, 0, why);
     forget();
     return AT_UPDATER_WORKS;
 }
 
 /**
  * Installs the program that has arrived.
- * @param c  the session
+ * @param line  the connection to the leader
  * @return   an at_updater_result
  */
-static int install(at_client *c) {
+static int install(at_line line) {
     const char *error = at_updater_install(&coming);
     if (error) {
-        return give_up(c, error);
+        return give_up(line, error);
     }
     forget();
     return AT_UPDATER_RESTART;
@@ -114,15 +114,15 @@ static int install(at_client *c) {
 
 /**
  * Handles the leader's order to upgrade.
- * @param net  the network
- * @param c    the session
- * @param f    the message
- * @return     an at_updater_result
+ * @param net   the network
+ * @param line  the connection to the leader
+ * @param f     the message
+ * @return      an at_updater_result
  */
-static int ordered(const at_net *net, at_client *c, const at_frame *f) {
+static int ordered(const at_net *net, at_line line, const at_frame *f) {
     forget();
     if (at_decode_program(&arena, f->data, f->len, &coming) != AT_OK) {
-        return give_up(c, "bad message from the master");
+        return give_up(line, "bad message from the master");
     }
 
     /* The signature points into the message: it gets a copy of its own. */
@@ -131,31 +131,31 @@ static int ordered(const at_net *net, at_client *c, const at_frame *f) {
 
     const char *error = refuse(net, &coming);
     if (error) {
-        return give_up(c, error);
+        return give_up(line, error);
     }
 
     /* Another part of Atlas on this machine may have put it in place
      * already; otherwise it is fetched from the leader. */
     if (at_install_present(&coming)) {
-        return install(c);
+        return install(line);
     }
 
     char *path = at_install_file(".new");
-    fetch      = at_fetch_start(&coming, path, (at_line){ c, NULL });
+    fetch      = at_fetch_start(&coming, path, line);
     free(path);
-    return fetch ? AT_UPDATER_WORKS : give_up(c, "cannot write in the directory of the program");
+    return fetch ? AT_UPDATER_WORKS : give_up(line, "cannot write in the directory of the program");
 }
 
 /**
  * Handles a message from the leader, if it is about upgrading.
- * @param net  the network
- * @param c    the session
- * @param f    the message
- * @return     an at_updater_result
+ * @param net   the network
+ * @param line  the connection to the leader
+ * @param f     the message
+ * @return      an at_updater_result
  */
-int at_updater_message(const at_net *net, at_client *c, const at_frame *f) {
+int at_updater_message(const at_net *net, at_line line, const at_frame *f) {
     if (f->type == AT_MSG_UPGRADE) {
-        return ordered(net, c, f);
+        return ordered(net, line, f);
     }
     if (f->type != AT_MSG_PIECE) {
         return AT_UPDATER_OTHER;
@@ -163,7 +163,7 @@ int at_updater_message(const at_net *net, at_client *c, const at_frame *f) {
 
     int result = fetch ? at_fetch_got(fetch, f) : AT_FETCH_MORE;
     if (result == AT_FETCH_FAILED) {
-        return give_up(c, "the new program did not arrive in one piece");
+        return give_up(line, "the new program did not arrive in one piece");
     }
-    return result == AT_FETCH_DONE ? install(c) : AT_UPDATER_WORKS;
+    return result == AT_FETCH_DONE ? install(line) : AT_UPDATER_WORKS;
 }

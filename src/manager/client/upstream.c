@@ -402,23 +402,19 @@ static void handle_lines(at_upstream *u) {
  * @param ctx       the connection to the masters
  */
 static void on_stream_head(at_httpc *c, int status, const char *location, void *ctx) {
-    at_upstream *u  = ctx;
-    const char  *at = strstr(location, "://");
+    at_upstream *u = ctx;
     (void)c;
     u->status = status;
     if (status != 307) {
         return;
     }
 
-    /* The leader's API address is between the scheme and the path. */
-    size_t len = at ? strcspn(at + 3, "/") : 0;
-    if (!len || len >= sizeof u->target || ++u->redirects > REDIRECTS) {
+    /* The leader's API address. */
+    if (!at_httpc_where(location, u->target, sizeof u->target) || ++u->redirects > REDIRECTS) {
         drop(u, "the master's redirect leads nowhere");
         return;
     }
 
-    memcpy(u->target, at + 3, len);
-    u->target[len] = '\0';
     at_httpc_close(u->stream);
     u->stream = NULL;
     open_stream(u);

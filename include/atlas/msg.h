@@ -760,6 +760,8 @@ enum at_server_state {
 typedef struct {
     uint8_t     role;
     const char *id;
+    const char *process;            /* the number of a manager's process; or "" */
+    const char *address;            /* where a manager's process is; or "" */
     const char *release, *platform; /* or "" */
     uint8_t     state;              /* enum at_server_state */
 } at_server_info;

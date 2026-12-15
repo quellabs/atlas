@@ -6,7 +6,6 @@
 #include "manager/client/start.h"
 #include "services/plan.h"
 #include "upgrade/install.h"
-#include "upgrade/keeper.h"
 #include "web/web.h"
 
 #include <signal.h>
@@ -503,7 +502,7 @@ static void on_ready(at_upstream *u, void *ctx) {
     (void)u;
     (void)ctx;
     at_log("connected to the master");
-    at_keeper_ready();
+    at_start_ready();
     at_view_clear(&view);
     at_view_clear(&whole);
     recovering = 0; /* a cluster that is being recovered says so first */
@@ -575,7 +574,7 @@ static void on_down(at_upstream *u, const char *why, void *ctx) {
 static void on_tick(uv_timer_t *timer) {
     (void)timer;
     if (at_upstream_waiting(upstream)) {
-        at_keeper_ready(); /* as good as connected */
+        at_start_ready(); /* as good as connected */
     }
     load();
     reconcile();

@@ -20,7 +20,7 @@
 #include <unistd.h>
 #endif
 
-#define VARIABLE "ATLAS_KEEPER" /* set for the process that a keeper has started */
+#define VARIABLE "ATLAS_KEEPER" /* set for the process that a keeper has started: its number */
 #define READY_FD 3              /* on which that process says that it works */
 #define READY_MS 60000          /* within this time */
 #define OLD_MAX  9
@@ -48,6 +48,27 @@ void at_keeper_ready(void) {
         at_log("warning: cannot tell the keeper that the program works");
     }
     told = 1;
+}
+
+/**
+ * Tells the number of this process: one that the program after an upgrade
+ * keeps, so that the leader knows it as the same process. It is chosen at
+ * random once, and then handed on by the keeper.
+ * @return  16 hexadecimal digits
+ */
+const char *at_keeper_process(void) {
+    static char number[17];
+    const char *given = getenv(VARIABLE);
+    if (number[0]) {
+        return number;
+    }
+
+    if (given && strlen(given) == 16 && strspn(given, "0123456789abcdef") == 16) {
+        snprintf(number, sizeof number, "%s", given);
+    } else {
+        snprintf(number, sizeof number, "%016llx", (unsigned long long)at_random64());
+    }
+    return number;
 }
 
 /* ---- the keeper ---- */
@@ -233,7 +254,7 @@ static void run_program(char **argv) {
 static int keep(char **argv) {
     uv_loop_init(&loop);
     uv_timer_init(&loop, &trial_timer);
-    uv_os_setenv(VARIABLE, "1");
+    uv_os_setenv(VARIABLE, at_keeper_process());
 
     /* Signals are passed on to the program. */
     uv_signal_init(&loop, &interrupt);

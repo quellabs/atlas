@@ -134,6 +134,7 @@ add_executable(atlas
   src/manager/client/inbound.c
   src/manager/client/outbound.c
   src/manager/client/start.c
+  src/manager/client/upgrades.c
   src/manager/client/upstream.c
   src/manager/lines.c
   src/master/state/journal.c
@@ -142,6 +143,7 @@ add_executable(atlas
   src/master/api/api.c
   src/master/api/calls.c
   src/master/api/events.c
+  src/master/api/processes.c
   src/master/main.c
   src/master/master.c
   src/master/members/members.c
@@ -172,6 +174,7 @@ add_executable(atlas
   src/upgrade/fetch.c
   src/upgrade/install.c
   src/upgrade/keeper.c
+  src/upgrade/register.c
   src/upgrade/rollout.c
   src/upgrade/updater.c
   src/web/http.c
@@ -186,7 +189,7 @@ target_link_libraries(atlas PRIVATE atlas_net llhttp_static yyjson)
 target_compile_options(atlas PRIVATE -Wall -Wextra -Wshadow)
 
 enable_testing()
-foreach(name test_block test_census test_client test_cluster test_config test_container test_execute test_frame test_instance test_journal test_logins test_manager test_msg test_names test_label test_raft test_services test_session test_settings test_tls test_transport test_web)
+foreach(name test_block test_census test_client test_cluster test_config test_container test_execute test_frame test_instance test_journal test_logins test_manager test_msg test_names test_label test_raft test_register test_services test_session test_settings test_tls test_transport test_web)
   add_executable(${name} tests/${name}.c)
   target_include_directories(${name} PRIVATE src)
   target_link_libraries(${name} PRIVATE atlas_net)
@@ -203,6 +206,8 @@ target_sources(test_journal PRIVATE src/master/state/journal.c)
 target_sources(test_logins PRIVATE src/cli/files.c src/master/security/logins.c src/worker/docker/login.c)
 target_link_libraries(test_logins PRIVATE yyjson)
 target_sources(test_manager PRIVATE src/core/json.c src/manager/lines.c)
+target_sources(test_register PRIVATE src/core/json.c src/manager/lines.c src/upgrade/register.c)
+target_link_libraries(test_register PRIVATE yyjson)
 target_link_libraries(test_manager PRIVATE yyjson)
 target_sources(test_names PRIVATE src/names/access.c src/names/dns.c src/names/names.c src/names/server.c)
 target_sources(test_label PRIVATE src/worker/docker/label.c)

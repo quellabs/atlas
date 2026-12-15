@@ -249,6 +249,15 @@ started can tell these apart; [examples/batch.py](../examples/batch.py) does.
 **Two with one ID.** The newest takes over, and the stream of the other ends with `fenced`. One that
 subscribes with `standby` waits instead, until the other is gone.
 
+## Versions of the API
+
+The path says which version a manager speaks: `/api/v1/manager`. Within version 1, changes only
+add: fields, events and calls. A manager ignores fields and events that it does not know, and keeps
+working. A change that would break managers comes as `/api/v2/manager`, and the masters still
+answer `/api/v1/manager` for one more release after that: the time that a manager's operator has to
+move. Atlas does not upgrade a manager of your own, and does not wait for it when it upgrades
+itself ([upgrading](upgrade.md#who-is-upgraded)).
+
 ## Listing and removing managers
 
 ```

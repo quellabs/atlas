@@ -177,7 +177,7 @@ void at_members_other(at_client *c, const at_frame *f, void *ctx) {
         at_logins_set_key(f->data, f->len);
         return;
     }
-    if (at_updater_message(at_master_net(), c, f) == AT_UPDATER_RESTART) {
+    if (at_updater_message(at_master_net(), (at_line){ .client = c }, f) == AT_UPDATER_RESTART) {
         at_master_stop();
     }
 }

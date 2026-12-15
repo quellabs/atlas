@@ -2,6 +2,8 @@
 
 #include "cli/config.h"
 #include "core/util.h"
+#include "manager/client/upgrades.h"
+#include "upgrade/keeper.h"
 
 #include <signal.h>
 #include <string.h>
@@ -69,7 +71,20 @@ at_upstream *at_start_connect(at_net *net, const at_upstream_options *o, const a
         at_die("%s", why);
     }
     connected = net;
+
+    /* The process registers to be upgraded, whether it becomes the active
+     * instance or stands by. */
+    at_upgrades_start(net, o->master);
     return u;
+}
+
+/**
+ * Says that the manager does its work: it is subscribed, or stands by while
+ * another instance is active. The keeper and the leader hear so.
+ */
+void at_start_ready(void) {
+    at_keeper_ready();
+    at_upgrades_ready();
 }
 
 /**
@@ -123,6 +138,7 @@ void at_start_loop(at_net *net, uv_timer_cb on_tick, uv_signal_cb on_signal) {
     }
 
     at_net_run(net);
+    at_upgrades_stop();
 
     uv_close((uv_handle_t *)&tick, NULL);
     uv_close((uv_handle_t *)&signals[0], NULL);

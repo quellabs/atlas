@@ -17,7 +17,7 @@
  * @param doc  set to the JSON
  * @return     the object that is its value
  */
-static yyjson_mut_val *begin(const char *key, yyjson_mut_doc **doc) {
+yyjson_mut_val *at_line_begin(const char *key, yyjson_mut_doc **doc) {
     *doc                 = yyjson_mut_doc_new(NULL);
     yyjson_mut_val *root = yyjson_mut_obj(*doc);
     yyjson_mut_doc_set_root(*doc, root);
@@ -30,7 +30,7 @@ static yyjson_mut_val *begin(const char *key, yyjson_mut_doc **doc) {
  * @param out  the buffer
  * @param doc  the JSON, which is freed
  */
-static void add_line(at_buf *out, yyjson_mut_doc *doc) {
+void at_line_end(at_buf *out, yyjson_mut_doc *doc) {
     size_t len;
     char  *text = yyjson_mut_write(doc, YYJSON_WRITE_ESCAPE_UNICODE | YYJSON_WRITE_ALLOW_INVALID_UNICODE, &len);
     if (!text) {
@@ -68,7 +68,7 @@ static void add_history(yyjson_mut_doc *doc, yyjson_mut_val *o, const uint64_t *
  */
 void at_line_subscribed(at_buf *out, const at_line_subscription *s) {
     yyjson_mut_doc *doc;
-    yyjson_mut_val *o = begin("subscribed", &doc);
+    yyjson_mut_val *o = at_line_begin("subscribed", &doc);
     char            instance[17];
     snprintf(instance, sizeof instance, "%016llx", (unsigned long long)s->instance);
     yyjson_mut_obj_add_str(doc, o, "stream", s->stream);
@@ -79,7 +79,7 @@ void at_line_subscribed(at_buf *out, const at_line_subscription *s) {
     yyjson_mut_obj_add_strcpy(doc, o, "instance", instance);
     yyjson_mut_obj_add_uint(doc, o, "generation", s->generation);
     add_history(doc, o, s->history, s->nhistory);
-    add_line(out, doc);
+    at_line_end(out, doc);
 }
 
 /**
@@ -88,8 +88,8 @@ void at_line_subscribed(at_buf *out, const at_line_subscription *s) {
  */
 void at_line_heartbeat(at_buf *out) {
     yyjson_mut_doc *doc;
-    begin("heartbeat", &doc);
-    add_line(out, doc);
+    at_line_begin("heartbeat", &doc);
+    at_line_end(out, doc);
 }
 
 /**
@@ -101,13 +101,13 @@ void at_line_heartbeat(at_buf *out) {
  */
 void at_line_error(at_buf *out, const char *code, const char *message, const char *where) {
     yyjson_mut_doc *doc;
-    yyjson_mut_val *o = begin("error", &doc);
+    yyjson_mut_val *o = at_line_begin("error", &doc);
     yyjson_mut_obj_add_str(doc, o, "code", code);
     yyjson_mut_obj_add_str(doc, o, "message", message);
     if (where && *where) {
         yyjson_mut_obj_add_str(doc, o, "where", where);
     }
-    add_line(out, doc);
+    at_line_end(out, doc);
 }
 
 /**
@@ -116,8 +116,8 @@ void at_line_error(at_buf *out, const char *code, const char *message, const cha
  */
 void at_line_ready(at_buf *out) {
     yyjson_mut_doc *doc;
-    begin("ready", &doc);
-    add_line(out, doc);
+    at_line_begin("ready", &doc);
+    at_line_end(out, doc);
 }
 
 /**
@@ -128,10 +128,10 @@ void at_line_ready(at_buf *out) {
  */
 void at_line_recovery(at_buf *out, const at_recovery_state *m) {
     yyjson_mut_doc *doc;
-    yyjson_mut_val *o = begin("recovery", &doc);
+    yyjson_mut_val *o = at_line_begin("recovery", &doc);
     yyjson_mut_obj_add_uint(doc, o, "generation", m->generation);
     yyjson_mut_obj_add_str(doc, o, "state", m->recovering ? "recovering" : "done");
-    add_line(out, doc);
+    at_line_end(out, doc);
 }
 
 /**
@@ -152,7 +152,7 @@ static void add_resources(yyjson_mut_doc *doc, yyjson_mut_val *o, const at_resou
  */
 void at_line_node(at_buf *out, const at_node_info *n) {
     yyjson_mut_doc *doc;
-    yyjson_mut_val *o = begin("node", &doc);
+    yyjson_mut_val *o = at_line_begin("node", &doc);
     yyjson_mut_obj_add_str(doc, o, "id", n->id);
     yyjson_mut_obj_add_str(doc, o, "status", at_node_status_word(n->status));
     yyjson_mut_obj_add_str(doc, o, "os", n->os);
@@ -171,7 +171,7 @@ void at_line_node(at_buf *out, const at_node_info *n) {
     add_resources(doc, yyjson_mut_obj_add_obj(doc, o, "free"), &left);
     at_json_add_offers(doc, o, n);
     yyjson_mut_obj_add_str(doc, o, "address", n->address);
-    add_line(out, doc);
+    at_line_end(out, doc);
 }
 
 /**
@@ -198,7 +198,7 @@ void at_line_task(at_buf *out, const at_task_info *t) {
     static const char *const health[] = { [AT_HEALTH_UNKNOWN] = "unknown", [AT_HEALTH_GOOD] = "good", [AT_HEALTH_BAD] = "bad" };
 
     yyjson_mut_doc *doc;
-    yyjson_mut_val *o = begin("task", &doc);
+    yyjson_mut_val *o = at_line_begin("task", &doc);
 
     /* What it is. */
     yyjson_mut_obj_add_str(doc, o, "id", t->status.task.id);
@@ -227,7 +227,7 @@ void at_line_task(at_buf *out, const at_task_info *t) {
         yyjson_mut_obj_add_str(doc, o, "health", health[t->status.health]);
     }
     yyjson_mut_obj_add_str(doc, o, "message", t->status.message);
-    add_line(out, doc);
+    at_line_end(out, doc);
 }
 
 /**
@@ -242,7 +242,7 @@ void at_line_text(at_buf *out, const char *key, const void *text, size_t len) {
     yyjson_mut_val *root = yyjson_mut_obj(doc);
     yyjson_mut_doc_set_root(doc, root);
     yyjson_mut_obj_add_strn(doc, root, key, len ? text : "", len);
-    add_line(out, doc);
+    at_line_end(out, doc);
 }
 
 /**
@@ -255,10 +255,10 @@ void at_line_text(at_buf *out, const char *key, const void *text, size_t len) {
  */
 void at_line_log(at_buf *out, const char *task, int ok, const void *text, size_t len) {
     yyjson_mut_doc *doc;
-    yyjson_mut_val *o = begin("log", &doc);
+    yyjson_mut_val *o = at_line_begin("log", &doc);
     yyjson_mut_obj_add_str(doc, o, "task", task);
     yyjson_mut_obj_add_strn(doc, o, ok ? "text" : "error", len ? text : "", len);
-    add_line(out, doc);
+    at_line_end(out, doc);
 }
 
 /**
@@ -271,7 +271,7 @@ void at_line_log(at_buf *out, const char *task, int ok, const void *text, size_t
  */
 void at_line_claim(at_buf *out, const char *id, const char *reason, const char *task, const char *message) {
     yyjson_mut_doc *doc;
-    yyjson_mut_val *o = begin("claim", &doc);
+    yyjson_mut_val *o = at_line_begin("claim", &doc);
     yyjson_mut_obj_add_val(doc, o, "id", yyjson_mut_rawcpy(doc, id));
     yyjson_mut_obj_add_bool(doc, o, "accepted", !reason);
 
@@ -283,7 +283,7 @@ void at_line_claim(at_buf *out, const char *id, const char *reason, const char *
     if (reason && task) {
         yyjson_mut_obj_add_str(doc, o, "task", task);
     }
-    add_line(out, doc);
+    at_line_end(out, doc);
 }
 
 /**

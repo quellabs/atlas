@@ -6,6 +6,13 @@
 #include "atlas/msg.h"
 
 struct yyjson_doc;
+struct yyjson_mut_doc;
+struct yyjson_mut_val;
+
+/* A line is an object with one key, which says what it is about: begin makes
+ * it and gives that key's object; end adds the line to a buffer. */
+struct yyjson_mut_val *at_line_begin(const char *key, struct yyjson_mut_doc **doc);
+void                   at_line_end(at_buf *out, struct yyjson_mut_doc *doc);
 
 /* ---- to the manager ---- */
 

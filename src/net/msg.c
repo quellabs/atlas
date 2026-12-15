@@ -1204,6 +1204,8 @@ static void x_manager_list(codec *x, at_manager_list *m) {
 static void x_server(codec *x, at_server_info *m) {
     x_enum(x, &m->role, AT_ROLE_WORKER, AT_ROLE_MASTER);
     x_id(x, &m->id);
+    x_optional_id(x, &m->process);
+    x_str(x, &m->address, AT_ADDR_MAX);
     x_optional_id(x, &m->release);
     x_optional_id(x, &m->platform);
     x_enum(x, &m->state, AT_SERVER_DONE, AT_SERVER_OTHER);

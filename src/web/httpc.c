@@ -422,3 +422,21 @@ at_httpc *at_httpc_open(uv_loop_t *loop, const char *addr, at_tls *tls, const at
     }
     return c;
 }
+
+/**
+ * Reads where a redirect leads: the address between the scheme and the path.
+ * @param location  what the Location header says
+ * @param out       set to the address
+ * @param size      room in out
+ * @return          nonzero if there is one, and it fits
+ */
+int at_httpc_where(const char *location, char *out, size_t size) {
+    const char *at  = strstr(location, "://");
+    size_t      len = at ? strcspn(at + 3, "/") : 0;
+    if (!len || len >= size) {
+        return 0;
+    }
+    memcpy(out, at + 3, len);
+    out[len] = '\0';
+    return 1;
+}

@@ -190,7 +190,7 @@ static int about_cluster(at_client *c, const at_frame *f) {
  */
 static void on_message(at_client *c, const at_frame *f, void *ctx) {
     (void)ctx;
-    int upgrade = at_updater_message(at_worker_net(), c, f);
+    int upgrade = at_updater_message(at_worker_net(), (at_line){ .client = c }, f);
     if (upgrade == AT_UPDATER_RESTART) {
         at_worker_stop();
         return;

@@ -7,7 +7,6 @@
 #include "names/names.h"
 #include "names/server.h"
 #include "upgrade/install.h"
-#include "upgrade/keeper.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -89,7 +88,7 @@ static void on_ready(at_upstream *u, void *ctx) {
     (void)u;
     (void)ctx;
     at_log("connected to the master");
-    at_keeper_ready();
+    at_start_ready();
     at_names_clear(&coming);
 }
 

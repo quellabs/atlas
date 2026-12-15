@@ -25,7 +25,9 @@ struct at_fetch {
  * @param b           the message
  */
 void at_line_send(at_line line, uint16_t type, uint64_t request_id, const at_buf *b) {
-    if (line.peer) {
+    if (line.send) {
+        line.send(line.ctx, type, b);
+    } else if (line.peer) {
         at_peer_send(line.peer, type, request_id, b);
     } else {
         at_client_send(line.client, type, request_id, b);
@@ -168,6 +170,31 @@ void at_fetch_free(at_fetch *t) {
 /* ---- giving ---- */
 
 /**
+ * Reads a piece of a program, if it is one of that program.
+ * @param want  which piece: the program's hash, and where it starts
+ * @param p     the program
+ * @param path  the program's file
+ * @param data  set to the piece; room for AT_MAX_PIECE
+ * @return      how long it is; 0 if there is none
+ */
+uint32_t at_fetch_read(const at_piece *want, const at_program *p, const char *path, uint8_t *data) {
+    if (memcmp(want->hash, p->hash, AT_HASH) != 0 || want->offset >= p->size) {
+        return 0;
+    }
+
+    /* Open the program only for a piece that lies within it. */
+    FILE    *file = fopen(path, "rb");
+    uint32_t len  = 0;
+    if (file && fseek(file, (long)want->offset, SEEK_SET) == 0) {
+        len = (uint32_t)fread(data, 1, AT_MAX_PIECE, file);
+    }
+    if (file) {
+        fclose(file);
+    }
+    return len;
+}
+
+/**
  * Gives the other end a piece that it has asked for, if it is of this program.
  * @param f     its message
  * @param p     the program
@@ -180,28 +207,14 @@ int at_fetch_give(const at_frame *f, const at_program *p, const char *path, at_l
     at_buf   b     = { 0 };
     at_piece m;
     uint8_t *data = at_xcalloc(1, AT_MAX_PIECE);
-    FILE    *file = NULL;
 
-    /* Open the program only for a piece of it that lies within it, and
-     * read nothing when that fails. */
-    if (at_decode_piece(&arena, f->data, f->len, &m) == AT_OK && memcmp(m.hash, p->hash, AT_HASH) == 0 && m.offset < p->size) {
-        file = fopen(path, "rb");
-    }
-    if (file && fseek(file, (long)m.offset, SEEK_SET) == 0) {
-        m.len = (uint32_t)fread(data, 1, AT_MAX_PIECE, file);
-    } else {
-        m.len = 0;
-    }
-
+    m.len    = at_decode_piece(&arena, f->data, f->len, &m) == AT_OK ? at_fetch_read(&m, p, path, data) : 0;
     m.data   = data;
     int done = m.len && at_encode_piece(&b, &m) == AT_OK;
     if (done) {
         at_line_send(line, AT_MSG_PIECE, 0, &b);
     }
 
-    if (file) {
-        fclose(file);
-    }
     free(data);
     at_buf_free(&b);
     at_arena_free(&arena);
