@@ -114,6 +114,9 @@ cannot happen: the masters do not change its version while one of them is away.
 
 ### When changing something
 
+Until the first release that someone runs, leave these numbers at 1: there is no older program to
+talk to, or saved state to read. The steps below start with the first change after that release.
+
 1. If something that is sent changes, or what it means, raise `AT_PROTOCOL_VERSION`. If it is saved
    too, or if the same record now leads to something else, raise `AT_STATE_VERSION`: masters that do
    not do exactly the same with a record end up with different states.

@@ -13,7 +13,7 @@
  *   u32 crc of the rest | u8 id length | id | data
  * The first record holds the version. */
 #define RECORD_VERSION 1
-#define FILE_VERSION   6 /* of the file only: what is in the records has AT_STATE_VERSION */
+#define FILE_VERSION   1 /* of the file only: what is in the records has AT_STATE_VERSION */
 #define MAX_PAYLOAD    (AT_FRAME_MAX_PAYLOAD + 1024u)
 
 typedef struct {

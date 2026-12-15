@@ -12,16 +12,16 @@
  * understand. The two sides of a connection speak the older one's. See
  * docs/upgrade.md for when to raise these. A build may set them, for tests. */
 #ifndef AT_PROTOCOL_VERSION
-#define AT_PROTOCOL_VERSION 17
+#define AT_PROTOCOL_VERSION 1
 #endif
-#define AT_PROTOCOL_OLDEST 17
+#define AT_PROTOCOL_OLDEST 1
 
 /* The same for what the masters save, which they all have to agree on. It has
  * nothing to do with the language. */
 #ifndef AT_STATE_VERSION
-#define AT_STATE_VERSION 7
+#define AT_STATE_VERSION 1
 #endif
-#define AT_STATE_OLDEST 7
+#define AT_STATE_OLDEST 1
 
 #define AT_ID_MAX             63 /* [a-z0-9][a-z0-9._-]* */
 #define AT_TEXT_MAX           1024
