@@ -32,8 +32,15 @@ static void on_inspected(int status, const char *body, size_t len, void *ctx) {
         return; /* the poll tries again */
     }
 
+    /* One that is being removed is no end of its task: the next poll finds it
+     * gone. */
     yyjson_doc *doc   = yyjson_read(body, len, 0);
     yyjson_val *state = yyjson_obj_get(yyjson_doc_get_root(doc), "State");
+    if (at_container_state(yyjson_get_str(yyjson_obj_get(state, "Status"))) == AT_CONTAINER_REMOVING) {
+        yyjson_doc_free(doc);
+        return;
+    }
+
     if (state && !yyjson_get_bool(yyjson_obj_get(state, "Running"))) {
         int oom = yyjson_get_bool(yyjson_obj_get(state, "OOMKilled"));
         at_tasks_set_state(t, AT_TASK_EXITED, yyjson_get_int(yyjson_obj_get(state, "ExitCode")), oom ? "out of memory" : "");
@@ -122,16 +129,18 @@ static void check_ended(at_worker_task *t, int gone, int running) {
  *               is none
  */
 static void check_task(at_worker_task *t, const char *state) {
-    int gone    = !state;
-    int running = state && strcmp(state, "exited") != 0 && strcmp(state, "dead") != 0 && strcmp(state, "created") != 0 && strcmp(state, "removing") != 0;
+    int container = at_container_state(state);
+    int gone      = container == AT_CONTAINER_GONE;
+    int running   = container == AT_CONTAINER_RUNNING;
     if (at_task_final(t->state)) {
         check_ended(t, gone, running);
         return;
     }
 
     /* A running task without a container is lost; if the container has
-     * stopped, Docker is asked how; and one that is to stop is stopped. */
-    if (t->state != AT_TASK_RUNNING) {
+     * stopped, Docker is asked how; and one that is to stop is stopped. One
+     * that is being removed is soon gone: the next poll sees that. */
+    if (t->state != AT_TASK_RUNNING || container == AT_CONTAINER_REMOVING) {
         return;
     }
 
@@ -196,8 +205,8 @@ void at_poll_count(void) {
 }
 
 /**
- * Finds a task's container in Docker's list, and notes how its health check
- * went if it runs.
+ * Finds a task's container in Docker's list, by its labels, and notes its ID
+ * and, if it runs, how its health check went.
  * @param list  Docker's list of containers
  * @param t     the task
  * @return      the container's state according to Docker, or NULL if there is
@@ -213,6 +222,7 @@ static const char *container_state(yyjson_val *list, at_worker_task *t) {
             continue;
         }
 
+        at_tasks_set_container(t, yyjson_get_str(yyjson_obj_get(c, "Id")));
         state = yyjson_get_str(yyjson_obj_get(c, "State"));
         if (state && strcmp(state, "running") == 0) {
             at_tasks_set_health(t, at_poll_health(c));

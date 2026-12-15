@@ -6,6 +6,7 @@
 #define ATLAS_TASKS_H
 
 #include "atlas/msg.h"
+#include "worker/docker/container.h"
 #include "worker/docker/docker.h"
 
 #define AT_TASK_NAME_MAX (2 * AT_ID_MAX + 16)
@@ -13,7 +14,8 @@
 typedef struct at_worker_task {
     struct at_worker_task *next;
     char                   owner[AT_ID_MAX + 1], id[AT_ID_MAX + 1];
-    char                   name[AT_TASK_NAME_MAX]; /* of the container */
+    char                   name[AT_TASK_NAME_MAX];             /* of the container, as Atlas names it */
+    char                   container[AT_CONTAINER_ID_LEN + 1]; /* its ID, from Docker's list; "" until then, when its name is used */
     at_arena               arena;
     at_task                spec;   /* image is NULL if we found the container and were not sent the task */
     char                  *record; /* what it is, see docker/label.h; or NULL if the container does not tell */
@@ -34,6 +36,8 @@ typedef struct at_worker_task {
 at_worker_task *at_tasks_first(void);
 size_t          at_tasks_count(void);
 int             at_tasks_unchecked(void);
+void            at_tasks_set_container(at_worker_task *t, const char *id);
+const char     *at_tasks_container(const at_worker_task *t);
 at_worker_task *at_tasks_find(const char *owner, const char *id);
 at_worker_task *at_tasks_add(const char *owner, const char *id);
 void            at_tasks_remove(at_worker_task *t);

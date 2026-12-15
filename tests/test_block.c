@@ -55,6 +55,11 @@ static void test_signing(void) {
     CHECK(at_block_check(tls, "prod", &s.b, &s.cert, &who) && !strcmp(who.id, "alice") && !strcmp(who.role, "admin"));
     CHECK(who.made <= now + AT_CERT_EARLY && who.expires > now + 9 * 86400);
 
+    /* A new block needs a certificate that is valid now, by the same rule as
+     * a proof: not before it starts, nor after it expires. */
+    uint64_t starts = who.made - AT_CERT_EARLY;
+    CHECK(at_tls_signer_valid(&who, now) && !at_tls_signer_valid(&who, starts - 1) && !at_tls_signer_valid(&who, who.expires + 1));
+
     /* Not with another certificate, cluster or content. */
     at_cert other = { bob.data, (uint32_t)bob.len };
     CHECK(!at_block_check(tls, "prod", &s.b, &other, &who) && !at_block_check(tls, "other", &s.b, &s.cert, &who) && !at_block_check(tls, "prod", &s.b, NULL, &who));
@@ -160,9 +165,9 @@ static void test_proofs(void) {
     /* Its certificate must be valid now: not before it starts, nor after it
      * expires. It starts AT_CERT_EARLY before it was made. */
     uint64_t starts = who.made - AT_CERT_EARLY;
-    CHECK(at_proof_in_time(&who, (uint64_t)time(NULL)));
-    CHECK(at_proof_in_time(&who, starts) && !at_proof_in_time(&who, starts - 1));
-    CHECK(at_proof_in_time(&who, who.expires) && !at_proof_in_time(&who, who.expires + 1));
+    CHECK(at_tls_signer_valid(&who, (uint64_t)time(NULL)));
+    CHECK(at_tls_signer_valid(&who, starts) && !at_tls_signer_valid(&who, starts - 1));
+    CHECK(at_tls_signer_valid(&who, who.expires) && !at_tls_signer_valid(&who, who.expires + 1));
 
     /* What a label leaves out is not signed: the worker keeps the rest. */
     at_task_strip(&p.start);

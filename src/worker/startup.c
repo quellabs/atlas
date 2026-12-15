@@ -33,6 +33,7 @@ static int adopt(yyjson_val *c) {
     t->state          = strcmp(state, "created") == 0 ? AT_TASK_STARTING : AT_TASK_RUNNING;
     t->unchecked      = t->state == AT_TASK_RUNNING;
     t->health         = at_poll_health(c);
+    at_tasks_set_container(t, yyjson_get_str(yyjson_obj_get(c, "Id")));
 
     const char *record = at_poll_label(c, "atlas.record");
     if (record) {

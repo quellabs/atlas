@@ -127,7 +127,7 @@ static const char *check_record(const at_link *l, const at_task_proof *m, at_sig
     if (!at_proof_check(at_net_tls(net), at_net_cluster(net), at_peer_id(l->peer), m, who)) {
         return "it has no valid proof that a master of this cluster gave it to this node";
     }
-    if (!at_proof_in_time(who, (uint64_t)time(NULL))) {
+    if (!at_tls_signer_valid(who, (uint64_t)time(NULL))) {
         return "the certificate of the master that signed it is not valid now: it has expired, or is not valid yet";
     }
 

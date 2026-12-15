@@ -157,8 +157,8 @@ static const char *check_new_block(const at_block_set *m, at_signer *who) {
     if (m->nblocks != 1 || m->ncerts != 1 || !at_block_check(at_net_tls(net), at_net_cluster(net), &m->blocks[0], &m->certs[0], who)) {
         return "it is not signed with the key of an admin of this cluster";
     }
-    if (who->expires < now || at_cluster_is_blocked(at_master_cluster(), who->id, who->made)) {
-        return "the certificate that signed it has expired, or is blocked";
+    if (!at_tls_signer_valid(who, now) || at_cluster_is_blocked(at_master_cluster(), who->id, who->made)) {
+        return "the certificate that signed it is not valid now (it has expired, or is not valid yet), or is blocked";
     }
 
     const at_block *b = &m->blocks[0];
