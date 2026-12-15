@@ -16,6 +16,7 @@ void        at_members_list(const at_link *l, const at_frame *f);
 int         at_members_remove(at_link *l, const at_frame *f, at_arena *arena);
 const char *at_members_needed(const char *id, int removing);
 void        at_members_lead(int leading, void *ctx);
+int         at_members_refuse_removed(at_link *l);
 void        at_members_committed(uint64_t index, void *ctx);
 void        at_members_send(const char *id, const at_buf *b, void *ctx);
 void        at_members_other(at_client *c, const at_frame *f, void *ctx);

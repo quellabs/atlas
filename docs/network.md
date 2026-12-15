@@ -64,6 +64,7 @@ Reasons for REJECT:
 | Busy: another instance is connected, and this one stands by. It is told where that is | Tries again later |
 | Wrong version | Tries again in an older version, if it knows one, or else stops |
 | Denied: the certificate is for another role or ID | Stops |
+| Removed: to a master that was removed from the cluster. The leader says so; see [raft.md](raft.md) | Takes no part any more; its API answers `410 removed` |
 
 The roles are worker, admin (the `atlas` command) and master. A manager does not use sessions: it
 uses the master's [API](managers.md), and a session with the role manager is refused.

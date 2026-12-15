@@ -209,6 +209,8 @@ static const char *status_name(int status) {
         return "Not Found";
     case 409:
         return "Conflict";
+    case 410:
+        return "Gone";
     case 429:
         return "Too Many Requests";
 

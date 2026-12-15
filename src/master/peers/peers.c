@@ -302,6 +302,9 @@ static void hello_master(at_link *l) {
         at_peer_reject(l->peer, AT_REJECT_VERSION, NULL, "that master cannot read what the others save");
         return;
     }
+    if (at_members_refuse_removed(l)) {
+        return;
+    }
     at_peer_accept(l->peer, 1);
     if (at_master_leading()) {
         at_credentials_send_key(l);

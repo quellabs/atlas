@@ -434,7 +434,7 @@ It finds a machine for each job, and ends when all are done. How they ended is i
 For a real cluster, `atlas manager --create-config batch --master ADDR` makes its folder: a
 certificate, and a `config.json` with its ID and the master it reaches. You start the manager
 yourself, however you like. `atlas managers` shows the managers. When one is gone for good,
-`atlas managers remove batch` stops its tasks and forgets it.
+`atlas remove manager batch` stops its tasks and forgets it.
 
 [managers.md](managers.md) explains how to write one.
 
@@ -448,16 +448,16 @@ yourself, however you like. `atlas managers` shows the managers. When one is gon
 | See and change the services in a browser | `atlas password`, then [the web page](#the-web-page) |
 | See the masters, and which one leads | `atlas masters` |
 | See the managers, and what they use | `atlas managers` |
-| Remove a manager that is gone, and stop its tasks | `atlas managers remove NAME` |
+| Remove a manager that is gone, and stop its tasks | `atlas remove manager NAME` |
 | Use private images | [Add the login](#private-images) and deploy |
 | Read the output of a service or task | `atlas logs NAME` |
 | Stop a task | `atlas stop OWNER/ID`. One of a service is started again |
 | Stop a service | Remove it from the file and deploy |
 | Add a machine | `atlas worker --create-config NAME`, copy the folder, start it |
-| Forget a machine that is gone | `atlas nodes remove NAME`, once its worker is not connected: its tasks are lost, and are replaced. See [setup.md](setup.md#removing) |
+| Forget a machine that is gone | `atlas remove node NAME`, once its worker is not connected: its tasks are lost, and are replaced. See [setup.md](setup.md#removing) |
 | Change what a machine offers | Restart its worker with other options; its tasks keep running |
 | Upgrade Atlas on all servers | `atlas upgrade FILE` |
-| Replace a master | Start the new one without a journal; one that is gone for good: `atlas masters remove m2` |
+| Replace a master | Start the new one without a journal; one that is gone for good: `atlas remove master m2` |
 | Block a certificate that was lost or stolen | `atlas cert block NAME`, see [security.md](security.md#blocking-certificates) |
 
 In `atlas tasks` a task is shown as `OWNER/ID`; for a task `services/web.1a2b3c4d.5e6f7a8b` the

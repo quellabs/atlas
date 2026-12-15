@@ -85,6 +85,8 @@ const at_entry *at_raft_entry(const at_raft *r, uint64_t index);
 void            at_raft_trim(at_raft *r, uint64_t keep);
 
 int                    at_raft_leading(const at_raft *r);
+int                    at_raft_removed(const at_raft *r);
+int                    at_raft_gone(const at_raft *r, const char *id, uint64_t cluster);
 int                    at_raft_is_leader(const at_raft *r);
 const char            *at_raft_leader(const at_raft *r);
 uint64_t               at_raft_term(const at_raft *r);

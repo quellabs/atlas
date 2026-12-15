@@ -66,6 +66,7 @@ struct at_replica {
     at_raft_members list; /* what the links are for */
     char            leader[AT_ID_MAX + 1];
     int             leading;
+    int             removed; /* from the cluster: see at_raft_removed */
     int             stopping;
 };
 
@@ -450,6 +451,24 @@ static void on_tell(const char *text, void *ctx) {
 
 /* ---- connecting to other masters ---- */
 
+static void disconnect(at_replica *r, link **at);
+
+/**
+ * Takes note that we have been removed from the cluster, once: that is final.
+ * We take no part any more, so we stop talking to the other masters.
+ * @param r  the replica
+ */
+static void mark_removed(at_replica *r) {
+    if (r->removed) {
+        return;
+    }
+    r->removed = 1;
+    while (r->links) {
+        disconnect(r, &r->links);
+    }
+    at_log("this master was removed from the cluster; managers that enter the cluster here need the address of another master");
+}
+
 /**
  * Disconnects from a master whose certificate has been blocked. We try again
  * later: perhaps it has another by then.
@@ -523,10 +542,16 @@ static void on_down(at_client *c, int reason, void *ctx) {
  */
 static void on_fatal(at_client *c, int code, const char *message, void *ctx) {
     (void)c;
-    (void)code;
     link *l    = ctx;
     l->ready   = 0;
     l->refused = 1;
+
+    /* A follower that was removed does not get the list without it; the
+     * leader tells it. */
+    if (code == AT_REJECT_REMOVED) {
+        mark_removed(l->replica);
+        return;
+    }
     at_log("master %s refused us: %s", l->id, message);
 }
 
@@ -546,7 +571,7 @@ static void connect_to(at_replica *r, const at_raft_member *m) {
     snprintf(l->addr, sizeof l->addr, "%s", m->addr);
 
     const char       *address = l->addr;
-    at_client_options o       = { &address, 1, r->options.id, AT_ROLE_MASTER, 0, MAX_BACKOFF_MS, 0, NULL, NULL, 0 };
+    at_client_options o       = { &address, 1, r->options.id, AT_ROLE_MASTER, 0, MAX_BACKOFF_MS, 0, NULL, NULL, 0, at_raft_list(r->raft)->cluster };
     l->client                 = at_client_start(r->net, &o, &handlers, l);
     if (!l->client) {
         at_log("cannot connect to master %s at %s", l->id, l->addr);
@@ -586,11 +611,16 @@ static const at_raft_member *find_member(const at_replica *r, const char *id) {
 }
 
 /**
- * Connects to the masters in the list, and only those.
+ * Connects to the masters in the list, and only those; to none once we have
+ * been removed.
  * @param r  the replica
  */
 static void update_links(at_replica *r) {
     const at_raft_members *list = at_raft_list(r->raft);
+    if (r->removed) {
+        return;
+    }
+
     for (link **at = &r->links; *at;) {
         const link           *l = *at;
         const at_raft_member *m = find_member(r, l->id);
@@ -637,6 +667,17 @@ static void watch_leader(at_replica *r) {
 }
 
 /**
+ * Notices that we have been removed from the cluster, as a leader does that
+ * applies the list without it.
+ * @param r  the replica
+ */
+static void watch_removed(at_replica *r) {
+    if (at_raft_removed(r->raft)) {
+        mark_removed(r);
+    }
+}
+
+/**
  * Deals with what Raft has changed. Called whenever it may have.
  * @param r  the replica
  */
@@ -646,6 +687,9 @@ static void settle(at_replica *r) {
         r->list = *list;
         update_links(r);
     }
+
+    /* A leader that was removed steps down: its managers are told why. */
+    watch_removed(r);
     watch_leader(r);
 }
 
@@ -752,6 +796,18 @@ void at_replica_receive(at_replica *r, const char *from, const at_frame *f) {
 }
 
 /**
+ * Checks, as the leader, whether a master of this cluster has been removed
+ * from it: see at_raft_gone.
+ * @param r        the replica
+ * @param id       the master
+ * @param cluster  the cluster that it says it belongs to, or 0
+ * @return         nonzero if so
+ */
+int at_replica_gone(const at_replica *r, const char *id, uint64_t cluster) {
+    return at_raft_gone(r->raft, id, cluster);
+}
+
+/**
  * Checks whether we are the leader.
  * @param r  the replica
  * @return   nonzero if so
@@ -780,6 +836,16 @@ const char *at_replica_leader_api(const at_replica *r) {
     const char           *id = at_raft_leader(r->raft);
     const at_raft_member *m  = id && strcmp(id, r->options.id) != 0 ? find_member(r, id) : NULL;
     return m ? m->api : NULL;
+}
+
+/**
+ * Checks whether we have been removed from the cluster. Unlike a master that
+ * knows no leader for now, one that has been removed will not know one again.
+ * @param r  the replica
+ * @return   nonzero if so
+ */
+int at_replica_removed(const at_replica *r) {
+    return r->removed;
 }
 
 /**
@@ -1034,10 +1100,12 @@ static void on_join_down(at_client *c, int reason, void *ctx) {
  */
 static void on_join_fatal(at_client *c, int code, const char *message, void *ctx) {
     at_replica *r = ctx;
-    (void)code;
     at_log("the cluster refuses this master: %s", message);
     r->joining = 0;
     at_client_stop(c);
+    if (code == AT_REJECT_REMOVED) {
+        mark_removed(r);
+    }
 }
 
 /**
@@ -1048,7 +1116,7 @@ static void start_joining(at_replica *r) {
     static const at_client_handlers handlers = { on_join_ready, on_join_message, on_join_down, on_join_fatal };
 
     const at_replica_options *o = &r->options;
-    at_client_options         c = { o->masters, o->nmasters, o->id, AT_ROLE_MASTER, 0, MAX_BACKOFF_MS, 0, NULL, NULL, 0 };
+    at_client_options         c = { o->masters, o->nmasters, o->id, AT_ROLE_MASTER, 0, MAX_BACKOFF_MS, 0, NULL, NULL, 0, o->instance };
     r->joiner                   = o->nmasters ? at_client_start(r->net, &c, &handlers, r) : NULL;
     r->joining                  = r->joiner != NULL;
     if (!r->joiner) {

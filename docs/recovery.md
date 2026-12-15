@@ -280,7 +280,7 @@ containers:
   placed there. `atlas status` says that a service with a copy there is stuck until a person decides,
   so `atlas deploy` does not wait for it.
 - An admin decides: `atlas nodes trust NODE`, or the machine is switched off and removed with
-  `atlas nodes remove NODE`, or its containers are removed and it is re-enrolled with `--leave`.
+  `atlas remove node NODE`, or its containers are removed and it is re-enrolled with `--leave`.
 - It stays unverified when its worker disconnects: it is never declared lost, so its tasks are not.
 
 `atlas nodes trust NODE` first shows every container that the worker reports, with its owner and task,

@@ -1508,6 +1508,33 @@ int at_raft_leading(const at_raft *r) {
 }
 
 /**
+ * Checks whether we have been removed: the list of masters that has been
+ * committed does not have us. One that is still in it, but knows no leader
+ * for now, has not been removed.
+ * @param r  the raft
+ * @return   nonzero if so
+ */
+int at_raft_removed(const at_raft *r) {
+    return r->list.n && r->list_index <= r->commit && find(&r->list, r->id) < 0;
+}
+
+/**
+ * Checks, as the leader, whether a master of this cluster has been removed from
+ * it. Only a committed list counts: a master that is being taken in is in the
+ * newest one. One that asks to join a cluster for the first time says none.
+ * @param r        the raft
+ * @param id       the master
+ * @param cluster  the cluster that it says it belongs to, or 0
+ * @return         nonzero if so
+ */
+int at_raft_gone(const at_raft *r, const char *id, uint64_t cluster) {
+    if (!at_raft_leading(r) || r->list_index > r->commit) {
+        return 0;
+    }
+    return cluster && cluster == r->list.cluster && find(&r->list, id) < 0;
+}
+
+/**
  * Checks whether we are the leader.
  * @param r  the raft
  * @return   nonzero if so

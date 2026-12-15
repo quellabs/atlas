@@ -270,17 +270,26 @@ the old masters are switched off.
 
 | To | Do | What happens |
 |---|---|---|
-| Remove a master | `atlas masters remove m3` | Raft takes it out. It is refused if it asks again |
-| Forget a lost machine | `atlas nodes remove node-1` | See below |
+| Remove a master | `atlas remove master m3` | Raft takes it out. It is refused if it asks again |
+| Forget a lost machine | `atlas remove node node-1` | See below |
 | Keep an identity out | `atlas cert block ID` | Its certificate is refused. Nothing else changes |
 
 A master that was removed is refused because its `cluster.json` says that it belonged to this
 instance. To let it join again, delete its journal and `cluster.json`: then it is new.
 
+**Managers.** Removing a master changes nothing for managers that enter the cluster at another
+master, also when the one removed is the leader: their own master sends them to the new leader. A
+manager whose own master is removed can no longer enter there. Once that master knows that it was removed
+([raft.md](raft.md)), it answers `410` with the code `removed`, and sends nobody on: it no longer knows
+which master leads. Give that manager the address
+of another master, in its `master` setting; until then it keeps trying the old address, and its
+containers keep running. This is the price of [one address](#where-a-manager-connects): a manager
+keeps no list of masters, and does not look for one.
+
 Blocking and removing are separate. A master that is blocked but not removed is still a member: it
 counts as unreachable, so fewer other masters may fail. `atlas masters` warns about it.
 
-`atlas nodes remove` works only while the worker is not connected. Its tasks become lost, with the
+`atlas remove node` works only while the worker is not connected. Its tasks become lost, with the
 reason "the node was removed", never ended well. Who owns them does not change: each manager hears it
 as with a lost machine, and the supervisor replaces its copies. If the same worker comes back, it is a
 new machine, and it stops the containers of tasks that were lost, so nothing runs twice.

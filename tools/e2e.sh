@@ -199,15 +199,15 @@ echo "[$(job r1 600 0)]" >batch/jobs.json
 $python $batch_args 2>>batch.log &
 batch=$!
 check "a manager is listed" within 15 "batch +connected +1 +0.50 +16" atlas managers
-check "it is not removed while it runs" within 1 "cannot remove batch: it is running, at 127.0.0.1" atlas managers remove batch
+check "it is not removed while it runs" within 1 "cannot remove batch: it is running, at 127.0.0.1" atlas remove manager batch
 kill -9 $batch; wait $batch 2>/dev/null
 check "nor does it vanish by itself" within 10 "batch +away +1 " atlas managers
 check "its task runs" within 10 "batch/r1 .* running" atlas tasks
-check "it can be removed" within 1 "batch removed; its task is being stopped" atlas managers remove batch
+check "it can be removed" within 1 "batch removed; its task is being stopped" atlas remove manager batch
 check "which stops its task" absent 20 "batch/r1" atlas tasks
 check "and then it is gone" absent 2 "batch" atlas managers
-check "so it cannot be removed again" within 1 "no such manager" atlas managers remove batch
-check "nor what people run" within 1 "no such manager" atlas managers remove cli
+check "so it cannot be removed again" within 1 "no such manager" atlas remove manager batch
+check "nor what people run" within 1 "no such manager" atlas remove manager cli
 
 with() { # certificates, command...
     tls=$1; shift
@@ -342,9 +342,9 @@ check "a returning node stops lost tasks" absent 30 "T-c$" containers
 check "a lost task stays lost" task 1 c lost
 
 atlas run --name e --node e2e-1 $image sleep 600 >/dev/null
-check "a connected node cannot be removed" within 1 "its worker is connected" atlas nodes remove e2e-1
+check "a connected node cannot be removed" within 1 "its worker is connected" atlas remove node e2e-1
 kill -9 $worker1
-check "a disconnected one can" within 5 "e2e-1 removed" atlas nodes remove e2e-1
+check "a disconnected one can" within 5 "e2e-1 removed" atlas remove node e2e-1
 check "it is no longer listed" [ -z "$(atlas nodes | grep e2e-1)" ]
 check "its tasks are lost" task 1 e "lost .*the node was removed"
 start_worker 1
@@ -549,7 +549,11 @@ old=$(leader)
 kill_master $old
 eval "api$old=127.0.0.1:1772$old"
 restart_master $old
-check "so does one that led" within 15 "^m$old .* 127.0.0.1:1772$old +up +yes" atlas --master $all masters
+# What each try saw is kept, and shown if it fails. It may win the election again.
+masters_seen() { out=$(atlas --master $all masters); printf '%s\n%s\n' "$(date '+%T')" "$out" >>"$dir/masters-led.out"; echo "$out"; }
+failed=$failures
+check "so does one that led" within 15 "^m$old .* 127.0.0.1:1772$old +(up|leader) +yes" masters_seen
+[ $failures = $failed ] || sed 's/^/      /' "$dir/masters-led.out"
 check "a master that does not lead knows who does" within 1 "e2e-1 +up" atlas --master $third nodes
 check "a certificate of a worker does not make a master" [ -z "$(atlas masters | grep e2e)" ]
 
@@ -609,9 +613,10 @@ check "three again" within 15 "^m$old .* up +yes" atlas masters
 
 # The services move into the cluster.
 kill -9 $services
-standby() { # number
-    "$bin/atlas" manager supervisor --master $api1 --tls services --web 127.0.0.1:1778$1 --standby 2>>"$dir/standby$1.log" &
+standby() { # number, the master's API: m1's if not given
+    "$bin/atlas" manager supervisor --master ${2:-$api1} --tls services --web 127.0.0.1:1778$1 --standby 2>>"$dir/standby$1.log" &
     eval "s$1=$!"
+    services="${s1:-} ${s2:-}" # for cleanup, and the end
 }
 standby 1
 check "a supervisor without services says so" within 25 "no services have been deployed" cat "$dir/standby1.log"
@@ -765,7 +770,6 @@ check "and replaces a copy" within 25 "copies: 2" copies
 page=https://127.0.0.1:17782
 check "its page takes over too" within 5 " 200" login "the second password"
 standby 1
-services="$s1 $s2"
 check "the first now stands by" within 10 "standing by" sh -c "tail -n 1 '$dir/standby1.log'"
 old=$(leader)
 kill_master $old
@@ -848,7 +852,7 @@ restart_master $third_one
 check "it is back" within 15 "^m$third_one .* up +yes" atlas masters
 check "now it can be" within 0 "m$other is blocked" atlas cert block m$other
 check "but not another right after it" within 0 "too few of the other masters" atlas cert block m$third_one
-check "nor removed" within 0 "too few of the other masters" atlas masters remove m$third_one
+check "nor removed" within 0 "too few of the other masters" atlas remove master m$third_one
 check "that master takes no part any more" within 10 "^m$other .* down" atlas masters
 check "the others do not talk to it" grep -q "the certificate of master m$other has been blocked" "$(log_of $lead)" "$(log_of $third_one)"
 check "nor it to them" within 10 "refused us: this certificate has been blocked" cat "$(log_of $other)"
@@ -867,10 +871,68 @@ start_m $lost
 check "a master without its journal asks to take part again" within 10 "master m$lost has lost its journal; it takes part again" cat "$(log_of $(leader))"
 check "it gets the whole state, and its vote back" within 15 "^m$lost .* up +yes" atlas masters
 
+# Removing masters. A manager enters the cluster at one master, which sends it
+# on to the leader: removing another master, even the leader, changes nothing
+# for it. The supervisors enter at m1, so m1 is not the one removed.
+if [ "$(leader)" = 1 ]; then
+    kill_master 1
+    check "another leads while m1 is away" within 15 "^m[23] .* leader" atlas masters
+    restart_master 1
+    check "m1 is back" within 15 "^m1 .* up +yes" atlas masters
+    check "and the supervisors with it" within 20 "^services +connected" atlas managers
+fi
+mark() { mark1=$(wc -l <"$dir/standby1.log"); mark2=$(wc -l <"$dir/standby2.log"); }
+since() { tail -n +$((mark1 + 1)) "$dir/standby1.log"; tail -n +$((mark2 + 1)) "$dir/standby2.log"; } # what the supervisors said since mark
+admin manager --create-config prober >/dev/null # apitest is blocked by now
+mark
 old=$(leader)
-check "a leader can be removed" within 5 "m$old removed" atlas masters remove m$old
+check "a leader can be removed" within 5 "m$old removed" atlas remove master m$old
 check "another takes its place" within 15 "^m[^$old] .* leader" atlas masters
 check "and it is not in the list" [ -z "$(atlas masters | grep "^m$old ")" ]
+check "a leader that was removed knows it" within 5 "this master was removed from the cluster" cat "$(log_of $old)"
+check "and tells managers so, and sends them nowhere" within 5 "^410 $" api_call probe "$(eval echo \$api$old)" prober
+check "it ends the supervisor's stream, saying why" within 10 "the master ended the stream: this master was removed from the cluster" since
+check "the supervisors carry on through m1" within 15 "^services +connected" atlas managers
+check "the service has not noticed" within 15 "copies: 2" copies
+
+# Without its journal, a master that was removed can join again.
+kill_master $old
+rm "$dir/m$old.journal"
+start_m $old
+check "a master that was removed joins again without its journal" within 30 "^m$old .* up +yes" atlas masters
+
+# A manager whose own master is removed has to be given another. That master
+# is a follower, which Raft does not send the list without it: the leader tells
+# it, and again when it connects after a restart.
+lead=$(leader)
+gone=2; [ "$lead" = 2 ] && gone=3 # neither m1 nor the leader
+api_gone=$(eval echo \$api$gone)
+told() { echo "told: $(grep -c "master m$gone was removed from the cluster, and is told so" "$(log_of $lead)")"; }
+kill -9 $s1 $s2; wait $s1 $s2 2>/dev/null
+check "the supervisors are away" within 20 "^services +away" atlas managers
+mark
+standby 1 $api_gone; standby 2 $api_gone
+check "they can enter at another master" within 20 "^services +connected" atlas managers
+check "a follower can be removed" within 5 "m$gone removed" atlas remove master m$gone
+check "the leader tells it" within 10 "^told: 1$" told
+check "so it knows" within 10 "this master was removed from the cluster" cat "$(log_of $gone)"
+check "and does not lead managers astray" within 5 "^410 $" api_call probe $api_gone prober
+check "a stream that the leader has stays" within 0 "^services +connected" atlas managers
+kill -9 $s1 $s2; wait $s1 $s2 2>/dev/null
+check "the supervisors are away again" within 20 "^services +away" atlas managers
+mark
+standby 1 $api_gone; standby 2 $api_gone
+check "restarted, they say why they cannot enter" within 20 "the master at $api_gone was removed from the cluster; give this manager the address of another master" since
+check "they keep running" kill -0 $s1 $s2
+check "and so do their containers" [ "$(containers | grep -c T-web)" = 2 ]
+check "they are outside the cluster" within 0 "^services +away" atlas managers
+n=$(told | cut -d' ' -f2)
+kill_master $gone; restart_master $gone
+check "restarted with its journal, it is told when it connects" within 20 "^told: $((n + 1))$" told
+check "and knows it again" within 10 "^410 $" api_call probe $api_gone prober
+kill -9 $s1 $s2; wait $s1 $s2 2>/dev/null
+standby 1; standby 2
+check "given another master, they enter again" within 20 "^services +connected" atlas managers
 check "the service has not noticed" within 15 "copies: 2" copies
 sleep 2
 check "the masters' state is the same" within 1 "cli/f .* running" atlas tasks
@@ -902,7 +964,9 @@ check "a master that no master leads hears the workers" within 30 "e2e-2 +instan
 check "all of them" within 10 "e2e-1 +instance" admin recover $first </dev/null
 check "and nothing is done without an answer" within 0 "Nothing was done" admin recover $first </dev/null
 admin recover $first </dev/null >recover.out # kept, to see what it was if this fails
+failed=$failures
 check "the blocks that workers kept are not lost" grep -q "Blocked:.* eve" recover.out
+[ $failures = $failed ] || sed 's/^/      /' recover.out
 check "the CA's key makes it lead a new instance" within 0 "leads instance .* generation 1" admin recover $first --yes </dev/null
 check "a new master finds the nodes" within 30 "e2e-1 +up" atlas nodes
 check "and a person follows it" within 1 "e2e-1 +up" person nodes

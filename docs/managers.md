@@ -72,8 +72,10 @@ moment later, at the address in `config.json`.
 
 **One address.** A manager knows one master, and enters the cluster there. While that master is down
 it cannot subscribe, even if another one leads: it waits, and tries again. What runs keeps running
-meanwhile. See [where a manager connects](setup.md#where-a-manager-connects) for why, and what to do
-instead.
+meanwhile. A master that was [removed](setup.md#removing) from the cluster answers `410` with the code
+`removed`, and sends nobody on: the manager needs the address of another master. Removing the leader,
+or any other master, changes nothing for a manager that enters elsewhere. See
+[where a manager connects](setup.md#where-a-manager-connects) for why, and what to do instead.
 
 ## Subscribing
 
@@ -110,6 +112,7 @@ in once the other is gone.
 | `403` | `denied` | The certificate is not a manager's, it is blocked, the ID is not its own, or reserved |
 | `409` | `busy` | Another instance is connected, and this one stands by |
 | `409` | `fenced` | Its `epoch` is out of date: a newer instance has taken over. This is final |
+| `410` | `removed` | This master was removed from the cluster. Give the manager another master's address; until then it may try again, in case a master is at this address again |
 | `503` | `no_leader`, `stopping` | Try again later |
 
 A refusal is `{"error": {"code": "...", "message": "...", "where": "..."}}`; `where` only when there
@@ -140,7 +143,7 @@ A node:
           "free": {"cpu": 3.5, "memory": 7000000000}, "volumes": ["data"], "ports": ["8080", "53/udp"], "address": "10.0.0.1"}}
 ```
 
-`status` is `up`, `down`, `lost`, `removed` (a person said that the machine is gone, with `atlas nodes remove`; it is up again if it comes back) or `unverified` (after a recovery its worker cannot show where its containers come from, and an admin has to decide: see [recovery](recovery.md#workers-that-cannot-show-where-they-come-from); its tasks are not lost); tasks can only be placed on a node that is up. `cpu` is in CPUs,
+`status` is `up`, `down`, `lost`, `removed` (a person said that the machine is gone, with `atlas remove node`; it is up again if it comes back) or `unverified` (after a recovery its worker cannot show where its containers come from, and an admin has to decide: see [recovery](recovery.md#workers-that-cannot-show-where-they-come-from); its tasks are not lost); tasks can only be placed on a node that is up. `cpu` is in CPUs,
 `memory` in bytes. `volumes` are those that it offers, `ports` those that are taken. `address` is where other
 machines reach it, or empty if that is not known.
 
@@ -159,8 +162,9 @@ true, if it was taken over with the proof of a master that was blocked later: se
 [recovery](recovery.md#the-boundary).
 
 The last event says why the stream ends: `fenced` (another instance has taken over; this one should
-stop), `denied` (its certificate has been blocked), or `not_leader` (this master leads no more;
-`where` is the new leader's API, if it is known). Without a last event the connection was lost.
+stop), `denied` (its certificate has been blocked), `not_leader` (this master leads no more;
+`where` is the new leader's API, if it is known), or `removed` (this master was removed from the
+cluster; the manager subscribes again at its own address). Without a last event the connection was lost.
 
 ## What it can say
 
@@ -248,7 +252,7 @@ subscribes with `standby` waits instead, until the other is gone.
 
 ```
 atlas managers                 # those that are connected, or have something in the cluster
-atlas managers remove batch
+atlas remove manager batch
 ```
 
 A manager that is gone for good leaves its tasks running. Removing it stops them, and the masters

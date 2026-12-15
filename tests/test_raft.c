@@ -880,16 +880,22 @@ static void test_leading(void) {
     tell("m1", AT_RAFT_APPEND_REPLY, 3, 3, 0, 1, NULL);
     CHECK(applied == 0 && !at_raft_leading(raft)); /* what we stored was another 3 */
     at_raft_stored(raft, 3, 3);
-    CHECK(applied == 3 && at_raft_leading(raft));
+    CHECK(applied == 3 && at_raft_leading(raft) && !at_raft_removed(raft));
+
+    /* A master of this cluster that is not in its list was removed. */
+    CHECK(!at_raft_gone(raft, "m1", 1) && at_raft_gone(raft, "m3", 1));
+    CHECK(!at_raft_gone(raft, "m3", 2)); /* another cluster's */
+    CHECK(!at_raft_gone(raft, "m3", 0)); /* one that asks to join */
     tell("m2", AT_RAFT_VOTE, 9, 50, 9, 0, NULL);
     CHECK(at_raft_is_leader(raft) && at_raft_term(raft) == 3); /* there is a leader */
 
     CHECK(!at_raft_remove(raft, "m0", &index) && index == 4);
+    CHECK(!at_raft_gone(raft, "m3", 1)); /* the newest list is not committed yet */
     at_raft_stored(raft, 4, 3);
     tell("m1", AT_RAFT_APPEND_REPLY, 3, 4, 0, 1, NULL);
-    CHECK(applied == 3 && at_raft_is_leader(raft)); /* we no longer count */
+    CHECK(applied == 3 && at_raft_is_leader(raft) && !at_raft_removed(raft)); /* we no longer count */
     tell("m2", AT_RAFT_APPEND_REPLY, 3, 4, 0, 1, NULL);
-    CHECK(applied == 4 && !at_raft_is_leader(raft));
+    CHECK(applied == 4 && !at_raft_is_leader(raft) && at_raft_removed(raft));
 
     make_leader();
     for (int i = 0; i < 16; i++) {

@@ -18,6 +18,7 @@
 #define JSON         "application/json"
 #define EVENTS       "application/x-ndjson" /* lines of JSON */
 #define HEARTBEAT_MS 15000
+#define REMOVED      "this master was removed from the cluster; the manager needs the address of another master"
 
 static at_http       *server;
 static int            secure; /* with TLS: managers are who their certificates say */
@@ -249,6 +250,18 @@ static const char *reject_word(int code, int *status) {
 }
 
 /**
+ * Ends a stream, or refuses a subscription, of a master that was removed.
+ * @param s  the stream
+ */
+static void removed(at_api_stream *s) {
+    if (s->started) {
+        last_event(s, "removed", REMOVED, NULL);
+        return;
+    }
+    answer_error(s->r, 410, "removed", REMOVED, NULL);
+}
+
+/**
  * Refuses a manager, or sends it away. Before its events have begun, that is
  * the answer; after, the last event. One that is sent to the leader goes to
  * the leader's API address.
@@ -268,7 +281,10 @@ void at_api_reject(at_link *l, int code, const char *where, const char *message)
         where = at_replica_leader_api(at_master_replica());
     }
 
-    if (!s->started && code == AT_REJECT_NOT_LEADER) {
+    /* A master that leads no more because it was removed says so. */
+    if (code == AT_REJECT_NOT_LEADER && at_replica_removed(at_master_replica())) {
+        removed(s);
+    } else if (!s->started && code == AT_REJECT_NOT_LEADER) {
         to_leader(s->r);
     } else if (!s->started) {
         answer_error(s->r, status, word, message, where);
@@ -404,6 +420,13 @@ static void on_request(at_http_request *r) {
     }
     if (why) {
         answer_error(r, 403, "denied", why, NULL);
+        return;
+    }
+
+    /* One that was removed knows no leader any more, and sends nobody on
+     * with what it last knew. */
+    if (at_replica_removed(at_master_replica())) {
+        answer_error(r, 410, "removed", REMOVED, NULL);
         return;
     }
 

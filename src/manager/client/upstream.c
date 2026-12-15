@@ -177,6 +177,17 @@ static void read_error(const at_buf *answer, const char **code, char *message, s
 }
 
 /**
+ * Waits for its master, which was removed from the cluster, to be replaced: it
+ * enters the cluster at that address only, and is not sent on from there.
+ * @param u  the connection
+ */
+static void removed(at_upstream *u) {
+    char why[200];
+    snprintf(why, sizeof why, "the master at %s was removed from the cluster; give this manager the address of another master", u->master);
+    drop(u, why);
+}
+
+/**
  * Handles a refused subscription: one that only stands by waits, one that a
  * newer instance has replaced or that may not stop, and anything else is
  * tried again.
@@ -195,6 +206,12 @@ static void refused(at_upstream *u) {
 
     if (u->status == 403 || (u->status == 409 && strcmp(code, "fenced") == 0)) {
         fatal(u, why);
+        return;
+    }
+
+    /* Not final: a master may be at that address again later. */
+    if (u->status == 410 && strcmp(code, "removed") == 0) {
+        removed(u);
         return;
     }
     drop(u, why);

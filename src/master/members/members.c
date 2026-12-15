@@ -100,14 +100,45 @@ static void answer_change(at_link *l, const char *error) {
 }
 
 /**
+ * Refuses a master, if we lead and it was removed from the cluster: it says
+ * that it belongs to this one, and the committed list of masters does not
+ * have it. Raft does not send it that list, so this is how it learns.
+ * @param l  the master's link
+ * @return   nonzero if it was refused
+ */
+int at_members_refuse_removed(at_link *l) {
+    const char *id = at_peer_id(l->peer);
+    if (l->role != AT_ROLE_MASTER || !at_replica_gone(at_master_replica(), id, at_peer_instance(l->peer)->instance)) {
+        return 0;
+    }
+    at_log("master %s was removed from the cluster, and is told so", id);
+    at_link_reject(l, AT_REJECT_REMOVED, NULL, "this master was removed from the cluster");
+    return 1;
+}
+
+/**
+ * Refuses the masters that are connected and were removed: see
+ * at_members_refuse_removed.
+ */
+static void refuse_all_removed(void) {
+    for (at_link *l = at_peers_first(); l; l = l->next) {
+        if (!l->peer) {
+            continue;
+        }
+        at_members_refuse_removed(l);
+    }
+}
+
+/**
  * Called when a list of masters has been committed. Admins that waited for
- * that change are told.
+ * that change are told, and masters that it removed.
  * @param index  the number of its entry
  * @param ctx    not used
  */
 void at_members_committed(uint64_t index, void *ctx) {
     (void)ctx;
     at_members_tell();
+    refuse_all_removed();
     for (at_link *l = at_peers_first(); l; l = l->next) {
         if (l->admin.change != index) {
             continue;
@@ -341,6 +372,7 @@ void at_members_lead(int leading, void *ctx) {
     if (leading) {
         at_server_set_instance(at_master_server(), at_replica_members(at_master_replica())->cluster, c->chain.n, c->chain.statements);
         at_members_tell();
+        refuse_all_removed();
         start_leading();
         at_credentials_send_keys();
         return;

@@ -57,9 +57,11 @@ void        at_replica_free(at_replica *r);
 
 int  at_replica_propose(at_replica *r, const at_record *record);
 void at_replica_receive(at_replica *r, const char *from, const at_frame *f);
+int  at_replica_gone(const at_replica *r, const char *id, uint64_t cluster);
 
 int         at_replica_leading(const at_replica *r);
 int         at_replica_has_leader(const at_replica *r);
+int         at_replica_removed(const at_replica *r);
 void        at_replica_recover(at_replica *r, uint64_t instance, const char *addr, const at_record *record);
 const char *at_replica_leader_address(const at_replica *r);
 const char *at_replica_leader_api(const at_replica *r);

@@ -619,7 +619,7 @@ static void x_welcome(codec *x, at_welcome *m) {
  * @param m  the message
  */
 static void x_reject(codec *x, at_reject *m) {
-    x_enum(x, &m->code, AT_REJECT_NOT_LEADER, AT_REJECT_BUSY);
+    x_enum(x, &m->code, AT_REJECT_NOT_LEADER, AT_REJECT_REMOVED);
     x_text(x, &m->leader);
     x_text(x, &m->message);
 }
