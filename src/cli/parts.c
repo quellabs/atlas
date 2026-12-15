@@ -9,6 +9,7 @@
 #include "upgrade/install.h"
 #include "upgrade/keeper.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,12 +40,25 @@ static int asks_to_leave(int argc, char **argv) {
 }
 
 /**
+ * Makes a manager forget which instance of its cluster it accepted last. Its
+ * file says no more than that, so it goes: without it, a manager has accepted
+ * nothing yet (manager/client/identity.c).
+ * @param path  the file
+ */
+static void forget_identity(const char *path) {
+    if (remove(path) != 0 && errno != ENOENT) {
+        at_die("cannot remove %s: %s", path, strerror(errno));
+    }
+}
+
+/**
  * Makes a part forget which instance of its cluster it belongs to, so that it
  * can join another. See docs/recovery.md.
- * @param part  the part, whose settings have been read
- * @return      the exit status
+ * @param part     the part, whose settings have been read
+ * @param manager  nonzero for the supervisor or names, which keep less
+ * @return         the exit status
  */
-static int leave(const char *part) {
+static int leave(const char *part, int manager) {
     const char *path = at_config_instance_file(part);
     char        why[512];
     if (!path) {
@@ -52,7 +66,10 @@ static int leave(const char *part) {
         return 0;
     }
 
-    if (!at_instance_leave(path, why, sizeof why)) {
+    /* A worker or a master keeps more than its instance, such as its blocks. */
+    if (manager) {
+        forget_identity(path);
+    } else if (!at_instance_leave(path, why, sizeof why)) {
         at_die("%s", why);
     }
     printf("%s no longer says which instance of the cluster this belongs to. The next master it\n"
@@ -100,27 +117,26 @@ static int run_manager(int argc, char **argv) {
 /**
  * Starts one of the parts that keep running, or makes a folder with settings
  * for it. Only atlas dev has no such folder.
- * @param name     the part
- * @param main_of  its own main function
- * @param argc     number of arguments
- * @param argv     the part's name, and its arguments
- * @return         the exit status
+ * @param p     the part
+ * @param argc  number of arguments
+ * @param argv  the part's name, and its arguments
+ * @return      the exit status
  */
-static int start_part(const char *name, part_main *main_of, int argc, char **argv) {
-    if (main_of == at_dev_main) {
-        return main_of(argc, argv);
+static int start_part(const part_entry *p, int argc, char **argv) {
+    if (p->run == at_dev_main) {
+        return p->run(argc, argv);
     }
     if (argc > 1 && strcmp(argv[1], "--create-config") == 0) {
-        return at_create_command(name, argc - 1, argv + 1);
+        return at_create_command(p->name, argc - 1, argv + 1);
     }
 
-    argv = at_config_args(name, &argc, argv);
+    argv = at_config_args(p->name, &argc, argv);
     if (asks_to_leave(argc, argv)) {
-        return leave(name);
+        return leave(p->name, p->manager);
     }
     at_install_start();
     at_keeper_child();
-    return main_of(argc, argv);
+    return p->run(argc, argv);
 }
 
 /**
@@ -153,7 +169,7 @@ int at_parts_run(int argc, char **argv) {
             continue;
         }
         at_log_as(parts[i].name);
-        return start_part(parts[i].name, parts[i].run, argc - 1, argv + 1);
+        return start_part(&parts[i], argc - 1, argv + 1);
     }
     return -1;
 }
