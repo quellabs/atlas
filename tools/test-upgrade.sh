@@ -28,9 +28,46 @@ export HOME=$dir USERPROFILE=$dir
 
 atlas() { "$cli" "$@" 2>&1; }
 containers() { docker ps "$@" --filter "$label" --format '{{.ID}} {{.Names}}' | sort; }
+# The processes that a run starts, one per line: PID and program. A run that
+# was cut off, so that cleanup did not happen, leaves them running, and they
+# keep connecting to the next run's masters with another cluster's
+# certificates. As the containers by their label, the next run ends them.
+pids=${TMPDIR:-/tmp}/atlas-upgrade.pids
+note() { # $! of a process that runs an Atlas program, and that program
+    if [ -z "$exe" ]; then echo "$1 $(readlink -f "$2")" >>"$pids"; return; fi
+    # Git Bash keeps a process of its own between it and a Windows program, and
+    # its Windows PID is that process's until the program runs, then the
+    # program's: either the program or its parent has it.
+    powershell.exe -NoProfile -NonInteractive -Command "\$w = $(cat /proc/$1/winpid); \$path = '$(cygpath -w "$2")'
+        for (\$i = 0; \$i -lt 50; \$i++) {
+            \$p = Get-CimInstance Win32_Process -Filter \"ProcessId=\$w OR ParentProcessId=\$w\" | Where-Object { \$_.ExecutablePath -eq \$path } | Sort-Object { \$_.ProcessId -ne \$w } | Select-Object -First 1
+            if (\$p) { \"\$(\$p.ProcessId) \$(\$p.ExecutablePath)\"; break }
+            Start-Sleep -Milliseconds 100 }" | tr -d '\r' >>"$pids"
+}
+program_of() { # PID: the program that the process runs now, or nothing
+    if [ -n "$exe" ]; then
+        powershell.exe -NoProfile -NonInteractive -Command "(Get-CimInstance Win32_Process -Filter 'ProcessId=$1').ExecutablePath" | tr -d '\r'
+    else readlink "/proc/$1/exe" 2>/dev/null | sed 's/ (deleted)$//'; fi
+}
+end_process() { # PID and program: ends it, with the process its keeper started, if any (docs/upgrade.md)
+    # On Windows, what the keeper started ends with it (libuv puts it in a job).
+    if [ -n "$exe" ]; then taskkill //F //T //PID "$1" >/dev/null 2>&1; return; fi
+    for child in $(awk -v p="$1" '$4 == p { print $1 }' /proc/[0-9]*/stat 2>/dev/null); do
+        [ "$(program_of "$child")" = "$2" ] && kill -9 "$child"
+    done
+    kill -9 "$1"
+}
+leftovers() { # ends what the last run left running: only processes that still run the program they were started with, as a PID may have been given to another since
+    [ -f "$pids" ] || return 0
+    while read -r pid program; do
+        [ -n "$program" ] && [ "$(program_of "$pid")" = "$program" ] && end_process "$pid" "$program"
+    done <"$pids"
+    rm -f "$pids"
+}
 cleanup() {
     for p in m1 m2 m3 w1 w2 services standby; do eval "kill -9 \${pid_$p:-}" 2>/dev/null; done
     kill $(jobs -p) 2>/dev/null
+    leftovers
     sleep 1
     docker rm -f $(docker ps -aq --filter "$label") >/dev/null 2>&1
     cd /; [ $failures -gt 0 ] || rm -rf "$dir"
@@ -63,6 +100,7 @@ start() { # m1, m2, m3, w1, w2, services or standby: each is a server of its own
     esac
     (cd $1 && exec ./atlas$exe $args --tls . 2>>log) &
     eval "pid_$1=$!"
+    note $! "$dir/$1/atlas$exe"
 }
 stop() { eval "kill \$pid_$1; wait \$pid_$1" 2>/dev/null; }
 leader() { atlas masters | sed -n 's/^\(m[123]\) .* leader .*/\1/p'; }
@@ -78,6 +116,7 @@ all_have() { # version, state
 # A task that a person runs, which keeps running; its ID is in run-NAME.log.
 runs() { # name
     "$cli" execute --docker-image=$image --command="sleep 900" >run-$1.log 2>&1 &
+    note $! "$cli"
     within 10 "cli/x-[0-9a-f]+ on .*: running" run_said $1
 }
 run_said() { tr -d '\r' <run-$1.log 2>/dev/null; } # name: what atlas execute has said
@@ -95,6 +134,7 @@ state=$(grep -ao 'atlas-program release=[^ ]* platform=[^ ]* protocol=[0-9]* old
 
 # ---- a cluster
 
+leftovers
 "$new" init other alice >/dev/null
 "$new" init $cluster alice >/dev/null
 "$new" connect 127.0.0.1:17801 $cluster >/dev/null # before the masters run
