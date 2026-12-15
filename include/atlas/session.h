@@ -62,6 +62,7 @@ struct at_instance;
 const struct at_instance *at_peer_instance(const at_peer *p);
 uint32_t                  at_peer_containers(const at_peer *p);
 int                       at_peer_recover(const at_peer *p);
+int                       at_peer_with_blocks(const at_peer *p);
 
 /* ---- worker and manager side ---- */
 

@@ -18,7 +18,8 @@ static uint64_t recovering; /* the nonce of who recovers the cluster, until that
 
 /**
  * Notes what a worker says about itself while no master leads, for a recovery.
- * It is told to try again later.
+ * It is told to try again later, and then brings the blocks it keeps: see
+ * at_heard_note.
  * @param p  the worker
  */
 void at_recover_listen(const at_peer *p) {
@@ -28,7 +29,7 @@ void at_recover_listen(const at_peer *p) {
         return;
     }
     int valid = !in->instance || at_chain_valid(at_net_tls(net), at_net_cluster(net), in->instance, in->generation, in->chain, in->nchain);
-    at_heard_note(&heard, at_peer_id(p), in, at_peer_containers(p), valid);
+    at_heard_note(&heard, at_peer_id(p), in, at_peer_containers(p), valid, at_peer_with_blocks(p));
     at_heard_blocks(&heard, at_net_tls(net), at_net_cluster(net), &in->blocks);
 }
 

@@ -84,8 +84,9 @@ The supervisor and the names manager
 use the masters' API, and keep only `instance` and `generation`: see
 [managers that use the API](#managers-that-use-the-api). A manager of one's own gets the same in
 `subscribed`, and should keep it too; nothing forces it. The `atlas` command keeps the same file for each
-cluster in its settings, and refuses a master of another instance as a worker does. After a recovery,
-`atlas connect NAME --leave` lets it accept the new instance: see [setup.md](setup.md).
+cluster in its settings, and does as a worker does: it follows an instance that was recovered from its
+own by itself, and refuses a master of an instance that does not follow it. Only to move it to another
+cluster does it need `atlas connect NAME --leave`: see [setup.md](setup.md).
 
 ## Accepting a master
 
@@ -436,7 +437,10 @@ them in `cluster.json`, and replace them by what the masters send. The leader re
 they would take more than 512 KiB, so that a worker can always send them; nothing is ever cut off.
 
 A worker sends its blocks only to a master that has said that no master leads, in its next `HELLO`.
-Other connections do not carry them.
+Other connections do not carry them. That `HELLO` says that it brings them, also when the worker
+keeps none, and only such a `HELLO` counts: until it arrives, the worker is not among those that
+reached the master. So a recovery never looks complete while the blocks of a worker it lists are
+still on their way.
 
 The masters own the blocks. The workers' copies exist only because all masters can be lost, and they
 are never used while a master knows them.

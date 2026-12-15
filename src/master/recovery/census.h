@@ -28,7 +28,7 @@ typedef struct {
     size_t  nblocks;
 } at_heard;
 
-void at_heard_note(at_heard *h, const char *node, const at_instance *in, uint32_t containers, int valid);
+void at_heard_note(at_heard *h, const char *node, const at_instance *in, uint32_t containers, int valid, int with_blocks);
 void at_heard_clear(at_heard *h);
 void at_heard_blocks(at_heard *h, at_tls *tls, const char *cluster, const at_buf *set);
 void at_heard_block_sets(const at_heard *h, at_arena *arena, at_block_set *out);

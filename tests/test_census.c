@@ -43,9 +43,9 @@ static void test_newest(void) {
     CHECK(follow(&h, &in_a, NULL)->instance == A);
 
     /* Workers that are behind lie on the chain; one without instance counts not. */
-    at_heard_note(&h, "n1", &in_a, 3, 1);
-    at_heard_note(&h, "n2", &in_c, 4, 1);
-    at_heard_note(&h, "n3", &none, 5, 1);
+    at_heard_note(&h, "n1", &in_a, 3, 1, 1);
+    at_heard_note(&h, "n2", &in_c, 4, 1, 1);
+    at_heard_note(&h, "n3", &none, 5, 1, 1);
     CHECK(follow(&h, NULL, NULL)->instance == C);
     CHECK(at_heard_reported(&h.workers[0], &in_c) == AT_REPORTED_ON_CHAIN && at_heard_reported(&h.workers[2], &in_c) == AT_REPORTED_NONE);
     CHECK(follow(&h, &in_c, NULL)->instance == C);
@@ -54,7 +54,7 @@ static void test_newest(void) {
     CHECK(!follow(&h, &in_b, "undo"));
 
     /* A worker that says again replaces what it said. */
-    at_heard_note(&h, "n2", &in_b, 1, 1);
+    at_heard_note(&h, "n2", &in_b, 1, 1, 1);
     CHECK(h.n == 3 && at_heard_has(&h, "n2") && !at_heard_has(&h, "n4"));
     CHECK(follow(&h, &in_b, NULL)->instance == B);
     at_heard_clear(&h);
@@ -63,16 +63,36 @@ static void test_newest(void) {
 
 static void test_split(void) {
     at_heard h = { 0 };
-    at_heard_note(&h, "n1", &in_c, 1, 1);
-    at_heard_note(&h, "n2", &in_e, 1, 1);
+    at_heard_note(&h, "n1", &in_c, 1, 1, 1);
+    at_heard_note(&h, "n2", &in_e, 1, 1, 1);
     CHECK(!follow(&h, NULL, "split"));
     CHECK(at_heard_reported(&h.workers[1], &in_c) == AT_REPORTED_OTHER);
     at_heard_clear(&h);
 
     /* A chain that our CA did not sign is not followed. */
-    at_heard_note(&h, "n1", &in_c, 1, 0);
+    at_heard_note(&h, "n1", &in_c, 1, 0, 1);
     CHECK(!follow(&h, &in_a, "did not sign"));
     CHECK(at_heard_reported(&h.workers[0], &in_a) == AT_REPORTED_OTHER);
+    at_heard_clear(&h);
+}
+
+/* A worker brings its blocks only once it has heard that no master leads.
+ * Before that it does not count as heard: a recovery would otherwise look
+ * complete without the certificates it blocked. */
+static void test_without_blocks(void) {
+    at_heard h = { 0 };
+    at_heard_note(&h, "n1", &in_c, 2, 1, 0);
+    CHECK(h.n == 0 && !at_heard_has(&h, "n1"));
+    CHECK(!follow(&h, NULL, "no journal"));
+
+    /* Once it brings them, also if it keeps none, it does. */
+    at_heard_note(&h, "n1", &in_c, 2, 1, 1);
+    CHECK(h.n == 1 && at_heard_has(&h, "n1") && h.workers[0].containers == 2);
+    CHECK(follow(&h, NULL, NULL)->instance == C);
+
+    /* A hello without them later does not undo that. */
+    at_heard_note(&h, "n1", &in_a, 5, 1, 0);
+    CHECK(h.n == 1 && h.workers[0].containers == 2 && h.workers[0].instance.instance == C);
     at_heard_clear(&h);
 }
 
@@ -80,6 +100,7 @@ int main(void) {
     setup();
     test_newest();
     test_split();
+    test_without_blocks();
     at_instance_free(&in_a);
     at_instance_free(&in_b);
     at_instance_free(&in_c);

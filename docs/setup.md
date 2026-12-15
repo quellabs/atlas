@@ -256,15 +256,15 @@ refused never gets to send a list. The masters' own list is the one that counts:
 remembers it.
 
 The `atlas` command keeps its list in the same way, in `.atlas/clusters/NAME/cluster.json`, with
-the address that `atlas connect` was given as where to start. It too refuses a master of another
-instance.
+the address that `atlas connect` was given as where to start. It too follows a
+[recovery](recovery.md) by itself, and refuses a master of an instance that does not follow its own.
 
 `atlas connect prod --leave` clears the instance and the list of masters that the `atlas` command
-remembers for `prod`, just as `--leave` does for a worker. Use it after a [recovery](recovery.md), so
-that the command accepts the new instance: until then, every command refuses its masters. It removes
-nothing else: `prod` stays known, with the address to start at, where its CA is, and the copy of your
-identity. The next command that reaches a master accepts that master's instance, so run it only once
-the old masters are switched off.
+remembers for `prod`, just as `--leave` does for a worker. A recovery does not need it. Use it only when
+`prod` is to be another cluster, such as one that was started again with `--new-cluster`: until then,
+every command refuses its masters. It removes nothing else: `prod` stays known, with the address to
+start at, where its CA is, and the copy of your identity. The next command that reaches a master accepts
+that master's instance, so run it only once the old masters are switched off.
 
 ## Removing
 

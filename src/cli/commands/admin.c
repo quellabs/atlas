@@ -300,7 +300,7 @@ static void start(void) {
 
     /* A new name every time: commands may run side by side. */
     snprintf(id, sizeof id, "cli-%016llx", (unsigned long long)at_random64());
-    at_client_options o = { masters, n, id, AT_ROLE_ADMIN, 0, MAX_BACKOFF_MS, 0, at_connect_instance_file(), at_connect_leave_how(), 0 };
+    at_client_options o = { .masters = masters, .nmasters = n, .id = id, .role = AT_ROLE_ADMIN, .max_backoff_ms = MAX_BACKOFF_MS, .instance_file = at_connect_instance_file(), .leave = at_connect_leave_how() };
     client              = at_client_start(net, &o, &handlers, NULL);
     if (!client) {
         at_die("a master's address is not valid; or a master is on another machine, which takes --tls");

@@ -293,8 +293,10 @@ typedef struct {
     uint32_t     nchain;
     uint32_t     containers; /* worker: how many Atlas containers it has */
     uint8_t      recover;    /* admin: to recover the cluster; a master that does not lead accepts it */
-    /* Worker: the blocks it keeps, once it has heard that no master leads;
-     * otherwise none. */
+    /* Worker: whether this hello brings the blocks it keeps, which it does
+     * once it has heard that no master leads; and those blocks, if it keeps
+     * any. Only such a hello counts for a recovery. */
+    uint8_t      with_blocks;
     at_block_set blocks;
 } at_hello;
 
