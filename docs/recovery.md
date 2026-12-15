@@ -84,8 +84,9 @@ The supervisor and the names manager
 use the masters' API, and keep only `instance` and `generation`: see
 [managers that use the API](#managers-that-use-the-api). A manager of one's own gets the same in
 `subscribed`, and should keep it too; nothing forces it. The `atlas` command keeps the same file for each
-cluster in its settings, and refuses a master of another instance as a worker does. After a recovery,
-`atlas connect NAME --leave` lets it accept the new instance: see [setup.md](setup.md).
+cluster in its settings, and does as a worker does: it follows an instance that was recovered from its
+own by itself, and refuses a master of an instance that does not follow it. Only to move it to another
+cluster does it need `atlas connect NAME --leave`: see [setup.md](setup.md).
 
 ## Accepting a master
 
