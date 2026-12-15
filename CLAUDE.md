@@ -191,6 +191,20 @@ Never treat an existing implementation, an implementation convenience, or the ab
 
 Do not claim a design was agreed unless the conversation or an explicit decision record supports that claim.
 
+### Preserve architectural intent
+
+Before proposing or implementing a design, check it against the existing architectural decisions and invariants, not just the immediate implementation problem.
+
+Do not replace an explicitly chosen architectural direction with a more conventional or convenient pattern without first explaining the conflict and asking for approval.
+
+In particular:
+- Treat established architectural decisions as constraints, not suggestions.
+- Distinguish implementation details from architectural decisions.
+- Do not introduce additional responsibilities, protocols, discovery mechanisms, identities or privileges merely because they simplify implementation.
+- When a requirement appears difficult to implement within the existing architecture, explain the difficulty and present alternatives that preserve the architecture where possible.
+- Challenge architectural decisions when there are concrete technical reasons to do so, but do not silently override them.
+- Prefer consistency with the overall system design over local implementation convenience.
+
 ## Proposing a plan
 
 Before proposing how something should work:
