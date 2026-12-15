@@ -1005,11 +1005,13 @@ docker rm -f $(docker ps -q --filter "name=services-T-web" --filter "$label" | h
 check "a copy that fails is replaced" within 20 "copies: 2" copies
 
 # A new machine cannot show where it comes from, so no record of it is taken
-# over. Only a container that still runs makes it wait for an admin.
-newcomer() { # number, and how to run its container: as a task whose record it has, named as Atlas names it
+# over. Only a container that still runs makes it wait for an admin. Its
+# container has Atlas's labels, but not the name that Atlas would give it: the
+# worker finds out how it is all the same.
+newcomer() { # number, and how to run its container: as a task whose record it has
     n=$1; shift
     admin worker --create-config e2e-$n >/dev/null
-    docker run --name atlas-cli-T-proof --label "$label_value" --label atlas.node=e2e-$n --label atlas.owner=cli --label atlas.task=proof --label "atlas.record=$record" "$@" >/dev/null
+    docker run --name e2e-proof$n --label "$label_value" --label atlas.node=e2e-$n --label atlas.owner=cli --label atlas.task=proof --label "atlas.record=$record" "$@" >/dev/null
     (cd e2e-$n && exec "$bin/atlas" worker --master $first --tls . --name e2e-$n --cpu 1 --memory 512m 2>>"$dir/worker$n.log") &
     eval "worker$n=$!"
 }
@@ -1018,11 +1020,11 @@ newcomer 4 $image true
 check "a machine whose container it cannot prove has ended is up" within 20 "e2e-4 +up" atlas nodes
 check "without that task being taken over" absent 0 "cli/proof" atlas tasks --all
 kill $worker4; wait $worker4 2>/dev/null
-docker rm -f atlas-cli-T-proof >/dev/null
+docker rm -f e2e-proof4 >/dev/null
 newcomer 5 -d $image sleep 900
 check "one whose container still runs is unverified" within 20 "e2e-5 +unverified" atlas nodes
 kill $worker5; wait $worker5 2>/dev/null
-docker rm -f atlas-cli-T-proof >/dev/null
+docker rm -f e2e-proof5 >/dev/null
 
 # A new machine whose container nothing shows to come from this cluster waits for an admin.
 admin worker --create-config e2e-3 >/dev/null

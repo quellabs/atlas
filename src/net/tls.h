@@ -25,6 +25,7 @@ typedef struct {
 
 int at_tls_signed(at_tls *t, const uint8_t hash[32], const uint8_t *signature, size_t len);
 int at_tls_check_signer(at_tls *t, const uint8_t *der, size_t len, const uint8_t hash[32], const uint8_t *signature, size_t sig_len, at_signer *who);
+int at_tls_signer_valid(const at_signer *who, uint64_t now);
 
 at_tls_session *at_tls_open(at_tls *t, int server);
 at_tls_session *at_tls_open_to(at_tls *t, const char *name);

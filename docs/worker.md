@@ -71,7 +71,8 @@ many programs would otherwise wait for five. A container keeps what it was start
 Every two seconds the worker asks Docker for its containers and compares them with what it
 thinks is running. Docker can also report changes as they happen, but such a report can be
 missed; a comparison cannot be. A container that has stopped is looked at for its exit
-code. One that is gone means the task is lost.
+code. One that is gone, or is being removed, means the task is lost: removing a running container
+kills it first, and its exit code says nothing about the task.
 
 Docker's list also tells how the health check of a container went. Only a change is reported.
 

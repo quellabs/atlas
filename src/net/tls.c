@@ -130,6 +130,20 @@ int at_tls_check_signer(at_tls *t, const uint8_t *der, size_t len, const uint8_t
 }
 
 /**
+ * Checks whether the certificate of someone who signed something is valid at
+ * a time: it has started, and has not expired. For what is accepted now, such
+ * as a proof or a new block, that time is now: a signature does not show when
+ * it was made, so a certificate outside its dates could make one up.
+ * @param who  as at_tls_check_signer found it
+ * @param now  the time, in seconds since 1970
+ * @return     nonzero if it is valid then
+ */
+int at_tls_signer_valid(const at_signer *who, uint64_t now) {
+    /* A certificate is valid from AT_CERT_EARLY before it was made. */
+    return now + AT_CERT_EARLY >= who->made && now <= who->expires;
+}
+
+/**
  * Explains what is wrong with a certificate.
  * @param out    set to the explanation
  * @param size   room in out

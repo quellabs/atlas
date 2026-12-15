@@ -86,6 +86,7 @@ add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/web_files.c
 
 # One program; src/cli/main.c runs the part that is asked for.
 add_executable(atlas
+  src/worker/docker/container.c
   src/worker/docker/docker.c
   src/worker/docker/login.c
   src/worker/main.c
@@ -177,7 +178,7 @@ target_link_libraries(atlas PRIVATE atlas_net llhttp_static yyjson)
 target_compile_options(atlas PRIVATE -Wall -Wextra -Wshadow)
 
 enable_testing()
-foreach(name test_block test_census test_client test_cluster test_config test_frame test_instance test_journal test_logins test_manager test_msg test_names test_label test_raft test_services test_session test_settings test_tls test_transport test_web)
+foreach(name test_block test_census test_client test_cluster test_config test_container test_frame test_instance test_journal test_logins test_manager test_msg test_names test_label test_raft test_services test_session test_settings test_tls test_transport test_web)
   add_executable(${name} tests/${name}.c)
   target_include_directories(${name} PRIVATE src)
   target_link_libraries(${name} PRIVATE atlas_net)
@@ -197,6 +198,7 @@ target_sources(test_manager PRIVATE src/core/json.c src/manager/lines.c)
 target_link_libraries(test_manager PRIVATE yyjson)
 target_sources(test_names PRIVATE src/names/access.c src/names/dns.c src/names/names.c src/names/server.c)
 target_sources(test_label PRIVATE src/worker/docker/label.c)
+target_sources(test_container PRIVATE src/worker/docker/container.c)
 target_sources(test_services PRIVATE src/core/json.c src/services/plan.c src/services/spec.c src/services/status.c src/cli/progress.c)
 target_link_libraries(test_services PRIVATE yyjson)
 target_sources(test_config PRIVATE src/cli/config.c src/cli/files.c)

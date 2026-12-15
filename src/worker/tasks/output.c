@@ -75,7 +75,7 @@ static void ask_logs(uint64_t id, const at_log_request *m) {
     }
 
     char path[AT_TASK_NAME_MAX + 96];
-    snprintf(path, sizeof path, "/containers/%s/logs?stdout=1&stderr=1&tail=%u", t->name, (unsigned)m->lines);
+    snprintf(path, sizeof path, "/containers/%s/logs?stdout=1&stderr=1&tail=%u", at_tasks_container(t), (unsigned)m->lines);
     at_docker_request(at_worker_docker(), "GET", path, NULL, AT_DOCKER_MS, 0, on_logs, (void *)(uintptr_t)id);
 }
 
