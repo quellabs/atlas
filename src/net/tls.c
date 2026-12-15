@@ -25,7 +25,10 @@ struct at_tls_session {
     int                 page;
     const uint8_t      *in; /* received and not yet read by mbedTLS */
     size_t              in_len;
-    uint8_t            *out; /* to be sent */
+    uint8_t             record[7];   /* the header and first two bytes of the last record mbedTLS read */
+    size_t              record_seen; /* bytes of it, the header included */
+    size_t              record_left; /* bytes of it still to come */
+    uint8_t            *out;         /* to be sent */
     size_t              out_len, out_cap;
     char                role[AT_TLS_NAME_MAX + 1], id[AT_TLS_NAME_MAX + 1];
     uint64_t            made; /* when the other side's certificate was */
@@ -385,6 +388,37 @@ static int on_send(void *ctx, const unsigned char *data, size_t n) {
 }
 
 /**
+ * Keeps the start of the record that mbedTLS is reading, so that a failure can
+ * say what the record was. mbedTLS reads one record at a time, the header (5
+ * bytes, the length in the last two) first.
+ * @param s     the session
+ * @param data  bytes that mbedTLS reads
+ * @param n     how many
+ */
+static void watch_records(at_tls_session *s, const uint8_t *data, size_t n) {
+    while (n > 0) {
+        /* A record has ended; the next one begins. */
+        if (s->record_seen >= 5 && s->record_left == 0) {
+            s->record_seen = 0;
+        }
+        size_t want = s->record_seen < 5 ? 5 - s->record_seen : s->record_left;
+        size_t take = n < want ? n : want;
+
+        /* Only the first bytes are kept, but all are counted. */
+        for (size_t i = 0; i < take && s->record_seen + i < sizeof s->record; i++) {
+            s->record[s->record_seen + i] = data[i];
+        }
+        s->record_left = s->record_seen < 5 ? 0 : s->record_left - take;
+        s->record_seen += take;
+        if (s->record_seen == 5) {
+            s->record_left = ((size_t)s->record[3] << 8) | s->record[4];
+        }
+        data += take;
+        n -= take;
+    }
+}
+
+/**
  * Gives mbedTLS bytes that were received.
  * @param ctx   the session
  * @param buf   where to put them
@@ -397,6 +431,8 @@ static int on_receive(void *ctx, unsigned char *buf, size_t size) {
     if (n == 0) {
         return MBEDTLS_ERR_SSL_WANT_READ;
     }
+
+    watch_records(s, s->in, n);
     memcpy(buf, s->in, n);
     s->in += n;
     s->in_len -= n;
@@ -509,6 +545,44 @@ static int failed(at_tls_session *s, int r) {
     return AT_TLS_FAIL;
 }
 
+/* The alerts of RFC 8446, 6.2, that refuse a certificate. */
+static const struct {
+    uint8_t     code;
+    const char *words;
+} alerts[] = {
+    { 42, "bad_certificate: the other side found our certificate corrupt or its signature wrong"   },
+    { 44, "certificate_revoked: the other side considers our certificate revoked"                  },
+    { 45, "certificate_expired: the other side considers our certificate expired or not yet valid" },
+    { 46, "certificate_unknown: the other side could not accept our certificate"                   },
+    { 48, "unknown_ca: the other side could not trace our certificate to a CA that it trusts"      },
+};
+
+/**
+ * Recognises an alert that the other side sent unencrypted during the
+ * handshake, which mbedTLS reports as a record whose MAC is wrong: it expects
+ * encrypted records by then. A TLS 1.3 client of mbedTLS does that when it
+ * refuses our certificate: it encrypts only from its own certificate on
+ * (ssl_tls13_client.c, ssl_tls13_write_client_certificate). An encrypted record
+ * has type 23 on the outside (RFC 8446, 5.2), so one of type 21 is not.
+ * @param s  the session
+ * @param r  mbedTLS's error
+ * @return   nonzero if that is what happened; the error says which alert
+ */
+static int plain_alert(at_tls_session *s, int r) {
+    if (r != MBEDTLS_ERR_SSL_INVALID_MAC || s->record_seen != 7 || s->record[0] != MBEDTLS_SSL_MSG_ALERT || s->record[3] != 0 || s->record[4] != 2) {
+        return 0;
+    }
+
+    for (size_t i = 0; i < sizeof alerts / sizeof *alerts; i++) {
+        if (alerts[i].code == s->record[6]) {
+            snprintf(s->error, sizeof s->error, "the other side refused the handshake with TLS alert %s", alerts[i].words);
+            return 1;
+        }
+    }
+    snprintf(s->error, sizeof s->error, "the other side refused the handshake with TLS alert %u", s->record[6]);
+    return 1;
+}
+
 /**
  * Continues the handshake.
  * @param s  the session
@@ -518,6 +592,9 @@ int at_tls_handshake(at_tls_session *s) {
     int r = mbedtls_ssl_handshake(&s->ssl);
     if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) {
         return 0;
+    }
+    if (plain_alert(s, r)) {
+        return AT_TLS_FAIL;
     }
     if (r != 0) {
         return failed(s, r);

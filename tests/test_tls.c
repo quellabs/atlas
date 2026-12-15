@@ -4,9 +4,11 @@
 #include "certs.h"
 #include "check.h"
 #include "net/program.h"
+#include "net/tls.h"
 
 #include <mbedtls/x509_crt.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <uv.h>
@@ -238,6 +240,39 @@ static void test_roles(void) {
     CHECK(connects(NULL, NULL, AT_ROLE_WORKER, "node-1"));
 }
 
+/* Hands what one session has to send to the other, and lets it go on.
+ * Returns what at_tls_handshake returned for the receiver. */
+static int pass(at_tls_session *from, at_tls_session *to) {
+    size_t   n;
+    uint8_t *data = at_tls_take(from, &n);
+    at_tls_feed(to, data, n);
+    int r = at_tls_handshake(to);
+    free(data);
+    return r;
+}
+
+/* A client that does not trust the master's CA refuses it unencrypted, which
+ * mbedTLS at the master reports as a record whose MAC is wrong. The master's
+ * error says which alert it was instead. */
+static void test_refused(void) {
+    at_tls         *master = load("tls-master"), *stranger = load("tls-stranger");
+    at_tls_session *server = at_tls_open(master, 1), *client = at_tls_open(stranger, 0);
+    CHECK(master && stranger && server && client);
+    CHECK(at_tls_handshake(client) == 0);
+
+    int s = 0, c = 0;
+    for (int i = 0; i < 10 && s == 0; i++) {
+        s = pass(client, server);
+        c = c == 0 ? pass(server, client) : c;
+    }
+    CHECK(c == AT_TLS_FAIL && s == AT_TLS_FAIL);
+    CHECK(strstr(at_tls_error(server), "TLS alert unknown_ca") != NULL);
+    at_tls_close(server);
+    at_tls_close(client);
+    at_tls_free(master);
+    at_tls_free(stranger);
+}
+
 /* ---- signed programs ---- */
 
 static void test_signatures(void) {
@@ -273,6 +308,7 @@ int main(void) {
     test_certificates();
     test_master_name();
     test_roles();
+    test_refused();
     test_signatures();
     clean_up();
     puts("test_tls ok");
