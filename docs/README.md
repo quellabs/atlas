@@ -28,7 +28,7 @@ On one machine, without certificates:
 
 ```
 atlas dev                # leave this running
-atlas run nginx:1.29     # in another terminal
+atlas execute --docker-image=ubuntu:latest --command="sleep 3600"   # in another terminal
 atlas tasks
 ```
 

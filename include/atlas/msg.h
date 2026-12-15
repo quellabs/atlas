@@ -146,6 +146,11 @@ enum at_msg_type {
      * cluster. An at_document without data, named after the node. */
     AT_MSG_NODE_CONTAINERS = 0x0412, /* admin -> master; and an at_trust_list back */
     AT_MSG_NODE_TRUST      = 0x0413, /* admin -> master: take them over; and an at_master_result back */
+    /* A task that a person runs, as the owner AT_ADMIN_OWNER: an at_execute. Its
+     * claim is decided as any claim is, and only the admin that sent it is told,
+     * with an at_claim_result. */
+    AT_MSG_EXECUTE        = 0x0414, /* admin -> master */
+    AT_MSG_EXECUTE_RESULT = 0x0415, /* and back */
     /* Masters */
     AT_MSG_RAFT = 0x0500, /* an at_raft_message */
     AT_MSG_KEY  = 0x0501, /* the leader -> the others: the key of the logins */
@@ -164,8 +169,9 @@ enum at_msg_type {
 
 /* ---- session ---- */
 
-/* An admin is a person's tool: it is never fenced, its claims belong to the
- * owner AT_ADMIN_OWNER, and it may stop any task. */
+/* An admin is a person's tool: it is never fenced, the tasks that it runs
+ * (AT_MSG_EXECUTE) belong to the owner AT_ADMIN_OWNER, which is not a manager,
+ * and it may stop any task. */
 enum at_role {
     AT_ROLE_WORKER  = 1,
     AT_ROLE_MANAGER = 2,
@@ -469,6 +475,12 @@ typedef struct {
     at_condition *conditions;
     uint32_t      nplacements, nconditions;
 } at_claim;
+
+/* A task that a person runs: one, on the node that they chose. */
+typedef struct {
+    uint64_t     seq; /* not 0; resend the same one to retry */
+    at_placement placement;
+} at_execute;
 
 enum at_claim_code {
     AT_CLAIM_ACCEPTED = 0,
@@ -796,6 +808,7 @@ AT_DECLARE_MESSAGE(task_ref)
 AT_DECLARE_MESSAGE(task_status)
 AT_DECLARE_MESSAGE(claim)
 AT_DECLARE_MESSAGE(claim_result)
+AT_DECLARE_MESSAGE(execute)
 AT_DECLARE_MESSAGE(node_info)
 AT_DECLARE_MESSAGE(task_info)
 AT_DECLARE_MESSAGE(synced)

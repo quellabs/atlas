@@ -7,8 +7,12 @@ the cluster's CA and the name atlas-master, whatever address it connects to.
   e2e-api.py probe ADDR MANAGER        says whether that master leads, or where it sends managers
   e2e-api.py hold ADDR MANAGER SECS    subscribes, and prints what comes
   e2e-api.py wrong ADDR MANAGER        makes mistakes, and prints how each is answered
+  e2e-api.py run ADDRS MANAGER TASK [wait]
+                                       claims a place for one task, as a manager that
+                                       decides on nodes does, and prints what becomes of it
 
-ADDR is one master's API address, as in a manager's settings.
+ADDR is one master's API address, as in a manager's settings. ADDRS are those
+of all masters, separated by commas: the test may have stopped some.
 """
 import http.client
 import json
@@ -139,6 +143,7 @@ def wrong(addr, manager):
     calls = (("notjson", "oops"),
              ("noimage", {"claim": {"id": 7, "tasks": [{"id": "x", "node": "e2e-1"}]}}),
              ("nonode", {"claim": {"id": 8, "tasks": [{"id": "x", "node": "nowhere", "image": "x"}]}}),
+             ("execute", {"execute": {"seq": 9, "node": "e2e-1", "task": {"id": "y", "image": "x"}}}),
              ("nolog", {"log": {"task": "nothing"}}))
     for name, body in calls:
         a = post(addr, ctx, body, stream)
@@ -156,6 +161,100 @@ def wrong(addr, manager):
             break
 
 
+def subscribe(addrs, ctx):
+    """Subscribes as a new instance, at the first master that lets it in,
+    following it to the leader. Returns the stream, or None."""
+    for addr in addrs.split(","):
+        try:
+            for _ in range(4):
+                r = post(addr, ctx, {"subscribe": {}}, timeout=30)
+                if r.status != 307:
+                    break
+                addr = r.getheader("Location").split("//", 1)[1].split("/", 1)[0]
+        except (OSError, http.client.HTTPException):
+            continue
+        if r.status == 200:
+            return addr, r
+    return None, None
+
+
+def size(text):
+    """Bytes, from a number of them or such as "64m"."""
+    if isinstance(text, int):
+        return text
+    units = {"k": 1 << 10, "m": 1 << 20, "g": 1 << 30}
+    return int(text[:-1]) * units[text[-1]] if text[-1] in units else int(text)
+
+
+def fits(node, task):
+    """Whether a node, as the stream tells it, can take a task."""
+    volumes = [m.split(":")[0] for m in task.get("mounts", [])]
+    ports = [p.split(":")[0] + ("/udp" if "/udp" in p else "") for p in task.get("ports", [])]
+    free = node.get("free", {})
+    return (node.get("status") == "up" and all(v in node.get("volumes", []) for v in volumes)
+            and not any(p in node.get("ports", []) for p in ports)
+            and free.get("cpu", 0) >= task["cpu"] and free.get("memory", 0) >= size(task["memory"]))
+
+
+def tell(task):
+    """Prints what has become of a task, as atlas execute and atlas stop do."""
+    line = f"{task['owner']}/{task['id']} on {task['node']}: {task['state']}"
+    if task["state"] == "exited":
+        line += f" with code {task.get('exit_code')}"
+    if task.get("message"):
+        line += f" ({task['message']})"
+    print(line, flush=True)
+
+
+def run(addrs, manager, task, wait=""):
+    """Claims a place for a task: on its node, or else on the one with the most
+    free memory that can take it. Prints what becomes of it until it runs, or
+    with wait until it has ended; the exit status is then its code."""
+    task = {"cpu": 0.1, "memory": "64m", **json.loads(task)}
+    addr, r = subscribe(addrs, context(manager))
+    if not r:
+        print("no master let this manager in")
+        return 1
+    stream = json.loads(r.readline())["subscribed"]["stream"]
+    nodes = {}
+    for line in iter(r.readline, b""):
+        event = json.loads(line)
+        if "node" in event:
+            nodes[event["node"]["id"]] = event["node"]
+        if "ready" in event:
+            break
+
+    # Chooses a node, as a manager does: none fits, and nothing is claimed.
+    if "node" not in task:
+        room = sorted((n for n in nodes.values() if fits(n, task)), key=lambda n: n["free"]["memory"])
+        if not room:
+            print("no connected node has room for this task, and the volumes and free ports it needs")
+            return 1
+        task["node"] = room[-1]["id"]
+    post(addr, context(manager), {"claim": {"id": 1, "tasks": [task]}}, stream).read()
+    return follow(r, task["id"], wait)
+
+
+def follow(r, task, wait):
+    """Reads the stream for the answer to the claim, and what becomes of the
+    task."""
+    for line in iter(r.readline, b""):
+        event = json.loads(line)
+        if "claim" in event and not event["claim"].get("accepted"):
+            print("claim rejected:", event["claim"].get("message", ""), flush=True)
+            return 1
+        t = event.get("task")
+        if not t or t["id"] != task:
+            continue
+        tell(t)
+        if t.get("ended"):
+            return t.get("exit_code", 1) if t["state"] == "exited" else 1
+        if t["state"] == "running" and not wait:
+            return 0
+    print("the stream ended")
+    return 1
+
+
 if __name__ == "__main__":
     mode, args = sys.argv[1], sys.argv[2:]
-    {"tls": tls, "probe": probe, "hold": hold, "wrong": wrong}[mode](*args)
+    sys.exit({"tls": tls, "probe": probe, "hold": hold, "wrong": wrong, "run": run}[mode](*args))

@@ -122,6 +122,27 @@ static void test_retry(void) {
     CHECK(claim1(2, "n1", "a", 1000, GB) == AT_CLAIM_DUPLICATE); /* another claim */
 }
 
+/* Tasks that people run (atlas execute) belong to AT_ADMIN_OWNER, which is not
+ * fenced: their claims have epoch 0, and nobody says that their end was seen. */
+static void test_people(void) {
+    setup();
+    at_placement p = place("n1", "x-1", 1000, GB);
+    CHECK(claim_as(AT_ADMIN_OWNER, 0, 99, &p, 1).code == AT_CLAIM_ACCEPTED);
+    CHECK(claim_as(AT_ADMIN_OWNER, 0, 99, &p, 1).code == AT_CLAIM_ACCEPTED); /* sent again: no effect */
+    CHECK(c->ntasks == 1 && at_cluster_node(c, "n1")->used_cpu == 1000 && task_events == 1);
+    CHECK(claim_as(AT_ADMIN_OWNER, 0, 100, &p, 1).code == AT_CLAIM_DUPLICATE); /* another claim */
+
+    /* The same checks as for any claim. */
+    at_placement big = place("n1", "x-2", 1, 8 * GB);
+    CHECK(claim_as(AT_ADMIN_OWNER, 0, 101, &big, 1).code == AT_CLAIM_NO_FIT);
+    at_placement nowhere = place("n9", "x-3", 1, 1);
+    CHECK(claim_as(AT_ADMIN_OWNER, 0, 102, &nowhere, 1).code == AT_CLAIM_UNKNOWN_NODE);
+    CHECK(c->ntasks == 1);
+
+    /* Its end is not kept for anyone to see. */
+    CHECK(!at_cluster_find_task(c, AT_ADMIN_OWNER, "x-1")->unseen);
+}
+
 static void test_fencing(void) {
     setup();
     uint64_t epoch;
@@ -821,6 +842,7 @@ int main(void) {
     test_resources();
     test_all_or_nothing();
     test_retry();
+    test_people();
     test_fencing();
     test_ports();
     test_freeing_ports();

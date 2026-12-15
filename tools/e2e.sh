@@ -15,6 +15,7 @@ image=busybox:1.36.0-musl
 failures=0
 patience=5 # seconds until a node is lost
 services=
+xpids= # of atlas execute, in the background
 MSYS_NO_PATHCONV=1
 export ATLAS_MASTER=127.0.0.1:$port MSYS_NO_PATHCONV
 cd "$dir" # certificates are in directories here, by their role or name
@@ -62,7 +63,7 @@ versions() { docker inspect -f '{{.Config.Env}}' $(containers | grep T-web); }
 atlas() { "$bin/atlas" "$@" 2>&1 | tr -d '\r'; }
 containers() { docker ps "$@" --filter "$label" --format '{{.Names}}'; }
 cleanup() {
-    kill -9 $master ${m1:-} ${m2:-} ${m3:-} $worker1 $worker2 ${worker3:-} ${worker4:-} ${worker5:-} $services ${names:-} 2>/dev/null
+    kill -9 $master ${m1:-} ${m2:-} ${m3:-} $worker1 $worker2 ${worker3:-} ${worker4:-} ${worker5:-} $services ${names:-} $xpids 2>/dev/null
     docker rm -f $(containers -a) atlas-e2e-registry >/dev/null 2>&1
     [ $failures -gt 0 ] || { sleep 1; cd /; rm -rf "$dir"; }
 }
@@ -90,7 +91,33 @@ absent() { # seconds, pattern, command...
     done
     return 1
 }
-task() { within "$1" "cli/$2 .* $3" atlas tasks --all; }
+# A task is named as the test calls it. People run tasks with atlas execute,
+# and Atlas chooses their IDs: execute remembers one as x_NAME. The test's own
+# manager, tester, claims tasks through the API, with their names as IDs.
+owned() { eval "_id=\${x_$1:-}"; if [ "$_id" ]; then echo "cli/$_id"; else echo "tester/$1"; fi; }
+xid() { eval "echo \${x_$1:-}"; }
+task() { within "$1" "$(owned $2) .* $3" atlas tasks --all; }
+# atlas execute, in the background, until its task has an ID; what it says is
+# in x-NAME.log, and its process is xpid_NAME.
+execute() { # name, options...
+    _name=$1; shift
+    "$bin/atlas" execute "$@" >"$dir/x-$_name.log" 2>&1 &
+    eval "xpid_$_name=$!"
+    xpids="$xpids $!"
+    _tries=60
+    while [ $_tries -gt 0 ] && ! grep -q "^cli/x-" "$dir/x-$_name.log"; do
+        eval "kill -0 \$xpid_$_name" 2>/dev/null || break
+        sleep 0.25; _tries=$((_tries - 1))
+    done
+    eval "x_$_name=$(grep -o -m 1 'cli/x-[0-9a-f]*' "$dir/x-$_name.log" | cut -d/ -f2)"
+}
+# The same, until it has ended: its exit status is xcode_NAME.
+execute_wait() { # name, options...
+    execute "$@"
+    eval "wait \$xpid_$1; xcode_$1=\$?"
+}
+said() { tr -d '\r' <"$dir/x-$1.log"; } # what atlas execute NAME has said
+exit_was() { eval "[ \"\${xcode_$1:-}\" = $2 ]"; } # name, exit status
 
 docker rm -f $(containers -a) >/dev/null 2>&1
 docker rmi $image >/dev/null 2>&1
@@ -128,6 +155,8 @@ check "both nodes connect (2)" within 15 "e2e-2 +up" atlas nodes
 python=$(command -v python >/dev/null && echo python || echo python3)
 cp "${script%/*}/e2e-api.py" .
 api_call() { $python e2e-api.py "$@" 2>&1 | tr -d '\r'; }
+# The test's own manager claims a task, given as JSON, at whichever master lets it in.
+tester() { $python e2e-api.py run $api1,$api2,$api3 tester "$@" 2>&1 | tr -d '\r'; }
 admin manager --create-config apitest >/dev/null
 api_call tls $api1 apitest e2e-1 >api.out
 check "the manager API takes no plain HTTP" grep -q "^plain: refused" api.out
@@ -180,6 +209,7 @@ check "a manager is told what it did wrong" grep -q '^notjson: 400 .*"invalid"' 
 check "also with a claim" grep -q '^noimage: 400 .*"invalid".*has no ."image' wrong.out
 check "or if the master refuses one" grep -q '^event: .*"claim".*"id":8.*no_node.*"task":"x"' wrong.out
 check "or if there is no such task" grep -q '^event: .*"log".*"task":"nothing","error"' wrong.out
+check "what people run is not for a manager" grep -q '^execute: 400 .*"invalid".*there is claim, stop' wrong.out
 
 # Two with the same ID: the second stands by until the first is gone.
 rm batch/results.txt
@@ -214,9 +244,11 @@ with() { # certificates, command...
     if [ "$tls" ]; then timeout 5 "$bin/atlas" --tls "$tls" "$@" 2>&1
     else ATLAS_TLS= timeout 5 "$bin/atlas" "$@" 2>&1; fi
 }
+people() { atlas tasks --all | grep -c "^cli/"; }
 refuses() { # certificates: they must not be able to run anything
-    with "$1" run --name evil --node e2e-1 $image true >evil.log
-    ! atlas tasks | grep -q evil
+    before=$(people)
+    with "$1" execute --docker-image=$image --command=true >evil.log
+    [ "$(people)" = "$before" ]
 }
 check "a worker's certificate is refused" within 1 "another role" with e2e-1 nodes
 check "a worker cannot run tasks" refuses e2e-1
@@ -224,71 +256,118 @@ check "another cluster's certificate cannot run tasks" refuses stranger
 check "without a certificate one cannot run tasks" refuses ""
 check "without a certificate one cannot connect elsewhere" within 1 "takes --tls" with "" --master 192.0.2.1:7700 nodes
 
-check "a task pulls its image and runs" within 1 "cli/a on e2e-1: running" atlas run --name a --node e2e-1 --cpu 0.25 --memory 32m --env X=1 $image sleep 600
+# A person runs a task, as an admin: atlas execute. Atlas names it, picks the
+# node with the most free memory, and gives it 0.1 CPU and 64 MiB. The master
+# checks that claim as it checks those of managers.
+execute first --docker-image=$image --command="sleep 600"
+check "atlas execute runs a task" within 15 "^cli/x-[0-9a-f]{16} on e2e-[12]: running" said first
+check "which Atlas named" [ "$(xid first | wc -c)" = 19 ]
+check "in a labelled container, with its limits and the command for the shell" within 1 "^100000000 67108864 \[/bin/sh -c sleep 600\] cli$" \
+    docker inspect -f '{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}} {{.Config.Cmd}} {{index .Config.Labels "atlas.owner"}}' atlas-cli-T-$(xid first)
+check "its node shows the usage" within 1 "e2e-[12] .* 0.10 / 1.00 +64 / 512" atlas nodes
+check "the command waits while it runs" kill -0 $xpid_first
+kill -9 $xpid_first; wait $xpid_first 2>/dev/null
+sleep 2
+check "the task does not depend on the command" task 1 first running
+check "nor does its container" within 1 "T-$(xid first)$" containers
+check "and nobody became a manager" absent 0 "^cli " atlas managers
+check "a person stops it" within 15 "$(owned first) on .*: exited" atlas stop $(owned first)
+
+execute_wait code --docker-image=$image --command='exit 3'
+check "the command exits with the task's code" exit_was code 3
+check "which the cluster has too" task 1 code "exited .*code 3"
+execute_wait shell --docker-image=$image --command='echo "a b" | grep -q "a b" && exit 4'
+check "the command goes to the shell as it is" exit_was shell 4
+execute_wait own --docker-image=$image
+check "without one the image's own runs" exit_was own 0
+execute_wait noimage --docker-image=atlas-e2e-no-such-image:1
+check "a missing image fails with a reason" within 1 "failed \(.+\)" said noimage
+check "and the command with it" exit_was noimage 1
+execute_wait nocmd --docker-image=$image --command=/no/such/command
+check "a command that is not there is the shell's to tell" exit_was nocmd 127
+execute stopped --docker-image=$image --command="sleep 600"
+check "a task that a person waits for" within 15 "running" said stopped
+atlas stop $(owned stopped) >/dev/null
+wait $xpid_stopped; xcode_stopped=$?
+check "ends the command when it is stopped" within 1 "$(owned stopped) .* exited .*code $xcode_stopped" atlas tasks --all
+check "with the code that it had" [ $xcode_stopped != 0 ]
+
+# What people run and what managers claim are different messages, and each
+# role may send only its own. A peer of the test sends the same task as either.
+admin manager --create-config tester >/dev/null
+session() { "$bin/e2e-session" $ATLAS_MASTER "$1" "$2" "$3" "$4" e2e-1 $image "$5" 2>/dev/null | tr -d '\r'; } # TLS role ID kind task
+check "an admin may run a task" within 1 "^answer: accepted$" session admin admin cli-e2e execute role-execute
+check "which is a person's" within 15 "^cli/role-execute .* exited" atlas tasks --all
+check "but not claim it as a manager does" within 1 "^refused: unacceptable message$" session admin admin cli-e2e claim role-claim
+check "the master says so" grep -q "unacceptable message 0x0300 from cli-e2e" "$dir/master.log"
+check "and nothing was claimed" absent 0 "role-claim" atlas tasks --all
+check "a manager has no session in which to run one" within 1 "^refused: managers use the master's API, not a session$" session tester manager tester execute role-manager
+check "and nothing ran" absent 0 "role-manager" atlas tasks --all
+
+# What only a manager does, such as choosing a node, ports, volumes and limits,
+# the test's manager does through the API, as any manager would.
+check "a task pulls its image and runs" within 1 "tester/a on e2e-1: running" tester '{"id": "a", "node": "e2e-1", "image": "'$image'", "args": ["sleep", "600"], "cpu": 0.25, "memory": "32m", "env": {"X": "1"}}'
 check "in a labelled container with limits" within 1 "^250000000 33554432 .*X=1" \
-    docker inspect -f '{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}} {{.Config.Env}}' atlas-cli-T-a
+    docker inspect -f '{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}} {{.Config.Env}}' atlas-tester-T-a
 check "the node shows the usage" within 1 "e2e-1 .* 0.25 / 1.00 +32 / 512" atlas nodes
+check "a bad command fails with a reason" within 1 "failed \(.+\)" tester '{"id": "nocmd", "image": "'$image'", "args": ["/no/such/command"]}'
+check "a claim that does not fit is rejected" within 1 "claim rejected: not enough" tester '{"id": "big", "node": "e2e-1", "image": "'$image'", "cpu": 0.9}'
+check "a claim on an unknown node is rejected" within 1 "claim rejected: no such node" tester '{"id": "nowhere", "node": "nope", "image": "'$image'"}'
+check "a task ID cannot be reused" within 1 "claim rejected: the task ID" tester '{"id": "a", "image": "'$image'"}'
 
-atlas run --name code --node e2e-1 $image sh -c 'exit 3' >/dev/null
-check "an exit code is reported" task 10 code "exited .*code 3"
-check "a missing image fails with a reason" within 1 "failed \(.+\)" atlas run --name noimage atlas-e2e-no-such-image:1
-check "a bad command fails with a reason" within 1 "failed \(.+\)" atlas run --name nocmd $image /no/such/command
-check "a claim that does not fit is rejected" within 1 "claim rejected: not enough" atlas run --node e2e-1 --cpu 0.9 $image true
-check "a claim on an unknown node is rejected" within 1 "claim rejected: no such node" atlas run --node nope $image true
-check "a task ID cannot be reused" within 1 "claim rejected: the task ID" atlas run --name a $image true
-
-atlas run --name web --node e2e-2 --port 18080:80 $image sh -c 'mkdir /www; echo hello-atlas >/www/index.html; exec httpd -f -p 80 -h /www' >/dev/null
+httpd() { echo '"args": ["sh", "-c", "mkdir /www; echo '$1' >/www/index.html; exec httpd -f -p 80 -h /www"]'; }
+tester '{"id": "web", "node": "e2e-2", "image": "'$image'", "ports": ["18080:80"], '"$(httpd hello-atlas)"'}' >/dev/null
 check "a published port works" within 5 hello-atlas curl -s http://127.0.0.1:18080/
 check "a node shows its taken ports" within 1 "e2e-2 .* 18080 .*e2e-data" atlas nodes
-check "a taken port is rejected" within 1 "claim rejected: a port is taken" atlas run --node e2e-2 --port 18080:81 $image true
-check "and avoided if there is a choice" within 1 "on e2e-1: claimed" atlas run --port 18080:81 $image true
-check "stopping a task works" within 1 "cli/web on e2e-2: exited" atlas stop cli/web
+check "a taken port is rejected" within 1 "claim rejected: a port is taken" tester '{"id": "taken", "node": "e2e-2", "image": "'$image'", "ports": ["18080:81"]}'
+check "and avoided if there is a choice" within 1 "on e2e-1: claimed" tester '{"id": "avoided", "image": "'$image'", "ports": ["18080:81"], "args": ["true"]}'
+check "stopping a task works" within 1 "tester/web on e2e-2: exited" atlas stop tester/web
 check "and frees its port" absent 1 "e2e-2 .* 18080 " atlas nodes
-check "which another task can then have" within 1 "on e2e-2: running" atlas run --name again --node e2e-2 --port 18080:80 $image sleep 600
-atlas stop cli/again >/dev/null
-check "ended containers are cleaned up" absent 20 "T-(web|code)" containers -a
+check "which another task can then have" within 1 "on e2e-2: running" tester '{"id": "again", "node": "e2e-2", "image": "'$image'", "ports": ["18080:80"], "args": ["sleep", "600"]}'
+atlas stop tester/again >/dev/null
+check "ended containers are cleaned up" absent 20 "T-(web|$(xid code))" containers -a
 
 check "a node shows its volumes" within 1 "e2e-2 .* e2e-data e2e-gone" atlas nodes
-wait_for() { # exit code, command...
+wait_for() { # exit code, task
     want=$1; shift
-    "$bin/atlas" run --memory 16m --wait "$@" >"$dir/wait.log" 2>&1
+    $python e2e-api.py run $api1,$api2,$api3 tester "$1" wait >"$dir/wait.log" 2>&1 # not through tr: its exit status counts
     got=$?
     [ $got = $want ] || { echo "got $got, not $want:"; cat "$dir/wait.log"; return 1; }
 }
-check "one can wait for a task to end" wait_for 7 --node e2e-1 $image sh -c 'sleep 1; exit 7'
-check "also if it never starts" wait_for 1 --node e2e-1 atlas-e2e-no-such-image:1
-check "a task writes to a volume" wait_for 0 --mount e2e-data:/data $image sh -c 'echo kept >/data/file'
-check "and another one finds that" wait_for 0 --mount e2e-data:/data $image grep -q kept /data/file
+sh_args() { echo '"args": ["sh", "-c", "'"$1"'"]'; }
+check "a task writes to a volume" wait_for 0 '{"id": "write", "image": "'$image'", "memory": "16m", "mounts": ["e2e-data:/data"], '"$(sh_args 'echo kept >/data/file')"'}'
+check "and another one finds that" wait_for 0 '{"id": "read", "image": "'$image'", "memory": "16m", "mounts": ["e2e-data:/data"], "args": ["grep", "-q", "kept", "/data/file"]}'
 check "it is on the node" grep -q kept "$dir/data/file"
-check "a read-only mount cannot be changed" wait_for 1 --mount e2e-data:/data:ro $image sh -c 'echo changed >/data/file'
+check "a read-only mount cannot be changed" wait_for 1 '{"id": "change", "image": "'$image'", "memory": "16m", "mounts": ["e2e-data:/data:ro"], '"$(sh_args 'echo changed >/data/file')"'}'
 check "and is not" grep -q kept "$dir/data/file"
-check "without the volume there is no place" within 1 "no connected node has room .* volumes" atlas run --mount e2e-none:/data $image true
-check "the master checks that too" within 1 "claim rejected: .* volume" atlas run --node e2e-1 --mount e2e-data:/data $image true
-check "a volume that is not there fails with a reason" within 1 "failed \(.*(exist|no such)" atlas run --memory 16m --mount e2e-gone:/data $image true
+check "without the volume there is no place" within 1 "no connected node has room .* volumes" tester '{"id": "novolume", "image": "'$image'", "mounts": ["e2e-none:/data"]}'
+check "the master checks that too" within 1 "claim rejected: .* volume" tester '{"id": "novolume", "node": "e2e-1", "image": "'$image'", "mounts": ["e2e-data:/data"]}'
+check "a volume that is not there fails with a reason" within 1 "failed \(.*(exist|no such)" tester '{"id": "gone", "image": "'$image'", "memory": "16m", "mounts": ["e2e-gone:/data"]}'
 check "and is not created" [ ! -e "$dir/gone" ]
 
-atlas run --name local --node e2e-2 --memory 16m --port 18081:80/local $image sh -c 'mkdir /www; echo hello-local >/www/index.html; exec httpd -f -p 80 -h /www' >/dev/null
+tester '{"id": "local", "node": "e2e-2", "image": "'$image'", "memory": "16m", "ports": ["18081:80/local"], '"$(httpd hello-local)"'}' >/dev/null
 check "a local port works" within 5 hello-local curl -s http://127.0.0.1:18081/
-check "and is local" within 1 "^127.0.0.1$" docker inspect -f '{{range .HostConfig.PortBindings}}{{range .}}{{.HostIp}}{{end}}{{end}}' atlas-cli-T-local
-atlas stop cli/local >/dev/null
+check "and is local" within 1 "^127.0.0.1$" docker inspect -f '{{range .HostConfig.PortBindings}}{{range .}}{{.HostIp}}{{end}}{{end}}' atlas-tester-T-local
+atlas stop tester/local >/dev/null
 
-atlas run --name stubborn --node e2e-2 --memory 16m --stop-timeout 4 $image sh -c 'trap "" TERM; while :; do sleep 1; done' >/dev/null
+tester '{"id": "stubborn", "node": "e2e-2", "image": "'$image'", "memory": "16m", "stop_timeout": 4, '"$(sh_args 'trap \"\" TERM; while :; do sleep 1; done')"'}' >/dev/null
 began=$(date +%s)
-check "a task that does not want to stop is killed" within 1 "stubborn on e2e-2: exited with code 137" atlas stop cli/stubborn
+check "a task that does not want to stop is killed" within 1 "stubborn on e2e-2: exited with code 137" atlas stop tester/stubborn
 took=$(($(date +%s) - began))
 check "when its time is up" [ $took -ge 3 -a $took -le 9 ]
 
-atlas run --name talk --node e2e-2 --memory 16m $image sh -c 'echo first; echo second >&2; sleep 600' >/dev/null
-check "a task's output can be read" within 5 "^first" atlas logs cli/talk
-check "both kinds" within 1 "^second" atlas logs talk
-check "or only the end" [ "$(atlas logs --lines 1 talk | wc -l)" = 1 ]
+execute talk --docker-image=$image --command='echo first; echo second >&2; sleep 600'
+check "a task's output can be read" within 5 "^first" atlas logs $(owned talk)
+check "both kinds" within 1 "^second" atlas logs $(xid talk)
+check "or only the end" [ "$(atlas logs --lines 1 $(xid talk) | wc -l)" = 1 ]
 check "a task that is not there has none" within 1 "no task or service nothing" atlas logs nothing
-check "that of one that ended too" within 1 "pull access|removed|No such container" atlas logs noimage
+check "that of one that ended too" within 1 "pull access|removed|No such container" atlas logs $(xid noimage)
 check "ended tasks are hidden" [ -z "$(atlas tasks | grep exited)" ]
 check "unless asked for" within 1 exited atlas tasks --all
-atlas stop cli/talk >/dev/null
-check "a mistake in an option is named" within 1 "there is no option --prot" atlas run --prot 1:1 x
-check "and in its value" within 1 '"8080" is not a port' atlas run --port 8080 x
+atlas stop $(owned talk) >/dev/null
+wait $xpid_talk
+check "a mistake in an option is named" within 1 "there is no option --prot" atlas execute --prot=1 --docker-image=x
+check "and a missing one" within 1 "needs --docker-image" atlas execute --command=true
 check "and in a command" within 1 "there is no command frob" atlas frob
 check "also for the other parts" within 1 '"x" is not valid for --cpu' "$bin/atlas" worker --cpu x
 echo '{ "nmae": "x" }' >"$dir/data/config.json"
@@ -321,27 +400,29 @@ check "in the same container" within 1 "T-a$" containers
 
 kill -9 $master
 sleep 1
-docker kill atlas-cli-T-a >/dev/null
+docker kill atlas-tester-T-a >/dev/null
 start_master
 check "a restarted master remembers" task 10 code "exited .*code 3"
 check "and learns what it missed" task 10 a "exited .*code 137"
 check "nodes reconnect to it" within 10 "e2e-1 +up" atlas nodes
-check "and it accepts claims" within 1 "cli/b on e2e-1: running" atlas run --name b --node e2e-1 $image sleep 600
+execute b --docker-image=$image --command="sleep 600"
+check "and it accepts claims" within 15 "^cli/x-.* running" said b
 
-docker rm -f atlas-cli-T-b >/dev/null
+docker rm -f atlas-cli-T-$(xid b) >/dev/null
 check "a removed container is noticed" task 10 b "lost .*removed"
 
-atlas run --name c --node e2e-1 $image sleep 600 >/dev/null
+tester '{"id": "c", "node": "e2e-1", "image": "'$image'", "args": ["sleep", "600"]}' >/dev/null
 kill -9 $worker1
 check "a dead node is declared lost" within 15 "e2e-1 +lost" atlas nodes
 check "and so are its tasks" task 1 c "lost .*the node was lost"
 check "its resources are free again" within 1 "e2e-1 .* 0.00 / 1.00" atlas nodes
-check "new tasks go elsewhere" within 1 "cli/d on e2e-2: running" atlas run --name d $image sleep 600
+execute d --docker-image=$image --command="sleep 600"
+check "new tasks go elsewhere" within 15 "^cli/x-.* on e2e-2: running" said d
 start_worker 1
 check "a returning node stops lost tasks" absent 30 "T-c$" containers
 check "a lost task stays lost" task 1 c lost
 
-atlas run --name e --node e2e-1 $image sleep 600 >/dev/null
+tester '{"id": "e", "node": "e2e-1", "image": "'$image'", "args": ["sleep", "600"]}' >/dev/null
 check "a connected node cannot be removed" within 1 "its worker is connected" atlas remove node e2e-1
 kill -9 $worker1
 check "a disconnected one can" within 5 "e2e-1 removed" atlas remove node e2e-1
@@ -352,13 +433,15 @@ check "if it comes back, it is up again" within 10 "e2e-1 +up" atlas nodes
 check "and stops what was lost" absent 30 "T-e$" containers
 
 for i in $(seq 25); do
-    atlas run --name many-$i --node e2e-2 $image true >/dev/null
+    execute_wait many$i --docker-image=$image --command=true
 done
 ended() { echo "ended: $(atlas tasks --all | grep -cE "cli/.* (exited|failed|lost) ")"; }
 check "old tasks are forgotten" within 10 "ended: 20$" ended
-check "but not the last ones" task 5 many-25 exited
+check "but not the last ones" task 5 many25 exited
 check "the journal is compacted" within 1 "compacted the journal" cat "$dir/master.log"
-check "and their containers are gone" absent 20 "T-many" containers -a
+many=$(for i in $(seq 25); do printf '%s|' "$(xid many$i)"; done)
+check "they were all named" [ "$(echo "$many" | grep -o 'x-' | wc -l)" = 25 ]
+check "and their containers are gone" absent 20 "T-(${many%|})$" containers -a
 
 service 2 $image one
 start_services
@@ -446,7 +529,7 @@ check "and it can be removed" absent 15 T-slow containers
 twin=$!
 check "a worker whose name is taken over exits" within 10 "newer instance has taken over" cat "$dir/worker2.log"
 kill -9 $twin 2>/dev/null
-check "its containers keep running" within 1 "T-d$" containers
+check "its containers keep running" within 1 "T-$(xid d)$" containers
 
 # Three masters.
 first=127.0.0.1:$port second=127.0.0.1:$((port + 1)) third=127.0.0.1:$((port + 2))
@@ -584,7 +667,8 @@ check "both of them" within 12 "e2e-2 +up" atlas --master $all nodes
 check "so does a person" within 1 "e2e-1 +up" person nodes
 export ATLAS_MASTER=$all
 check "and nothing has happened to the service" within 2 "copies: 2" copies
-check "it accepts claims" within 1 "cli/f on e2e-1: running" atlas run --name f --node e2e-1 $image sleep 600
+execute f --docker-image=$image --command="sleep 600"
+check "it accepts claims" within 15 "^cli/x-.* running" said f
 docker kill $(containers | grep T-web | head -n 1) >/dev/null
 check "the supervisor knows it has lost its master" within 5 "lost the master at $boot" cat "$dir/services.log"
 sleep 15
@@ -596,18 +680,19 @@ sleep 12
 check "no node was lost in between" [ -z "$(atlas nodes | grep -E "lost|down")" ]
 old=$(leader)
 kill_master $old
-check "and can be needed at once" within 15 "cli/f .* running" atlas tasks
+check "and can be needed at once" task 15 f running
 check "the service is still there" within 15 "copies: 2" copies
 
 left=$(for i in 1 2 3; do [ $i = $old ] || echo $i; done | head -n 1)
+before=$(people)
 kill_master $left
 # At first it still leads, and what it is asked then may happen later. Wait.
 check "a leader that is alone steps down" within 5 "cannot reach a master" atlas masters
-check "one of three masters does nothing" within 1 "cannot reach a master" atlas run --name g $image true
-check "but the containers run on" within 1 "T-f$" containers
+check "one of three masters does nothing" within 1 "cannot reach a master" atlas execute --docker-image=$image --command=true
+check "but the containers run on" within 1 "T-$(xid f)$" containers
 restart_master $left
-check "until there are two again" within 15 "cli/f .* running" atlas tasks
-check "what was refused did not happen" [ -z "$(atlas tasks --all | grep cli/g)" ]
+check "until there are two again" task 15 f running
+check "what was refused did not happen" [ "$(people)" = "$before" ]
 restart_master $old
 check "three again" within 15 "^m$old .* up +yes" atlas masters
 
@@ -701,7 +786,8 @@ mkdir docker
 echo registry-secret | docker --config "$host/docker" login -u alice --password-stdin $registry >/dev/null 2>&1
 check "with an image" docker --config "$host/docker" push $private
 forget_image >/dev/null 2>&1
-check "without a login it cannot be used" within 1 "no basic auth" atlas run --name private1 --memory 8m --wait $private true
+execute_wait private1 --docker-image=$private --command=true
+check "without a login it cannot be used" within 1 "no basic auth" said private1
 service 2 $private private
 remember '{ "username": "alice", "password": "wrong" }'
 check "a wrong login is not accepted" within 1 "cannot log in to $registry" person deploy "$host/services.json"
@@ -719,23 +805,28 @@ check "all masters have the key" [ "$(cat *.journal.key | wc -c)" = 96 ]
 check "a person keeps the login" within 1 "logs the cluster in to $registry" person connect $first $cluster --tls "$host/admin"
 check "really" within 1 "registry-secret" cat "$settings"
 atlas deploy --replace page.json >/dev/null
-atlas stop cli/private1 >/dev/null
+atlas stop $(owned private1) >/dev/null 2>&1
 check "the copies end" absent 30 "$private" docker ps --format '{{.Image}}'
 docker rm -f $(docker ps -aq --filter "ancestor=$private") >/dev/null 2>&1
 forget_image >/dev/null 2>&1
 old=$(leader)
 kill_master $old
-check "another master can use it" within 15 "running" atlas run --name private2 --memory 8m $private sleep 600
+# atlas execute picks from the nodes that are up: wait until they are with the new leader.
+check "the workers follow the new leader" within 15 "e2e-1 +up" atlas nodes
+check "both" within 15 "e2e-2 +up" atlas nodes
+execute private2 --docker-image=$private --command="sleep 600"
+check "another master can use it" within 15 "running" said private2
 restart_master $old
 check "all masters are there" within 15 "^m$old .* up +yes" atlas masters
-atlas stop cli/private2 >/dev/null
-check "its task ends" within 15 "cli/private2 .*exited" atlas tasks --all
+atlas stop $(owned private2) >/dev/null
+check "its task ends" task 15 private2 exited
 service 2 $image deployed
 remember false
 check "a login can be removed" within 1 "Logged out of $registry" person deploy --replace "$host/services.json"
 docker rm -f $(docker ps -aq --filter "ancestor=$private") >/dev/null 2>&1
 forget_image >/dev/null 2>&1
-check "then the image cannot be used any more" within 1 "no basic auth" atlas run --name private3 --memory 8m --wait $private true
+execute_wait private3 --docker-image=$private --command=true
+check "then the image cannot be used any more" within 1 "no basic auth" said private3
 cp plain.json "$settings"
 docker rm -f atlas-e2e-registry >/dev/null
 
@@ -781,12 +872,11 @@ check "the services run" within 25 "copies: 2" copies
 # Waiting for a task survives the loss of a leader.
 check "a node is back" within 12 "e2e-1 +up" atlas nodes
 check "so is the other" within 12 "e2e-2 +up" atlas nodes
-"$bin/atlas" run --name w --memory 16m --wait $image sh -c 'sleep 12; exit 5' >"$dir/wait2.log" 2>&1 &
-waiting=$!
-check "a task that takes a while" within 5 "cli/w on .*: running" cat "$dir/wait2.log"
+execute w --docker-image=$image --command='sleep 12; exit 5'
+check "a task that takes a while" within 5 "^cli/x-.* running" said w
 old=$(leader)
 kill_master $old
-wait $waiting; code=$?
+wait $xpid_w; code=$?
 check "one can wait for it without that leader" [ $code = 5 ]
 restart_master $old
 check "which returns" within 15 "^m$old .* up +yes" atlas masters
@@ -794,15 +884,16 @@ check "which returns" within 15 "^m$old .* up +yes" atlas masters
 # A certificate is blocked: that of a person, while they are connected.
 admin init $cluster eve >/dev/null
 cp -r eve-$cluster eve
-(export ATLAS_TLS=eve; exec "$bin/atlas" run --name v --memory 16m --wait $image sleep 600) >"$dir/eve.log" 2>&1 &
+(export ATLAS_TLS=eve; exec "$bin/atlas" execute --docker-image=$image --command="sleep 600") >"$dir/eve.log" 2>&1 &
 eve=$!
-check "an admin is connected" within 8 "cli/v on .*: running" cat "$dir/eve.log"
+check "an admin is connected" within 8 "^cli/x-.* running" cat "$dir/eve.log"
+x_v=$(grep -o -m 1 'cli/x-[0-9a-f]*' "$dir/eve.log" | cut -d/ -f2)
 check "their certificate is blocked" within 0 "eve is blocked.* 1 disconnected" atlas cert block eve
 wait $eve; code=$?
 check "which disconnects them" [ $code = 1 ]
 check "with the reason" grep -q "this certificate has been blocked" "$dir/eve.log"
 check "and keeps them out" within 0 "this certificate has been blocked" sh -c "ATLAS_TLS=eve '$bin/atlas' nodes"
-check "what they started runs" within 0 "cli/v .* running" atlas tasks
+check "what they started runs" task 0 v running
 check "it shows who did that" within 0 "^eve +blocked +20.* me +20" atlas cert blocked
 check "one can block oneself, except for what one uses" within 0 "me is blocked, except for" atlas cert block me
 check "and go on" within 0 "^me +blocked" atlas cert blocked
@@ -861,7 +952,7 @@ kill_master $other
 cp again/m$other/*.pem m$other/
 restart_master $other
 check "with a new certificate it does" within 20 "^m$other .* up +yes" atlas masters
-atlas stop cli/v >/dev/null
+atlas stop $(owned v) >/dev/null
 
 # One loses its disk. Not the first: that has --new-cluster.
 lost=2; [ "$(leader)" = 2 ] && lost=3
@@ -935,22 +1026,22 @@ standby 1; standby 2
 check "given another master, they enter again" within 20 "^services +connected" atlas managers
 check "the service has not noticed" within 15 "copies: 2" copies
 sleep 2
-check "the masters' state is the same" within 1 "cli/f .* running" atlas tasks
-atlas stop cli/f >/dev/null # if a master that is blocked now signed them, a recovery would not take them over
-atlas stop cli/d >/dev/null
+check "the masters' state is the same" task 1 f running
+atlas stop $(owned f) >/dev/null # if a master that is blocked now signed them, a recovery would not take them over
+atlas stop $(owned d) >/dev/null
 
 # A task whose end the masters have on record, and whose container its worker
 # still keeps when they lose everything: the second worker keeps it long.
 kill $worker2; wait $worker2 2>/dev/null
 start_worker 2 600
-check "once its node is up again" within 20 "cli/done on e2e-2" atlas run --name done --node e2e-2 --memory 16m $image sh -c 'exit 4'
+check "once its node is up again" within 20 "tester/done on e2e-2" tester '{"id": "done", "node": "e2e-2", "image": "'$image'", "memory": "16m", "args": ["sh", "-c", "exit 4"]}' wait
 check "a task ends while the masters are there" task 30 done "exited .*code 4"
 # The record of a task that is gone when they lose everything: no master of
 # the next instance knows it.
-atlas run --name proof --node e2e-1 --memory 16m $image sleep 900 >/dev/null
+tester '{"id": "proof", "node": "e2e-1", "image": "'$image'", "memory": "16m", "args": ["sleep", "900"]}' >/dev/null
 check "a task whose record outlives it" task 30 proof running
 record=$(docker inspect -f '{{index .Config.Labels "atlas.record"}}' $(docker ps -q --filter name=T-proof --filter "$label"))
-atlas stop cli/proof >/dev/null
+atlas stop tester/proof >/dev/null
 check "its container goes" absent 30 T-proof containers -a
 
 # All masters lose everything. What runs is still there, and is taken over.
@@ -959,10 +1050,10 @@ check "its container goes" absent 30 T-proof containers -a
 echo '{ "services": { "web": { "image": "'$image'", "count": 2, "memory": "16m", "env": { "V": "before-loss" },
     "args": ["sh", "-c", "trap exit TERM; while :; do sleep 0.2; done"] } } }' >"$dir/services.json"
 atlas deploy --replace services.json >/dev/null
-atlas run --name early --memory 16m $image sleep 900 >/dev/null
+execute early --docker-image=$image --command="sleep 900"
 fresh() { echo "fresh: $(versions | grep -c V=before-loss) of $(containers | grep -c T-web)"; }
 check "two copies, before everything is lost" within 40 "fresh: 2 of 2" fresh
-atlas run --name late --node e2e-1 --memory 16m $image sh -c 'sleep 15; exit 3' >/dev/null
+tester '{"id": "late", "node": "e2e-1", "image": "'$image'", "memory": "16m", "args": ["sh", "-c", "sleep 15; exit 3"]}' >/dev/null
 check "and a task that will end" task 10 late running
 sleep 5 # what has been replaced is cleaned up
 before=$(containers | grep -v T-late | sort); ids=$(docker ps -q --filter "name=services-T-web" --filter "$label" | sort)
@@ -985,7 +1076,7 @@ check "the CA's key makes it lead a new instance" within 0 "leads instance .* ge
 check "a new master finds the nodes" within 30 "e2e-1 +up" atlas nodes
 check "and a person follows it" within 1 "e2e-1 +up" person nodes
 check "both" within 30 "e2e-2 +up" atlas nodes
-check "claims wait while it recovers" within 0 "being recovered" atlas run --name refused --memory 16m $image true
+check "claims wait while it recovers" within 0 "being recovered" atlas execute --docker-image=$image --command=true
 check "the supervisor follows the instance that the recovery made" within 15 "the masters lead instance .* which a recovery made from" cat "$dir/standby1.log" "$dir/standby2.log"
 check "until the admin says it is done" within 0 "claims are accepted again" admin recover --done
 check "the supervisor waited for that, and was told" within 5 "the cluster is recovered: claims are accepted again" cat "$dir/standby1.log" "$dir/standby2.log"
@@ -1011,14 +1102,14 @@ check "a copy that fails is replaced" within 20 "copies: 2" copies
 newcomer() { # number, and how to run its container: as a task whose record it has
     n=$1; shift
     admin worker --create-config e2e-$n >/dev/null
-    docker run --name e2e-proof$n --label "$label_value" --label atlas.node=e2e-$n --label atlas.owner=cli --label atlas.task=proof --label "atlas.record=$record" "$@" >/dev/null
+    docker run --name e2e-proof$n --label "$label_value" --label atlas.node=e2e-$n --label atlas.owner=tester --label atlas.task=proof --label "atlas.record=$record" "$@" >/dev/null
     (cd e2e-$n && exec "$bin/atlas" worker --master $first --tls . --name e2e-$n --cpu 1 --memory 512m 2>>"$dir/worker$n.log") &
     eval "worker$n=$!"
 }
 label_value=${label#label=}
 newcomer 4 $image true
 check "a machine whose container it cannot prove has ended is up" within 20 "e2e-4 +up" atlas nodes
-check "without that task being taken over" absent 0 "cli/proof" atlas tasks --all
+check "without that task being taken over" absent 0 "tester/proof" atlas tasks --all
 kill $worker4; wait $worker4 2>/dev/null
 docker rm -f e2e-proof4 >/dev/null
 newcomer 5 -d $image sleep 900

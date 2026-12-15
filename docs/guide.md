@@ -89,7 +89,7 @@ usually on different machines:
 | `atlas manager supervisor` | Keeps your services running | 1, or 2 so that one may fail |
 | A [manager of your own](#your-own-managers) | Decides what runs, for other work | As many as you like, or none |
 
-All other commands, such as `atlas run`, do something and are done. You can use them from anywhere.
+All other commands, such as `atlas execute`, do something and are done. You can use them from anywhere.
 
 A **node** is a machine with a worker. A **task** is one container. A **service** is a number of
 tasks that should always be running.
@@ -124,28 +124,34 @@ atlas dev
 This runs a master, a worker and a supervisor until you press Ctrl+C. In another terminal:
 
 ```
-atlas run --name hello --port 8080:80/local nginx:1.29
-atlas tasks
-curl http://127.0.0.1:8080
-atlas stop cli/hello
+atlas execute \
+  --docker-image=ubuntu:latest \
+  --command="sleep 3600"
 ```
 
-The first command starts one nginx web server in a container:
+This starts one container:
 
 | Part | Meaning |
 |---|---|
-| `atlas run` | Start one container now |
-| `--name hello` | Call it `hello`. Atlas lists it as `cli/hello`; `cli` means that a person started it |
-| `--port 8080:80/local` | Port 8080 on the machine leads to port 80 in the container, where nginx listens. `/local` means that other machines cannot reach it |
-| `nginx:1.29` | The Docker image to run: nginx, version 1.29. Docker downloads it if it is not there yet |
+| `atlas execute` | Run one container now, once |
+| `--docker-image=ubuntu:latest` | The Docker image to run. Docker downloads it if it is not there yet |
+| `--command="sleep 3600"` | What to run in it, by `/bin/sh -c`, so the shell's quoting and `;` work. Without it, the image's own command runs |
 
-Nothing says on which machine, so Atlas picks the one with the most free memory that has room;
-`atlas tasks` shows which. Nothing sets limits either, so it gets the defaults: 0.1 CPU and 64 MB of
-memory.
+It says what becomes of the task, such as `cli/x-4f0c2a9b1d3e5f67 on node-1: running`. Atlas named it:
+`cli` means that a person started it, and `x-` and a random number make it new. It picks the machine
+with the most free memory that has room, and gives the task 0.1 CPU and 64 MB of memory.
 
-The command returns once the container is running, and the container stays up until you stop it. If
-it crashes, **Atlas does not start it again**: `atlas run` is for one-off things. What has to stay
-up is a [service](#running-services).
+The command waits until the task has ended, and exits with its exit code. The task does not depend
+on it: press Ctrl+C, and the task goes on. In another terminal:
+
+```
+atlas tasks
+atlas logs cli/x-4f0c2a9b1d3e5f67
+atlas stop cli/x-4f0c2a9b1d3e5f67
+```
+
+**Atlas does not start it again** when it ends: `atlas execute` is for one-off things. What has to
+stay up, or needs ports, volumes or more memory, is a [service](#running-services).
 
 Options of `atlas dev` go to the worker, for instance `atlas dev --volume data=/srv/data`. The state is kept in
 `atlas.journal`, in the directory where you started it.
@@ -350,11 +356,12 @@ The masters keep it encrypted, and it is never shown.
 For instance a database migration, before a deploy:
 
 ```
-atlas run --wait --mount app-data:/data my-app:1.2 ./migrate.sh
+atlas execute --docker-image=my-app:1.2 --command="./migrate.sh"
 ```
 
-With `--wait` the command lasts as long as the task and returns its exit code. What you start with
-`atlas run` is not restarted when it ends. Run `atlas` by itself for all options.
+The command lasts as long as the task and returns its exit code. What you start with
+`atlas execute` is not restarted when it ends. It has 0.1 CPU and 64 MB, and no volumes or ports: a
+task that needs those is run by a [manager](managers.md).
 
 ### Names
 

@@ -39,6 +39,49 @@ static int remove_node(const at_link *l, const at_frame *f, at_arena *arena) {
 }
 
 /**
+ * Handles a task that a person runs: its claim is recorded as any manager's,
+ * for the owner AT_ADMIN_OWNER, which is not fenced. The record carries the
+ * link's nonce, so that only this admin is told what became of it.
+ * @param l      the admin's link
+ * @param f      the message
+ * @param arena  owns what is decoded
+ * @return       0 if the message is not acceptable
+ */
+static int execute(const at_link *l, const at_frame *f, at_arena *arena) {
+    at_execute m;
+    if (f->len > AT_MAX_RECORD || at_decode_execute(arena, f->data, f->len, &m) != AT_OK) {
+        return 0;
+    }
+
+    at_claim claim = { m.seq, &m.placement, NULL, 1, 0 };
+    at_buf   b     = { 0 };
+    int      ok    = at_encode_claim(&b, &claim) == AT_OK && b.len <= AT_MAX_RECORD;
+    if (ok) {
+        at_master_commit(R_CLAIM, AT_ADMIN_OWNER, l->nonce, b.data, b.len);
+    }
+    at_buf_free(&b);
+    return ok;
+}
+
+/**
+ * Tells the admin that ran a task what became of its claim, if it is
+ * connected to us.
+ * @param nonce   the nonce that the record carries: its link's
+ * @param result  what became of it
+ */
+void at_admins_tell_executed(uint64_t nonce, const at_claim_result *result) {
+    const at_link *l = at_peers_asked(nonce);
+    at_buf         b = { 0 };
+    if (!l || l->role != AT_ROLE_ADMIN) {
+        return;
+    }
+    if (at_encode_claim_result(&b, result) == AT_OK) {
+        at_link_send(l, AT_MSG_EXECUTE_RESULT, result->seq, &b);
+    }
+    at_buf_free(&b);
+}
+
+/**
  * Handles an admin's message about the masters or anything else that only an
  * admin asks.
  * @param l      the admin's link
@@ -51,6 +94,9 @@ int at_admins_message(at_link *l, const at_frame *f, at_arena *arena) {
     case AT_MSG_MASTERS:
         at_members_list(l, f);
         return 1;
+
+    case AT_MSG_EXECUTE:
+        return execute(l, f, arena);
 
     case AT_MSG_MASTER_REMOVE:
         return at_members_remove(l, f, arena);

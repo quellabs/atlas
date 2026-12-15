@@ -1,6 +1,7 @@
 #include "master/state/apply.h"
 
 #include "master/master.h"
+#include "master/peers/admins.h"
 #include "master/peers/managers.h"
 #include "master/peers/peers.h"
 #include "master/peers/watch.h"
@@ -176,9 +177,15 @@ static void apply_claim(const at_record *r) {
         return;
     }
 
-    /* An admin never says that it has seen how a task ended. */
-    at_cluster_claim(c, r->id, r->num, &claim, strcmp(r->id, AT_ADMIN_OWNER) != 0, &result);
-    at_managers_tell_result(r->id, r->num, &result);
+    /* A task that a person runs is not fenced, and nobody says that its end
+     * was seen; the record carries the nonce of the admin that is told. */
+    int person = strcmp(r->id, AT_ADMIN_OWNER) == 0;
+    at_cluster_claim(c, r->id, person ? 0 : r->num, &claim, !person, &result);
+    if (person) {
+        at_admins_tell_executed(r->num, &result);
+    } else {
+        at_managers_tell_result(r->id, r->num, &result);
+    }
 
     for (uint32_t i = 0; result.code == AT_CLAIM_ACCEPTED && i < claim.nplacements; i++) {
         const at_cluster_task *t = at_cluster_find_task(c, r->id, claim.placements[i].task.id);
