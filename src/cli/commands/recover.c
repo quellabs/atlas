@@ -539,7 +539,7 @@ static void run(const char *const *masters, size_t nmasters, const char *tls_dir
     snprintf(cluster_name, sizeof cluster_name, "%s", at_net_cluster(net));
 
     /* The master may have no instance yet, or a new one: we check none. */
-    at_client_options o = { masters, nmasters, id, AT_ROLE_ADMIN, 0, MAX_BACKOFF_MS, 0, NULL, NULL, 1 };
+    at_client_options o = { .masters = masters, .nmasters = nmasters, .id = id, .role = AT_ROLE_ADMIN, .max_backoff_ms = MAX_BACKOFF_MS, .recover = 1 };
     client              = at_client_start(net, &o, &handlers, NULL);
     if (!client) {
         at_die("the master's address is not valid; or the master is on another machine, which takes --tls");

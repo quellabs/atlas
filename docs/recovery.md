@@ -437,7 +437,10 @@ them in `cluster.json`, and replace them by what the masters send. The leader re
 they would take more than 512 KiB, so that a worker can always send them; nothing is ever cut off.
 
 A worker sends its blocks only to a master that has said that no master leads, in its next `HELLO`.
-Other connections do not carry them.
+Other connections do not carry them. That `HELLO` says that it brings them, also when the worker
+keeps none, and only such a `HELLO` counts: until it arrives, the worker is not among those that
+reached the master. So a recovery never looks complete while the blocks of a worker it lists are
+still on their way.
 
 The masters own the blocks. The workers' copies exist only because all masters can be lost, and they
 are never used while a master knows them.

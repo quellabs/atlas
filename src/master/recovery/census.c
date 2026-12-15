@@ -8,14 +8,22 @@
 #include <string.h>
 
 /**
- * Notes what a worker said, in place of what it said before.
- * @param h           what was heard
- * @param node        its node
- * @param in          its instance, which is copied
- * @param containers  how many it has
- * @param valid       whether its chain is valid
+ * Notes what a worker said, in place of what it said before. A worker brings
+ * the blocks it keeps only once it has heard that no master leads: what it
+ * says before that is not noted, so that what was heard never looks complete
+ * while blocks are missing.
+ * @param h            what was heard
+ * @param node         its node
+ * @param in           its instance, which is copied
+ * @param containers   how many it has
+ * @param valid        whether its chain is valid
+ * @param with_blocks  whether it brought its blocks, also if it keeps none
  */
-void at_heard_note(at_heard *h, const char *node, const at_instance *in, uint32_t containers, int valid) {
+void at_heard_note(at_heard *h, const char *node, const at_instance *in, uint32_t containers, int valid, int with_blocks) {
+    if (!with_blocks) {
+        return;
+    }
+
     size_t i = 0;
     while (i < h->n && strcmp(h->workers[i].node, node) != 0) {
         i++;

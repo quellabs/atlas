@@ -239,7 +239,7 @@ static void on_fatal(at_client *c, int code, const char *message, void *ctx) {
 void at_masters_start(void) {
     static const at_client_handlers handlers = { on_ready, on_message, on_down, on_fatal };
     const at_worker_settings       *s        = at_worker_settings_get();
-    at_client_options               o        = { s->masters, s->nmasters, s->node, AT_ROLE_WORKER, 0, MAX_BACKOFF_MS, 0, at_config_instance_file("worker"), NULL, 0 };
+    at_client_options               o        = { .masters = s->masters, .nmasters = s->nmasters, .id = s->node, .role = AT_ROLE_WORKER, .max_backoff_ms = MAX_BACKOFF_MS, .instance_file = at_config_instance_file("worker") };
     at_client                      *client   = at_client_start(at_worker_net(), &o, &handlers, NULL);
     if (!client) {
         at_die("a master address or the node name is not valid; or a master is on another machine, which takes --tls");

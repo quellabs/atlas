@@ -556,6 +556,7 @@ static void x_hello(codec *x, at_hello *m) {
     /* What a worker or an admin adds. */
     x_u32(x, &m->containers);
     x_enum(x, &m->recover, 0, 1);
+    x_enum(x, &m->with_blocks, 0, 1);
     x_block_set(x, &m->blocks);
 
     /* The chain has a statement for each generation, and there are none

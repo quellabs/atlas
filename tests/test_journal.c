@@ -5,6 +5,7 @@
 #include <uv.h>
 
 #define PATH "test.journal"
+#define LAST 60 /* the record that is damaged, at every byte: kept short, as each is a sync */
 
 static uv_loop_t   loop;
 static at_journal *j;
@@ -12,12 +13,16 @@ static int         seen;
 static uint64_t    stored;
 static int         echo; /* append this many more from inside the callback */
 
+static size_t payload(int n) {
+    return n == LAST ? 5 : (size_t)n * 3;
+}
+
 static void on_record(const at_record *r, void *ctx) {
     (void)ctx;
     char want[32];
     snprintf(want, sizeof want, "id-%d", seen);
     CHECK(r->type == 2 + seen % 5 && r->num == (uint64_t)seen << 33 && strcmp(r->id, want) == 0);
-    CHECK(r->len == (size_t)seen * 3);
+    CHECK(r->len == payload(seen));
     for (size_t i = 0; i < r->len; i++) {
         CHECK(r->data[i] == (uint8_t)(seen + (int)i));
     }
@@ -28,10 +33,10 @@ static void append(int n) {
     static uint8_t data[4096];
     char           id[32];
     snprintf(id, sizeof id, "id-%d", n);
-    for (size_t i = 0; i < (size_t)n * 3; i++) {
+    for (size_t i = 0; i < payload(n); i++) {
         data[i] = (uint8_t)(n + (int)i);
     }
-    at_record r = { (uint16_t)(2 + n % 5), (uint64_t)n << 33, id, data, (size_t)n * 3 };
+    at_record r = { (uint16_t)(2 + n % 5), (uint64_t)n << 33, id, data, payload(n) };
     at_journal_append(j, &r);
 }
 
@@ -209,14 +214,14 @@ int main(void) {
 
     /* A write cut short, at any byte of the last record: the rest survives. */
     reopen();
-    append(60);
+    append(LAST);
     at_journal_close(j);
     long longer = size();
     for (long cut = whole; cut < longer; cut++) {
         damage(cut, 1);
         reopen();
-        CHECK(seen == 60);
-        append(60); /* and the journal is usable again */
+        CHECK(seen == LAST);
+        append(LAST); /* and the journal is usable again */
         at_journal_close(j);
         CHECK(size() == longer);
     }
@@ -225,13 +230,13 @@ int main(void) {
     for (long at = whole; at < longer; at++) {
         damage(at, 0);
         reopen();
-        CHECK(seen == 60);
-        append(60);
+        CHECK(seen == LAST);
+        append(LAST);
         at_journal_close(j);
     }
 
     reopen();
-    CHECK(seen == 61);
+    CHECK(seen == LAST + 1);
     at_journal_close(j);
     test_compacting();
     test_replacing();

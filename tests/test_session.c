@@ -36,10 +36,14 @@ static struct {
     char     from[64];     /* sender of the last message */
     uint64_t from_epoch;
     int      accepted_by;
+    int      with_blocks[8]; /* of each hello: whether it brought the client's blocks */
 } m;
 
 static void on_hello(at_peer *p, uint64_t epoch, void *ctx) {
     int which = ctx ? 2 : 1;
+    if (m.hellos < 8) {
+        m.with_blocks[m.hellos] = at_peer_with_blocks(p);
+    }
     m.hellos++;
     m.last = p;
     if (m.defer) {
@@ -143,7 +147,7 @@ static const char *instance_file; /* of clients that start now */
 
 static void start(cli *x, uint64_t epoch) {
     static const char *const masters[] = { ADDR };
-    at_client_options        o         = { masters, 1, "web", AT_ROLE_MANAGER, epoch, 0, standby, instance_file, NULL, 0 };
+    at_client_options        o         = { .masters = masters, .nmasters = 1, .id = "web", .role = AT_ROLE_MANAGER, .epoch = epoch, .standby = standby, .instance_file = instance_file };
     x->client                          = at_client_start(net, &o, &client_handlers, x);
     CHECK(x->client);
 }
@@ -300,6 +304,9 @@ static void test_redirect(void) {
     start(&a, 0);
     finish(300); /* at once, without backing off */
     CHECK(before_a.ready == 1 && m.accepted_by == 2 && m.hellos == 2);
+
+    /* A master that names the leader is no sign that none leads. */
+    CHECK(!m.with_blocks[0] && !m.with_blocks[1]);
 }
 
 static void test_no_leader_yet(void) {
@@ -308,6 +315,10 @@ static void test_no_leader_yet(void) {
     start(&a, 0);
     finish(8000); /* backoff: at most 0.5 + 1 + 2 s */
     CHECK(before_a.ready == 1 && before_a.fatal == 0 && m.hellos == 4);
+
+    /* The first hello does not bring the blocks; every one after "no master
+     * leads" does, until a master welcomes us. */
+    CHECK(!m.with_blocks[0] && m.with_blocks[1] && m.with_blocks[2] && m.with_blocks[3]);
 }
 
 /* The master may answer later, as it must once Raft is involved. */
@@ -356,7 +367,7 @@ static void raw_open(at_conn *c, void *ctx) {
         at_send(c, AT_MSG_HELLO, 0, "junk", 4);
     }
     if (raw_mode == 4) { /* another version */
-        at_hello h = { AT_ROLE_WORKER, "n", 0, 0, 0, { 0 }, 0, 0, 0, NULL, 0, 0, 0, { 0 } };
+        at_hello h = { AT_ROLE_WORKER, "n", 0, 0, 0, { 0 }, 0, 0, 0, NULL, 0, 0, 0, 0, { 0 } };
         CHECK(at_encode_hello(&buf, &h) == AT_OK);
         buf.data[5]++;
         at_send(c, AT_MSG_HELLO, 0, buf.data, buf.len);
@@ -420,7 +431,7 @@ static void old_frame(at_conn *c, const at_frame *f, void *ctx) {
 static void test_old_master(void) {
     static const char *const masters[] = { "127.0.0.1:17412" };
     at_handlers              h         = { NULL, old_frame, NULL };
-    at_client_options        o         = { masters, 1, "web", AT_ROLE_WORKER, 0, 0, 0, NULL, NULL, 0 };
+    at_client_options        o         = { .masters = masters, .nmasters = 1, .id = "web", .role = AT_ROLE_WORKER };
     setup();
     CHECK(at_listen(net, masters[0], &h, NULL) == AT_OK);
     a.client = at_client_start(net, &o, &client_handlers, &a);
@@ -432,7 +443,7 @@ static void test_old_master(void) {
 static void test_options(void) {
     setup();
     const char *const good[] = { ADDR }, *const bad[] = { "localhost:1" };
-    at_client_options o = { bad, 1, "web", AT_ROLE_WORKER, 0, 0, 0, NULL, NULL, 0 };
+    at_client_options o = { .masters = bad, .nmasters = 1, .id = "web", .role = AT_ROLE_WORKER };
     CHECK(!at_client_start(net, &o, &client_handlers, &a));
     o.masters = good;
     o.id      = "Web";

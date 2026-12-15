@@ -52,10 +52,10 @@ static void test_round_trips(void) {
         { "prod", 1, 0xb2, 0xa1, { 9 }, 1000, signature, 3 },
         { "prod", 2, 0xc3, 0xb2, { 0 }, 2000, signature, 3 }
     };
-    at_hello hello = { AT_ROLE_WORKER, "node-1", 0x1122334455667788ull, 1, 0, { 0 }, 0xc3, 2, 0xb2, chain, 2, 7, 0, { 0 } }, hello2;
+    at_hello hello = { AT_ROLE_WORKER, "node-1", 0x1122334455667788ull, 1, 0, { 0 }, 0xc3, 2, 0xb2, chain, 2, 7, 0, 1, { 0 } }, hello2;
     ROUND_TRIP(hello, &hello, &hello2);
     CHECK(hello2.role == AT_ROLE_WORKER && hello2.epoch == hello.epoch && hello2.standby);
-    CHECK(!strcmp(hello2.id, "node-1") && hello2.containers == 7 && !hello2.recover);
+    CHECK(!strcmp(hello2.id, "node-1") && hello2.containers == 7 && !hello2.recover && hello2.with_blocks);
     CHECK(hello2.instance == 0xc3 && hello2.generation == 2 && hello2.from == 0xb2 && hello2.nchain == 2 && hello2.chain[1].instance == 0xc3);
 
     /* Its chain has a statement for each recovery. */
@@ -185,12 +185,12 @@ static void test_invalid(void) {
                           "a123456789012345678901234567890123456789012345678901234567890123" };
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
         CHECK(!at_id_valid(bad[i]));
-        at_hello m = { AT_ROLE_WORKER, bad[i], 0, 0, 0, { 0 }, 0, 0, 0, NULL, 0, 0, 0, { 0 } };
+        at_hello m = { AT_ROLE_WORKER, bad[i], 0, 0, 0, { 0 }, 0, 0, 0, NULL, 0, 0, 0, 0, { 0 } };
         CHECK(at_encode_hello(&b, &m) == AT_ERR_INVALID);
     }
     CHECK(at_id_valid("a12345678901234567890123456789012345678901234567890123456789012"));
 
-    at_hello role = { 5, "a", 0, 0, 0, { 0 }, 0, 0, 0, NULL, 0, 0, 0, { 0 } };
+    at_hello role = { 5, "a", 0, 0, 0, { 0 }, 0, 0, 0, NULL, 0, 0, 0, 0, { 0 } };
     CHECK(at_encode_hello(&b, &role) == AT_ERR_INVALID);
     at_welcome zero = { 0 };
     CHECK(at_encode_welcome(&b, &zero) == AT_ERR_INVALID);
@@ -229,7 +229,7 @@ static void test_invalid(void) {
     CHECK(at_encode_claim(&b, &claim) == AT_ERR_INVALID);
 
     /* Another version is told apart from garbage. */
-    at_hello hello = { AT_ROLE_WORKER, "node", 0, 0, 0, { 0 }, 0, 0, 0, NULL, 0, 0, 0, { 0 } }, out;
+    at_hello hello = { AT_ROLE_WORKER, "node", 0, 0, 0, { 0 }, 0, 0, 0, NULL, 0, 0, 0, 0, { 0 } }, out;
     CHECK(at_encode_hello(&b, &hello) == AT_OK);
     CHECK(at_decode_hello(&arena, b.data, b.len, &out) == AT_OK && out.version == AT_PROTOCOL_VERSION);
     b.data[5]++;

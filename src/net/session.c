@@ -45,9 +45,10 @@ struct at_peer {
     int             version; /* of the language it speaks */
     at_program      program; /* which it runs */
     char            release[AT_ID_MAX + 1], platform[AT_ID_MAX + 1];
-    at_instance     instance;   /* that it belongs to, as it says */
-    uint32_t        containers; /* as it says */
-    int             recover;    /* an admin that is to recover the cluster */
+    at_instance     instance;    /* that it belongs to, as it says */
+    uint32_t        containers;  /* as it says */
+    int             recover;     /* an admin that is to recover the cluster */
+    int             with_blocks; /* a worker whose hello brought the blocks it keeps */
     void           *data;
 };
 
@@ -124,8 +125,9 @@ static void note_hello(at_peer *p, const at_hello *m) {
     p->program.release  = p->release;
     p->program.platform = p->platform;
 
-    p->containers = m->containers;
-    p->recover    = m->recover;
+    p->containers  = m->containers;
+    p->recover     = m->recover;
+    p->with_blocks = m->with_blocks;
     at_instance_set(&p->instance, m->instance, m->generation, m->from, m->chain);
 
     /* Its blocks are kept encoded; none if they cannot be. */
@@ -528,6 +530,16 @@ int at_peer_recover(const at_peer *p) {
 }
 
 /**
+ * Tells whether a worker's hello brought the blocks it keeps: then what it
+ * says is complete for a recovery, also if it keeps none.
+ * @param p  the peer
+ * @return   nonzero if so
+ */
+int at_peer_with_blocks(const at_peer *p) {
+    return p->with_blocks;
+}
+
+/**
  * Tells which program a peer runs.
  * @param p  the peer
  * @return   the program, as far as HELLO tells
@@ -627,12 +639,14 @@ static void cli_open(at_conn *conn, void *ctx) {
     /* The master has HANDSHAKE_MS to welcome us. The hello tells what we know
      * of our instance of the cluster. */
     at_set_deadline(conn, HANDSHAKE_MS);
-    at_hello m      = { c->role, c->id, c->epoch, c->standby != 0, (uint16_t)c->version, self, c->instance.instance, c->instance.generation, c->instance.from, c->instance.chain, c->instance.nchain, c->containers, (uint8_t)(c->recover != 0), { 0 } };
+    at_hello m      = { c->role, c->id, c->epoch, c->standby != 0, (uint16_t)c->version, self, c->instance.instance, c->instance.generation, c->instance.from, c->instance.chain, c->instance.nchain, c->containers, (uint8_t)(c->recover != 0), 0, { 0 } };
     m.program.state = AT_STATE_VERSION;
     at_buf   b      = { 0 };
     at_arena arena  = { 0 };
 
-    /* Only a master that has lost its cluster needs our blocks, for a recovery. */
+    /* Only a master that has lost its cluster needs our blocks, for a
+     * recovery. The hello says that it brings them, also when we keep none. */
+    m.with_blocks = (uint8_t)(c->lost != 0);
     if (c->lost && c->instance.blocks.len && at_decode_block_set(&arena, c->instance.blocks.data, c->instance.blocks.len, &m.blocks) != AT_OK) {
         memset(&m.blocks, 0, sizeof m.blocks);
     }
