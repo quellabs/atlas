@@ -73,7 +73,8 @@ moment later, at the address in `config.json`.
 **One address.** A manager knows one master, and enters the cluster there. While that master is down
 it cannot subscribe, even if another one leads: it waits, and tries again. What runs keeps running
 meanwhile. A master that was [removed](setup.md#removing) from the cluster answers `410` with the code
-`removed`, and sends nobody on: the manager needs the address of another master. Removing the leader,
+`removed`, and sends nobody on: the manager needs the address of another master. The supervisor and
+names read it at the start, so they are restarted with it. Removing the leader,
 or any other master, changes nothing for a manager that enters elsewhere. See
 [where a manager connects](setup.md#where-a-manager-connects) for why, and what to do instead.
 
@@ -112,7 +113,7 @@ in once the other is gone.
 | `403` | `denied` | The certificate is not a manager's, it is blocked, the ID is not its own, or reserved |
 | `409` | `busy` | Another instance is connected, and this one stands by |
 | `409` | `fenced` | Its `epoch` is out of date: a newer instance has taken over. This is final |
-| `410` | `removed` | This master was removed from the cluster. Give the manager another master's address; until then it may try again, in case a master is at this address again |
+| `410` | `removed` | This master was removed from the cluster. Give the manager another master's address (the supervisor and names: and restart them); until then it may try again, in case a master is at this address again |
 | `503` | `no_leader`, `stopping` | Try again later |
 
 A refusal is `{"error": {"code": "...", "message": "...", "where": "..."}}`; `where` only when there
@@ -164,7 +165,7 @@ true, if it was taken over with the proof of a master that was blocked later: se
 The last event says why the stream ends: `fenced` (another instance has taken over; this one should
 stop), `denied` (its certificate has been blocked), `not_leader` (this master leads no more;
 `where` is the new leader's API, if it is known), or `removed` (this master was removed from the
-cluster; the manager subscribes again at its own address). Without a last event the connection was lost.
+cluster; it answers `410` from now on, and the manager needs the address of another master). Without a last event the connection was lost.
 
 ## What it can say
 
@@ -229,11 +230,11 @@ Accepted means that the place is taken. What becomes of the task comes as `task`
 
 ## When something fails
 
-**The connection.** The stream ends, or nothing comes for longer than a few heartbeats: 45 seconds is
-a good limit. The manager subscribes again, at the address in its `config.json`, with its `epoch`, and
+**The connection.** The stream ends, or nothing comes for longer than a few heartbeats: about a minute, as the
+supervisor and names wait. The manager subscribes again, at the address in its `config.json`, with its `epoch`, and
 gets everything again after `subscribed`. A claim whose answer did not come may be sent again with the
-same `id`: it starts nothing twice, and is answered as the first time. The answer may then lack the
-`task` that it is about.
+same `id`: it starts nothing twice. One that was accepted is accepted again; one that was refused is
+decided again, and may now be accepted. The answer may then lack the `task` that it is about.
 
 **The manager.** When it ends, its tasks keep running. When it starts again, as a new instance, it gets
 all its tasks, also the ones that ended meanwhile, as long as it has not said that it has seen them. So

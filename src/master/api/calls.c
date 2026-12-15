@@ -57,7 +57,8 @@ static uint64_t claim_number(const char *text) {
 /**
  * Makes a claim. It is kept until it has been answered, as the answer says
  * which of its tasks it is about. One that is sent again with the same ID
- * starts nothing again: the masters answer it as they did the first time.
+ * starts nothing again: one that was accepted is accepted again, and one that
+ * was refused is decided again.
  * @param s    the stream
  * @param ask  the call
  * @param a    set to what to answer

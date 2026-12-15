@@ -282,7 +282,7 @@ master, also when the one removed is the leader: their own master sends them to 
 manager whose own master is removed can no longer enter there. Once that master knows that it was removed
 ([raft.md](raft.md)), it answers `410` with the code `removed`, and sends nobody on: it no longer knows
 which master leads. Give that manager the address
-of another master, in its `master` setting; until then it keeps trying the old address, and its
+of another master, in its `master` setting, and restart it; until then it keeps trying the old address, and its
 containers keep running. This is the price of [one address](#where-a-manager-connects): a manager
 keeps no list of masters, and does not look for one.
 

@@ -80,7 +80,7 @@ The file is written as a new file, flushed to disk, renamed over the old one, an
 flushed too (on Windows, where that cannot be done, the rename is made durable with a flag). Only then
 does the worker go on. Otherwise a power cut could undo what the protocol relies on.
 
-`atlas manager` keeps the same file in its folder, without `from`. The supervisor and the names manager
+The supervisor and the names manager
 use the masters' API, and keep only `instance` and `generation`: see
 [managers that use the API](#managers-that-use-the-api). A manager of one's own gets the same in
 `subscribed`, and should keep it too; nothing forces it. The `atlas` command remembers the instance of each cluster in its settings, and only
