@@ -39,8 +39,7 @@ as `atlas deploy` does.
 to, and reports what became of them.
 
 **Managers** decide what runs where; Mesos calls them frameworks. `atlas manager supervisor` is one: it gets a
-description of services and keeps them running. `atlas manager names` only watches, and lets containers
-[find services by name](names.md). You can [write one](managers.md) in any language, without
+description of services and keeps them running. You can [write one](managers.md) in any language, without
 changing the master.
 
 **`atlas execute`** is not a manager: it is a person who runs one task, as an admin. It picks the node
@@ -120,7 +119,7 @@ Linux is the main platform; Windows works too.
 | `src/net` | Frames, connections, TLS, sessions, message encoding |
 | `src/core` | The cluster state and its rules; shared helpers |
 | `src/raft` | Raft itself, without any input or output |
-| `src/master`, `src/worker`, `src/services`, `src/names`, `src/cli` | The parts, and the commands |
+| `src/master`, `src/worker`, `src/services`, `src/cli` | The parts, and the commands |
 | `src/manager` | The JSON of the [managers' API](managers.md), and the client of it that the supervisor and names use |
 | `src/web` | HTTP, for the managers' API and the [web page](web.md) that the masters serve to admins |
 | `tests` | Unit tests; `tools/e2e.sh` tests everything with real containers |

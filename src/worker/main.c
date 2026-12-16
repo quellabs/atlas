@@ -66,8 +66,8 @@ static void usage(void) {
 
     printf("  --address IP      where other machines reach this one; default: the address that it\n"
            "                    uses to reach the master\n"
-           "  --dns IP          where containers look up names; may be repeated. See\n"
-           "                    atlas manager names --help\n");
+           "  --dns IP          the DNS server that containers ask, instead of Docker's\n"
+           "                    choice; may be repeated\n");
 
     printf("  --keep SECS       keep exited containers, and their logs; default 600\n"
            "  --leave           forget which instance of the cluster this worker belongs to, so\n"

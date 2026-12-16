@@ -1,4 +1,4 @@
-/* How a supervisor or names manager is upgraded with the rest of the cluster
+/* How a supervisor is upgraded with the rest of the cluster
  * (docs/upgrade.md). From its start the process registers with the leading
  * master, on a path of the API of its own (upgrade/register.h), whether it is
  * the active instance of its manager or stands by. When the leader orders it,

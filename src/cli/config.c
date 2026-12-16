@@ -23,28 +23,25 @@ static const struct {
     const char *parts; /* the first letters of the parts that have it */
     enum kind   kind;
 } keys[] = {
-    { "name",          "--name",          "mw",   TEXT   },
-    { "id",            "--id",            "sn",   TEXT   },
-    { "tls",           "--tls",           "mwsn", PATH   },
-    { "masters",       "--master",        "mw",   LIST   },
-    { "master",        "--master",        "sn",   TEXT   }, /* the API of one */
-    { "listen",        "--listen",        "mn",   TEXT   },
-    { "address",       "--address",       "mw",   TEXT   },
-    { "api",           "--api",           "m",    TEXT   },
-    { "api_advertise", "--api-advertise", "m",    TEXT   },
-    { "journal",       "--journal",       "m",    PATH   },
-    { "new_cluster",   "--new-cluster",   "m",    SWITCH },
-    { "lost_after",    "--lost-after",    "m",    TEXT   },
-    { "docker",        "--docker",        "w",    TEXT   },
-    { "cpu",           "--cpu",           "w",    TEXT   },
-    { "memory",        "--memory",        "w",    TEXT   },
-    { "volumes",       "--volume",        "w",    PAIRS  },
-    { "keep",          "--keep",          "w",    TEXT   },
-    { "standby",       "--standby",       "s",    SWITCH },
-    { "dns",           "--dns",           "w",    LIST   },
-    { "forward",       "--forward",       "n",    LIST   },
-    { "ttl",           "--ttl",           "n",    TEXT   },
-    { "stale",         "--stale",         "n",    TEXT   },
+    { "name",          "--name",          "mw",  TEXT   },
+    { "id",            "--id",            "s",   TEXT   },
+    { "tls",           "--tls",           "mws", PATH   },
+    { "masters",       "--master",        "mw",  LIST   },
+    { "master",        "--master",        "s",   TEXT   }, /* the API of one */
+    { "listen",        "--listen",        "m",   TEXT   },
+    { "address",       "--address",       "mw",  TEXT   },
+    { "api",           "--api",           "m",   TEXT   },
+    { "api_advertise", "--api-advertise", "m",   TEXT   },
+    { "journal",       "--journal",       "m",   PATH   },
+    { "new_cluster",   "--new-cluster",   "m",   SWITCH },
+    { "lost_after",    "--lost-after",    "m",   TEXT   },
+    { "docker",        "--docker",        "w",   TEXT   },
+    { "cpu",           "--cpu",           "w",   TEXT   },
+    { "memory",        "--memory",        "w",   TEXT   },
+    { "volumes",       "--volume",        "w",   PAIRS  },
+    { "keep",          "--keep",          "w",   TEXT   },
+    { "standby",       "--standby",       "s",   SWITCH },
+    { "dns",           "--dns",           "w",   LIST   },
 };
 
 /**
@@ -53,9 +50,6 @@ static const struct {
  * @return      the command, without "atlas"
  */
 const char *at_part_command(const char *part) {
-    if (strcmp(part, "names") == 0) {
-        return "manager names";
-    }
     return strcmp(part, "supervisor") == 0 ? "manager supervisor" : part;
 }
 

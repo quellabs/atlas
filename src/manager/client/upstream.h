@@ -1,5 +1,5 @@
 /* A manager's connection to the masters, through the API (docs/managers.md):
- * what the supervisor and names use, and what any manager does.
+ * what the supervisor uses, and what any manager does.
  *
  * It enters the cluster at one master's API address, and follows redirects to
  * the leader. It subscribes, and hands on the events as the messages that a

@@ -63,7 +63,7 @@ versions() { docker inspect -f '{{.Config.Env}}' $(containers | grep T-web); }
 atlas() { "$bin/atlas" "$@" 2>&1 | tr -d '\r'; }
 containers() { docker ps "$@" --filter "$label" --format '{{.Names}}'; }
 cleanup() {
-    kill -9 $master ${m1:-} ${m2:-} ${m3:-} $worker1 $worker2 ${worker3:-} ${worker4:-} ${worker5:-} $services ${names:-} $xpids 2>/dev/null
+    kill -9 $master ${m1:-} ${m2:-} ${m3:-} $worker1 $worker2 ${worker3:-} ${worker4:-} ${worker5:-} $services $xpids 2>/dev/null
     docker rm -f $(containers -a) atlas-e2e-registry >/dev/null 2>&1
     [ $failures -gt 0 ] || { sleep 1; cd /; rm -rf "$dir"; }
 }
@@ -582,42 +582,6 @@ service 2 $image one
 start_worker 1; start_worker 2; start_services
 check "a service runs" within 20 "copies: 2" copies
 
-# Names. The DNS server is asked directly: containers can only ask at port 53.
-cat >"$dir/ask.py" <<END
-import socket, struct, sys
-s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-s.settimeout(5)
-name = b"".join(bytes([len(p)]) + p for p in sys.argv[1].encode().split(b".")) + b"\\0"
-s.sendto(b"ab" + struct.pack(">HHHHH", 256, 1, 0, 0, 0) + name + b"\\0\\1\\0\\1", ("127.0.0.1", 17753))
-a = s.recv(512)
-print("code", a[3] & 15, "has", a[7], ".".join(str(b) for b in a[-4:]) if a[7] else "")
-END
-ask() { $python ask.py $1 2>&1 | tr -d '\r'; }
-admin manager names --create-config names 127.0.0.1:17753 --forward 127.0.0.1:17754 >/dev/null
-start_names() { # more options
-    "$bin/atlas" manager names --master $api1 --tls names --listen 127.0.0.1:17753 --forward 127.0.0.1:17754 "$@" 2>>"$dir/names.log" &
-    names=$!
-}
-start_names
-check "a service without a port has no address" within 5 "code 0 has 0" ask web.services.atlas
-service 1 $image one ', "ports": ["17790:80"]'
-check "one with a port has that of its machine" within 25 "code 0 has 1 10.9.0.[12]" ask web.services.atlas
-check "what does not exist has none" within 0 "code 3 has 0" ask nope.services.atlas
-check "other names are passed on, here to nobody" within 0 "code 2 has 0" ask example.com
-check "it is a manager like others" within 0 "^names +connected +0" atlas managers
-kill_master 1
-check "it answers without a master" within 0 "code 0 has 1" ask web.services.atlas
-kill $names; wait $names 2>/dev/null; start_names --stale 2
-check "unless it has never seen one" within 3 "code 2 has 0" ask web.services.atlas
-start_m1
-check "and once it has" within 15 "code 0 has 1" ask web.services.atlas
-kill_master 1
-check "but not for longer than it may" within 8 "code 2 has 0" ask web.services.atlas
-start_m1
-check "until there is one again" within 15 "code 0 has 1" ask web.services.atlas
-kill $names; wait $names 2>/dev/null
-service 2 $image one
-check "the service runs twice again" within 25 "copies: 2" copies
 
 check "one master, to begin with" within 5 "^m1 .* leader +yes" atlas masters
 check "there is no masters add" within 0 "not how to use atlas masters" atlas masters add m2 $second

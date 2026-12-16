@@ -1,13 +1,13 @@
 /* Upgrading a cluster: the leader gives all servers a new program, one after
  * the other: first the other masters, then the workers, then the processes of
- * the supervisors and names managers, and at last itself. See docs/upgrade.md. */
+ * the supervisors, and at last itself. See docs/upgrade.md. */
 #ifndef ATLAS_ROLLOUT_H
 #define ATLAS_ROLLOUT_H
 
 #include "atlas/session.h"
 
 /* A part of Atlas somewhere, as the leader sees it. A master or worker is
- * connected with a session; a supervisor or names manager is a process that
+ * connected with a session; a supervisor is a process that
  * has registered with the leader (master/api/processes.h). */
 typedef struct {
     int               role;

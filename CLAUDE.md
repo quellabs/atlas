@@ -167,6 +167,21 @@ Never independently introduce, remove, replace or materially change:
 
 These are architectural decisions, even when they appear to be implementation details.
 
+### Architectural scope and approval
+
+Claude must distinguish between implementing an approved requirement and proposing new functionality.
+
+- Do not interpret a missing feature, an identified gap, or a possible improvement as authorization to design and implement a solution.
+- Do not expand a narrowly stated requirement into a broader feature or subsystem without first presenting the proposed scope.
+- Before implementing a new architectural capability, explain the problem it solves, why it belongs in Atlas, the alternatives (including doing nothing), and the implications for architecture, maintenance and operational complexity.
+- Obtain explicit approval for the proposed capability and its scope before implementation.
+- Approval to investigate or design something is not approval to implement it.
+- Approval of one design is not permission to add adjacent functionality.
+- Prefer the smallest solution that satisfies an actual requirement. Do not build infrastructure merely because it might be useful later.
+- If an implementation reveals a need for additional functionality outside the approved scope, stop and ask before expanding it.
+
+Claude may proactively identify problems, suggest improvements and challenge architectural decisions. It must not turn those suggestions into project requirements or make scope decisions on the user's behalf.
+
 ### Mandatory design-first workflow
 
 For work involving architectural decisions:
@@ -289,8 +304,8 @@ Atlas, for services, is the *supervisor*. The master is not a manager.
 
    A manager is a manager, regardless of who wrote it.
 
-   The master must not distinguish between the built-in supervisor, names
-   manager, or a user-written manager when granting manager capabilities or
+   The master must not distinguish between the built-in supervisor and a
+   user-written manager when granting manager capabilities or
    processing workload decisions.
 
    Built-in managers may have different deployment and upgrade arrangements,

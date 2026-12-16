@@ -99,15 +99,13 @@ static void print_usage(FILE *out) {
                  "These keep running, on servers:\n"
                  "  master FOLDER              keeps the state of the cluster\n"
                  "  worker FOLDER              runs containers\n"
-                 "  manager supervisor FOLDER  keeps the services running\n"
-                 "  manager names FOLDER       lets services find each other by name\n");
+                 "  manager supervisor FOLDER  keeps the services running\n");
 
     fprintf(out, "The FOLDER has its settings. These make one of the current cluster, to copy to the\n"
                  "server:\n"
                  "  master --create-config NAME [--new-cluster] [--address ADDR]\n"
                  "  worker --create-config NAME\n"
                  "  manager supervisor --create-config services\n"
-                 "  manager names --create-config names-1 ADDRESS --forward ADDRESS\n"
                  "  manager --create-config NAME   a manager of your own, which starts itself; see\n"
                  "                                 atlas manager --help\n");
 

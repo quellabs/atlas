@@ -1,4 +1,4 @@
-/* The processes of supervisors and names managers that have registered with
+/* The processes of supervisors that have registered with
  * this master, while it leads, to be upgraded (docs/upgrade.md). They use a
  * path of the API of their own, AT_REGISTER_PATH, which is not part of the
  * manager API and gives no rights over tasks.

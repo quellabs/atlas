@@ -172,12 +172,6 @@ certificate, later unblocks it, her certificate expires, and then all masters ar
 recovery the ID is blocked again. Any admin can unblock it again, and a certificate for that ID that is
 made after the block works anyway. See [recovery](recovery.md#after-a-recovery).
 
-## Names
-
-The [DNS server](names.md#who-may-ask) for containers has no certificates or passwords: DNS has none. It
-answers the machines of the cluster and the private networks that its own machine is in, and
-nobody else. Whoever may ask can find out which services there are, and where.
-
 ## What it does not do yet
 
 - **Only the masters check which certificates are [blocked](#blocking-certificates).** Workers keep
