@@ -66,6 +66,35 @@ at_view_node *at_view_got_node(at_view *v, const at_frame *f) {
 }
 
 /**
+ * Remembers whether a manager is connected, away or removed.
+ * @param v  the view
+ * @param f  the master's message
+ * @return   0 if the message is not valid
+ */
+int at_view_got_manager(at_view *v, const at_frame *f) {
+    at_arena          arena = { 0 };
+    at_manager_status m;
+    if (at_decode_manager_status(&arena, f->data, f->len, &m) != AT_OK) {
+        at_arena_free(&arena);
+        return 0;
+    }
+
+    /* A manager that we hear of for the first time. */
+    size_t i = 0;
+    while (i < v->nmanagers && strcmp(v->managers[i].id, m.id) != 0) {
+        i++;
+    }
+    if (i == v->nmanagers) {
+        v->managers = at_xrealloc(v->managers, (v->nmanagers + 1) * sizeof *v->managers);
+        snprintf(v->managers[v->nmanagers++].id, sizeof v->managers->id, "%s", m.id);
+    }
+
+    v->managers[i].status = m.status;
+    at_arena_free(&arena);
+    return 1;
+}
+
+/**
  * Names a port.
  * @param p    the port
  * @param out  set to the name, such as 80 or 53/udp
@@ -199,5 +228,6 @@ void at_view_clear(at_view *v) {
 
     free(v->nodes);
     free(v->tasks);
+    free(v->managers);
     memset(v, 0, sizeof *v);
 }

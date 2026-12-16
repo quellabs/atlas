@@ -184,6 +184,9 @@ static void test_round_trips(void) {
     at_recovery_state recovery = { 2, 1 }, recovery2;
     ROUND_TRIP(recovery_state, &recovery, &recovery2);
     CHECK(recovery2.generation == 2 && recovery2.recovering);
+    at_manager_status manager = { "names", AT_MANAGER_REMOVED }, manager2;
+    ROUND_TRIP(manager_status, &manager, &manager2);
+    CHECK(strcmp(manager2.id, "names") == 0 && manager2.status == AT_MANAGER_REMOVED);
 }
 
 static void test_invalid(void) {

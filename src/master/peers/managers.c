@@ -152,12 +152,58 @@ int at_managers_about(const at_link *l, const at_frame *f, at_arena *arena) {
 }
 
 /**
+ * Checks whether a manager has ever connected: the fence has its epoch.
+ * @param id  its ID
+ * @return    nonzero if it has
+ */
+static int has_connected(const char *id) {
+    int         role;
+    const char *other;
+    uint64_t    epoch;
+    for (size_t i = 0; at_fence_get(at_master_cluster()->fence, i, &role, &other, &epoch); i++) {
+        if (role == AT_ROLE_MANAGER && strcmp(other, id) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/**
+ * Goes through every manager that the cluster knows: all that have ever
+ * connected, and those that only have a document or secret, which an admin
+ * may store before the manager first runs.
+ * @param each  called with each one's ID
+ * @param ctx   passed on
+ */
+void at_managers_each(at_managers_fn *each, void *ctx) {
+    const at_cluster *c = at_master_cluster();
+    int               role;
+    const char       *id;
+    uint64_t          epoch;
+    for (size_t i = 0; at_fence_get(c->fence, i, &role, &id, &epoch); i++) {
+        if (role != AT_ROLE_MANAGER) {
+            continue;
+        }
+        each(id, ctx);
+    }
+
+    for (size_t i = 0; i < c->ndocuments; i++) {
+        id = c->documents[i].name;
+        if (at_managers_is_reserved(id) || has_connected(id)) {
+            continue;
+        }
+        each(id, ctx);
+    }
+}
+
+/**
  * Adds a manager to a list, if it is connected or has something in the
  * cluster.
- * @param list  the list, with room for it
- * @param id    its ID
+ * @param id   its ID
+ * @param ctx  the list, with room for it
  */
-static void add_manager(at_manager_list *list, const char *id) {
+static void add_manager(const char *id, void *ctx) {
+    at_manager_list *list = ctx;
     at_manager_info *m    = &list->managers[list->nmanagers];
     int              some = at_cluster_manager(at_master_cluster(), id, m);
     m->connected          = at_peers_find(AT_ROLE_MANAGER, id) != NULL;
@@ -167,46 +213,14 @@ static void add_manager(at_manager_list *list, const char *id) {
 }
 
 /**
- * Checks whether a list has a manager already.
- * @param list  the list
- * @param id    the manager's ID
- * @return      nonzero if it has
- */
-static int has_manager(const at_manager_list *list, const char *id) {
-    for (uint32_t k = 0; k < list->nmanagers; k++) {
-        if (strcmp(list->managers[k].id, id) == 0) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
-/**
  * Lists the managers for an admin.
  * @param l  the admin's link
  * @param f  the message
  */
 void at_managers_list(const at_link *l, const at_frame *f) {
-    const at_cluster *c    = at_master_cluster();
-    at_manager_list   list = { 0 };
-    int               role;
-    const char       *id;
-    uint64_t          epoch;
-    list.managers = at_xcalloc(AT_MAX_MANAGERS + 1, sizeof *list.managers);
-
-    /* All that have ever connected are there; and some only have a text. */
-    for (size_t i = 0; at_fence_get(c->fence, i, &role, &id, &epoch); i++) {
-        if (role != AT_ROLE_MANAGER) {
-            continue;
-        }
-        add_manager(&list, id);
-    }
-    for (size_t i = 0; i < c->ndocuments; i++) {
-        id = c->documents[i].name;
-        if (!has_manager(&list, id) && !at_managers_is_reserved(id)) {
-            add_manager(&list, id);
-        }
-    }
+    at_manager_list list = { 0 };
+    list.managers        = at_xcalloc(AT_MAX_MANAGERS + 1, sizeof *list.managers);
+    at_managers_each(add_manager, &list);
 
     at_buf b = { 0 };
     if (at_encode_manager_list(&b, &list) == AT_OK) {

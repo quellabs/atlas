@@ -116,6 +116,10 @@ enum at_msg_type {
     /* An at_recovery_state, for a cluster that was recovered: before SYNCED,
      * and whenever it changes. See docs/recovery.md. */
     AT_MSG_RECOVERY = 0x0309, /* master -> manager */
+    /* An at_manager_status: whether a manager is connected to the leader, away,
+     * or removed by an admin. Every manager that the cluster knows before
+     * SYNCED, and again whenever one connects, disconnects or is removed. */
+    AT_MSG_MANAGER_STATUS = 0x030a, /* master -> manager */
     /* Admins */
     AT_MSG_MASTERS        = 0x0400, /* admin -> master (empty), and an at_master_list back */
     AT_MSG_MASTER_REMOVE  = 0x0401, /* admin -> master: an at_document without data, named after the master */
@@ -728,6 +732,18 @@ typedef struct {
 
 /* ---- managers ---- */
 
+/* What the leader knows of a manager. */
+enum at_manager_state {
+    AT_MANAGER_AWAY,      /* not connected to the leader */
+    AT_MANAGER_CONNECTED, /* to the leader */
+    AT_MANAGER_REMOVED,   /* by an admin, and not connected since */
+};
+
+typedef struct {
+    const char *id;
+    uint8_t     status; /* an at_manager_state */
+} at_manager_status;
+
 typedef struct {
     const char  *id;
     uint8_t      connected;
@@ -833,6 +849,7 @@ AT_DECLARE_MESSAGE(recovered)
 AT_DECLARE_MESSAGE(piece)
 AT_DECLARE_MESSAGE(server_list)
 AT_DECLARE_MESSAGE(manager_list)
+AT_DECLARE_MESSAGE(manager_status)
 AT_DECLARE_MESSAGE(block)
 AT_DECLARE_MESSAGE(block_set)
 AT_DECLARE_MESSAGE(block_list)

@@ -126,6 +126,7 @@ is one.
 | `{"subscribed": {...}}` | The first. Everything follows, also after subscribing again |
 | `{"node": {...}}` | A node, as it is now |
 | `{"task": {...}}` | A task, as it is now; also those of other managers |
+| `{"manager": {"id": "names", "status": "connected"}}` | Every manager that the cluster knows, this one too, and what the leader knows of it: `connected`, `away` or `removed`. It comes before `ready`, and again whenever one connects, disconnects or is removed. See [whether a manager is connected](#whether-a-manager-is-connected) |
 | `{"document": "..."}` | Its [document](state.md#documents), if it has one, and again when it changes |
 | `{"secret": "..."}` | Its secret, if it has one |
 | `{"recovery": {"generation": 2, "state": "recovering"}}` | Only in a cluster that was [recovered](recovery.md): whether claims are refused until an admin says that it is done (`recovering`), or not any more (`done`). It comes before `ready`, and again when it changes |
@@ -249,6 +250,30 @@ started can tell these apart; [examples/batch.py](../examples/batch.py) does.
 **Two with one ID.** The newest takes over, and the stream of the other ends with `fenced`. One that
 subscribes with `standby` waits instead, until the other is gone.
 
+## Whether a manager is connected
+
+The `manager` events say what the leader sees of its own connections, nothing more:
+
+| Status | |
+|---|---|
+| `connected` | The leader has an open connection to it: its stream |
+| `away` | The cluster knows it, from an earlier connection or a document, but the leader has no connection to it. Its process may still run |
+| `removed` | An admin [removed](#listing-and-removing-managers) it, and it has not connected since. It stays known as removed; once a new instance connects, it is `connected` again |
+
+The leader notices that a manager has gone only when its connection closes:
+
+- A manager that ends, or whose process dies, is `away` at once: its operating system closes the connection.
+- A machine that cannot be reached any more, or a network that fails, is noticed when the leader's
+  writes fail. The leader writes a heartbeat every 15 seconds, and sets no TCP keepalive, so that is
+  when the operating system gives up on resending: on Linux, with its default settings, after about
+  15 minutes.
+- A manager that hangs on a machine that still answers stays `connected`, however long it hangs. Its
+  stream is only ended when more than 16 MiB that it has not read waits for it.
+
+After a new leader, every manager is `away` until it has connected to that leader. A status says
+nothing about who leads, and does not replace redirects, epochs or fencing: a manager acts only on
+what its own connection is told.
+
 ## Versions of the API
 
 The path says which version a manager speaks: `/api/v1/manager`. Within version 1, changes only
@@ -267,7 +292,7 @@ atlas remove manager batch
 
 A manager that is gone for good leaves its tasks running. Removing it stops them, and the masters
 forget its document, its secret, and how its tasks ended. **This cannot be undone.** For the supervisor that means all
-its services.
+its services. The masters keep its ID, as `removed` in the [`manager` events](#whether-a-manager-is-connected).
 
 It has to be stopped first: a manager that runs would start everything again. If an instance of it is still running
 somewhere, cut off from the cluster, it is refused when it returns. A new one may connect as if it

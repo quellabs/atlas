@@ -135,6 +135,19 @@ void at_line_recovery(at_buf *out, const at_recovery_state *m) {
 }
 
 /**
+ * Tells whether a manager is connected to the leader, away, or removed.
+ * @param out  the buffer
+ * @param m    the manager
+ */
+void at_line_manager(at_buf *out, const at_manager_status *m) {
+    yyjson_mut_doc *doc;
+    yyjson_mut_val *o = at_line_begin("manager", &doc);
+    yyjson_mut_obj_add_str(doc, o, "id", m->id);
+    yyjson_mut_obj_add_str(doc, o, "status", at_manager_status_word(m->status));
+    at_line_end(out, doc);
+}
+
+/**
  * Adds resources. CPUs are a number such as 0.5, and memory is in bytes.
  * @param doc  the JSON
  * @param o    where to add them

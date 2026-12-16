@@ -24,6 +24,8 @@ void at_task_write(struct yyjson_mut_doc *doc, struct yyjson_mut_val *o, const a
 void at_json_port_text(const at_port *p, char out[AT_PORT_TEXT]);
 
 const char *at_node_status_word(int status);
+const char *at_manager_status_word(int status);
+int         at_manager_status_parse(const char *word);
 void        at_json_add_offers(struct yyjson_mut_doc *doc, struct yyjson_mut_val *o, const at_node_info *n);
 
 #endif

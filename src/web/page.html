@@ -38,20 +38,24 @@
 </main>
 
 <main id="page" hidden>
+  <section id="machine">
+    <h2>Overall machine</h2>
+    <div id="whole" class="card whole"></div>
+  </section>
+  <section>
+    <h2>Managers</h2>
+    <div id="managers"></div>
+  </section>
   <section>
     <div class="title">
-      <h2>Services</h2>
+      <h2>Tasks</h2>
       <button id="add" class="main">Add service</button>
     </div>
-    <div id="services" class="list"></div>
-  </section>
-  <section id="others-part" hidden>
-    <h2>Other containers</h2>
-    <div id="others" class="list"></div>
+    <div id="tasks" class="list"></div>
   </section>
   <section>
-    <h2>Machines</h2>
-    <div id="machines" class="list"></div>
+    <h2>Nodes</h2>
+    <div id="nodes" class="list"></div>
   </section>
 </main>
 
@@ -69,7 +73,7 @@
       <label>CPUs <input id="f-cpu" type="number" min="0.001" step="any" placeholder="0.1"></label>
       <label>Memory <input id="f-memory" autocomplete="off" placeholder="64m"></label>
     </div>
-    <label>Ports <small>one on each line, as MACHINE:CONTAINER; add /local to keep it on that machine</small>
+    <label>Ports <small>one on each line, as NODE:CONTAINER; add /local to reach it only from that node</small>
       <textarea id="f-ports" rows="2" spellcheck="false" placeholder="8080:80"></textarea>
     </label>
     <details id="more">

@@ -1,9 +1,24 @@
 # The web page
 
-Every supervisor has a web page. On it you see the services and the machines, change how many copies
-a service has, change its settings, restart it, read its output, add a service or remove one. A
-click on the number of containers of a machine lists them: the copies of services, and others, such
-as those of another manager.
+Every supervisor has a web page. It shows the cluster as what Atlas makes of it, one large
+computer, in four parts, each a closer look at the same cluster:
+
+- **Overall machine**: the CPUs and memory of all workers together, how much of that is used and
+  how much is free, and how many tasks run on how many nodes. Only nodes that are up count, as only
+  they can run tasks. Masters run no tasks and are not nodes, so their machines add nothing,
+  unless a worker runs there too. Volumes and ports are not pooled: a task uses those of its node.
+- **Managers**: every manager that the cluster knows, also without tasks; whether it is connected
+  to the leader, away or removed ([what that means](managers.md#whether-a-manager-is-connected));
+  and how many tasks it runs and how much CPU and memory they use. What people started by hand is
+  a row of its own, `cli`.
+- **Tasks**: what runs, and where. Each service of this supervisor, with its copies and their
+  nodes, also when none runs; then every other running task, with its manager and node.
+- **Nodes**: the machines with a worker, which make up the overall machine: whether each is up,
+  down or lost, its CPUs and memory and how much is used, its volumes and the ports in use. A click
+  on its number of tasks lists them.
+
+Only this supervisor's services can be changed on the page: how many copies a service has, its
+settings; restart it, read its output, add a service or remove one.
 
 ## Opening it
 

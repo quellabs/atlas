@@ -486,6 +486,30 @@ const char *at_node_status_word(int status) {
 }
 
 /**
+ * Names what the leader knows of a manager.
+ * @param status  an at_manager_state
+ * @return        "away", "connected" or "removed"; or "" if it is none
+ */
+const char *at_manager_status_word(int status) {
+    static const char *const names[] = { "away", "connected", "removed" };
+    return status >= AT_MANAGER_AWAY && status <= AT_MANAGER_REMOVED ? names[status] : "";
+}
+
+/**
+ * Reads what the leader knows of a manager.
+ * @param word  "away", "connected" or "removed"; or NULL
+ * @return      the at_manager_state, or -1 if it is none
+ */
+int at_manager_status_parse(const char *word) {
+    for (int status = AT_MANAGER_AWAY; word && status <= AT_MANAGER_REMOVED; status++) {
+        if (strcmp(word, at_manager_status_word(status)) == 0) {
+            return status;
+        }
+    }
+    return -1;
+}
+
+/**
  * Adds the volumes that a node offers, and its ports that are taken.
  * @param doc  the JSON
  * @param o    where to add them

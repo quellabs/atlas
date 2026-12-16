@@ -193,6 +193,12 @@ static void test_inbound_others(void) {
     CHECK(inbound(&line, &type, &msg) && type == AT_MSG_RECOVERY);
     CHECK(at_decode_recovery_state(&arena, msg.data, msg.len, &rec) == AT_OK && rec.generation == 2 && rec.recovering);
 
+    at_manager_status manager, connected = { "names", AT_MANAGER_CONNECTED };
+    line.len = 0;
+    at_line_manager(&line, &connected);
+    CHECK(inbound(&line, &type, &msg) && type == AT_MSG_MANAGER_STATUS);
+    CHECK(at_decode_manager_status(&arena, msg.data, msg.len, &manager) == AT_OK && strcmp(manager.id, "names") == 0 && manager.status == AT_MANAGER_CONNECTED);
+
     line.len = 0;
     at_line_ready(&line);
     CHECK(inbound(&line, &type, &msg) && type == AT_MSG_SYNCED);

@@ -959,6 +959,7 @@ size_t at_cluster_remove_manager(at_cluster *c, const char *id) {
     uint64_t epoch;
     size_t   n = 0;
     at_fence_admit(c->fence, AT_ROLE_MANAGER, id, 0, &epoch);
+    at_fence_set_removed(c->fence, AT_ROLE_MANAGER, id, 1);
     remove_documents(c, id);
 
     /* From the end, as some go. */

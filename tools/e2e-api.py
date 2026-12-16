@@ -70,15 +70,19 @@ def plain(addr):
     conn.getresponse().read()
 
 
-def told_everything(r):
-    """Reads what a stream says the cluster is, nodes and tasks, until it says
-    that this was everything."""
+def told_everything(r, managers=None):
+    """Reads what a stream says the cluster is, nodes, tasks and managers,
+    until it says that this was everything. Whether each manager is connected,
+    away or removed goes into managers, if given."""
     for _ in range(100000):
         line = r.readline()
         if not line:
             return False
-        if json.loads(line) == {"ready": {}}:
+        event = json.loads(line)
+        if event == {"ready": {}}:
             return True
+        if "manager" in event and managers is not None:
+            managers[event["manager"]["id"]] = event["manager"]["status"]
     return False
 
 
@@ -97,7 +101,9 @@ def tls(addr, manager, worker):
     history = sub.get("history", [])
     whole = len(history) == sub.get("generation", -1) + 1 and history[-1:] == [sub.get("instance")]
     print("history:", "whole" if whole else history, len(history))
-    print("ready:", told_everything(r) if r.status == 200 else False)
+    managers = {}
+    print("ready:", told_everything(r, managers) if r.status == 200 else False)
+    print("managers:", " ".join(f"{k}={v}" for k, v in sorted(managers.items())))
 
     print("other-id:", post(addr, ctx, {"subscribe": {"id": "someone-else"}}).status)
     print("call:", post(addr, ctx, {"document": "e2e"}, sub.get("stream", "")).status)

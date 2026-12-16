@@ -652,12 +652,19 @@ static void test_managers(void) {
     CHECK(at_cluster_remove_manager(c, "web") == 2 && !known("done") && !known("lost") && c->ntasks == n - 2);
     CHECK(at_cluster_find_task(c, "web", "a")->stop && at_cluster_find_task(c, "web", "b")->stop && !at_cluster_find_task(c, "other", "a")->stop);
     CHECK(!at_cluster_document(c, "web") && !at_cluster_secret(c, "web") && at_cluster_document(c, "other")->data[0] == 'z');
+    CHECK(at_fence_removed(c->fence, AT_ROLE_MANAGER, "web") && !at_fence_removed(c->fence, AT_ROLE_MANAGER, "other"));
 
     /* An old instance is fenced off; and there is nothing left to see. */
     CHECK(claim1(6, "n1", "c", 1, 1) == AT_CLAIM_FENCED && at_cluster_manager(c, "web", &info) && info.ntasks == 2);
     status("n1", "a", AT_TASK_EXITED);
     status("n2", "b", AT_TASK_EXITED);
     CHECK(!at_cluster_manager(c, "web", &info) && at_cluster_remove_manager(c, "web") == 0 && !known("a"));
+
+    /* It is saved as removed, and is no longer once it is let in again. */
+    const uint8_t removed[2] = { AT_ROLE_MANAGER, 1 }, wrong[2] = { AT_ROLE_MANAGER, 2 };
+    CHECK(at_cluster_load(c, AT_SAVED_EPOCH, "gone", 3, removed, 2) && at_fence_removed(c->fence, AT_ROLE_MANAGER, "gone"));
+    CHECK(!at_cluster_load(c, AT_SAVED_EPOCH, "odd", 3, wrong, 2) && !at_cluster_load(c, AT_SAVED_EPOCH, "odd", 3, removed, 1));
+    CHECK(at_fence_admit(c->fence, AT_ROLE_MANAGER, "web", 0, &epoch) == AT_OK && !at_fence_removed(c->fence, AT_ROLE_MANAGER, "web"));
     keep = 0;
 }
 

@@ -182,6 +182,18 @@ static int read_recovery(yyjson_val *o, at_buf *out) {
     return at_encode_recovery_state(out, &m) == AT_OK;
 }
 
+/**
+ * Reads whether a manager is connected, away or removed.
+ * @param o    the event's object
+ * @param out  set to the message
+ * @return     nonzero if it is valid
+ */
+static int read_manager(yyjson_val *o, at_buf *out) {
+    int               status = at_manager_status_parse(yyjson_get_str(yyjson_obj_get(o, "status")));
+    at_manager_status m      = { text_of(o, "id"), (uint8_t)status };
+    return *m.id && status >= 0 && at_encode_manager_status(out, &m) == AT_OK;
+}
+
 /* ---- answers ---- */
 
 /**
@@ -263,12 +275,13 @@ static int read_text(yyjson_val *root, const char *id, uint16_t *type, at_buf *o
  */
 int at_inbound_event(yyjson_val *root, const char *id, uint16_t *type, at_buf *out) {
     static const event_kind events[] = {
-        { "node",     AT_MSG_NODE,         read_node     },
-        { "task",     AT_MSG_TASK,         read_task     },
-        { "recovery", AT_MSG_RECOVERY,     read_recovery },
-        { "claim",    AT_MSG_CLAIM_RESULT, read_claim    },
-        { "log",      AT_MSG_LOG,          read_log      },
-        { "ready",    AT_MSG_SYNCED,       read_ready    },
+        { "node",     AT_MSG_NODE,           read_node     },
+        { "task",     AT_MSG_TASK,           read_task     },
+        { "manager",  AT_MSG_MANAGER_STATUS, read_manager  },
+        { "recovery", AT_MSG_RECOVERY,       read_recovery },
+        { "claim",    AT_MSG_CLAIM_RESULT,   read_claim    },
+        { "log",      AT_MSG_LOG,            read_log      },
+        { "ready",    AT_MSG_SYNCED,         read_ready    },
     };
 
     for (size_t i = 0; i < sizeof events / sizeof *events; i++) {

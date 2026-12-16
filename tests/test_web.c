@@ -144,6 +144,19 @@ static void test_state(void) {
     at_view           view = { 0 };
     at_services       services;
     CHECK(at_services_parse(&services, text, sizeof text - 1, error, sizeof error));
+
+    /* A manager that the master says is away; then that it is connected. */
+    at_buf            b       = { 0 };
+    at_manager_status manager = { "names", AT_MANAGER_AWAY };
+    for (int i = 0; i < 2; i++, manager.status = AT_MANAGER_CONNECTED) {
+        b.len = 0;
+        CHECK(at_encode_manager_status(&b, &manager) == AT_OK);
+        at_frame f = { AT_MSG_MANAGER_STATUS, 0, 0, b.data, b.len };
+        CHECK(at_view_got_manager(&view, &f));
+    }
+    at_buf_free(&b);
+    CHECK(view.nmanagers == 1);
+
     at_web_state s    = { "c", "services", &view, &services, text, sizeof text - 1, 1, NULL };
     char        *json = at_web_state_json(&s, &len);
     yyjson_doc  *doc  = yyjson_read(json, len, 0);
@@ -151,12 +164,16 @@ static void test_state(void) {
     CHECK(strcmp(yyjson_get_str(yyjson_ptr_get(root, "/services/0/image")), "<b>") == 0);
     CHECK(strcmp(yyjson_get_str(yyjson_ptr_get(root, "/description/a/image")), "<b>") == 0);
     CHECK(yyjson_get_uint(yyjson_ptr_get(root, "/services/0/count")) == 1);
+    CHECK(strcmp(yyjson_get_str(yyjson_obj_get(root, "id")), "services") == 0);
+    CHECK(strcmp(yyjson_get_str(yyjson_ptr_get(root, "/managers/0/id")), "names") == 0);
+    CHECK(strcmp(yyjson_get_str(yyjson_ptr_get(root, "/managers/0/status")), "connected") == 0);
     at_web_base(text, sizeof text - 1, x);
     at_web_base(text, sizeof text - 2, y);
     CHECK(strcmp(yyjson_get_str(yyjson_obj_get(root, "base")), x) == 0 && strcmp(x, y) != 0);
     yyjson_doc_free(doc);
     free(json);
     at_services_free(&services);
+    at_view_clear(&view);
 }
 
 /* ---- the web server ---- */

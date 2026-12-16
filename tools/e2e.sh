@@ -166,6 +166,7 @@ check "a manager subscribes, as its certificate says" grep -q "^subscribe: 200 a
 check "it is told no list of masters" grep -q "^masters: none" api.out
 check "but the instances that the cluster has been, up to this one" grep -q "^history: whole 1" api.out
 check "and then that it has been told everything" grep -q "^ready: True" api.out
+check "including which managers are connected, itself too" grep -q "^managers: apitest=connected$" api.out
 check "it cannot say that it is another" grep -q "^other-id: 403" api.out
 check "a call names its stream" grep -q "^call: 202" api.out
 check "a worker's certificate does not make a manager" grep -q "^worker: 403" api.out
@@ -742,7 +743,7 @@ check "for the services too" within 1 " 401" web $page/services.json
 check "a wrong one does not work" within 1 " 403" login "the wrong password"
 check "the right one does" within 1 " 200" login "the first password"
 check "the page shows the services" within 1 '"name":"web".*"running":2' web $page/api/state
-check "and the machines" within 1 '"name":"e2e-2","status":"up"' web $page/api/state
+check "and the nodes" within 1 '"name":"e2e-2","status":"up"' web $page/api/state
 check "another site cannot use it" within 1 " 403" web -H 'Origin: https://example.org' -d '{"name":"web"}' $page/api/restart
 check "in no way" within 1 "403" curl -sk -b jar -w '%{http_code}' -d '{"name":"web"}' $page/api/restart
 check "a service can be added there" within 1 " 200" change paged true "$paged"

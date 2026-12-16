@@ -1188,6 +1188,16 @@ static void x_manager(codec *x, at_manager_info *m) {
 }
 
 /**
+ * Encodes or decodes MANAGER_STATUS.
+ * @param x  the codec
+ * @param m  the message
+ */
+static void x_manager_status(codec *x, at_manager_status *m) {
+    x_id(x, &m->id);
+    x_enum(x, &m->status, AT_MANAGER_AWAY, AT_MANAGER_REMOVED);
+}
+
+/**
  * Encodes or decodes a list of managers.
  * @param x  the codec
  * @param m  the message
@@ -1306,6 +1316,7 @@ DEFINE_MESSAGE(recovered)
 DEFINE_MESSAGE(piece)
 DEFINE_MESSAGE(server_list)
 DEFINE_MESSAGE(manager_list)
+DEFINE_MESSAGE(manager_status)
 DEFINE_MESSAGE(block)
 DEFINE_MESSAGE(block_set)
 DEFINE_MESSAGE(block_list)

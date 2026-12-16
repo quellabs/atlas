@@ -74,6 +74,14 @@ static void test_telling(void) {
     recovery.recovering = 0;
     at_line_recovery(&out, &recovery);
     CHECK(told("{\"recovery\":{\"generation\":2,\"state\":\"done\"}}\n"));
+
+    /* Whether a manager is connected to the leader, away or removed. */
+    at_manager_status manager = { "names", AT_MANAGER_AWAY };
+    at_line_manager(&out, &manager);
+    CHECK(told("{\"manager\":{\"id\":\"names\",\"status\":\"away\"}}\n"));
+    manager.status = AT_MANAGER_REMOVED;
+    at_line_manager(&out, &manager);
+    CHECK(told("{\"manager\":{\"id\":\"names\",\"status\":\"removed\"}}\n"));
 }
 
 static void test_telling_text(void) {
