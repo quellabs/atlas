@@ -83,7 +83,14 @@ else()
   message(WARNING "clang or Python not found: skipping clang's analyser")
 endif()
 
-find_program(JSCPD NAMES jscpd.cmd jscpd)
+# npm puts jscpd.cmd next to jscpd on Windows, where only the first runs. On
+# other systems it is jscpd alone: WSL, which also sees Windows' folders,
+# would otherwise find the .cmd, which it cannot run.
+if(WIN32)
+  find_program(JSCPD NAMES jscpd.cmd jscpd)
+else()
+  find_program(JSCPD NAMES jscpd)
+endif()
 if(JSCPD)
   atlas_check(jscpd "${CMAKE_SOURCE_DIR}/.jscpd.json;${CMAKE_SOURCE_DIR}/.jscpd-baseline.json"
     ${JSCPD} --config .jscpd.json)
