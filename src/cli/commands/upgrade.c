@@ -26,6 +26,7 @@ typedef struct {
     char    id[AT_ID_MAX + 1];
     char    process[AT_ID_MAX + 1]; /* of a manager; or "" */
     int     behind;
+    int     done; /* it has been up to date */
 } seen;
 
 static seen  *servers;
@@ -162,14 +163,27 @@ static seen *remember(const at_server_info *s) {
  */
 static void note(const at_server_info *s) {
     seen *known = remember(s);
-    if (s->state == AT_SERVER_WAITS || s->state == AT_SERVER_BUSY) {
+
+    /* The leader calls a server that has the new program busy until it does
+     * its work (upgrade/rollout.c), also when it has only connected again,
+     * as to a new leader: that is no new upgrade. One that waits has another
+     * program again. */
+    if (s->state == AT_SERVER_WAITS || (s->state == AT_SERVER_BUSY && !known->done)) {
         known->behind = 1;
-    } else if (s->state == AT_SERVER_DONE && known->behind) {
-        known->behind = 0;
-        quiet         = 0;
-        printf("Upgraded %s %s%s%s.\n", role_name(s->role), s->id, *s->process ? ", process " : "", s->process);
-        fflush(stdout);
+        return;
     }
+    if (s->state != AT_SERVER_DONE) {
+        return;
+    }
+
+    known->done = 1;
+    if (!known->behind) {
+        return;
+    }
+    known->behind = 0;
+    quiet         = 0;
+    printf("Upgraded %s %s%s%s.\n", role_name(s->role), s->id, *s->process ? ", process " : "", s->process);
+    fflush(stdout);
 }
 
 /**
