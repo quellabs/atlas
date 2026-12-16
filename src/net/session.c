@@ -584,6 +584,7 @@ struct at_client {
     char               redirect[ADDR_MAX + 1]; /* "" = none */
     char               other[ADDR_MAX + 1];    /* where the instance is that we wait for, or "" */
     char               addr[ADDR_MAX + 1];     /* of the master last tried */
+    char               api[ADDR_MAX + 1];      /* where managers reach the master we are connected to, or "" */
     int                version;                /* of the language to speak */
     int                older;                  /* try that same master again, in an older one */
     int                state;                  /* what the master's WELCOME said about that */
@@ -814,6 +815,50 @@ static void start_session(at_client *c, const at_welcome *m) {
 }
 
 /**
+ * Finds a master in a list of masters by its ID.
+ * @param list  the masters
+ * @param n     how many
+ * @param id    the ID
+ * @return      where managers reach it, or NULL if it is not there or has no such address
+ */
+static const char *api_of(const at_master *list, uint32_t n, const char *id) {
+    for (uint32_t i = 0; i < n; i++) {
+        if (!list[i].id || strcmp(list[i].id, id) != 0) {
+            continue;
+        }
+        return list[i].api && *list[i].api ? list[i].api : NULL;
+    }
+    return NULL;
+}
+
+/**
+ * Notes where managers reach the master that we are connected to, and says
+ * so if that is new, or if asked. That master is found in the list that it
+ * sent by the ID in its certificate, not by the address that we dialed, which
+ * may be another name for it. If it is not there, nothing is said: the next
+ * list may have it.
+ * @param c       the client
+ * @param list    the masters
+ * @param n       how many
+ * @param always  say it even if it is the same
+ */
+static void note_api(at_client *c, const at_master *list, uint32_t n, int always) {
+    const char *id  = c->h.on_master && c->conn ? at_conn_peer_id(c->conn) : NULL; /* NULL without TLS */
+    const char *api = id ? api_of(list, n, id) : NULL;
+    if (id && !api) {
+        at_log("master %s is not in the list of masters that it sent, or has no API address there", id);
+    }
+    if (!api || (!always && strcmp(api, c->api) == 0)) {
+        return;
+    }
+
+    snprintf(c->api, sizeof c->api, "%s", api);
+    if (c->h.on_master) {
+        c->h.on_master(c, c->api, c->ctx);
+    }
+}
+
+/**
  * Handles WELCOME.
  * @param c  the client
  * @param f  the frame
@@ -824,6 +869,7 @@ static int handle_welcome(at_client *c, const at_frame *f) {
     at_welcome m;
     int        ok = at_decode_welcome(&arena, f->data, f->len, &m) == AT_OK && accept_instance(c, &m);
     if (ok) {
+        note_api(c, m.masters, m.nmasters, 1);
         start_session(c, &m);
     }
     at_arena_free(&arena);
@@ -842,6 +888,7 @@ static int handle_new_list(at_client *c, const at_frame *f) {
     int            ok = at_decode_master_list(&arena, f->data, f->len, &m) == AT_OK;
     if (ok) {
         learn_masters(c, m.masters, m.nmasters);
+        note_api(c, m.masters, m.nmasters, 0);
     }
     at_arena_free(&arena);
     return ok;

@@ -138,7 +138,7 @@ static void on_timeout(uv_timer_t *t) {
  * @return      0, or 2 if they are wrong
  */
 int main(int argc, char **argv) {
-    static const at_client_handlers handlers = { on_ready, on_message, on_down, on_fatal };
+    static const at_client_handlers handlers = { on_ready, on_message, on_down, on_fatal, NULL };
     if (argc != 9 || (strcmp(argv[3], "admin") != 0 && strcmp(argv[3], "manager") != 0) || (strcmp(argv[5], "claim") != 0 && strcmp(argv[5], "execute") != 0)) {
         fprintf(stderr, "usage: e2e-session ADDR TLS admin|manager ID claim|execute NODE IMAGE TASK\n");
         return 2;

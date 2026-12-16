@@ -292,7 +292,7 @@ static void on_fatal(at_client *c, int code, const char *message, void *ctx) {
  * Starts the session with the masters of the chosen cluster.
  */
 static void start(void) {
-    static const at_client_handlers handlers = { on_ready, on_message, on_down, on_fatal };
+    static const at_client_handlers handlers = { on_ready, on_message, on_down, on_fatal, NULL };
     size_t                          n;
     const char *const              *masters = at_connect_masters(&n);
     char                            id[32];

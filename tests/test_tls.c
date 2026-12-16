@@ -178,30 +178,45 @@ static at_net *make_net(const char *dir) {
     return net;
 }
 
-/* Lets a client connect to a server, both with the certificates in a directory,
- * or NULL. They have networks of their own, which take turns. */
-static void try_connect(const char *server_dir, const char *client_dir, uint8_t role, const char *id) {
+static at_server *pair_server; /* of the test that runs */
+static at_client *pair_client;
+
+/* Starts a server and a client, with the certificates in a directory each, or
+ * NULL. They have networks of their own, which take turns. */
+static void open_pair(const char *server_dir, const char *client_dir, uint8_t role, const char *id, const at_client_handlers *ch) {
     static const at_server_handlers sh        = { on_hello, on_peer_message, on_peer_close };
-    static const at_client_handlers ch        = { on_ready, on_message, on_down, on_fatal };
     static const char *const        masters[] = { ADDR };
     memset(&seen, 0, sizeof seen);
-    server_net               = make_net(server_dir);
-    client_net               = make_net(client_dir);
-    at_server        *server = at_server_start(server_net, ADDR, &sh, NULL);
-    at_client_options o      = { .masters = masters, .nmasters = 1, .id = id, .role = role };
-    at_client        *client = at_client_start(client_net, &o, &ch, NULL);
-    CHECK(server && client);
+    server_net          = make_net(server_dir);
+    client_net          = make_net(client_dir);
+    pair_server         = at_server_start(server_net, ADDR, &sh, NULL);
+    at_client_options o = { .masters = masters, .nmasters = 1, .id = id, .role = role };
+    pair_client         = at_client_start(client_net, &o, ch, NULL);
+    CHECK(pair_server && pair_client);
+}
 
-    for (int i = 0; i < 400 && seen.received < 20 && !seen.fatal; i++) {
-        uv_run(at_net_loop(server_net), UV_RUN_NOWAIT);
-        uv_run(at_net_loop(client_net), UV_RUN_NOWAIT);
-        uv_sleep(1);
-    }
-    at_client_stop(client);
+static void turn(void) {
+    uv_run(at_net_loop(server_net), UV_RUN_NOWAIT);
+    uv_run(at_net_loop(client_net), UV_RUN_NOWAIT);
+    uv_sleep(1);
+}
+
+static void close_pair(void) {
+    at_client_stop(pair_client);
     at_net_destroy(client_net);
     at_net_destroy(server_net);
-    at_client_free(client);
-    at_server_free(server);
+    at_client_free(pair_client);
+    at_server_free(pair_server);
+}
+
+/* Lets a client connect to a server. */
+static void try_connect(const char *server_dir, const char *client_dir, uint8_t role, const char *id) {
+    static const at_client_handlers ch = { on_ready, on_message, on_down, on_fatal, NULL };
+    open_pair(server_dir, client_dir, role, id, &ch);
+    for (int i = 0; i < 400 && seen.received < 20 && !seen.fatal; i++) {
+        turn();
+    }
+    close_pair();
 }
 
 static int connects(const char *server_dir, const char *client_dir, uint8_t role, const char *id) {
@@ -342,11 +357,87 @@ static void test_signatures(void) {
     at_net_destroy(other);
 }
 
+/* ---- where the master that a worker is connected to is reached ---- */
+
+static char named[64]; /* what on_master said last */
+static int  nnamed, ready_when_named;
+
+static void on_named(at_client *c, const char *api, void *ctx) {
+    (void)c;
+    (void)ctx;
+    snprintf(named, sizeof named, "%s", api);
+    nnamed++;
+    ready_when_named = seen.ready;
+}
+
+static void on_ready_quiet(at_client *c, void *ctx) {
+    (void)c;
+    (void)ctx;
+    seen.ready++;
+}
+
+/* A worker connects to the master m1 of tls-master, which sends one list of
+ * masters, and once the worker is ready perhaps another. */
+static void run_named(const at_master *first, uint32_t nfirst, const at_master *later, uint32_t nlater) {
+    static const at_client_handlers ch = { on_ready_quiet, on_message, on_down, on_fatal, on_named };
+    nnamed = ready_when_named = 0;
+    named[0]                  = 0;
+    open_pair("tls-master", "tls-worker", AT_ROLE_WORKER, "node-1", &ch);
+    at_server_set_masters(pair_server, first, nfirst); /* before the client's hello: it is not on the loop yet */
+
+    for (int i = 0, sent = 0; i < 300; i++) {
+        if (seen.ready && later && !sent++) {
+            at_server_set_masters(pair_server, later, nlater);
+        }
+        turn();
+    }
+    close_pair();
+}
+
+static void test_named(void) {
+    /* The master is found by the ID in its certificate, though the list has
+     * another address for it than the one that was dialed; before the session
+     * is ready. */
+    at_master other_name[] = {
+        { "m1", "master.example.com:7400", "10.0.0.2:7401", 1, 0 }
+    };
+    run_named(other_name, 1, NULL, 0);
+    CHECK(nnamed == 1 && !strcmp(named, "10.0.0.2:7401") && ready_when_named == 0);
+
+    /* Another master at the address that was dialed is not taken for it. */
+    at_master stranger[] = {
+        { "m9", ADDR, "10.0.0.9:7401", 1, 0 }
+    };
+    run_named(stranger, 1, NULL, 0);
+    CHECK(seen.ready == 1 && nnamed == 0);
+
+    /* It is named once a list has it. */
+    at_master both[] = {
+        stranger[0], { "m1", ADDR, "10.0.0.1:7401", 1, 0 }
+    };
+    run_named(stranger, 1, both, 2);
+    CHECK(nnamed == 1 && !strcmp(named, "10.0.0.1:7401"));
+
+    /* And again when its address changes, not when another master's does. */
+    at_master moved[] = {
+        { "m1", ADDR, "10.0.0.5:7401", 1, 0 }
+    };
+    run_named(both, 2, moved, 1);
+    CHECK(nnamed == 2 && !strcmp(named, "10.0.0.5:7401"));
+    at_master others[] = {
+        { "m1", ADDR, "10.0.0.1:7401", 1, 0 },
+        { "m9", ADDR, "10.0.0.8:7401", 1, 0 }
+    };
+    run_named(both, 2, others, 2);
+    CHECK(nnamed == 1);
+}
+
 int main(void) {
     clean_up();
     test_certificates();
     test_master_name();
     test_roles();
+    test_named();
     test_refused();
     test_signatures();
     test_passed_on();

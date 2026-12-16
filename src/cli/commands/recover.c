@@ -532,7 +532,7 @@ static const char *parse(int argc, char **argv) {
  * @param tls_dir   our certificates
  */
 static void run(const char *const *masters, size_t nmasters, const char *tls_dir) {
-    static const at_client_handlers handlers = { on_ready, on_message, on_down, on_fatal };
+    static const at_client_handlers handlers = { on_ready, on_message, on_down, on_fatal, NULL };
     char                            id[32];
     net = at_open_net(tls_dir);
     snprintf(id, sizeof id, "cli-%016llx", (unsigned long long)at_random64());

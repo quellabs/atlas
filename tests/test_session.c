@@ -140,7 +140,7 @@ static void on_fatal(at_client *c, int code, const char *message, void *ctx) {
     x->fatal = code;
 }
 
-static const at_client_handlers client_handlers = { on_ready, on_message, on_down, on_fatal };
+static const at_client_handlers client_handlers = { on_ready, on_message, on_down, on_fatal, NULL };
 
 static int         standby;       /* of clients that start now */
 static const char *instance_file; /* of clients that start now */
@@ -503,6 +503,33 @@ static void test_instances(void) {
     remove("session-instance.json");
 }
 
+/* ---- where the master that we are connected to is reached ---- */
+
+static int nmasters_api;
+
+static void on_master(at_client *c, const char *api, void *ctx) {
+    (void)c;
+    (void)api;
+    (void)ctx;
+    nmasters_api++;
+}
+
+static const at_client_handlers api_handlers = { on_ready, on_message, on_down, on_fatal, on_master };
+
+/* Without TLS no master says who it is, so none is named, also when the list
+ * has the address that was dialed (test_tls.c has the rest). */
+static void test_master_api(void) {
+    static const char *const masters[] = { ADDR };
+    at_client_options        o         = { .masters = masters, .nmasters = 1, .id = "node-1", .role = AT_ROLE_WORKER };
+    setup();
+    nmasters_api = 0;
+    at_server_set_masters(server, &(at_master){ "m1", ADDR, "10.0.0.1:7401", 1, 0 }, 1);
+    a.client = at_client_start(net, &o, &api_handlers, &a);
+    CHECK(a.client);
+    finish(300);
+    CHECK(before_a.ready == 1 && nmasters_api == 0);
+}
+
 int main(void) {
     test_options();
     test_claim();
@@ -518,6 +545,7 @@ int main(void) {
     test_bad_handshakes();
     test_old_master();
     test_instances();
+    test_master_api();
     puts("test_session ok");
     return 0;
 }

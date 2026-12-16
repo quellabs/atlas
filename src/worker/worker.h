@@ -10,6 +10,7 @@
 #define AT_POLL_MS       2000           /* how often containers are compared with what Docker has */
 #define AT_DNS_MAX       3              /* programs use no more (resolv.conf(5)) */
 #define AT_LOOKUP_VOLUME "atlas.lookup" /* the certificate for lookups, for containers (docs/lookup.md) */
+#define AT_LOOKUP_MASTER "master"       /* the file in it that says where a master is reached */
 
 /* What this node is and offers, as the options and Docker say. */
 typedef struct {
