@@ -4,6 +4,11 @@ Atlas runs Docker containers on a small group of servers, as if they were one co
 should run; Atlas picks a server with room, starts it there, and keeps it running when containers or
 servers fail.
 
+Its design comes from [Mesos and Omega](#where-the-ideas-come-from). As in Mesos, the master only
+guards the cluster's resources, and separate programs, *managers*, decide what runs. As in Omega,
+every manager sees the whole cluster and claims what it needs; the master checks each claim, and the
+first valid one wins.
+
 It is one program, written in C. Nothing runs next to it: no database, no etcd or ZooKeeper, and no
 agent other than its own. Containers keep running when any part of Atlas stops.
 
@@ -45,6 +50,11 @@ subscribes to the cluster, sees all servers and what they have left, and claims 
 task. The master checks every claim, so no server is overfilled and no port is used twice, whatever
 a manager gets wrong. A complete one is [examples/batch.py](examples/batch.py).
 
+**Finding each other.** Containers use the network of their server: a service's port is a port of the
+machine it runs on, a resource like CPU and memory, which the master gives to one task only. A program
+[asks the masters](docs/lookup.md) where another service runs, and gets the addresses and ports of
+its healthy copies.
+
 **Keeping running.** Three masters agree through Raft, so one may fail. A spare supervisor takes over
 from the first. If most masters are lost for good, the cluster can be [recovered](docs/recovery.md)
 from the workers, which know what runs.
@@ -61,9 +71,8 @@ put back there, and the upgrade stops.
 Atlas is for a handful of servers, run by people who trust each other. It has no quotas, priorities
 or fair division between teams, and one kind of admin, who may do everything.
 
-Not yet: containers reach each other through the servers' ports, with no network of their own, no
-DNS name for a service (a program [asks the masters](docs/lookup.md) where it runs), and no load balancer; an update has a short gap per copy, as the new one starts after the old one has ended;
-and secrets in environment variables can be read by every admin. [The guide](docs/guide.md#what-it-does-not-do-yet)
+An update has a short gap per copy, as the new one starts after the old one has ended, and secrets in
+environment variables can be read by every admin. [The guide](docs/guide.md#what-it-does-not-do-yet)
 has the full list.
 
 Atlas is in development, before 1.0. Until then, commands, file formats and the manager API may still

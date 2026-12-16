@@ -327,7 +327,10 @@ The cluster stores the description; the file itself is no longer needed.
   `atlas status` says why. A service can also be kept to particular machines with `"nodes"`, such as
   the one with the large disk or a licence ([services.md](services.md#on-particular-nodes)).
 
-**Reaching a service from another one.** A program can ask the masters where a service runs:
+**Reaching a service from another one.** Containers use the network of their server: a service's
+port is a port of the machine it runs on, which the master gives to one task only. Traffic between
+services goes over the servers' network as the programs send it, so use TLS in the programs where it
+needs protecting. A program can ask the masters where a service runs:
 `GET /api/v1/lookup/db` answers the addresses and ports of its copies. The container mounts
 `atlas.lookup`, which has the certificate for it; [lookup.md](lookup.md) shows how. A program that
 cannot ask needs the address itself: keep the service to one machine and give the others that
@@ -518,9 +521,6 @@ master lead the machines and containers that are left: see [recovery.md](recover
 
 - **Following output as it is written.** `atlas logs` shows what there is, and is done.
 - **Updating without a gap**, by starting the new copy first.
-- **Finding services by DNS.** Containers reach each other at the ports of the machines, which is not
-  encrypted. A program can [ask the masters](lookup.md) where a service runs, but there is no DNS
-  name for it, and no load balancer.
 - **Amazon's registry.** Its passwords work for twelve hours, so private images there take a new login
   for every download after that. Other [private images](#private-images) are no trouble.
 - **Keeping secrets.** Environment variables can be read by every admin and are in the journals. Use
