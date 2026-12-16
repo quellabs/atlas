@@ -363,33 +363,6 @@ The command lasts as long as the task and returns its exit code. What you start 
 `atlas execute` is not restarted when it ends. It has 0.1 CPU and 64 MB, and no volumes or ports: a
 task that needs those is run by a [manager](managers.md).
 
-### Names
-
-Containers can find a service by its name, wherever it runs:
-
-```jsonc
-"db":  { "image": "postgres:17", "ports": ["5432:5432"] },
-"web": { "image": "my-app", "env": { "DATABASE_URL": "postgres://db.services.atlas:5432/app" } }
-```
-
-This takes a manager for names, on two machines whose addresses stay the same. Make a folder for
-each, copy it there, and start it:
-
-```
-atlas manager names --create-config names-1 10.0.0.1 --forward 1.1.1.1
-atlas manager names --create-config names-2 10.0.0.2 --forward 1.1.1.1
-```
-
-`--forward` is the DNS server that knows all other names. Then add this to the `config.json` of every
-worker, and restart it. It counts for containers that are started after that:
-
-```json
-"dns": ["10.0.0.1", "10.0.0.2"]
-```
-
-**From then on these containers depend on it for every name**, also those on the internet. That is why
-there should be two. [names.md](names.md) says what happens if one fails.
-
 ## The web page
 
 You can also see the cluster in a browser, and change the services there. Open the address of any
@@ -491,7 +464,7 @@ atlas upgrade ./atlas-new
 at a time. Containers keep running. If the new program does not work on a server, that server goes
 back to the old one within a minute, and the upgrade stops there.
 
-This covers the masters, the workers, the supervisors and the names managers. A manager of your own
+This covers the masters, the workers and the supervisors. A manager of your own
 is not upgraded: you do that yourself, when you choose. It keeps working with old and new masters.
 
 A server that is switched off is upgraded when it is back. `atlas upgrade` without a file shows
@@ -528,8 +501,9 @@ master lead the machines and containers that are left: see [recovery.md](recover
 
 - **Following output as it is written.** `atlas logs` shows what there is, and is done.
 - **Updating without a gap**, by starting the new copy first.
-- **Networks of its own.** Containers reach each other at [ports of the machines](#names), which is not
-  encrypted. There is no load balancer.
+- **Finding services.** Containers reach each other at the ports of the machines, which is not
+  encrypted. Atlas does not look a service up by name, and has no load balancer. A
+  [manager](managers.md) sees where every task runs, and at which ports, so a program of your own can.
 - **Amazon's registry.** Its passwords work for twelve hours, so private images there take a new login
   for every download after that. Other [private images](#private-images) are no trouble.
 - **Keeping secrets.** Environment variables can be read by every admin and are in the journals. Use

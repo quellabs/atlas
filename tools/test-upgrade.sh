@@ -7,9 +7,7 @@
 # Touches only containers labelled atlas.cluster=atlas-upgrade.
 #
 # Not covered: programs that do not work are shell scripts, which Windows does
-# not run, so that part runs on Linux only. No names manager is upgraded here:
-# it registers and is upgraded by the same code as the supervisor
-# (manager/client/start.c and upgrades.c), but no test upgrades one itself.
+# not run, so that part runs on Linux only.
 set -u
 new=$(realpath "$1") next=$(realpath "$2")
 cli=$new

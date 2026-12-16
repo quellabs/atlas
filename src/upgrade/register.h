@@ -1,4 +1,4 @@
-/* What a supervisor or names manager and the leading master tell each other
+/* What a supervisor and the leading master tell each other
  * so that the process is upgraded (docs/upgrade.md): JSON, on a path of the
  * masters' API of its own, which is not part of the manager API. Nothing here
  * does input or output.

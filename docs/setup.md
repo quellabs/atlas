@@ -207,9 +207,9 @@ worker, or outside the cluster.
 That is all a manager knows of the masters. It keeps no list of them, and is not told one: the
 leader's address comes with each redirect.
 
-The supervisor and the names manager take that address as `--master ADDR`, or as `"master"` in their
-folder's `config.json`. Without it they use `127.0.0.1:7401`: a master on the same machine. Their folder
-gets an address only when one is given:
+The supervisor takes that address as `--master ADDR`, or as `"master"` in its folder's
+`config.json`. Without it it uses `127.0.0.1:7401`: a master on the same machine. Its folder gets an
+address only when one is given:
 
 ```
 atlas manager supervisor --create-config services --master 10.0.0.1:7401
@@ -302,7 +302,7 @@ the certificate of one that may come back: blocks last through a recovery.
 
 Start the new master at an address that the parts know, if you can: then no address has to change. At a
 new address, run `atlas connect NEW prod`, and put the new address in the `masters` of each part's folder, or
-in the `master` of the supervisor and the names manager. The
+in the `master` of the supervisor. The
 instance is checked as always: a new address lets no master skip that. The parts and the `atlas`
 command accept the new instance by themselves, as the CA signed that it follows theirs; see
 [recovery](recovery.md). Only a part that belongs to an instance off that chain refuses it, and has to

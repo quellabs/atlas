@@ -164,11 +164,6 @@ add_executable(atlas
   src/master/state/apply.c
   src/master/state/record.c
   src/master/state/replica.c
-  src/names/access.c
-  src/names/dns.c
-  src/names/main.c
-  src/names/names.c
-  src/names/server.c
   src/services/edit.c
   src/services/main.c
   src/services/plan.c
@@ -190,7 +185,7 @@ target_link_libraries(atlas PRIVATE atlas_net llhttp_static yyjson)
 target_compile_options(atlas PRIVATE -Wall -Wextra -Wshadow)
 
 enable_testing()
-foreach(name test_block test_census test_client test_cluster test_config test_container test_execute test_frame test_instance test_journal test_logins test_manager test_msg test_names test_label test_raft test_register test_services test_session test_settings test_tls test_transport test_web)
+foreach(name test_block test_census test_client test_cluster test_config test_container test_execute test_frame test_instance test_journal test_logins test_manager test_msg test_label test_raft test_register test_services test_session test_settings test_tls test_transport test_web)
   add_executable(${name} tests/${name}.c)
   target_include_directories(${name} PRIVATE src)
   target_link_libraries(${name} PRIVATE atlas_net)
@@ -210,7 +205,6 @@ target_sources(test_manager PRIVATE src/core/json.c src/manager/lines.c)
 target_sources(test_register PRIVATE src/core/json.c src/manager/lines.c src/upgrade/register.c)
 target_link_libraries(test_register PRIVATE yyjson)
 target_link_libraries(test_manager PRIVATE yyjson)
-target_sources(test_names PRIVATE src/names/access.c src/names/dns.c src/names/names.c src/names/server.c)
 target_sources(test_label PRIVATE src/worker/docker/label.c)
 target_sources(test_container PRIVATE src/worker/docker/container.c)
 target_sources(test_execute PRIVATE src/cli/commands/execution.c)

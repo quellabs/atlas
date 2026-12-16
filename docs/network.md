@@ -68,7 +68,7 @@ Reasons for REJECT:
 
 The roles are worker, admin (the `atlas` command) and master. A manager does not use sessions: it
 uses the master's [API](managers.md), and a session with the role manager is refused. A supervisor
-or names manager is not upgraded over a session either, but on a path of the API of its own
+is not upgraded over a session either, but on a path of the API of its own
 ([upgrade.md](upgrade.md#who-is-upgraded)).
 
 HELLO does not name the cluster. With certificates, both ends have the same CA, which names it:

@@ -1,6 +1,6 @@
 /* Being upgraded: a part of Atlas that is connected to the leader replaces its
  * own program when the leader says so. A master or worker hears that on its
- * session; a supervisor or names manager on its registration with the leader
+ * session; a supervisor on its registration with the leader
  * (manager/client/upgrades.h). */
 #ifndef ATLAS_UPDATER_H
 #define ATLAS_UPDATER_H

@@ -79,13 +79,11 @@ static int leave(const char *part, int manager) {
 }
 
 /**
- * Explains what atlas manager does, other than starting the supervisor or
- * names.
+ * Explains what atlas manager does, other than starting the supervisor.
  * @return  the exit status
  */
 static int manager_usage(void) {
     printf("usage: atlas manager supervisor ...   keeps the services running\n"
-           "       atlas manager names ...        lets services find each other by name\n"
            "       atlas manager --create-config NAME [--master ADDR]\n"
            "\n");
 
@@ -98,7 +96,7 @@ static int manager_usage(void) {
 }
 
 /**
- * Handles atlas manager with something else than the supervisor or names:
+ * Handles atlas manager with something else than the supervisor:
  * making a folder for a manager of one's own, or explaining that.
  * @param argc  number of arguments
  * @param argv  "manager", and the rest
@@ -111,7 +109,7 @@ static int run_manager(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "--help") == 0) {
         return manager_usage();
     }
-    at_misuse("atlas manager --help", "which manager? Atlas has atlas manager supervisor and atlas manager names. A manager of your own runs by itself, with a folder from atlas manager --create-config NAME");
+    at_misuse("atlas manager --help", "which manager? Atlas has atlas manager supervisor. A manager of your own runs by itself, with a folder from atlas manager --create-config NAME");
 }
 
 /**
@@ -150,17 +148,16 @@ int at_parts_run(int argc, char **argv) {
         { "master",     at_master_main,     0 },
         { "worker",     at_worker_main,     0 },
         { "supervisor", at_supervisor_main, 1 },
-        { "names",      at_names_main,      1 },
         { "dev",        at_dev_main,        0 },
     };
 
-    /* A manager's name follows: the supervisor or names. */
+    /* A manager's name follows: the supervisor's. */
     int manager = argc > 1 && strcmp(argv[1], "manager") == 0;
     if (manager) {
         argc--;
         argv++;
     }
-    if (manager && (argc < 2 || (strcmp(argv[1], "supervisor") != 0 && strcmp(argv[1], "names") != 0))) {
+    if (manager && (argc < 2 || strcmp(argv[1], "supervisor") != 0)) {
         return run_manager(argc, argv);
     }
 

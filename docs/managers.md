@@ -53,8 +53,8 @@ folders of the other parts it takes the CA's key, so the admin makes it (see [se
 | `master` | One master's API address, where the manager enters the cluster; without it, `127.0.0.1:7401` |
 
 The manager reads this file itself. Atlas does not start or watch it: start it as you start any
-program, with systemd, in a container, or by hand. The supervisor and the names manager read the same
-keys from their own folders. A manager should skip keys that it does not know.
+program, with systemd, in a container, or by hand. The supervisor reads the same keys from its own
+folder. A manager should skip keys that it does not know.
 
 ## Connecting
 
@@ -128,7 +128,7 @@ is one.
 | `{"subscribed": {...}}` | The first. Everything follows, also after subscribing again |
 | `{"node": {...}}` | A node, as it is now |
 | `{"task": {...}}` | A task, as it is now; also those of other managers |
-| `{"manager": {"id": "names", "status": "connected"}}` | Every manager that the cluster knows, this one too, and what the leader knows of it: `connected`, `away` or `removed`. It comes before `ready`, and again whenever one connects, disconnects or is removed. See [whether a manager is connected](#whether-a-manager-is-connected) |
+| `{"manager": {"id": "batch", "status": "connected"}}` | Every manager that the cluster knows, this one too, and what the leader knows of it: `connected`, `away` or `removed`. It comes before `ready`, and again whenever one connects, disconnects or is removed. See [whether a manager is connected](#whether-a-manager-is-connected) |
 | `{"document": "..."}` | Its [document](state.md#documents), if it has one, and again when it changes |
 | `{"recovery": {"generation": 2, "state": "recovering"}}` | Only in a cluster that was [recovered](recovery.md): whether claims are refused until an admin says that it is done (`recovering`), or not any more (`done`). It comes before `ready`, and again when it changes |
 | `{"ready": {}}` | That was everything. From here on, what changes |
@@ -256,7 +256,7 @@ Accepted means that the place is taken. What becomes of the task comes as `task`
 ## When something fails
 
 **The connection.** The stream ends, or nothing comes for longer than a few heartbeats: about a minute, as the
-supervisor and names wait. The manager subscribes again, at the address in its `config.json`, with its `epoch`, and
+supervisor waits. The manager subscribes again, at the address in its `config.json`, with its `epoch`, and
 gets everything again after `subscribed`. A claim whose answer did not come may be sent again with the
 same `id`: it starts nothing twice. One that was accepted is accepted again; one that was refused is
 decided again, and may now be accepted. The answer may then lack the `task` that it is about.

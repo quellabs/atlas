@@ -16,7 +16,6 @@ Atlas upgrades the processes that run its own program:
 | Masters | Atlas |
 | Workers | Atlas |
 | Supervisors | Atlas |
-| Names managers | Atlas |
 | A [manager of your own](managers.md) | Whoever runs it |
 
 **A manager of your own is not part of an upgrade.** Atlas does not install or restart it, and does
@@ -25,10 +24,9 @@ new masters alike: Atlas keeps the [manager API](managers.md) compatible across 
 how Mesos did it too: the cluster's operator upgraded the masters and agents, and each framework's
 operator its scheduler.
 
-The supervisor and the names manager are Atlas's own, so Atlas replaces and restarts them. That
-is a matter of looking after its own processes, not of deciding what runs: they use the manager API
-as any other manager does, before and after, and an upgrade gives them nothing that another manager
-lacks. Every process of one is upgraded, also one that stands by while another instance of it is
+The supervisor is Atlas's own, so Atlas replaces and restarts it. That is a matter of looking after
+its own processes, not of deciding what runs: it uses the manager API as any other manager does,
+before and after, and an upgrade gives it nothing that another manager lacks. Every process of one is upgraded, also one that stands by while another instance of it is
 connected: being upgraded does not depend on deciding what runs.
 
 Several processes can have the same manager's certificate. To tell them apart, each picks a random
@@ -36,7 +34,7 @@ number when it starts, and keeps it when it is upgraded. That number is not a ma
 epoch, is not fenced, is not stored by the masters, and changes nothing about what the manager may
 do. Only the leading master knows it, in its memory.
 
-To be upgraded, each process of a supervisor or names manager registers with the leading master as
+To be upgraded, each process of a supervisor registers with the leading master as
 soon as it starts, with its certificate and its number. It does so on a path of the master's API of
 its own, `/api/v1/upgrade`, which is not part of the [manager API](managers.md) and gives no rights
 over tasks. The registration is separate from the subscription, so a process that stands by
@@ -50,7 +48,7 @@ there too. Without TLS nothing is signed, so nothing is upgraded and nothing reg
 2. The leader orders one part to upgrade. That fetches the program, checks the signature, and
    stops; the new program takes its place.
 3. Once that part is back and at work, the next one follows: first the other masters, then the
-   workers, then the supervisors and names managers, and the leader last.
+   workers, then the supervisors, and the leader last.
 
 Meanwhile the cluster works as always: services can be deployed, claims are decided and failed
 containers are replaced. When the leader itself goes, another master takes over, as after a crash.
@@ -68,7 +66,7 @@ atlas upgrade
 ## If the new program does not work
 
 A new program has a minute to show that it works: a master must lead or find the leader, a worker
-must connect, and a supervisor or names manager must subscribe, or be told that another instance of
+must connect, and a supervisor must subscribe, or be told that another instance of
 it is connected and that it stands by. If it does not, or
 ends before that, **the old program is put back**. Nothing has to be reachable for that. The upgrade
 stops there, so at most one part has tried it.
@@ -88,10 +86,10 @@ each part.
 
 It is upgraded when it connects again, even days later, if the leader still has the program. The
 leader's own program counts, so for parts on the same kind of machine this always works. This
-holds for a supervisor or names manager too.
+holds for a supervisor too.
 
 Atlas keeps a record of every master and worker, so it knows one that is away. Of the processes of
-supervisors and names managers it keeps none, and so it only knows those that it sees:
+supervisors it keeps none, and so it only knows those that it sees:
 
 - **An upgrade counts every process that was connected while it went on.** One that was connected
   and then went away stays in the list, as away and not upgraded, until the next upgrade begins. If
