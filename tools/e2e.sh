@@ -751,11 +751,15 @@ check "it can be restarted" within 0 '^status 200' change paged restart
 check "that makes a new container" absent 25 "$old" containers
 check "which runs" within 20 "^paged +1 of 1" atlas status
 check "deploying a file does not undo that" within 1 "paged: it is not in the file" atlas deploy services.json
+check "and says that it would take --prune as well" within 1 "atlas deploy --replace --prune FILE$" atlas deploy services.json
 check "by accident" within 1 "^paged +1 of 1" atlas status
 "$bin/atlas" services >page.json
 check "but one made from it can be deployed" within 1 "all is well" atlas deploy page.json
-check "another one only with --replace" within 1 "all is well" atlas deploy --replace services.json
-check "that removes what is not in it" absent 15 T-paged containers
+check "--replace does not remove what is not in it" within 1 "^  paged$" atlas deploy --replace services.json
+check "but says how to" within 1 "^Nothing has been deployed. To remove them: atlas deploy --prune FILE$" atlas deploy --replace services.json
+check "and leaves it" within 1 "^paged +1 of 1" atlas status
+check "with --prune as well it does" within 1 "all is well" atlas deploy --replace --prune services.json
+check "and the service goes" absent 15 T-paged containers
 
 # A private registry, which wants a login. Docker's own settings stay as they are.
 registry=127.0.0.1:17790
@@ -811,7 +815,7 @@ atlas stop $(owned private2) >/dev/null
 check "its task ends" task 15 private2 exited
 service 2 $image deployed
 remember false
-check "a login can be removed" within 1 "Logged out of $registry" person deploy --replace "$host/services.json"
+check "a login can be removed" within 1 "Logged out of $registry" person deploy --replace --prune "$host/services.json"
 docker rm -f $(docker ps -aq --filter "ancestor=$private") >/dev/null 2>&1
 forget_image >/dev/null 2>&1
 execute_wait private3 --docker-image=$private --command=true
@@ -1187,8 +1191,10 @@ docker rm -f e2e-stray >/dev/null
 
 check "no master failed" [ -z "$(grep -lE 'assert|not valid$' "$dir"/m?.log "$dir/master.log")" ]
 echo '{ "services": {} }' >"$dir/services.json"
-atlas deploy services.json >/dev/null
-check "services that are no longer there are stopped" absent 20 T-web containers
+check "a file that leaves out a service does not remove it" within 1 "so they would be removed:$" atlas deploy services.json
+check "nothing changed" within 1 "copies: 2" copies
+atlas deploy --prune services.json >/dev/null
+check "services that are no longer there are stopped with --prune" absent 20 T-web containers
 
 kill $m1 $m2 $m3 $worker1 $worker2 $services 2>/dev/null # a clean exit, so that sanitizers report leaks
 wait $m1 $m2 $m3 $worker1 $worker2 $services 2>/dev/null

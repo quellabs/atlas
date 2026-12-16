@@ -17,7 +17,7 @@
 
 static at_document document; /* its name is the supervisor's ID */
 static at_services services;
-static int         no_wait, replace;
+static int         no_wait, replace, prune;
 static size_t      logins_done; /* how many of those in the settings the cluster has */
 static int         deployed;
 static int         supervisor_known, supervisor_there; /* whether we know that, and whether it is connected */
@@ -83,8 +83,35 @@ static void on_progress(void) {
 }
 
 /**
- * Deploys, now that we know what was deployed before: not if someone has
- * changed that on the web page.
+ * Checks what deploying the file would do to what is deployed now, and says
+ * what it would undo or remove without being asked to.
+ * @param now  the description that is deployed now
+ * @return     nonzero if the file may be deployed
+ */
+static int may_deploy(const at_document *now) {
+    const char *was = (const char *)now->data, *is = (const char *)document.data;
+
+    /* It would undo changes made on the web page: say which, and which
+     * options would deploy it all the same. */
+    if (!replace && at_edit_undone(stderr, was, now->len, is, document.len)) {
+        int removes = !prune && at_edit_removed(NULL, was, now->len, is, document.len);
+        fprintf(stderr, "Nothing has been deployed. To get the services as they are now: atlas services > FILE\n");
+        fprintf(stderr, "To deploy this file all the same: atlas deploy --replace%s FILE\n", removes ? " --prune" : "");
+        return 0;
+    }
+
+    /* It would remove services that it leaves out: say which. */
+    if (!prune && at_edit_removed(stderr, was, now->len, is, document.len)) {
+        fprintf(stderr, "Nothing has been deployed. To remove them: atlas deploy --prune FILE\n");
+        return 0;
+    }
+    return 1;
+}
+
+/**
+ * Deploys, now that we know what was deployed before: not if that would undo
+ * changes made on the web page, or remove services, without being asked to.
+ * The first deploy has nothing to undo or remove.
  * @param f  the message with it
  */
 static void deploy_over(const at_frame *f) {
@@ -92,11 +119,7 @@ static void deploy_over(const at_frame *f) {
     at_document m;
     int         some = read_document(f, &arena, &m);
 
-    /* It would undo changes made on the web page: say which, and deploy
-     * nothing. */
-    if (some && at_edit_undone(stderr, (const char *)m.data, m.len, (const char *)document.data, document.len)) {
-        fprintf(stderr, "Nothing has been deployed. To get the services as they are now: atlas services > FILE\n");
-        fprintf(stderr, "To deploy this file all the same: atlas deploy --replace FILE\n");
+    if (some && !may_deploy(&m)) {
         at_admin_finish(1);
     } else {
         at_admin_send_document(AT_MSG_DOCUMENT_SET, &document);
@@ -110,10 +133,6 @@ static void deploy_over(const at_frame *f) {
  */
 static void start_deploy(void) {
     const at_settings *settings = at_connect_settings();
-    if (logins_done == settings->nlogins && replace) {
-        at_admin_send_document(AT_MSG_DOCUMENT_SET, &document);
-        return;
-    }
     if (logins_done == settings->nlogins) {
         at_admin_send_name(AT_MSG_DOCUMENT_GET, document.name); /* to compare: see deploy_over */
         return;
@@ -367,6 +386,8 @@ static const at_command *parse_deploy(int argc, char **argv) {
             no_wait = 1;
         } else if (strcmp(argv[1], "--replace") == 0) {
             replace = 1;
+        } else if (strcmp(argv[1], "--prune") == 0) {
+            prune = 1;
         } else {
             return NULL;
         }

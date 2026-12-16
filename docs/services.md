@@ -30,7 +30,7 @@ reported, and the services stay as they were.
 ## Deploying
 
 ```
-atlas deploy services.json    # run these services, and no others
+atlas deploy services.json    # run these services
 atlas status                  # how they are doing
 atlas services                # print what was deployed
 ```
@@ -44,11 +44,18 @@ something has been stuck for ten. It works that out by itself, from the descript
 of the cluster, as `atlas status` does: the supervisor reports nothing. That one supervisor is
 connected is all it asks the masters.
 
-A file holds *all* services. One that is left out is stopped.
+A file holds *all* services. `atlas deploy` does not stop one that it leaves out by accident: it
+names the services that are deployed but not in the file, deploys nothing, and stops. With
+`--prune` they are removed, and their copies stopped. So stopping every service is
+`atlas deploy --prune` with a file of `{ "services": {} }`.
 
 If someone has changed the services on the [web page](web.md#the-page-and-servicesjson), `atlas deploy` does not undo that by
 accident: it shows what differs, and stops, unless the file was made from the latest one, or
-`--replace` is added.
+`--replace` is added. `--replace` does not remove services: that still takes `--prune`.
+
+The two checks are separate. A file that only leaves out services needs `--prune`, one that only
+undoes changes made on the page needs `--replace`, and one that does both, such as a file without a
+service that was added on the page, needs both. What `atlas deploy` prints says which.
 
 For trying things out, `atlas manager supervisor --services FILE` reads a file of its own instead, and looks every
 second whether it has changed. What was deployed then does not count.

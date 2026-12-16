@@ -403,7 +403,7 @@ and the task stopped. A change waits while the supervisor is away, and the page 
 
 If services were changed on the page, `atlas deploy` does not undo that by accident: it shows what
 differs, and stops. `atlas services > services.json` gets the latest, and `atlas deploy --replace`
-goes ahead.
+goes ahead; if that removes services, such as one added on the page, `--prune` is needed as well.
 
 The masters have a page too, for admins: the whole cluster, every manager's tasks, and a button to
 stop any of them. Open the address of a master's API, such as `https://10.0.0.2:7401`; with

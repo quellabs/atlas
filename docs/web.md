@@ -113,6 +113,10 @@ Nothing has been deployed. To get the services as they are now: atlas services >
 To deploy this file all the same: atlas deploy --replace FILE
 ```
 
+If the file also leaves out a service, for instance one that was added on the page, deploying it
+removes that service, and that takes `--prune` as well: the last line then says
+`atlas deploy --replace --prune FILE` ([services](services.md#deploying)).
+
 The first line of what the page stores says when it was changed on the page. Leave that line in:
 by it, Atlas sees that your file was made from the latest one. Comments that you wrote in the file
 are lost once something is changed on the page.

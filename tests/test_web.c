@@ -15,15 +15,26 @@
 
 /* ---- changes to services ---- */
 
-static int undoes(const char *deployed, const char *fresh, char said[2048]) {
+/* What a check of atlas deploy finds, and what it says. */
+typedef int deploy_check(FILE *out, const char *deployed, size_t deployed_len, const char *fresh, size_t fresh_len);
+
+static int says(deploy_check *check, const char *deployed, const char *fresh, char said[2048]) {
     FILE *f = tmpfile();
     CHECK(f);
-    int undone = at_edit_undone(f, deployed, strlen(deployed), fresh, strlen(fresh));
+    int found = check(f, deployed, strlen(deployed), fresh, strlen(fresh));
     CHECK(fseek(f, 0, SEEK_SET) == 0);
     size_t n = fread(said, 1, 2047, f);
     said[n]  = 0;
     fclose(f);
-    return undone;
+    return found;
+}
+
+static int undoes(const char *deployed, const char *fresh, char said[2048]) {
+    return says(at_edit_undone, deployed, fresh, said);
+}
+
+static int removes(const char *deployed, const char *fresh, char said[2048]) {
+    return says(at_edit_removed, deployed, fresh, said);
 }
 
 /* atlas deploy is told when a file would undo what was changed on the page,
@@ -46,6 +57,30 @@ static void test_undone(void) {
     char mine[1024];
     snprintf(mine, sizeof mine, "%.*s\r\n{\"services\":{}}", (int)strcspn(one, "\n"), one);
     CHECK(!undoes(one, mine, said));
+}
+
+/* atlas deploy is told when a file leaves out services that are deployed,
+ * so that it removes them only with --prune. */
+static void test_removed(void) {
+    static const char web[]  = "{ \"services\": { \"web\": { \"image\": \"nginx:1.29\", \"count\": 2 } } }";
+    static const char both[] = "{ // and another\n \"services\": { \"web\": { \"image\": \"nginx:1.30\" }, \"other\": { \"image\": \"x\", }, } }";
+    char              said[2048];
+
+    /* Leaving one out removes it: each is named. */
+    CHECK(removes(web, "{\"services\": {\"another_web\": {\"image\": \"x\"}}}", said));
+    CHECK(strcmp(said, "These services are deployed but not in the file, so they would be removed:\n  web\n") == 0);
+    CHECK(removes(both, "{\"services\": {}}", said) && strstr(said, "  web\n") && strstr(said, "  other\n"));
+
+    /* Adding and changing services removes none. */
+    CHECK(!removes(web, both, said) && !*said);
+    CHECK(!removes(both, "{\"services\": {\"other\": {\"image\": \"y\"}, \"web\": {\"image\": \"z\"}, \"new\": {\"image\": \"n\"}}}", said) && !*said);
+
+    /* Without services deployed now there is nothing to remove. */
+    CHECK(!removes("{\"services\": {}}", web, said) && !*said);
+    CHECK(!removes("not json", web, said) && !*said);
+
+    /* It can only count them, too. */
+    CHECK(at_edit_removed(NULL, both, strlen(both), web, strlen(web)));
 }
 
 /* A restart is a change to the description: it gives the copies another
@@ -313,6 +348,7 @@ static void test_late(void) {
 int main(void) {
     const at_http_handlers h = { on_request, on_gone, 1 };
     test_undone();
+    test_removed();
     test_restarted();
     test_cluster_state();
     test_from_page();

@@ -49,10 +49,11 @@ static void print_usage(FILE *out) {
 
     fprintf(out, "\n"
                  "Services, which keep running:\n"
-                 "  deploy [--no-wait] [--replace] FILE [ID]\n"
-                 "                             run these services and no others, and wait until they\n"
-                 "                             do; ID is their supervisor's, default services; with\n"
-                 "                             --replace even if they were changed on the web page\n");
+                 "  deploy [--no-wait] [--replace] [--prune] FILE [ID]\n"
+                 "                             run these services, and wait until they do; ID is\n"
+                 "                             their supervisor's, default services; with --replace\n"
+                 "                             even if they were changed on the web page; with\n"
+                 "                             --prune remove the ones that are not in FILE\n");
 
     fprintf(out, "  status [ID]                how the services are doing\n"
                  "  logs [--lines N] NAME      what a service or task has written; default 100 lines\n"
