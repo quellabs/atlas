@@ -31,6 +31,26 @@ Claims are refused until you press Enter. Machines that report now:
 `--yes` it does not ask. Closing its input instead of pressing Enter leaves the cluster recovering:
 `atlas recover --done` ends that later, through any master of the current cluster.
 
+## What you deployed
+
+Every master keeps the whole journal, and one that joins gets it from the leader. So start m1 with the
+journal of a master that survived, if there is one: then it keeps everything, and the masters that are
+added later get it from m1.
+
+Only if no journal survived is what was deployed gone, and the logins for registries with it. The
+workers cannot bring them back: they know what runs, not what should, and they never see logins. What
+runs goes on: the supervisor changes nothing until it has been told what should run. Deploy your file
+again. Copies whose service is the same go on running, and `atlas deploy` hands the cluster the logins
+that your settings have.
+
+So your file is the copy of what you deployed. Keep it, and after a change on the
+[web page](web.md#the-page-and-servicesjson), save it again with `atlas services > FILE`.
+
+**Deploy the whole file, and the current one.** After a recovery without a journal nothing is deployed,
+so `atlas deploy` has nothing to compare the file with: it does not stop a file that would undo a
+change on the page, or remove services, as it does otherwise. A service that is not in the file is
+stopped, and a copy whose service differs is replaced.
+
 ## Identity and instance
 
 A cluster has an **identity**: its CA and its name. It never changes. Another CA is another cluster,
@@ -563,8 +583,8 @@ Three things still depend on order, on purpose:
 - **A worker without an instance** accepts any master of its cluster. In a recovered instance its
   containers wait for an admin.
 - **A manager that does not keep its instance**, if it speaks the protocol itself.
-- **Without a journal**, what you deployed and the logins for registries are gone. Enter
-  them again.
+- **The first deploy after a recovery without a journal is not checked.** It removes and replaces
+  without asking for `--prune` or `--replace`; see [what you deployed](#what-you-deployed).
 - **A task whose container is gone** is absent, and how it ended is lost.
 
 ## Left out on purpose
