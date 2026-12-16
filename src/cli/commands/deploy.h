@@ -1,7 +1,6 @@
 /* The services of a supervisor: atlas deploy stores their description and
- * follows how it goes; atlas services prints what was deployed, atlas status
- * how the services are doing, and atlas password sets the password of the
- * supervisor's web page. */
+ * follows how it goes; atlas services prints what was deployed, and atlas
+ * status how the services are doing. */
 #ifndef ATLAS_DEPLOY_H
 #define ATLAS_DEPLOY_H
 

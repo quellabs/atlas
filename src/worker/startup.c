@@ -92,6 +92,10 @@ static void use_info(yyjson_val *root, uint64_t cpus, uint64_t memory) {
 
     at_worker_copy_id(s->os, yyjson_get_str(yyjson_obj_get(root, "OSType")));
     at_worker_copy_id(s->arch, yyjson_get_str(yyjson_obj_get(root, "Architecture")));
+
+    /* Docker's /info says so, on every operating system that it runs on. */
+    const char *system = yyjson_get_str(yyjson_obj_get(root, "OperatingSystem"));
+    s->desktop         = system && strcmp(system, "Docker Desktop") == 0;
     at_poll_list(on_adopt);
 }
 
