@@ -2,7 +2,6 @@
 
 #include "atlas/state.h"
 #include "cli/commands/connect.h"
-#include "cli/password.h"
 #include "cli/progress.h"
 #include "core/util.h"
 #include "services/edit.h"
@@ -331,42 +330,9 @@ static void print_status(void) {
     at_admin_finish(!at_progress_print(at_admin_view(), document.name, &services, supervisor_there));
 }
 
-/**
- * Sends the password: the secret of the supervisor whose page it is for.
- * @param c  the session
- */
-static void send_password(at_client *c) {
-    (void)c;
-    at_admin_send_document(AT_MSG_SECRET_SET, &document);
-}
-
-/**
- * Handles whether the password has been stored.
- * @param f  the message, if it is that
- * @return   nonzero if it was
- */
-static int got_password(const at_frame *f) {
-    at_arena arena = { 0 };
-    if (f->type != AT_MSG_SECRET_SET) {
-        return 0;
-    }
-
-    at_master_result r = at_admin_result(f, &arena);
-    if (r.ok) {
-        printf("The password is set. The web page is on the server of the supervisor, at port 7480:\n");
-        printf(at_connect_tls_dir() ? "  https://SERVER:7480\n" : "  http://127.0.0.1:7480\n");
-    } else {
-        fprintf(stderr, "The password has not been set: %s\n", r.message);
-    }
-    at_admin_finish(!r.ok);
-    at_arena_free(&arena);
-    return 1;
-}
-
-static const at_command deploy   = { .ready = deploy_ready, .synced = note_ended, .message = deploy_message, .lost = deploy_lost, .done = deploy_done };
-static const at_command show     = { .ready = ask_document, .message = print_document };
-static const at_command status   = { .ready = status_ready, .synced = print_status, .message = status_message, .done = deploy_done };
-static const at_command password = { .ready = send_password, .message = got_password, .done = deploy_done };
+static const at_command deploy = { .ready = deploy_ready, .synced = note_ended, .message = deploy_message, .lost = deploy_lost, .done = deploy_done };
+static const at_command show   = { .ready = ask_document, .message = print_document };
+static const at_command status = { .ready = status_ready, .synced = print_status, .message = status_message, .done = deploy_done };
 
 /**
  * Reads the services to deploy. The masters do not look at them, so mistakes
@@ -415,23 +381,6 @@ static const at_command *parse_deploy(int argc, char **argv) {
 }
 
 /**
- * Reads the password command. The password is asked for now, before anything
- * is sent.
- * @param argc  number of arguments after its name
- * @param argv  the name, and the arguments
- * @return      the command
- */
-static const at_command *parse_password(int argc, char **argv) {
-    document.name = argc ? argv[1] : "services";
-    if (!at_id_valid(document.name)) {
-        at_misuse(AT_HELP, "\"%s\" is not the ID of a supervisor", document.name);
-    }
-    document.data = (const uint8_t *)at_ask_password();
-    document.len  = (uint32_t)strlen((const char *)document.data);
-    return &password;
-}
-
-/**
  * Reads a command about services. The ID of their supervisor is "services"
  * unless another is given.
  * @param argc  number of arguments after its name
@@ -443,9 +392,6 @@ const at_command *at_deploy_parse(int argc, char **argv) {
     const char *name = argv[0];
     if (strcmp(name, "deploy") == 0) {
         return parse_deploy(argc, argv);
-    }
-    if (strcmp(name, "password") == 0 && argc <= 1) {
-        return parse_password(argc, argv);
     }
 
     if ((strcmp(name, "services") == 0 || strcmp(name, "status") == 0) && argc <= 1) {

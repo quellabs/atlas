@@ -563,7 +563,7 @@ Three things still depend on order, on purpose:
 - **A worker without an instance** accepts any master of its cluster. In a recovered instance its
   containers wait for an admin.
 - **A manager that does not keep its instance**, if it speaks the protocol itself.
-- **Without a journal**, what you deployed, passwords, logins for registries and secrets are gone. Enter
+- **Without a journal**, what you deployed and the logins for registries are gone. Enter
   them again.
 - **A task whose container is gone** is absent, and how it ended is lost.
 

@@ -265,7 +265,7 @@ static void open_stream(void) {
     heard  = uv_now(loop);
     stream = at_httpc_open(loop, target, tls, &handlers, NULL);
     if (stream) {
-        at_httpc_post(stream, AT_REGISTER_PATH, "", body.data, body.len);
+        at_httpc_send(stream, "POST", AT_REGISTER_PATH, "", body.data, body.len);
     }
     at_buf_free(&body);
     if (!stream) {
@@ -384,7 +384,7 @@ static void pump(void) {
     }
 
     calling = 1;
-    at_httpc_post(calls, AT_REGISTER_PATH, "", queue[0].body.data, queue[0].body.len);
+    at_httpc_send(calls, "POST", AT_REGISTER_PATH, "", queue[0].body.data, queue[0].body.len);
 }
 
 /**

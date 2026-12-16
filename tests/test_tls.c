@@ -273,6 +273,44 @@ static void test_refused(void) {
     at_tls_free(stranger);
 }
 
+/* ---- certificates that a master passes on ---- */
+
+/* Checks the certificate in a folder as a leader checks one that a follower
+ * passes on for an admin (docs/web.md). */
+static int passed_on(at_tls *t, const char *dir, int corrupt, at_signer *who) {
+    mbedtls_x509_crt cert;
+    char             path[64];
+    mbedtls_x509_crt_init(&cert);
+    snprintf(path, sizeof path, "%s/cert.pem", dir);
+    CHECK(mbedtls_x509_crt_parse_file(&cert, path) == 0);
+
+    uint8_t der[4096];
+    CHECK(cert.raw.len <= sizeof der);
+    memcpy(der, cert.raw.p, cert.raw.len);
+    der[cert.raw.len - 1] ^= (uint8_t)corrupt; /* in the signature */
+    int ok = at_tls_check_cert(t, der, cert.raw.len, who);
+    mbedtls_x509_crt_free(&cert);
+    return ok;
+}
+
+static void test_passed_on(void) {
+    at_tls   *master = load("tls-master");
+    at_signer who;
+    uint64_t  now = (uint64_t)time(NULL);
+    CHECK(passed_on(master, "tls-admin", 0, &who));
+    CHECK(strcmp(who.role, "admin") == 0 && strcmp(who.id, "floris") == 0 && at_tls_signer_valid(&who, now));
+    CHECK(passed_on(master, "tls-manager", 0, &who) && strcmp(who.role, "manager") == 0); /* the role is for the caller */
+
+    /* Not of our CA, changed, or no certificate at all. */
+    CHECK(!passed_on(master, "tls-stranger", 0, &who));
+    CHECK(!passed_on(master, "tls-admin", 1, &who));
+    CHECK(!at_tls_check_cert(master, (const uint8_t *)"admin", 5, &who));
+
+    /* One that has expired is ours, but not valid now. */
+    CHECK(passed_on(master, "tls-old", 0, &who) && !at_tls_signer_valid(&who, now));
+    at_tls_free(master);
+}
+
 /* ---- signed programs ---- */
 
 static void test_signatures(void) {
@@ -310,6 +348,7 @@ int main(void) {
     test_roles();
     test_refused();
     test_signatures();
+    test_passed_on();
     clean_up();
     puts("test_tls ok");
     return 0;

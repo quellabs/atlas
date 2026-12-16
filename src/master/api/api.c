@@ -1,5 +1,9 @@
 #include "master/api/api.h"
 
+#include "master/api/admin.h"
+#include "master/api/documents.h"
+#include "master/api/forward.h"
+#include "master/api/output.h"
 #include "core/util.h"
 #include "manager/lines.h"
 #include "master/api/calls.h"
@@ -141,10 +145,14 @@ static void end(at_api_stream *s) {
 
 /**
  * Called when the connection of a request has gone: if it is a subscription,
- * its stream has ended; if it is a registration, its process is away.
+ * its stream has ended; if it is a registration, its process is away; if the
+ * leader or a worker was asked for it, its answer is not wanted.
  * @param r  the request
  */
 static void on_gone(at_http_request *r) {
+    at_forward_gone(r);
+    at_output_gone(r);
+    at_documents_gone(r);
     at_api_stream *s = at_processes_gone(r) ? NULL : find_request(r);
     if (s) {
         end(s);
@@ -413,10 +421,14 @@ static void call(at_http_request *r) {
 
 /**
  * Handles a request: a subscription, or a call; or one of a process that is
- * upgraded. Only the leader answers.
+ * upgraded. Only the leader answers. The admins' page is handled apart.
  * @param r  the request
  */
 static void on_request(at_http_request *r) {
+    if (at_admin_request(r)) {
+        return;
+    }
+
     const char *why     = who_may_not(r);
     int         process = strcmp(r->url, AT_REGISTER_PATH) == 0;
     if ((strcmp(r->url, API_PATH) != 0 && !process) || strcmp(r->method, "POST") != 0) {
@@ -499,6 +511,9 @@ int at_api_start(const char *addr) {
  */
 void at_api_stop(void) {
     stopping = 1;
+    at_forward_stop();
+    at_output_stop();
+    at_documents_stop();
     at_processes_stop();
     at_http_stop(server);
     uv_close((uv_handle_t *)&heartbeat, NULL);

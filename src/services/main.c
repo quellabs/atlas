@@ -5,16 +5,17 @@
 #include "core/util.h"
 #include "manager/client/start.h"
 #include "services/plan.h"
+#include "services/status.h"
 #include "upgrade/install.h"
-#include "web/web.h"
 
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <uv.h>
+#include <yyjson.h>
 
-#define ENDED_MAX 5 /* tasks of a service that have ended, for the web page */
+#define ENDED_MAX 5 /* tasks of a service that have ended, for its status */
 
 static at_net      *net;
 static at_upstream *upstream;
@@ -22,7 +23,7 @@ static const char  *id = "services";
 static const char  *tls_dir;
 
 static at_view           view;
-static at_view           whole;  /* the same with everything, for the web page */
+static at_view           seen;   /* our tasks, the last ones that ended included, for our status */
 static int               synced; /* the view is complete */
 static at_services       services;
 static at_service_state *states; /* one for each of the services */
@@ -30,10 +31,11 @@ static at_service_state *states; /* one for each of the services */
 static const char *path; /* of the file; NULL if what was deployed to the cluster counts */
 static char       *text; /* the description of the services as last seen, valid or not */
 static size_t      text_len;
-static int         described; /* we have had a valid one */
+static int         described;    /* we have had a valid one */
+static char        applied[17];  /* the at_text_hash of the description in use */
+static char        refused[256]; /* why the last description was not used; or "" */
+static char       *published;    /* our status as the master has it; NULL after connecting */
 static int         standby;
-static const char *web_addr; /* where the web page is, or NULL for the default */
-static int         no_web;
 
 /* The claim we are waiting for. One at a time: the next one can then see what
  * the last one took. */
@@ -95,14 +97,15 @@ static int use_text(char *fresh_text, size_t len, const char *from) {
     text_len = len;
 
     at_services fresh;
-    char        error[256];
-    if (!at_services_parse(&fresh, text, len, error, sizeof error)) {
-        at_log("%s: %s", from, error);
+    if (!at_services_parse(&fresh, text, len, refused, sizeof refused)) {
+        at_log("%s: %s", from, refused);
         return 0;
     }
 
     replace_services(&fresh);
-    described = 1;
+    described  = 1;
+    refused[0] = '\0';
+    at_text_hash(text, len, applied);
     at_log("%s: %zu services", from, services.n);
     return 1;
 }
@@ -121,8 +124,7 @@ static int load(void) {
 }
 
 /**
- * Handles the description of the services that was deployed to the cluster, or
- * the password of the web page, which is our secret.
+ * Handles the description of the services that was deployed to the cluster.
  * @param f  the master's message
  */
 static void got_document(const at_frame *f) {
@@ -132,13 +134,11 @@ static void got_document(const at_frame *f) {
         at_die("bad message from the master");
     }
 
-    if (f->type == AT_MSG_SECRET) {
-        at_web_password(&m);
-    } else if (!path) { /* otherwise the file counts */
+    /* Otherwise the file counts. */
+    if (!path) {
         char *fresh = at_xcalloc(1, m.len + 1);
         memcpy(fresh, m.data, m.len);
         use_text(fresh, m.len, "deployed");
-        at_web_saved();
     }
     at_arena_free(&arena);
 }
@@ -288,53 +288,26 @@ static void reconcile(void) {
     }
 }
 
-/**
- * Replaces all copies of a service, one after the other, as if its description
- * had changed.
- * @param service  its name
- */
-static void restart(const char *service) {
-    for (size_t i = 0; i < view.ntasks; i++) {
-        at_view_task *t = view.tasks[i];
-        if (strcmp(t->info.group, service) != 0) {
-            continue;
-        }
-
-        /* The web page shows it too. */
-        at_view_task *same = at_view_find_task(&whole, id, t->info.status.task.id);
-        t->outdated        = 1;
-        if (same) {
-            same->outdated = 1;
-        }
-    }
-}
-
-/**
- * Returns the description of the services.
- * @param len  set to its length
- * @return     the description, or NULL
- */
-static const char *description(size_t *len) {
-    *len = text_len;
-    return text;
-}
-
 /* ---- what the master told us ---- */
 
 /**
- * Remembers a task for the web page. Of those that have ended, only the last
- * ones of each group.
+ * Remembers one of our tasks for our status. Of those that have ended, only
+ * the last ones of each service: they tell why it fails.
  * @param f  the master's message
  */
-static void got_any_task(const at_frame *f) {
-    const at_view_task *t = at_view_got_task(&whole, f);
+static void got_own_task(const at_frame *f) {
+    at_view_task *t = at_view_got_task(&seen, f);
+    if (t && strcmp(t->info.status.task.owner, id) != 0) {
+        at_view_remove_task(&seen, t);
+        return;
+    }
 
     /* Count the tasks of its group and owner that have ended, and find the
      * first of them. */
     at_view_task *first = NULL;
     size_t        n     = 0;
-    for (size_t i = 0; t && i < whole.ntasks; i++) {
-        at_view_task *o = whole.tasks[i];
+    for (size_t i = 0; t && i < seen.ntasks; i++) {
+        at_view_task *o = seen.tasks[i];
         if (at_task_final(o->info.status.state) && strcmp(o->info.group, t->info.group) == 0 && strcmp(o->info.status.task.owner, t->info.status.task.owner) == 0) {
             first = first ? first : o;
             n++;
@@ -342,7 +315,7 @@ static void got_any_task(const at_frame *f) {
     }
 
     if (n > ENDED_MAX) {
-        at_view_remove_task(&whole, first);
+        at_view_remove_task(&seen, first);
     }
 }
 
@@ -472,22 +445,11 @@ static void got_claim_result(const at_frame *f) {
 }
 
 /**
- * Takes note of a node, for the supervisor and for the web page.
+ * Takes note of a node, for the supervisor and for our status.
  * @param f  the message
  */
 static void got_node(const at_frame *f) {
-    if (!at_view_got_node(&view, f) || !at_view_got_node(&whole, f)) {
-        at_die("bad message from the master");
-    }
-}
-
-/**
- * Takes note of whether a manager is connected, away or removed, for the web
- * page.
- * @param f  the message
- */
-static void got_manager(const at_frame *f) {
-    if (!at_view_got_manager(&whole, f)) {
+    if (!at_view_got_node(&view, f) || !at_view_got_node(&seen, f)) {
         at_die("bad message from the master");
     }
 }
@@ -500,6 +462,73 @@ static void got_synced(void) {
     if (!described) {
         at_log("no services have been deployed yet: atlas deploy FILE");
     }
+}
+
+/* ---- our status ---- */
+
+/**
+ * Adds how a service is doing to our status.
+ * @param doc   the JSON
+ * @param list  where to add it
+ * @param s     the service
+ */
+static void add_service_status(yyjson_mut_doc *doc, yyjson_mut_val *list, const at_service *s) {
+    static const char *const kinds[] = { [AT_STATUS_WELL] = "well", [AT_STATUS_BUSY] = "busy", [AT_STATUS_STUCK] = "stuck" };
+    at_status                status;
+    at_status_of(&seen, id, s, 1, &status);
+
+    yyjson_mut_val *o = yyjson_mut_arr_add_obj(doc, list);
+    yyjson_mut_obj_add_str(doc, o, "name", s->task.group);
+    yyjson_mut_obj_add_str(doc, o, "image", s->task.image);
+    yyjson_mut_obj_add_uint(doc, o, "count", s->count);
+    yyjson_mut_obj_add_uint(doc, o, "running", status.running);
+    yyjson_mut_obj_add_str(doc, o, "kind", kinds[status.kind]);
+    yyjson_mut_obj_add_strcpy(doc, o, "text", status.text);
+}
+
+/**
+ * Describes our status, for the admins' web page: which description is in
+ * use, why the last one was refused, and how each service is doing. See
+ * docs/web.md.
+ * @return  the JSON, to be freed; or NULL
+ */
+static char *describe_status(void) {
+    yyjson_mut_doc *doc  = yyjson_mut_doc_new(NULL);
+    yyjson_mut_val *root = yyjson_mut_obj(doc);
+    yyjson_mut_doc_set_root(doc, root);
+    yyjson_mut_obj_add_str(doc, root, "format", AT_SERVICES_FORMAT);
+    yyjson_mut_obj_add_bool(doc, root, "file", path != NULL);
+    yyjson_mut_obj_add_str(doc, root, "applied", path || !described ? "" : applied);
+    yyjson_mut_obj_add_str(doc, root, "refused", refused);
+
+    yyjson_mut_val *list = yyjson_mut_obj_add_arr(doc, root, "services");
+    for (size_t i = 0; i < services.n; i++) {
+        add_service_status(doc, list, &services.items[i]);
+    }
+    char *json = yyjson_mut_write(doc, 0, NULL);
+    yyjson_mut_doc_free(doc);
+    return json;
+}
+
+/**
+ * Tells the master our status, if it has changed since we last did. One that
+ * is too large is left out: the page then shows none.
+ */
+static void publish(void) {
+    char *json = synced ? describe_status() : NULL;
+    if (!json || (published && strcmp(json, published) == 0)) {
+        free(json);
+        return;
+    }
+
+    at_document m = { id, (const uint8_t *)json, (uint32_t)strlen(json) };
+    at_buf      b = { 0 };
+    if (m.len <= AT_MAX_STATUS && at_encode_document(&b, &m) == AT_OK) {
+        at_upstream_send(upstream, AT_MSG_STATUS_SET, 0, &b);
+    }
+    at_buf_free(&b);
+    free(published);
+    published = json;
 }
 
 /* ---- the masters ---- */
@@ -515,8 +544,12 @@ static void on_ready(at_upstream *u, void *ctx) {
     at_log("connected to the master");
     at_start_ready();
     at_view_clear(&view);
-    at_view_clear(&whole);
+    at_view_clear(&seen);
     recovering = 0; /* a cluster that is being recovered says so first */
+
+    /* A new leader does not have our status yet. */
+    free(published);
+    published = NULL;
 }
 
 /**
@@ -534,23 +567,15 @@ static void on_message(at_upstream *u, const at_frame *f, void *ctx) {
         got_node(f);
         break;
     case AT_MSG_TASK:
-        got_any_task(f);
+        got_own_task(f);
         got_task(f);
         break;
 
-    case AT_MSG_MANAGER_STATUS:
-        got_manager(f);
-        break;
-
-    case AT_MSG_LOG:
-        at_web_log(f);
-        break;
     case AT_MSG_SYNCED:
         got_synced();
         break;
 
     case AT_MSG_DOCUMENT:
-    case AT_MSG_SECRET:
         got_document(f);
         break;
     case AT_MSG_RECOVERY:
@@ -564,6 +589,12 @@ static void on_message(at_upstream *u, const at_frame *f, void *ctx) {
 
     /* Whatever changed may call for starting or stopping copies. */
     reconcile();
+
+    /* A new leader has no status of ours, and a new description changes
+     * which one we use: say so at once, not at the next tick. */
+    if (f->type == AT_MSG_SYNCED || f->type == AT_MSG_DOCUMENT) {
+        publish();
+    }
 }
 
 /**
@@ -578,7 +609,6 @@ static void on_down(at_upstream *u, const char *why, void *ctx) {
     (void)ctx;
     synced      = 0;
     claimed.seq = 0;
-    at_web_disconnected();
     at_start_lost(why);
 }
 
@@ -593,7 +623,7 @@ static void on_tick(uv_timer_t *timer) {
     }
     load();
     reconcile();
-    at_web_tick();
+    publish();
 }
 
 /**
@@ -611,7 +641,7 @@ static void on_signal(uv_signal_t *s, int sig) {
 
 #define HELP "atlas manager supervisor --help"
 
-static const char *const options[] = { "--master", "--tls", "--id", "--services", "--web", NULL };
+static const char *const options[] = { "--master", "--tls", "--id", "--services", NULL };
 
 /**
  * Explains the options and exits.
@@ -630,10 +660,7 @@ static void usage(void) {
            "  --standby         instead, wait until the other is gone\n");
 
     printf("  --services FILE   run the services in FILE, and follow changes to it, instead of\n"
-           "                    those that were deployed\n"
-           "  --web ADDR        where the web page is; default port 7480, on 127.0.0.1 without\n"
-           "                    certificates, and otherwise on all addresses of this machine\n"
-           "  --no-web          no web page\n");
+           "                    those that were deployed\n");
     exit(0);
 }
 
@@ -649,21 +676,14 @@ static void parse_args(int argc, char **argv, at_upstream_options *o) {
             usage();
         }
 
-        /* These take no value, so the next argument is another option. */
+        /* This takes no value, so the next argument is another option. */
         if (strcmp(argv[i], "--standby") == 0) {
             standby = 1;
             i--;
             continue;
         }
-        if (strcmp(argv[i], "--no-web") == 0) {
-            no_web = 1;
-            i--;
-            continue;
-        }
 
-        if (i + 1 < argc && strcmp(argv[i], "--web") == 0) {
-            web_addr = argv[i + 1];
-        } else if (i + 1 < argc && strcmp(argv[i], "--services") == 0) {
+        if (i + 1 < argc && strcmp(argv[i], "--services") == 0) {
             path = argv[i + 1];
         } else if (!at_start_option(argv[i], argv[i + 1], o, &tls_dir)) {
             at_bad_option(HELP, options, argv[i], argv[i + 1]);
@@ -684,14 +704,9 @@ static void run(const at_upstream_options *o) {
     static const at_upstream_handlers handlers = { on_ready, on_message, on_down, at_start_fatal };
     net                                        = at_open_net(tls_dir);
     upstream                                   = at_start_connect(net, o, &handlers);
-    if (!no_web) {
-        at_web_start(&(at_web_host){ net, upstream, at_net_cluster(net), id, web_addr, tls_dir, path != NULL, &whole, &services, &synced, description, restart });
-    }
-
     at_start_loop(net, on_tick, on_signal);
 
     at_log("stopping; the services keep running");
-    at_web_stop();
     at_upstream_stop(upstream);
     at_net_destroy(net);
 }
@@ -711,7 +726,8 @@ int at_supervisor_main(int argc, char **argv) {
     run(&o);
 
     at_view_clear(&view);
-    at_view_clear(&whole);
+    at_view_clear(&seen);
+    free(published);
 
     for (size_t i = 0; i < services.n; i++) {
         free(states[i].avoid);

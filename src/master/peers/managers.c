@@ -4,6 +4,7 @@
 #include "master/master.h"
 #include "master/peers/admins.h"
 #include "master/peers/logs.h"
+#include "master/peers/statuses.h"
 #include "master/peers/watch.h"
 
 #include <stdio.h>
@@ -59,6 +60,16 @@ static int got_claim(const at_link *l, const at_frame *f, at_arena *arena) {
 }
 
 /**
+ * Stops a task for an admin, who may stop any: with atlas stop, or on the
+ * admins' web page. Without an epoch, as no instance of a manager asks.
+ * @param ref  the task, an encoded at_task_ref
+ * @param len  its length
+ */
+void at_managers_admin_stop(const void *ref, size_t len) {
+    at_master_commit(R_TASK_STOP, "", 0, ref, len);
+}
+
+/**
  * Handles the wish to stop a task, or the news that its end was seen. A
  * manager may only send that about its own; an admin has seen nothing.
  * @param l      the link of who sent it
@@ -76,8 +87,12 @@ static int about_task(const at_link *l, const at_frame *f, at_arena *arena) {
         return 0;
     }
 
+    if (!seen && admin) {
+        at_managers_admin_stop(f->data, f->len);
+        return 1;
+    }
     if (!seen) {
-        at_master_commit(R_TASK_STOP, "", admin ? 0 : at_link_epoch(l), f->data, f->len);
+        at_master_commit(R_TASK_STOP, "", at_link_epoch(l), f->data, f->len);
         return 1;
     }
 
@@ -119,23 +134,6 @@ int at_managers_document(const at_link *l, const at_frame *f, at_arena *arena) {
 }
 
 /**
- * Handles an admin's secret for a manager. Nobody can ask for it.
- * @param l      the admin's link
- * @param f      the message
- * @param arena  owns what is decoded
- * @return       0 if the message is not acceptable
- */
-int at_managers_set_secret(const at_link *l, const at_frame *f, at_arena *arena) {
-    at_document m;
-    if (at_decode_document(arena, f->data, f->len, &m) != AT_OK || at_managers_is_reserved(m.name) || !m.len) {
-        return 0;
-    }
-    at_log("storing a new secret for %s", m.name);
-    at_master_commit(R_SECRET, m.name, l->nonce, m.data, m.len);
-    return 1;
-}
-
-/**
  * Answers an admin's question whether a manager is connected.
  * @param l      the admin's link
  * @param f      the message
@@ -170,7 +168,7 @@ static int has_connected(const char *id) {
 
 /**
  * Goes through every manager that the cluster knows: all that have ever
- * connected, and those that only have a document or secret, which an admin
+ * connected, and those that only have a document, which an admin
  * may store before the manager first runs.
  * @param each  called with each one's ID
  * @param ctx   passed on
@@ -288,6 +286,9 @@ int at_managers_message(at_link *l, const at_frame *f, at_arena *arena) {
 
     case AT_MSG_DOCUMENT_SET:
         return at_managers_document(l, f, arena);
+
+    case AT_MSG_STATUS_SET:
+        return at_statuses_set(l, f, arena);
 
     case AT_MSG_LOGS:
         return at_logs_ask(l, f, arena);

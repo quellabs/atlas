@@ -23,7 +23,6 @@ enum at_master_record {
     R_TASK_STOP,       /* num = epoch, or 0 if not fenced: an admin; data = task_ref */
     R_TASK_SEEN,       /* num = epoch; data = task_ref */
     R_DOCUMENT,        /* id = name; num = nonce; data = the document */
-    R_SECRET,          /* as R_DOCUMENT */
     R_VERSION,         /* num = the AT_STATE_VERSION of the records after it */
     R_REMOVE,          /* id = a manager; num = nonce */
     R_BLOCK,           /* num = nonce; data = an at_block_set of the block, with the admin's certificate */
@@ -33,6 +32,7 @@ enum at_master_record {
     R_RECOVERED,       /* num = nonce: claims may be made again */
     R_NODE_UNVERIFIED, /* id; data = node_report: it cannot show where its containers come from */
     R_TRUST,           /* id = an unverified node; num = nonce; data = the admin who trusts it */
+    R_DOCUMENT_IF,     /* id = name; num = nonce; data = the at_text_hash of the one it replaces, then the document */
     R_SAVED = 100      /* this and higher: a part of a snapshot, plus its at_saved_kind */
 };
 

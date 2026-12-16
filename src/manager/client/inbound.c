@@ -247,8 +247,8 @@ static int read_ready(yyjson_val *v, at_buf *out) {
 }
 
 /**
- * Reads the manager's document, or its secret. The message names the manager,
- * which the event leaves out.
+ * Reads the manager's document. The message names the manager, which the
+ * event leaves out.
  * @param root  the event
  * @param id    the manager's ID
  * @param type  set to the message type
@@ -256,9 +256,8 @@ static int read_ready(yyjson_val *v, at_buf *out) {
  * @return      nonzero if it is one, and valid
  */
 static int read_text(yyjson_val *root, const char *id, uint16_t *type, at_buf *out) {
-    yyjson_val *document = yyjson_obj_get(root, "document");
-    yyjson_val *v        = document ? document : yyjson_obj_get(root, "secret");
-    *type                = document ? AT_MSG_DOCUMENT : AT_MSG_SECRET;
+    yyjson_val *v = yyjson_obj_get(root, "document");
+    *type         = AT_MSG_DOCUMENT;
 
     at_document m = { id, (const uint8_t *)yyjson_get_str(v), (uint32_t)yyjson_get_len(v) };
     return yyjson_is_str(v) && at_encode_document(out, &m) == AT_OK;
@@ -268,7 +267,7 @@ static int read_text(yyjson_val *root, const char *id, uint16_t *type, at_buf *o
  * Turns an event into the message that a session would have brought. Events
  * that are about the stream itself, such as "subscribed", are not for this.
  * @param root  the event: an object with one key
- * @param id    the manager's ID, which its document and secret are named after
+ * @param id    the manager's ID, which its document is named after
  * @param type  set to the message type
  * @param out   set to the message
  * @return      nonzero if it is one, and valid

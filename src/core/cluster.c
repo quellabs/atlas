@@ -632,15 +632,14 @@ int at_cluster_remove_node(at_cluster *c, const char *id) {
 /* ---- documents ---- */
 
 /**
- * Finds a document or a secret.
- * @param c       the cluster
- * @param name    its name
- * @param secret  which of the two
- * @return        the document, or NULL
+ * Finds a document.
+ * @param c     the cluster
+ * @param name  its name
+ * @return      the document, or NULL
  */
-static const at_stored_document *find_document(const at_cluster *c, const char *name, int secret) {
+const at_stored_document *at_cluster_document(const at_cluster *c, const char *name) {
     for (size_t i = 0; i < c->ndocuments; i++) {
-        if (c->documents[i].secret == secret && strcmp(c->documents[i].name, name) == 0) {
+        if (strcmp(c->documents[i].name, name) == 0) {
             return &c->documents[i];
         }
     }
@@ -648,39 +647,18 @@ static const at_stored_document *find_document(const at_cluster *c, const char *
 }
 
 /**
- * Finds a document.
+ * Stores a document, in place of any with the same name.
  * @param c     the cluster
  * @param name  its name
- * @return      the document, or NULL
+ * @param data  what is in it, which is copied
+ * @param len   its length
  */
-const at_stored_document *at_cluster_document(const at_cluster *c, const char *name) {
-    return find_document(c, name, 0);
-}
-
-/**
- * Finds what only one manager may know.
- * @param c     the cluster
- * @param name  the manager's ID
- * @return      the secret, or NULL
- */
-const at_stored_document *at_cluster_secret(const at_cluster *c, const char *name) {
-    return find_document(c, name, 1);
-}
-
-/**
- * Stores a document or a secret, in place of any with the same name.
- * @param c       the cluster
- * @param name    its name
- * @param secret  which of the two
- * @param data    what is in it, which is copied
- * @param len     its length
- */
-static void store_document(at_cluster *c, const char *name, int secret, const uint8_t *data, size_t len) {
-    const at_stored_document *old = find_document(c, name, secret);
+void at_cluster_set_document(at_cluster *c, const char *name, const uint8_t *data, size_t len) {
+    const at_stored_document *old = at_cluster_document(c, name);
     size_t                    i   = old ? (size_t)(old - c->documents) : c->ndocuments++;
     if (!old) {
         c->documents    = at_xrealloc(c->documents, c->ndocuments * sizeof *c->documents);
-        c->documents[i] = (at_stored_document){ .secret = secret };
+        c->documents[i] = (at_stored_document){ 0 };
         snprintf(c->documents[i].name, sizeof c->documents[i].name, "%s", name);
     }
 
@@ -691,28 +669,6 @@ static void store_document(at_cluster *c, const char *name, int secret, const ui
     if (len) {
         memcpy(d->data, data, len);
     }
-}
-
-/**
- * Stores a document.
- * @param c     the cluster
- * @param name  its name
- * @param data  what is in it, which is copied
- * @param len   its length
- */
-void at_cluster_set_document(at_cluster *c, const char *name, const uint8_t *data, size_t len) {
-    store_document(c, name, 0, data, len);
-}
-
-/**
- * Stores what only one manager may know.
- * @param c     the cluster
- * @param name  the manager's ID
- * @param data  the secret, which is copied
- * @param len   its length
- */
-void at_cluster_set_secret(at_cluster *c, const char *name, const uint8_t *data, size_t len) {
-    store_document(c, name, 1, data, len);
 }
 
 /* ---- blocked certificates ---- */
@@ -904,10 +860,10 @@ at_block_info at_cluster_show_block(const at_stored_block *b) {
  * @param id    its ID
  * @param info  set to what it has; whether it is connected is not known here
  * @return      nonzero if it has anything: a task that runs, one whose end it
- *              has not seen, or a text
+ *              has not seen, or a document
  */
 int at_cluster_manager(const at_cluster *c, const char *id, at_manager_info *info) {
-    int some = at_cluster_document(c, id) || at_cluster_secret(c, id);
+    int some = at_cluster_document(c, id) != NULL;
     *info    = (at_manager_info){ .id = id };
 
     for (size_t i = 0; i < c->ntasks; i++) {

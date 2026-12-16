@@ -17,7 +17,8 @@ it that way.
       "mounts": ["data:/app/storage", "config:/etc/app:ro"],
       "stop_timeout": 60,        // seconds; default 10
       "overlap": false,          // replace a copy only once it is known to be gone; default true
-      "health": { "command": "wget -qO- localhost", "every": 10, "grace": 30 }
+      "health": { "command": "wget -qO- localhost", "every": 10, "grace": 30 },
+      "restarted": "2026-12-16T10:00:00Z" // any text; a change replaces every copy
     }
   }
 }
@@ -45,7 +46,7 @@ connected is all it asks the masters.
 
 A file holds *all* services. One that is left out is stopped.
 
-If someone has changed the services on the [web page](web.md), `atlas deploy` does not undo that by
+If someone has changed the services on the [web page](web.md#the-page-and-servicesjson), `atlas deploy` does not undo that by
 accident: it shows what differs, and stops, unless the file was made from the latest one, or
 `--replace` is added.
 
@@ -77,6 +78,9 @@ Without `--standby`, a new instance takes over at once and the older one stops.
 - `stop_timeout` is how long a copy gets to stop by itself before it is killed; an hour at most.
 - `health` is explained [below](#health-checks).
 - `overlap` is explained [below](#updates).
+- `restarted` is any text. When it changes, every copy is replaced, as after any other change:
+  that is how **Restart** on the [web page](web.md#changing-a-service) works, which sets it to the
+  time. It can be left out.
 
 A service says what it *needs*, and never where it runs. So there is no way to name a node.
 

@@ -19,7 +19,7 @@ function does is in the code, above the function.
 | [services.md](services.md) | How services are kept running and updated |
 | [managers.md](managers.md) | How to write a manager of your own, in any language |
 | [names.md](names.md) | How containers find services by name |
-| [web.md](web.md) | The web page of the supervisor, its password, and how it goes with `services.json` |
+| [web.md](web.md) | The masters' web page for admins: the cluster, services and tasks, and how changes to services go with `services.json` |
 | [upgrade.md](upgrade.md) | How Atlas itself is upgraded |
 
 ## A cluster in five minutes

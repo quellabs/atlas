@@ -130,7 +130,7 @@ static int encode_state(at_buf *out, uint16_t type, const at_buf *b, at_arena *a
 }
 
 /**
- * Turns a text into an event: the manager's document or secret, or the output
+ * Turns a text into an event: the manager's document, or the output
  * of the task that it asked for.
  * @param out    the buffer
  * @param s      the stream
@@ -148,9 +148,8 @@ static int encode_text(at_buf *out, at_api_stream *s, uint16_t type, const at_bu
         return 1;
     }
 
-    int ours = type == AT_MSG_DOCUMENT || type == AT_MSG_SECRET;
-    if (ours && at_decode_document(arena, b->data, b->len, &text) == AT_OK) {
-        at_line_text(out, type == AT_MSG_SECRET ? "secret" : "document", text.data, text.len);
+    if (type == AT_MSG_DOCUMENT && at_decode_document(arena, b->data, b->len, &text) == AT_OK) {
+        at_line_text(out, "document", text.data, text.len);
         return 1;
     }
     return 0;

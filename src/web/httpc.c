@@ -148,16 +148,17 @@ static void flush(at_httpc *c) {
 }
 
 /**
- * Sends a request: a POST of JSON.
+ * Sends a request, with a body of JSON.
  * @param c        the connection
+ * @param method   such as "POST"
  * @param path     what to ask, such as "/api/v1/manager"
  * @param headers  more headers, each ending in "\r\n"; or ""
  * @param body     the JSON
  * @param len      its length
  */
-void at_httpc_post(at_httpc *c, const char *path, const char *headers, const void *body, size_t len) {
-    char head[1024];
-    int  n = snprintf(head, sizeof head, "POST %s HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\nContent-Length: %zu\r\n%s\r\n", path, AT_MASTER_NAME, len, headers);
+void at_httpc_send(at_httpc *c, const char *method, const char *path, const char *headers, const void *body, size_t len) {
+    char head[8192]; /* a header may hold a certificate */
+    int  n = snprintf(head, sizeof head, "%s %s HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\nContent-Length: %zu\r\n%s\r\n", method, path, AT_MASTER_NAME, len, headers);
     if (n < 0 || (size_t)n >= sizeof head) {
         fail(c, "the request is too large");
         return;

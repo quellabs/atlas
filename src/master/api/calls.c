@@ -128,16 +128,17 @@ static void ask_log(at_api_stream *s, const at_ask *ask, at_call_answer *a) {
 }
 
 /**
- * Stores the manager's document.
- * @param s    the stream
- * @param ask  the call
- * @param a    set to what to answer
+ * Stores the manager's document, or what it says of itself.
+ * @param s     the stream
+ * @param type  AT_MSG_DOCUMENT_SET or AT_MSG_STATUS_SET
+ * @param ask   the call
+ * @param a     set to what to answer
  */
-static void store_document(at_api_stream *s, const at_ask *ask, at_call_answer *a) {
+static void store_text(at_api_stream *s, uint16_t type, const at_ask *ask, at_call_answer *a) {
     at_document m = { s->link->api.id, (const uint8_t *)ask->text, (uint32_t)ask->len };
     at_buf      b = { 0 };
     if (at_encode_document(&b, &m) == AT_OK) {
-        hand_on(s, AT_MSG_DOCUMENT_SET, 0, &b, a);
+        hand_on(s, type, 0, &b, a);
     }
     at_buf_free(&b);
 }
@@ -168,7 +169,7 @@ void at_calls_handle(at_api_stream *s, const char *body, size_t len, at_call_ans
     } else if (ask.kind == AT_ASK_LOG) {
         ask_log(s, &ask, a);
     } else {
-        store_document(s, &ask, a);
+        store_text(s, ask.kind == AT_ASK_DOCUMENT ? AT_MSG_DOCUMENT_SET : AT_MSG_STATUS_SET, &ask, a);
     }
     at_ask_free(&ask);
 }

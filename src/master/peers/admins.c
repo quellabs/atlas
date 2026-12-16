@@ -104,9 +104,6 @@ int at_admins_message(at_link *l, const at_frame *f, at_arena *arena) {
     case AT_MSG_DOCUMENT_GET:
         return at_managers_document(l, f, arena);
 
-    case AT_MSG_SECRET_SET:
-        return at_managers_set_secret(l, f, arena);
-
     case AT_MSG_MANAGER:
         return at_managers_about(l, f, arena);
 

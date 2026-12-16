@@ -39,6 +39,7 @@ char *at_read_file(const char *path, size_t max, size_t *len);
 int   at_replace_file(const char *path, const char *text, size_t len, int mode);
 
 void at_to_hex(char *out, const uint8_t *data, size_t n);
+void at_text_hash(const void *data, size_t len, char out[17]);
 int  at_from_hex(uint8_t *out, size_t n, const char *hex);
 
 uint64_t at_random64(void);

@@ -31,7 +31,7 @@ Nothing changes it directly:
 | `TASK_STOP` | A manager wants to stop one |
 | `TASK_SEEN` | A manager knows how one has ended |
 | `DOCUMENT` | An admin, or a manager itself, stores its text. The encrypted logins for registries are one too |
-| `SECRET` | An admin stores a manager's secret |
+| `DOCUMENT_IF` | An admin stores a manager's text on the [web page](web.md#changing-a-service), only if the one there is still the one it was made from |
 | `REMOVE` | An admin removes a [manager](managers.md#listing-and-removing-managers), its tasks and its texts |
 | `BLOCK` | An admin [blocks certificates](security.md#blocking-certificates), or undoes that: what the admin signed, with their certificate |
 
@@ -120,9 +120,10 @@ again replaces it, and the last one counts.
 The masters do not look inside. Only `atlas manager supervisor` knows what a service is, so a new kind
 of manager needs no change to the masters. See [deploying](services.md#deploying).
 
-A manager can also have a **secret**, which works the same, except that only an admin can store
-it, and nobody can ask for it: it goes to that manager alone. The masters keep it as it is, so it
-is in their journals. `atlas manager supervisor` has the scrambled password of its [web page](web.md) there.
+The web page stores one only over the one it was made from: its record has the hash of that one,
+and is applied only if it still matches, so of two changes made from the same document, the
+second is refused. What a manager says of itself, its [status](managers.md#status), is not stored:
+only the leader keeps it, in memory.
 
 IDs and names that start with `atlas.` are reserved.
 

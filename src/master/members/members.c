@@ -4,6 +4,7 @@
 #include "core/util.h"
 #include "master/master.h"
 #include "master/members/version.h"
+#include "master/peers/statuses.h"
 #include "master/recovery/recover.h"
 #include "master/security/blocks.h"
 #include "master/security/credentials.h"
@@ -344,6 +345,8 @@ static void start_leading(void) {
     at_cluster *c   = at_master_cluster();
     uint64_t    now = at_master_now();
     at_log("leading cluster %s: %zu nodes, %zu tasks", at_net_cluster(at_master_net()), c->nnodes, c->ntasks);
+    at_statuses_clear();
+
     for (size_t i = 0; i < c->nnodes; i++) {
         at_node *n    = c->nodes[i];
         n->down_since = now;

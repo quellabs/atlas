@@ -31,9 +31,6 @@ static void test_valid(void) {
     CHECK(parse("worker", "{\"address\": \"a\", \"dns\": [\"b\"]}") && are("--address a --dns b"));
     CHECK(parse("master", "{}") && are(""));
     CHECK(parse("supervisor", "{\"master\": \"a:1\", \"id\": \"s\"}") && are("--master a:1 --id s"));
-    CHECK(parse("supervisor", "{\"web\": false}") && are("--no-web"));
-    CHECK(parse("supervisor", "{\"web\": true}") && are(""));
-    CHECK(parse("supervisor", "{\"web\": \"10.0.0.1:80\"}") && are("--web 10.0.0.1:80"));
 
     /* Certificates and the journal are next to the file. */
     CHECK(parse("master", "{\"tls\": \".\", \"journal\": \"j\"}") && are("--tls /etc/. --journal /etc/j"));
@@ -60,7 +57,7 @@ static void test_invalid(void) {
         CHECK(!parse("worker", files[i]));
     }
     CHECK(!parse("supervisor", "{\"standby\": 1}"));
-    CHECK(!parse("supervisor", "{\"web\": 1}"));
+    CHECK(!parse("supervisor", "{\"web\": false}")); /* there is no such setting */
 }
 
 int main(void) {

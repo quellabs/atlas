@@ -94,8 +94,7 @@ start() { # m1, m2, m3, w1, w2, services or standby: each is a server of its own
     w?) args="worker --name $1 --keep 600" ;;
     esac
     case $1 in
-    services) args="manager supervisor --master $api --standby" ;;
-    standby) args="manager supervisor --master $api --standby --no-web" ;;
+    services | standby) args="manager supervisor --master $api --standby" ;;
     *) args="$args --master 127.0.0.1:17801 --master 127.0.0.1:17802 --master 127.0.0.1:17803" ;;
     esac
     (cd $1 && exec ./atlas$exe $args --tls . 2>>log) &

@@ -48,7 +48,7 @@ END
     eval "worker$1=$!"
 }
 start_services() {
-    (cd "$dir" && exec "$bin/atlas" manager supervisor --master $api1 --tls services --no-web --services services.json 2>>services.log) &
+    (cd "$dir" && exec "$bin/atlas" manager supervisor --master $api1 --tls services --services services.json 2>>services.log) &
     services=$!
 }
 # Describes a service that stops quickly when asked to.
@@ -562,7 +562,7 @@ start_worker() { # number, and how many seconds it keeps an ended container: 4 i
     eval "worker$1=$!"
 }
 start_services() { # the API of the master it enters at; m1's if not given
-    (cd "$dir" && exec "$bin/atlas" manager supervisor --master ${1:-$api1} --tls services --no-web --services services.json 2>>services.log) &
+    (cd "$dir" && exec "$bin/atlas" manager supervisor --master ${1:-$api1} --tls services --services services.json 2>>services.log) &
     services=$!
 }
 service 2 $image one
@@ -700,7 +700,7 @@ check "three again" within 15 "^m$old .* up +yes" atlas masters
 # The services move into the cluster.
 kill -9 $services
 standby() { # number, the master's API: m1's if not given
-    "$bin/atlas" manager supervisor --master ${2:-$api1} --tls services --web 127.0.0.1:1778$1 --standby 2>>"$dir/standby$1.log" &
+    "$bin/atlas" manager supervisor --master ${2:-$api1} --tls services --standby 2>>"$dir/standby$1.log" &
     eval "s$1=$!"
     services="${s1:-} ${s2:-}" # for cleanup, and the end
 }
@@ -723,39 +723,31 @@ check "a change is carried out" within 40 "deployed: 2" deployed
 check "deploying it again has nothing to wait for" within 1 "all is well" atlas deploy services.json
 check "the status shows it" within 1 "^web +2 of 2 +running" atlas status
 check "a service's output can be read" within 1 "==> services/web" atlas logs web
-# The web page.
-page=https://127.0.0.1:17781
-web() { curl -sk -m 15 -b jar -c jar -w ' %{http_code}' -H 'X-Atlas: 1' "$@"; }
-password() { echo "$1" | atlas password; }
-login() { web -d '{"password":"'"$1"'"}' $page/api/login; }
-change() { # service, whether it is new, JSON, base
-    base=${4:-$(web $page/api/state | sed 's/.*"base":"\([^"]*\)".*/\1/')}
-    web -d '{"name":"'$1'","new":'$2',"base":"'$base'","service":'"$3"'}' $page/api/service
-}
+# Services on the web page, which the masters serve to admins. A change is a
+# change of the supervisor's document, stored only over the one that it was
+# made from; the supervisor publishes how it is doing, and the page reads that
+# (docs/web.md).
+cp "${script%/*}/e2e-admin.py" .
+web() { $python e2e-admin.py "$@" 2>&1 | tr -d '\r'; }
+state() { web get $api1 admin /admin/state; }
+change() { web change $api1 admin services "$@"; } # service, JSON, base
+check "the supervisor publishes how its services are doing" within 10 'atlas.services/1.*\\"name\\":\\"web\\".*\\"running\\":2' state
+check "and which description it uses: the one there is" within 0 '"document":"([0-9a-f]{16})","published":".*\\"applied\\":\\"\1\\"' state
 paged='{"image":"'$image'","memory":"16m","args":["sh","-c","echo hello-page; trap exit TERM; while :; do sleep 0.2; done"]}'
-check "there is a web page" within 5 "<title>Atlas" web $page/
-check "without https too" within 1 "Location: https://127.0.0.1:17781/" curl -si http://127.0.0.1:17781/
-check "it is of no use without a password" within 1 '"password":false,"id":"services".* 401' web $page/api/state
-check "which can be set" within 1 "password is set" password "the first password"
-check "not a short one" within 1 "at least 10" password "short"
-check "then it has to be given" within 2 '"password":true.* 401' web $page/api/state
-check "for the services too" within 1 " 401" web $page/services.json
-check "a wrong one does not work" within 1 " 403" login "the wrong password"
-check "the right one does" within 1 " 200" login "the first password"
-check "the page shows the services" within 1 '"name":"web".*"running":2' web $page/api/state
-check "and the nodes" within 1 '"name":"e2e-2","status":"up"' web $page/api/state
-check "another site cannot use it" within 1 " 403" web -H 'Origin: https://example.org' -d '{"name":"web"}' $page/api/restart
-check "in no way" within 1 "403" curl -sk -b jar -w '%{http_code}' -d '{"name":"web"}' $page/api/restart
-check "a service can be added there" within 1 " 200" change paged true "$paged"
+check "a service can be added on the page" within 0 '^status 200' change paged "$paged"
 check "it runs" within 20 "^paged +1 of 1" atlas status
-check "not twice" within 1 "already.* 409" change paged true "$paged"
-check "nor by someone who has not seen it" within 1 "Someone else.* 409" change paged false "$paged" 0000000000000000
-check "nor a wrong one" within 1 "image.* 400" change wrong true '{"count":1}'
-output() { web "$page/api/logs?task=$(web $page/api/state | grep -o 'paged\.[0-9a-f]*\.[0-9a-f]*' | head -n 1)"; }
-check "its output can be read" within 5 "hello-page" output
-check "that of others cannot" within 1 " 404" web "$page/api/logs?task=f"
+check "not over a change that the page has not seen" within 0 '^status 409' change paged "$paged" 0000000000000000
+check "nor by someone who is not an admin" within 0 '^status 403' web change $api1 services services paged "$paged"
+check "a description that is not valid is stored" within 0 '^status 200' change wrong '{"count":1}'
+check "but refused by the supervisor, which says why" within 10 '\\"refused\\":\\".*wrong.*image' state
+check "atlas status says so too" within 1 "what was deployed is not valid" atlas status
+check "and the services stay as they were" within 1 "T-paged" containers
+check "a good one is taken up again" within 0 '^status 200' change wrong null
+check "and says so" within 10 '\\"refused\\":\\"\\"' state
+paged_id() { atlas tasks | grep -o -m 1 'paged\.[0-9a-f]*\.[0-9a-f]*'; }
+check "its logs can be read on the page" within 5 "hello-page" web get $api1 admin "/admin/logs?task=services/$(paged_id)"
 old=$(containers | grep T-paged)
-check "it can be restarted" within 1 " 200" web -d '{"name":"paged"}' $page/api/restart
+check "it can be restarted" within 0 '^status 200' change paged restart
 check "that makes a new container" absent 25 "$old" containers
 check "which runs" within 20 "^paged +1 of 1" atlas status
 check "deploying a file does not undo that" within 1 "paged: it is not in the file" atlas deploy services.json
@@ -764,10 +756,6 @@ check "by accident" within 1 "^paged +1 of 1" atlas status
 check "but one made from it can be deployed" within 1 "all is well" atlas deploy page.json
 check "another one only with --replace" within 1 "all is well" atlas deploy --replace services.json
 check "that removes what is not in it" absent 15 T-paged containers
-check "a new password" within 1 "password is set" password "the second password"
-check "logs everyone out" within 2 " 401" web $page/api/state
-check "the masters do not know it" [ -z "$(grep -l "second password" *.journal)" ]
-check "the page of a spare says so" within 1 "is a spare" web https://127.0.0.1:17782/
 
 # A private registry, which wants a login. Docker's own settings stay as they are.
 registry=127.0.0.1:17790
@@ -859,8 +847,6 @@ docker kill $(containers | grep T-web | head -n 1) >/dev/null
 check "the status shows that no supervisor is there" within 1 "The supervisor is not connected|^web +. of 2" atlas status
 check "the second takes over" within 40 "connected to the master" cat "$dir/standby2.log"
 check "and replaces a copy" within 25 "copies: 2" copies
-page=https://127.0.0.1:17782
-check "its page takes over too" within 5 " 200" login "the second password"
 standby 1
 check "the first now stands by" within 10 "standing by" sh -c "tail -n 1 '$dir/standby1.log'"
 old=$(leader)
@@ -908,6 +894,68 @@ check "a manager subscribes" within 10 '"subscribed"' cat api-hold.out
 check "its certificate is blocked" within 0 "apitest is blocked.* 1 disconnected" atlas cert block apitest
 check "which ends its stream, saying why" within 5 "this certificate has been blocked" cat api-hold.out
 check "and keeps it out" within 0 "^status: 403" api_call hold $api1 apitest 1
+
+# The web page, which every master serves. A browser connects with
+# the admin's own certificate, and the master checks it as for atlas stop. A
+# follower passes what the page asks on to the leader, with that certificate,
+# and the leader checks it again (docs/web.md).
+lead=$(leader); eval "lead_api=\$api$lead"
+follower=$(for i in 1 2 3; do [ $i = $lead ] || echo $i; done | head -n 1); eval "follower_api=\$api$follower"
+check "a master sends an admin to the page" within 0 "^status 302 /admin/" web get $follower_api admin /
+check "and serves it, also when it does not lead" within 0 "^<!doctype html>" web get $follower_api admin /admin/
+check "the leader says what the cluster has and runs" within 0 '"name":"e2e-1"' web get $lead_api admin /admin/state
+check "so does a follower: what the leader says" within 5 '"id":"services","status":"connected"' web get $follower_api admin /admin/state
+check "with what the supervisor publishes, also at a follower" within 5 'atlas.services/1' web get $follower_api admin /admin/state
+check "only the page itself asks" within 0 "^status 403" web get $lead_api admin /admin/state bare
+check "not another site" within 0 "^status 403" web get $follower_api admin /admin/state Origin=https://evil.example
+check "a manager's certificate does not make an admin" within 0 "^status 403" web get $lead_api services /admin/state
+check "nor a worker's" within 0 "^status 403" web get $follower_api e2e-1 /admin/state
+check "nor one of another cluster" within 0 "^status refused" web get $lead_api stranger /admin/state
+check "a blocked admin is kept out" within 0 "this certificate has been blocked" web get $lead_api eve /admin/state
+check "also by a follower" within 0 "this certificate has been blocked" web get $follower_api eve /admin/state
+check "a master of the cluster may pass on what an admin asks" within 0 '"name":"e2e-1"' web pass $lead_api m$follower admin /admin/state
+check "but the leader checks that certificate itself: not a blocked one" within 0 "this certificate has been blocked" web pass $lead_api m$follower eve /admin/state
+check "nor a manager's" within 0 "takes the certificate of an admin" web pass $lead_api m$follower services /admin/state
+check "nor one of another cluster" within 0 "is not valid" web pass $lead_api m$follower stranger /admin/state
+check "nor anything else" within 0 "is not a certificate" web pass $lead_api m$follower =3082zz /admin/state
+check "a manager cannot pass anything on" within 0 "only a master of this cluster" web pass $lead_api services admin /admin/state
+check "nor an admin" within 0 "only a master of this cluster" web pass $lead_api admin admin /admin/state
+admin master --create-config m9 >/dev/null
+check "nor a master that is not of the cluster" within 0 "only a master of this cluster" web pass $lead_api m9 admin /admin/state
+check "only what the page asks is passed on" within 0 "^status 403" web pass $lead_api m$follower admin /admin/
+check "one that does not lead sends it to the leader, and no further" within 0 "^status 307 https://$lead_api/admin/state" web pass $follower_api m$lead admin /admin/state
+
+# Stopping a task, at a follower: any task, as atlas stop does.
+execute w --docker-image=$image --command="echo output-for-the-page; sleep 600"
+check "an admin's task runs" task 15 w running
+check "its output can be read on the page, at a follower too" within 10 "output-for-the-page" web get $follower_api admin "/admin/logs?task=cli/$(xid w)"
+check "but only of a task that exists" within 0 "^status 404" web get $lead_api admin "/admin/logs?task=cli/x-nothing"
+check "named as owner/id" within 0 "^status 400" web get $lead_api admin "/admin/logs?task=nothing"
+check "a manager cannot read it there" within 0 "^status 403" web get $lead_api services "/admin/logs?task=cli/$(xid w)"
+stop_w() { web post $follower_api admin /admin/stop "{\"owner\": \"cli\", \"id\": \"$(xid w)\"}"; }
+check "it is stopped on the page" within 0 "^status 202" stop_w
+check "as atlas stop does" task 15 w exited
+check "stopping it again changes nothing" within 0 "already ended" stop_w
+check "nor what does not exist" within 0 "^status 404" web post $follower_api admin /admin/stop '{"owner": "cli", "id": "x-nothing"}'
+copy=$(atlas tasks | grep -o -m 1 'services/web[^ ]*' | cut -d/ -f2)
+check "a copy of a service runs" [ -n "$copy" ]
+check "a manager's task too" within 0 "^status 202" web post $lead_api admin /admin/stop "{\"owner\": \"services\", \"id\": \"$copy\"}"
+others() { echo "copies: $(atlas tasks | grep -v "$copy" | grep -c 'services/web.* running')"; } # without the one that was stopped
+check "which decides what comes next: the supervisor replaces it" within 25 "copies: 2" others
+
+# When the leader is gone, the follower asks the next one. Meanwhile it says
+# why it cannot, and nothing else.
+old=$(leader)
+page_at=$(for i in 1 2 3; do [ $i = $old ] || echo $i; done | head -n 1); eval "page_api=\$api$page_at"
+kill_master $old
+: >"$dir/during.out"
+asks() { web get $page_api admin /admin/state | tee -a "$dir/during.out"; }
+check "a follower answers again once another leads" within 20 '"name":"e2e-1"' asks
+check "and until then only says why not" [ -z "$(grep '^status' "$dir/during.out" | grep -Ev '^status (200|502|503|504) ')" ]
+restart_master $old
+check "three masters again" within 15 "^m$old .* up +yes" atlas masters
+check "and the workers are with the leader again" within 15 "e2e-1 +up" atlas nodes
+check "both of them" within 15 "e2e-2 +up" atlas nodes
 
 # That of a worker.
 before=$(containers | sort)
@@ -983,6 +1031,8 @@ check "another takes its place" within 15 "^m[^$old] .* leader" atlas masters
 check "and it is not in the list" [ -z "$(atlas masters | grep "^m$old ")" ]
 check "a leader that was removed knows it" within 5 "this master was removed from the cluster" cat "$(log_of $old)"
 check "and tells managers so, and sends them nowhere" within 5 "^410 $" api_call probe "$(eval echo \$api$old)" prober
+check "and admins on its page" within 0 "^status 410" web get "$(eval echo \$api$old)" admin /admin/state
+check "nor may it pass on what an admin asks" within 5 "only a master of this cluster" web pass "$(eval echo \$api$(leader))" m$old admin /admin/state
 check "it ends the supervisor's stream, saying why" within 10 "the master ended the stream: this master was removed from the cluster" since
 check "the supervisors carry on through m1" within 15 "^services +connected" atlas managers
 check "the service has not noticed" within 15 "copies: 2" copies
@@ -1002,9 +1052,13 @@ api_gone=$(eval echo \$api$gone)
 told() { echo "told: $(grep -c "master m$gone was removed from the cluster, and is told so" "$(log_of $lead)")"; }
 kill -9 $s1 $s2; wait $s1 $s2 2>/dev/null
 check "the supervisors are away" within 20 "^services +away" atlas managers
+check "the page shows that" within 0 '"id":"services","status":"away"' state
+check "a change on the page is stored all the same" within 0 '^status 200' change web same
+check "and waits for them" absent 0 '"document":"([0-9a-f]{16})","published":".*\\"applied\\":\\"\1\\"' state
 mark
 standby 1 $api_gone; standby 2 $api_gone
 check "they can enter at another master" within 20 "^services +connected" atlas managers
+check "and take up what was stored while they were away" within 20 '"document":"([0-9a-f]{16})","published":".*\\"applied\\":\\"\1\\"' state
 check "a follower can be removed" within 5 "m$gone removed" atlas remove master m$gone
 check "the leader tells it" within 10 "^told: 1$" told
 check "so it knows" within 10 "this master was removed from the cluster" cat "$(log_of $gone)"

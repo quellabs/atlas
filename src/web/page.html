@@ -11,57 +11,57 @@
 
 <header>
   <h1>Atlas <span id="cluster"></span></h1>
-  <nav id="menu" hidden>
-    <a href="/services.json" download="services.json">Download services.json</a>
-    <button id="logout" class="plain">Log out</button>
-  </nav>
 </header>
 
 <p id="notice" class="notice" role="status" hidden></p>
 
-<main id="login" hidden>
-  <form id="login-form" class="card narrow">
-    <label>Password
-      <input id="password" type="password" autocomplete="current-password" required>
-    </label>
-    <p id="login-error" class="error" role="alert" hidden></p>
-    <button class="main">Log in</button>
-  </form>
-</main>
-
-<main id="no-password" hidden>
-  <div class="card narrow">
-    <h2>No password yet</h2>
-    <p>Set one first. On your own computer:</p>
-    <pre id="set-password">atlas password</pre>
-  </div>
-</main>
-
-<main id="page" hidden>
+<main id="page">
   <section id="machine">
     <h2>Overall machine</h2>
     <div id="whole" class="card whole"></div>
   </section>
   <section>
-    <h2>Managers</h2>
-    <div id="managers"></div>
+    <h2>Nodes</h2>
+    <div id="nodes" class="list"></div>
   </section>
   <section>
     <div class="title">
       <h2>Tasks</h2>
-      <button id="add" class="main">Add service</button>
+      <button id="add" class="main" disabled>Add service</button>
+    </div>
+    <div class="tools">
+      <input id="task-search" type="search" placeholder="Find a service, task, manager, image or node" aria-label="Find services and tasks">
+      <select id="task-state" aria-label="Which tasks">
+        <option value="live">Not ended</option>
+        <option value="starting">Starting</option>
+        <option value="running">Running</option>
+        <option value="stopping">Stopping</option>
+        <option value="ended">Ended</option>
+        <option value="all">All</option>
+      </select>
+      <select id="task-sort" aria-label="Sort by">
+        <option value="name">By name</option>
+        <option value="owner">By manager</option>
+        <option value="node">By node</option>
+        <option value="state">By state</option>
+        <option value="cpu">By CPU</option>
+        <option value="memory">By memory</option>
+      </select>
     </div>
     <div id="tasks" class="list"></div>
   </section>
   <section>
-    <h2>Nodes</h2>
-    <div id="nodes" class="list"></div>
+    <h2>Managers</h2>
+    <div id="managers"></div>
   </section>
 </main>
 
 <dialog id="edit">
   <form id="edit-form">
     <h2 id="edit-title"></h2>
+    <label id="manager-part">Manager
+      <select id="f-manager"></select>
+    </label>
     <label id="name-part">Name
       <input id="f-name" pattern="[a-z0-9][a-z0-9._\-]*" autocomplete="off" spellcheck="false" placeholder="web">
     </label>

@@ -15,8 +15,7 @@ enum kind {
     PATH,   /* text: a path, as seen from the file */
     SWITCH, /* true or false */
     LIST,   /* of text */
-    PAIRS,  /* an object of text */
-    PAGE    /* text, or false for none */
+    PAIRS   /* an object of text */
 };
 
 static const struct {
@@ -42,7 +41,6 @@ static const struct {
     { "volumes",       "--volume",        "w",    PAIRS  },
     { "keep",          "--keep",          "w",    TEXT   },
     { "standby",       "--standby",       "s",    SWITCH },
-    { "web",           "--web",           "s",    PAGE   },
     { "dns",           "--dns",           "w",    LIST   },
     { "forward",       "--forward",       "n",    LIST   },
     { "ttl",           "--ttl",           "n",    TEXT   },
@@ -176,12 +174,6 @@ static int add_key(at_config *c, const char *option, enum kind kind, const char 
         return yyjson_is_arr(v) && add_many(c, option, v);
     case PAIRS:
         return yyjson_is_obj(v) && add_many(c, option, v);
-
-    case PAGE:
-        if (yyjson_is_false(v)) {
-            add(c, "--no-web");
-        }
-        return yyjson_is_bool(v) || (yyjson_is_str(v) && add_text(c, option, v));
     default:
         return 0;
     }
