@@ -1,19 +1,99 @@
 # Atlas
 
-Atlas makes a group of machines look like one large computer, on which independent applications run
-in Docker containers. You say what should run; Atlas finds a machine with room, starts it there, and
-keeps it running. Work that is not a service, such as batch jobs, is decided by programs of your own,
-in any language.
+Atlas runs Docker containers on a small group of servers, as if they were one computer. You say what
+should run; Atlas picks a server with room, starts it there, and keeps it running when containers or
+servers fail.
 
-It is one program, written in C, with no database or coordination service next to it. Containers keep
-running when any part of Atlas fails.
+It is one program, written in C. Nothing runs next to it: no database, no etcd or ZooKeeper, and no
+agent other than its own. Containers keep running when any part of Atlas stops.
 
 ```
 atlas master --new-cluster        # keeps the state of the cluster
-atlas worker                      # one on every machine: runs the containers
+atlas worker                      # one on every server: runs the containers
 atlas manager supervisor          # keeps your services running
-atlas deploy services.json
+atlas deploy services.json        # what should run
 ```
+
+## Who it is for
+
+- **A team with a few servers** that wants its applications to survive a failed container or server,
+  and to be updated without logging in to each machine, but has no use for Kubernetes and the people
+  it takes to run it.
+- **People who write their own scheduler.** What runs on the cluster is decided by *managers*:
+  programs that talk to Atlas through a documented HTTP API, in any language. The one for services
+  comes with Atlas, and has no rights that yours lacks.
+
+## What it does
+
+**Services.** A file says which images should run, how many copies, with how much CPU and memory, and
+with which ports, volumes, environment and health check:
+
+```json
+{ "services": { "web": { "image": "nginx:1.29", "count": 2, "memory": "256m", "ports": ["8080:80"] } } }
+```
+
+`atlas deploy` hands it to the cluster. A copy that fails is started again, on another server if its
+own is gone. An update replaces one copy at a time, and stops as soon as a new copy is not healthy. A
+copy gets the time it needs to stop, so a long job is not killed halfway. Services can also be changed
+on the masters' [web page](docs/web.md).
+
+**One-off tasks.** `atlas execute` runs one container, such as a database migration, waits for it,
+and exits with its exit code. It can mount the same volumes as the services.
+
+**Your own managers.** Batch jobs, CI runners or anything else that is not a service: a manager
+subscribes to the cluster, sees all servers and what they have left, and claims a place for each
+task. The master checks every claim, so no server is overfilled and no port is used twice, whatever
+a manager gets wrong. A complete one is [examples/batch.py](examples/batch.py).
+
+**Keeping running.** Three masters agree through Raft, so one may fail. A spare supervisor takes over
+from the first. If most masters are lost for good, the cluster can be [recovered](docs/recovery.md)
+from the workers, which know what runs.
+
+**Security.** Every connection is mutual TLS, with certificates from the cluster's own CA. A lost
+certificate can be blocked. See [security.md](docs/security.md).
+
+**Upgrading Atlas itself.** `atlas upgrade ./atlas-new` replaces the program on every server, one at a
+time, while the containers keep running. If the new program does not work on a server, the old one is
+put back there, and the upgrade stops.
+
+## What it does not do
+
+Atlas is for a handful of servers, run by people who trust each other. It has no quotas, priorities
+or fair division between teams, and one kind of admin, who may do everything.
+
+Not yet: containers reach each other through the servers' ports, with no network of their own, no
+way to look a service up by name, and no load balancer; an update has a short gap per copy, as the new one starts after the old one has ended;
+and secrets in environment variables can be read by every admin. [The guide](docs/guide.md#what-it-does-not-do-yet)
+has the full list.
+
+Atlas is in development, before 1.0. Until then, commands, file formats and the manager API may still
+change.
+
+## Trying it
+
+Needed: Docker, and to build it a C11 compiler, CMake 3.20 or later, Ninja and Git.
+
+```
+cmake -B build -G Ninja
+cmake --build build
+```
+
+The result is `build/atlas`; copy it to a directory on your `PATH`. Then:
+
+```
+atlas dev                        # a master, a worker and a supervisor on this machine
+```
+
+In another terminal, with the `services.json` from above:
+
+```
+atlas execute --docker-image=ubuntu:latest --command="echo hello"
+atlas deploy services.json
+atlas status
+```
+
+[The guide](docs/guide.md) goes on from there: a cluster of several servers, services, the web page
+and daily operation.
 
 ## Where the ideas come from
 
@@ -66,21 +146,9 @@ Operators. It adds an idea only when it needs one.
 - *Large-scale cluster management at Google with Borg*, Verma et al., EuroSys 2015.
 - *In Search of an Understandable Consensus Algorithm* (Raft), Ongaro and Ousterhout, USENIX ATC 2014.
 
-## Building
-
-Needed: a C11 compiler, CMake 3.20 or later, Ninja and Git.
-
-```
-cmake -B build -G Ninja
-cmake --build build
-ctest --test-dir build
-```
-
-The result is `build/atlas`. `atlas dev` runs a whole cluster on one machine, to try it.
-
 ## More
 
-[docs/](docs/README.md) explains how to use Atlas, how it works inside, and why it was built that way.
+[docs/](docs/README.md) explains how Atlas works inside, and why it was built that way.
 
 ## License
 
