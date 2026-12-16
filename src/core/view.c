@@ -164,6 +164,25 @@ int at_view_has_volumes(const at_view_node *n, const at_task *t) {
 }
 
 /**
+ * Finds a volume that a task needs and no connected node has.
+ * @param v  the view
+ * @param t  the task
+ * @return   the volume's name, or NULL if there is none
+ */
+const char *at_view_missing_volume(const at_view *v, const at_task *t) {
+    for (uint32_t i = 0; i < t->nmounts; i++) {
+        size_t k = 0;
+        while (k < v->nnodes && !at_view_has_volume(v->nodes[k], t->mounts[i].volume)) {
+            k++;
+        }
+        if (k == v->nnodes) {
+            return t->mounts[i].volume;
+        }
+    }
+    return NULL;
+}
+
+/**
  * Checks whether a node has room for a task: it is connected, has enough free
  * resources and has the volumes. Its ports may still be taken.
  * @param n  the node

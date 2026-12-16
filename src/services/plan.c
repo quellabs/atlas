@@ -261,25 +261,6 @@ const char *at_plan_node(const at_view *v, const char *owner, const at_service *
 }
 
 /**
- * Finds a volume that a service needs and no connected node has.
- * @param v  the view
- * @param s  the service
- * @return   the volume's name, or NULL if there is none
- */
-static const char *missing_volume(const at_view *v, const at_service *s) {
-    for (uint32_t i = 0; i < s->task.nmounts; i++) {
-        size_t k = 0;
-        while (k < v->nnodes && !at_view_has_volume(v->nodes[k], s->task.mounts[i].volume)) {
-            k++;
-        }
-        if (k == v->nnodes) {
-            return s->task.mounts[i].volume;
-        }
-    }
-    return NULL;
-}
-
-/**
  * Says why there is no place for another copy of a service.
  * @param v     the view
  * @param s     the service
@@ -295,7 +276,7 @@ void at_plan_why_waiting(const at_view *v, const at_service *s, char *out, size_
     }
 
     /* The first reason that applies is the one to tell, so the order matters. */
-    const char         *volume = missing_volume(v, s);
+    const char         *volume = at_view_missing_volume(v, &s->task);
     const at_resources *r      = &s->task.resources;
     if (!up) {
         snprintf(out, size, "waiting: no node is connected");

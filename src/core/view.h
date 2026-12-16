@@ -41,10 +41,11 @@ int           at_view_got_manager(at_view *v, const at_frame *f);
 at_view_node *at_view_find_node(const at_view *v, const char *id);
 at_view_task *at_view_find_task(const at_view *v, const char *owner, const char *id);
 
-int at_view_has_volume(const at_view_node *n, const char *name);
-int at_view_has_volumes(const at_view_node *n, const at_task *t);
-int at_view_has_room(const at_view_node *n, const at_task *t);
-int at_view_fits(const at_view_node *n, const at_task *t);
+int         at_view_has_volume(const at_view_node *n, const char *name);
+int         at_view_has_volumes(const at_view_node *n, const at_task *t);
+const char *at_view_missing_volume(const at_view *v, const at_task *t);
+int         at_view_has_room(const at_view_node *n, const at_task *t);
+int         at_view_fits(const at_view_node *n, const at_task *t);
 
 /* Room for the name of a port, such as 53/udp. */
 #define AT_PORT_NAME 12

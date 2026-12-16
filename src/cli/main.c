@@ -61,11 +61,12 @@ static void print_usage(FILE *out) {
 
     fprintf(out, "\n"
                  "Tasks, which run once:\n"
-                 "  execute --docker-image=IMAGE [--command=COMMAND]\n"
+                 "  execute --docker-image=IMAGE [--command=COMMAND] [--mount=VOLUME:PATH[:ro]]...\n"
                  "                             run IMAGE once, with 0.1 CPU and 64 MiB, on the node\n"
-                 "                             with the most free memory; /bin/sh -c runs COMMAND,\n"
-                 "                             or else the image's own. Waits until it has ended, and\n"
-                 "                             exits with its code; if interrupted, the task goes on\n");
+                 "                             with the most free memory that offers the volumes;\n"
+                 "                             /bin/sh -c runs COMMAND, or else the image's own.\n"
+                 "                             Waits until it has ended, and exits with its code; if\n"
+                 "                             interrupted, the task goes on\n");
 
     fprintf(out, "  stop TASK                  as shown by atlas tasks\n"
                  "  tasks [--all]              list the tasks; with --all also those that ended\n");

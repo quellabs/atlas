@@ -63,8 +63,37 @@ static void test_mistakes(void) {
     CHECK(!parse(&o, why, 4, words) && strstr(why, "\"sleep\" does not belong here"));
 }
 
+static void test_mounts(void) {
+    at_execution_options o;
+    char                 why[256];
+    const char          *args[3];
+    at_task              t;
+
+    /* Any number, both ways, and only to read. */
+    const char *two[] = { "execute", "--docker-image=x", "--mount=data:/app/storage", "--mount", "config:/etc/app.php:ro" };
+    CHECK(parse(&o, why, 5, two) && o.nmounts == 2);
+    CHECK(!strcmp(o.mounts[0].volume, "data") && !strcmp(o.mounts[0].path, "/app/storage") && !o.mounts[0].read_only);
+    CHECK(!strcmp(o.mounts[1].volume, "config") && !strcmp(o.mounts[1].path, "/etc/app.php") && o.mounts[1].read_only);
+
+    /* The task mounts them. */
+    at_execution_task(&o, "x-1", args, &t);
+    CHECK(t.nmounts == 2 && t.mounts == o.mounts);
+    at_execution_free(&o);
+
+    /* What is not a mount says how to write one. */
+    const char *bad[] = { "execute", "--docker-image=x", "--mount=data" };
+    CHECK(!parse(&o, why, 3, bad) && strstr(why, "\"data\" is not a mount: write VOLUME:PATH"));
+    const char *relative[] = { "execute", "--docker-image=x", "--mount=data:app" };
+    CHECK(!parse(&o, why, 3, relative) && strstr(why, "is not a mount"));
+    const char *rw[] = { "execute", "--docker-image=x", "--mount=data:/app:rw" };
+    CHECK(!parse(&o, why, 3, rw) && strstr(why, "is not a mount"));
+    const char *missing[] = { "execute", "--docker-image=x", "--mount" };
+    CHECK(!parse(&o, why, 3, missing) && strstr(why, "--mount needs a value"));
+    at_execution_free(&o);
+}
+
 static void test_task(void) {
-    at_execution_options o = { "ubuntu:latest", "sleep 3600" };
+    at_execution_options o = { .image = "ubuntu:latest", .command = "sleep 3600" };
     const char          *args[3];
     at_task              t;
 
@@ -120,7 +149,7 @@ static void add_node(at_view *v, const char *id, uint8_t status, uint64_t free) 
 }
 
 static void test_choosing(void) {
-    at_execution_options o = { "busybox", NULL };
+    at_execution_options o = { .image = "busybox" };
     const char          *args[3];
     at_task              t;
     at_view              v = { 0 };
@@ -140,12 +169,54 @@ static void test_choosing(void) {
     at_view_clear(&v);
 }
 
+static void test_volumes(void) {
+    at_execution_options o = {
+        .image = "busybox", .mounts = { { "data", "/data", 0 }, { "config", "/etc/app", 1 } },
+             .nmounts = 1
+    };
+    const char *args[3], *both[] = { "data", "config" };
+    at_task     t;
+    at_view     v = { 0 };
+    char        why[128];
+    at_execution_task(&o, "x-1", args, &t);
+
+    /* Only a node that offers the volume will do, however much room others have. */
+    add_node(&v, "roomy", AT_NODE_UP, 900);
+    CHECK(at_execution_choose(&v, &t) == NULL);
+    at_execution_why_not(&v, &t, why, sizeof why);
+    CHECK(!strcmp(why, "no connected node has the volume data"));
+    add_node(&v, "data", AT_NODE_UP, 100);
+    v.nodes[1]->info.volumes  = both;
+    v.nodes[1]->info.nvolumes = 1;
+    CHECK(!strcmp(at_execution_choose(&v, &t), "data"));
+
+    /* Each volume is somewhere, but not both on one node. */
+    o.nmounts = 2;
+    at_execution_task(&o, "x-1", args, &t);
+    add_node(&v, "config", AT_NODE_UP, 100);
+    v.nodes[2]->info.volumes  = both + 1;
+    v.nodes[2]->info.nvolumes = 1;
+    CHECK(at_execution_choose(&v, &t) == NULL);
+    at_execution_why_not(&v, &t, why, sizeof why);
+    CHECK(!strcmp(why, "no connected node has all the volumes it needs"));
+
+    /* Until one has both. */
+    v.nodes[1]->info.nvolumes = 2;
+    CHECK(!strcmp(at_execution_choose(&v, &t), "data"));
+
+    /* With its volumes but no room, it is the room. */
+    v.nodes[1]->info.used.memory = v.nodes[1]->info.total.memory;
+    at_execution_why_not(&v, &t, why, sizeof why);
+    CHECK(!strcmp(why, "no connected node has room for this task"));
+    at_view_clear(&v);
+}
+
 static void test_answers(void) {
     /* The view was out of date: another node may do. */
-    CHECK(at_execution_retry(AT_CLAIM_NO_FIT) && at_execution_retry(AT_CLAIM_UNKNOWN_NODE));
+    CHECK(at_execution_retry(AT_CLAIM_NO_FIT) && at_execution_retry(AT_CLAIM_UNKNOWN_NODE) && at_execution_retry(AT_CLAIM_NO_VOLUME));
 
     /* Anything else is final. */
-    int final[] = { AT_CLAIM_DUPLICATE, AT_CLAIM_CONDITION, AT_CLAIM_QUOTA, AT_CLAIM_FENCED, AT_CLAIM_NO_VOLUME, AT_CLAIM_PORT_TAKEN, AT_CLAIM_UNSEEN, AT_CLAIM_RECOVERING };
+    int final[] = { AT_CLAIM_DUPLICATE, AT_CLAIM_CONDITION, AT_CLAIM_QUOTA, AT_CLAIM_FENCED, AT_CLAIM_PORT_TAKEN, AT_CLAIM_UNSEEN, AT_CLAIM_RECOVERING };
     for (size_t i = 0; i < sizeof final / sizeof *final; i++) {
         CHECK(!at_execution_retry(final[i]));
     }
@@ -171,9 +242,11 @@ static void test_status(void) {
 int main(void) {
     test_options();
     test_mistakes();
+    test_mounts();
     test_task();
     test_ids();
     test_choosing();
+    test_volumes();
     test_answers();
     test_status();
     puts("test_execute ok");
