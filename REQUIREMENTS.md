@@ -51,10 +51,13 @@ A database migration is a task that one waits for; it ends with the task's exit
 code:
 
 ```
-atlas run --wait --mount quelize-data:/app/storage \
-    --mount quelize-database:/app/config/database.local.php:ro \
-    quelize:03b4791 COMMAND
+atlas execute --docker-image=quelize:03b4791 --command=COMMAND \
+    --mount=quelize-data:/app/storage \
+    --mount=quelize-database:/app/config/database.local.php:ro
 ```
+
+It gets 0.1 CPU and 64 MiB, which PHP's default `memory_limit` of 128M exceeds:
+measure what the migration needs before relying on it.
 
 ## Requirements
 
@@ -69,7 +72,7 @@ mounted too.
 - A container cannot write to a read-only mount.
 - A task whose file or directory does not exist fails with a clear message. It
   is not created.
-- `atlas run` can mount volumes too.
+- `atlas execute` can mount volumes too.
 
 ### 2. Running where the data is
 

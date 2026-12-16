@@ -44,7 +44,7 @@ description of services and keeps them running. `atlas manager names` only watch
 changing the master.
 
 **`atlas execute`** is not a manager: it is a person who runs one task, as an admin. It picks the node
-itself, the one with the most free memory, and the master checks that claim as it checks any. Such
+itself, the one with the most free memory that offers the volumes it mounts, and the master checks that claim as it checks any. Such
 tasks belong to `cli`, a name that no manager can have.
 
 ## Small kernel, independent managers

@@ -139,7 +139,8 @@ This starts one container:
 
 It says what becomes of the task, such as `cli/x-4f0c2a9b1d3e5f67 on node-1: running`. Atlas named it:
 `cli` means that a person started it, and `x-` and a random number make it new. It picks the machine
-with the most free memory that has room, and gives the task 0.1 CPU and 64 MB of memory.
+with the most free memory that has room, and gives the task 0.1 CPU and 64 MB of memory. With
+[`--mount`](#one-off-tasks) it picks one that offers the volumes as well.
 
 The command waits until the task has ended, and exits with its exit code. The task does not depend
 on it: press Ctrl+C, and the task goes on. In another terminal:
@@ -151,7 +152,7 @@ atlas stop cli/x-4f0c2a9b1d3e5f67
 ```
 
 **Atlas does not start it again** when it ends: `atlas execute` is for one-off things. What has to
-stay up, or needs ports, volumes or more memory, is a [service](#running-services).
+stay up, or needs ports or more memory, is a [service](#running-services).
 
 Options of `atlas dev` go to the worker, for instance `atlas dev --volume data=/srv/data`. The state is kept in
 `atlas.journal`, in the directory where you started it.
@@ -353,15 +354,21 @@ The masters keep it encrypted, and it is never shown.
 
 ### One-off tasks
 
-For instance a database migration, before a deploy:
+For instance a database migration, before a deploy, with the [volumes](worker.md#volumes) that the
+application uses:
 
 ```
-atlas execute --docker-image=my-app:1.2 --command="./migrate.sh"
+atlas execute --docker-image=my-app:1.2 --command="./migrate.sh" \
+    --mount=app-data:/app/storage --mount=app-config:/app/config/database.php:ro
 ```
+
+`--mount` takes `VOLUME:PATH`, as `mounts` in a [service](services.md) does, with `:ro` to only read
+it; give it once for every volume. The task runs on a machine that offers them all. If none that is
+connected does, the command says why, such as which volume none of them offers, and starts nothing.
 
 The command lasts as long as the task and returns its exit code. What you start with
-`atlas execute` is not restarted when it ends. It has 0.1 CPU and 64 MB, and no volumes or ports: a
-task that needs those is run by a [manager](managers.md).
+`atlas execute` is not restarted when it ends. It has 0.1 CPU and 64 MB, and no ports: a task that
+needs those, or more memory, is run by a [manager](managers.md).
 
 ### Names
 

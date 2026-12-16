@@ -54,7 +54,9 @@ static void send_execute(void) {
 static void claim(void) {
     const char *best = at_execution_choose(at_admin_view(), &spec);
     if (!best) {
-        fprintf(stderr, "no connected node has room for this task\n");
+        char why[AT_ID_MAX + 64];
+        at_execution_why_not(at_admin_view(), &spec, why, sizeof why);
+        fprintf(stderr, "%s\n", why);
         at_admin_finish(1);
         return;
     }

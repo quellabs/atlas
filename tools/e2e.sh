@@ -347,6 +347,17 @@ check "without the volume there is no place" within 1 "no connected node has roo
 check "the master checks that too" within 1 "claim rejected: .* volume" tester '{"id": "novolume", "node": "e2e-1", "image": "'$image'", "mounts": ["e2e-data:/data"]}'
 check "a volume that is not there fails with a reason" within 1 "failed \(.*(exist|no such)" tester '{"id": "gone", "image": "'$image'", "memory": "16m", "mounts": ["e2e-gone:/data"]}'
 check "and is not created" [ ! -e "$dir/gone" ]
+# A person mounts volumes too, and the task runs where they are.
+execute_wait xwrite --docker-image=$image --mount=e2e-data:/data --command='echo executed >/data/x'
+check "atlas execute mounts a volume" exit_was xwrite 0
+check "on the node that offers it" within 1 " on e2e-2: " said xwrite
+check "which has what it wrote" grep -q executed "$dir/data/x"
+execute_wait xread --docker-image=$image --mount e2e-data:/data:ro --command='grep -q executed /data/x && ! echo changed >/data/x'
+check "and only reads it with :ro" exit_was xread 0
+execute_wait xnone --docker-image=$image --mount=e2e-none:/data
+check "without the volume it starts nothing" exit_was xnone 1
+check "and says which one is missing" within 1 "^no connected node has the volume e2e-none$" said xnone
+check "what is not a mount is refused" within 1 "\"nope\" is not a mount" atlas execute --docker-image=$image --mount=nope
 
 tester '{"id": "local", "node": "e2e-2", "image": "'$image'", "memory": "16m", "ports": ["18081:80/local"], '"$(httpd hello-local)"'}' >/dev/null
 check "a local port works" within 5 hello-local curl -s http://127.0.0.1:18081/
