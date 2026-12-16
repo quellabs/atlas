@@ -203,7 +203,7 @@ function drawCopies(s) {
     return null;
   }
   return make("ul", { class: "copies" }, ...copies.map((c) => make("li", {},
-    make("span", {}, `${c.state}${c.health ? ", " + c.health : ""} on ${c.machine}` + (c.code === undefined ? "" : ` (exit code ${c.code})`) + (c.message && !c.ended ? ": " + c.message : "")),
+    make("span", {}, `${c.id}: ${c.state}${c.health ? ", " + c.health : ""} on ${c.machine}` + (c.code === undefined ? "" : ` (exit code ${c.code})`) + (c.message && !c.ended ? ": " + c.message : "")),
     make("button", { class: "plain", onclick: () => openLogs(s.name, c) }, "Output"))));
 }
 
@@ -233,11 +233,11 @@ function toggle(name) {
   draw();
 }
 
-// Lists the containers that run on a machine: the copies of services, then the others.
+// Lists the containers that run on a machine: the copies of services, then the others, each by its task ID.
 function drawContainers(name) {
   const line = (label, t) => `${label}: ${t.image}, ${t.state}${t.health ? ", " + t.health : ""}` + (t.message ? ": " + t.message : "");
   const copies = state.services.flatMap((s) => s.copies.filter((c) => !c.ended && c.machine === name).map((c) => make("li", {},
-    make("span", {}, line(s.name, c)),
+    make("span", {}, line(c.id, c)),
     make("button", { class: "plain", onclick: () => openLogs(s.name, c) }, "Output"))));
   const others = state.others.filter((t) => t.machine === name).map((t) => make("li", {},
     make("span", {}, line(t.owner + "/" + t.id, t))));
