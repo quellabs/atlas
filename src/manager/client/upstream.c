@@ -11,16 +11,16 @@
 #include <string.h>
 #include <yyjson.h>
 
-#define PATH         "/api/v1/manager"
-#define SILENCE_MS   60000 /* nothing heard for this long: the master is gone. It beats every 15 s */
-#define CONNECT_MS   15000 /* to be answered at all */
-#define TICK_MS      5000
-#define RETRY_MS     1000
-#define MAX_RETRY_MS 5000
-#define REDIRECTS    4                               /* in a row: more is a loop */
-#define LINE_MAX     (2u * AT_MAX_DOCUMENT + 65536u) /* an event, escaped */
-#define ANSWER_MAX   65536u                          /* of an answer that is not a stream */
-#define CALLS_MAX    1024                            /* that wait to be sent */
+#define PATH           "/api/v1/manager"
+#define SILENCE_MS     60000 /* nothing heard for this long: the master is gone. It beats every 15 s */
+#define CONNECT_MS     15000 /* to be answered at all */
+#define TICK_MS        5000
+#define RETRY_MS       1000
+#define MAX_RETRY_MS   5000
+#define REDIRECTS      4                               /* in a row: more is a loop */
+#define ATLAS_LINE_MAX (2u * AT_MAX_DOCUMENT + 65536u) /* an event, escaped */
+#define ANSWER_MAX     65536u                          /* of an answer that is not a stream */
+#define CALLS_MAX      1024                            /* that wait to be sent */
 
 struct at_upstream {
     uv_loop_t           *loop;
@@ -432,7 +432,7 @@ static void on_stream_body(at_httpc *c, const char *data, size_t n, void *ctx) {
     (void)c;
     u->heard = uv_now(u->loop);
 
-    if (u->in.len + n > (u->status == 200 ? LINE_MAX : ANSWER_MAX)) {
+    if (u->in.len + n > (u->status == 200 ? ATLAS_LINE_MAX : ANSWER_MAX)) {
         drop(u, "the master sent too much at once");
         return;
     }
