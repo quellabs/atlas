@@ -49,6 +49,7 @@ FetchContent_MakeAvailable(libuv llhttp yyjson mbedtls)
 
 add_library(atlas_net STATIC
   src/core/cluster.c
+  src/core/lookup.c
   src/core/snapshot.c
   src/core/state.c
   src/core/util.c
@@ -140,6 +141,7 @@ add_executable(atlas
   src/master/security/logins.c
   src/master/api/admin.c
   src/master/api/api.c
+  src/master/api/lookup.c
   src/master/api/calls.c
   src/master/api/documents.c
   src/master/api/events.c

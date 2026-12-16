@@ -5,8 +5,8 @@
 Both ends prove who they are. A cluster has its own **certificate authority** (CA),
 which gives everyone a certificate with two things in it:
 
-- a **role**: `master`, `worker`, `manager` or `admin` (the subject's `OU`)
-- an **ID**: the name of the node, manager or master (the subject's `CN`)
+- a **role**: `master`, `worker`, `manager`, `admin` or `lookup` (the subject's `OU`)
+- an **ID**: the name of the node, manager or master, or `lookup` (the subject's `CN`)
 
 | Who | May |
 |---|---|
@@ -14,6 +14,7 @@ which gives everyone a certificate with two things in it:
 | `manager` | Connect with the ID in its certificate, claim resources, stop its own tasks and read their output, replace its own document, and publish its own status |
 | `admin` | Run a task (`atlas execute`, as `cli`), stop any task, deploy services (also on the [web page](web.md)), read the output of any task, set the logins for registries, add and remove masters, and block certificates |
 | `master` | Be connected to, take part in Raft, and pass on to the leader what an admin asks on the masters' web page |
+| `lookup` | Ask any master where a service can be reached, and where the masters are; nothing else. Every worker's folder has the same one, for its containers ([lookup.md](lookup.md#the-certificate)) |
 
 Replacing the Atlas program on the servers takes the CA's key, which none of these have: see
 [upgrade.md](upgrade.md#who-may-upgrade).

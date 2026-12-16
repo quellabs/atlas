@@ -5,6 +5,7 @@
  * containers that a previous run left behind; masters.c is the session with
  * the masters; tasks/ starts, watches and stops the containers; docker/ talks
  * to Docker. */
+#include "cli/files.h"
 #include "cli/programs.h"
 #include "core/util.h"
 #include "upgrade/install.h"
@@ -118,6 +119,9 @@ static int read_offer(const char *a, const char *v) {
     }
 
     if (strcmp(a, "--volume") == 0) {
+        if (strncmp(v, AT_RESERVED, strlen(AT_RESERVED)) == 0) {
+            at_misuse(HELP, "\"%s\" is not a volume of yours: names that start with " AT_RESERVED " are Atlas's own", v);
+        }
         if (!add_volume(v)) {
             at_misuse(HELP, "\"%s\" is not a volume: it must be NAME=PATH, with each name once", v);
         }
@@ -209,6 +213,25 @@ static void parse_args(int argc, char **argv, const char **docker_path, const ch
 }
 
 /**
+ * Offers the certificate for lookups as the volume atlas.lookup, if the
+ * worker's folder has one (docs/lookup.md).
+ * @param tls_dir  the worker's certificates, or NULL
+ */
+static void offer_lookup(const char *tls_dir) {
+    at_worker_settings *s    = at_worker_settings_get();
+    char               *dir  = tls_dir ? at_path_join(tls_dir, "lookup") : NULL;
+    char               *path = dir ? at_path_resolve(dir) : NULL; /* stays for good */
+    free(dir);
+    if (!path || s->nvolumes == AT_MAX_VOLUMES) {
+        free(path);
+        return;
+    }
+
+    s->volume_paths[s->nvolumes] = path;
+    s->volumes[s->nvolumes++]    = AT_LOOKUP_VOLUME;
+}
+
+/**
  * Runs the worker.
  * @param argc  number of arguments
  * @param argv  the arguments
@@ -222,6 +245,7 @@ int at_worker_main(int argc, char **argv) {
     uv_os_gethostname(host, &host_len);
     at_worker_copy_id(at_worker_settings_get()->node, host);
     parse_args(argc, argv, &docker_path, &tls_dir);
+    offer_lookup(tls_dir);
 
     at_worker_open(tls_dir, docker_path);
     uv_loop_t  *loop = at_worker_loop();

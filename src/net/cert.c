@@ -345,7 +345,7 @@ static int read_ca(const char *dir, unsigned char pem[PEM_MAX], char name[128], 
  * @return      nonzero if it is
  */
 static int role_valid(const char *role) {
-    static const char *const roles[] = { "master", "worker", "manager", "admin" };
+    static const char *const roles[] = { "master", "worker", "manager", "admin", "lookup" };
     for (size_t i = 0; i < sizeof roles / sizeof *roles; i++) {
         if (strcmp(role, roles[i]) == 0) {
             return 1;

@@ -249,6 +249,23 @@ static void make_certificate(const job *j) {
 }
 
 /**
+ * Gives a worker the certificate for lookups, in the folder lookup, which it
+ * offers to containers as the volume atlas.lookup (docs/lookup.md). It has
+ * the ID lookup in every worker, so that one block cuts all of them off.
+ * Exits if it cannot.
+ * @param j  the job
+ */
+static void make_lookup_certificate(const job *j) {
+    char  error[2048];
+    char *dir = at_path_join(j->name, "lookup");
+    if (!at_cert_issue(j->ca, "lookup", "lookup", dir, AT_CERT_DAYS, error, sizeof error)) {
+        fprintf(stderr, "%s\n", error);
+        exit(1);
+    }
+    free(dir);
+}
+
+/**
  * Writes a file in the folder. Exits if it cannot.
  * @param j     the job
  * @param name  the file's name
@@ -446,6 +463,9 @@ int at_create_command(const char *part, int argc, char **argv) {
     job j;
     read_args(&j, part, argc, argv);
     make_certificate(&j);
+    if (is(&j, "worker")) {
+        make_lookup_certificate(&j);
+    }
     write_settings(&j);
     write_unit(&j);
     explain(&j);

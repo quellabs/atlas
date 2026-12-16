@@ -18,6 +18,7 @@ function does is in the code, above the function.
 | [worker.md](worker.md) | How containers are run, and what happens when a worker or Docker fails |
 | [services.md](services.md) | How services are kept running and updated |
 | [managers.md](managers.md) | How to write a manager of your own, in any language |
+| [lookup.md](lookup.md) | How a program in a container finds where another service runs |
 | [web.md](web.md) | The masters' web page for admins: the cluster, services and tasks, and how changes to services go with `services.json` |
 | [upgrade.md](upgrade.md) | How Atlas itself is upgraded |
 

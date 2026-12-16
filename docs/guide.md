@@ -327,12 +327,14 @@ The cluster stores the description; the file itself is no longer needed.
   `atlas status` says why. A service can also be kept to particular machines with `"nodes"`, such as
   the one with the large disk or a licence ([services.md](services.md#on-particular-nodes)).
 
-**Reaching a service from another one.** Atlas does not look services up by name. For a service
-that others use, such as a database, keep it to one machine and give the others that machine's
-address, which `atlas nodes` shows, and the port: `"nodes": ["storage-1"]` for the database, and
-`"DATABASE_URL": "postgres://10.0.0.5:5432/app"` in the service that uses it. A service whose volume
-only one machine offers stays there already. If that machine's address changes, change the file and
-deploy again.
+**Reaching a service from another one.** A program can ask the masters where a service runs:
+`GET /api/v1/lookup/db` answers the addresses and ports of its copies. The container mounts
+`atlas.lookup`, which has the certificate for it; [lookup.md](lookup.md) shows how. A program that
+cannot ask needs the address itself: keep the service to one machine and give the others that
+machine's address, which `atlas nodes` shows, and the port: `"nodes": ["storage-1"]` for the
+database, and `"DATABASE_URL": "postgres://10.0.0.5:5432/app"` in the service that uses it. A service
+whose volume only one machine offers stays there already. If that machine's address changes, change
+the file and deploy again.
 
 [services.md](services.md) has the details.
 
@@ -516,9 +518,9 @@ master lead the machines and containers that are left: see [recovery.md](recover
 
 - **Following output as it is written.** `atlas logs` shows what there is, and is done.
 - **Updating without a gap**, by starting the new copy first.
-- **Finding services.** Containers reach each other at the ports of the machines, which is not
-  encrypted. Atlas does not look a service up by name, and has no load balancer. A
-  [manager](managers.md) sees where every task runs, and at which ports, so a program of your own can.
+- **Finding services by DNS.** Containers reach each other at the ports of the machines, which is not
+  encrypted. A program can [ask the masters](lookup.md) where a service runs, but there is no DNS
+  name for it, and no load balancer.
 - **Amazon's registry.** Its passwords work for twelve hours, so private images there take a new login
   for every download after that. Other [private images](#private-images) are no trouble.
 - **Keeping secrets.** Environment variables can be read by every admin and are in the journals. Use
