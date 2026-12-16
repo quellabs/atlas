@@ -182,7 +182,7 @@ static at_net *make_net(const char *dir) {
  * or NULL. They have networks of their own, which take turns. */
 static void try_connect(const char *server_dir, const char *client_dir, uint8_t role, const char *id) {
     static const at_server_handlers sh        = { on_hello, on_peer_message, on_peer_close };
-    static const at_client_handlers ch        = { on_ready, on_message, on_down, on_fatal };
+    static const at_client_handlers ch        = { on_ready, on_message, on_down, on_fatal, NULL };
     static const char *const        masters[] = { ADDR };
     memset(&seen, 0, sizeof seen);
     server_net               = make_net(server_dir);

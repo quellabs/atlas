@@ -561,7 +561,7 @@ static void on_fatal(at_client *c, int code, const char *message, void *ctx) {
  * @param m  the master
  */
 static void connect_to(at_replica *r, const at_raft_member *m) {
-    static const at_client_handlers handlers = { on_ready, on_message, on_down, on_fatal };
+    static const at_client_handlers handlers = { on_ready, on_message, on_down, on_fatal, NULL };
 
     link *l    = at_xcalloc(1, sizeof *l);
     l->replica = r;
@@ -1113,7 +1113,7 @@ static void on_join_fatal(at_client *c, int code, const char *message, void *ctx
  * @param r  the replica
  */
 static void start_joining(at_replica *r) {
-    static const at_client_handlers handlers = { on_join_ready, on_join_message, on_join_down, on_join_fatal };
+    static const at_client_handlers handlers = { on_join_ready, on_join_message, on_join_down, on_join_fatal, NULL };
 
     const at_replica_options *o = &r->options;
     at_client_options         c = { o->masters, o->nmasters, o->id, AT_ROLE_MASTER, 0, MAX_BACKOFF_MS, 0, NULL, NULL, 0, o->instance };

@@ -13,6 +13,7 @@
 #include "worker/tasks/tasks.h"
 #include "worker/worker.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -233,11 +234,38 @@ static void on_fatal(at_client *c, int code, const char *message, void *ctx) {
 }
 
 /**
+ * Writes where the master that this worker is connected to is reached, into
+ * the folder that containers mount as atlas.lookup: a program that starts
+ * there asks that master for the others (docs/lookup.md). It is one address,
+ * not the list, which the program keeps itself. Written before the master
+ * can start a task here, so a container never starts before the file is there.
+ * @param c    the session with the master
+ * @param api  that master's API address
+ * @param ctx  not used
+ */
+static void on_master(at_client *c, const char *api, void *ctx) {
+    (void)c;
+    (void)ctx;
+    const char *dir = at_worker_volume(AT_LOOKUP_VOLUME);
+    char        path[1024], text[AT_ADDR_MAX + 2];
+    if (!dir) {
+        return;
+    }
+
+    /* Replaced whole, so that a program never reads half of it. */
+    snprintf(path, sizeof path, "%s/" AT_LOOKUP_MASTER, dir);
+    int n = snprintf(text, sizeof text, "%s\n", api);
+    if (n < 0 || (size_t)n >= sizeof text || !at_replace_file(path, text, (size_t)n, 0644)) {
+        at_log("cannot write %s", path);
+    }
+}
+
+/**
  * Starts the session with the masters, which reconnects by itself. Exits if
  * the settings for it are not valid.
  */
 void at_masters_start(void) {
-    static const at_client_handlers handlers = { on_ready, on_message, on_down, on_fatal };
+    static const at_client_handlers handlers = { on_ready, on_message, on_down, on_fatal, on_master };
     const at_worker_settings       *s        = at_worker_settings_get();
     at_client_options               o        = { .masters = s->masters, .nmasters = s->nmasters, .id = s->node, .role = AT_ROLE_WORKER, .max_backoff_ms = MAX_BACKOFF_MS, .instance_file = at_config_instance_file("worker") };
     at_client                      *client   = at_client_start(at_worker_net(), &o, &handlers, NULL);

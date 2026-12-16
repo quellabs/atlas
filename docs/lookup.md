@@ -5,14 +5,13 @@ of its copies that can be reached now.
 
 ```jsonc
 "db":  { "image": "postgres:17", "ports": ["5432:5432"] },
-"web": { "image": "my-app", "mounts": ["atlas.lookup:/run/atlas:ro"],
-         "env": { "ATLAS_MASTER": "10.0.0.1:7401" } }
+"web": { "image": "my-app", "mounts": ["atlas.lookup:/run/atlas:ro"] }
 ```
 
-The mount gives `web` the certificate for lookups, in `/run/atlas`. `ATLAS_MASTER` is the
-program's **bootstrap address**: one master's API address, where it asks for the
-[list of masters](#the-masters) when it starts. After that it uses the list, not this address. Any
-name for it will do, as it is for the program. Then:
+The mount gives `web`, read-only, the certificate for lookups and the file `/run/atlas/master`,
+which holds one master's API address, such as `10.0.0.1:7401`: the program's **bootstrap
+address**, where it asks for the [list of masters](#the-masters) when it starts. After that it
+uses the list, not this file. Then:
 
 ```
 GET https://10.0.0.1:7401/api/v1/lookup/db
@@ -54,20 +53,28 @@ This list is how a program finds the masters. The masters keep it through Raft, 
 them has the current one, also one that is cut off. Keeping a copy of it is the program's own
 work:
 
-1. When it starts, it asks its bootstrap address for the list, and keeps it.
+1. When it starts, it reads `/run/atlas/master`, asks that master for the list, and keeps it.
 2. From then on it may ask any master in the list, for lookups and for the list.
 3. Now and then it fetches the list again, from a master that answers, so that it learns which
    masters were added, removed or moved.
 4. When a master answers `503` or `410`, or cannot be reached, it tries the others in its list.
 
-The bootstrap address is only used to get the first list. While that master does not answer, for
-instance while it restarts, the program tries again until it does.
+### The bootstrap address
 
-A program that starts has no list yet, so it depends on its bootstrap address. If that master has
-been retired for good, new copies of the services that use it, started when a copy crashes or
-moves, cannot reach any master. So before retiring a master for good, change `ATLAS_MASTER` in the
-services that still use it, such as to `"ATLAS_MASTER": "10.0.0.2:7401"`, and deploy them. Copies
-that run already have the list, and keep working.
+The worker writes `/run/atlas/master`: the API address of the master that it is connected to now.
+It writes it again when it connects to another one, or when that master's address changes, so a
+master that is retired or moved is no longer in it. It replaces the file whole, so a program
+never reads half of it. It is one address, an entry point, not the list: the masters keep that.
+
+The worker writes the file as soon as a master takes it in, before that master can start anything
+on it, so a container that Atlas starts finds it there. A program should still wait for it when
+it is not there, for instance if writing it failed, and read it again until it is.
+
+The file is only for the first list. While the master in it does not answer, the program reads the
+file again and tries what it says then. A program that runs uses its own list, and does not need
+the file any more.
+
+A worker made without the folder `lookup` writes nothing, and offers no `atlas.lookup`.
 
 ## Connecting
 
@@ -77,8 +84,9 @@ certificate and key in `/run/atlas`, and checks the master's certificate against
 `/run/atlas/ca.pem` and the name `atlas-master`:
 
 ```
+master=$(cat /run/atlas/master)
 curl --cacert /run/atlas/ca.pem --cert /run/atlas/cert.pem --key /run/atlas/key.pem \
-     --connect-to atlas-master:7401:10.0.0.1:7401 https://atlas-master:7401/api/v1/lookup/db
+     --connect-to "atlas-master:7401:$master" https://atlas-master:7401/api/v1/lookup/db
 ```
 
 - **Go:** `tls.Config{ServerName: "atlas-master", RootCAs: ..., Certificates: ...}`.
@@ -86,8 +94,7 @@ curl --cacert /run/atlas/ca.pem --cert /run/atlas/cert.pem --key /run/atlas/key.
   certificate and key, and `server_hostname="atlas-master"` when wrapping the socket.
 
 Look a service up when the program starts, and again when a connection to it fails, not for
-every request. Keep the
-last answer: while no master can answer, it is the best there is.
+every request. Keep the last answer: while no master can answer, it is the best there is.
 
 ## What it takes
 

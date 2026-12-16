@@ -584,6 +584,7 @@ struct at_client {
     char               redirect[ADDR_MAX + 1]; /* "" = none */
     char               other[ADDR_MAX + 1];    /* where the instance is that we wait for, or "" */
     char               addr[ADDR_MAX + 1];     /* of the master last tried */
+    char               api[ADDR_MAX + 1];      /* where managers reach the master we are connected to, or "" */
     int                version;                /* of the language to speak */
     int                older;                  /* try that same master again, in an older one */
     int                state;                  /* what the master's WELCOME said about that */
@@ -814,6 +815,32 @@ static void start_session(at_client *c, const at_welcome *m) {
 }
 
 /**
+ * Notes where managers reach the master that we are connected to, from the
+ * list of masters that it sent, and says so if that is new, or if asked.
+ * @param c       the client
+ * @param list    the masters
+ * @param n       how many
+ * @param always  say it even if it is the same
+ */
+static void note_api(at_client *c, const at_master *list, uint32_t n, int always) {
+    const char *api = "";
+    for (uint32_t i = 0; i < n; i++) {
+        if (!list[i].addr || !list[i].api || strcmp(list[i].addr, c->addr) != 0) {
+            continue;
+        }
+        api = list[i].api;
+    }
+    if (!*api || (!always && strcmp(api, c->api) == 0)) {
+        return;
+    }
+
+    snprintf(c->api, sizeof c->api, "%s", api);
+    if (c->h.on_master) {
+        c->h.on_master(c, c->api, c->ctx);
+    }
+}
+
+/**
  * Handles WELCOME.
  * @param c  the client
  * @param f  the frame
@@ -824,6 +851,7 @@ static int handle_welcome(at_client *c, const at_frame *f) {
     at_welcome m;
     int        ok = at_decode_welcome(&arena, f->data, f->len, &m) == AT_OK && accept_instance(c, &m);
     if (ok) {
+        note_api(c, m.masters, m.nmasters, 1);
         start_session(c, &m);
     }
     at_arena_free(&arena);
@@ -842,6 +870,7 @@ static int handle_new_list(at_client *c, const at_frame *f) {
     int            ok = at_decode_master_list(&arena, f->data, f->len, &m) == AT_OK;
     if (ok) {
         learn_masters(c, m.masters, m.nmasters);
+        note_api(c, m.masters, m.nmasters, 0);
     }
     at_arena_free(&arena);
     return ok;

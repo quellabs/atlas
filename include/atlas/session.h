@@ -94,7 +94,7 @@ typedef struct {
     uint64_t instance;
 } at_client_options;
 
-/* All are required. Any of them may call at_client_stop. */
+/* All but on_master are required. Any of them may call at_client_stop. */
 typedef struct {
     void (*on_ready)(at_client *c, void *ctx); /* after every (re)connect */
     void (*on_message)(at_client *c, const at_frame *f, void *ctx);
@@ -102,6 +102,10 @@ typedef struct {
     /* The master refused us for good, e.g. AT_REJECT_FENCED. A fenced instance
      * must stop acting: another one has taken over. */
     void (*on_fatal)(at_client *c, int reject_code, const char *message, void *ctx);
+    /* Where managers reach the master that we are connected to: at every
+     * connect, before on_ready, and when that changes. Not if the master's
+     * list does not have the address that we connected to. */
+    void (*on_master)(at_client *c, const char *api, void *ctx);
 } at_client_handlers;
 
 at_client *at_client_start(at_net *net, const at_client_options *o,

@@ -525,24 +525,32 @@ check "nothing changes when the master restarts" within 5 "copies: 3" copies
 echo '{ "services": {} }' >"$dir/services.json"
 check "removing a service stops it" absent 15 T-web containers
 
-# A program in a container looks up where a service runs. The master listens
-# on every address, so the container reaches it at this machine's address on
-# the network: Docker Desktop runs containers in a machine of its own, so
-# Docker's gateway would not be this one. The script writes what goes wrong too.
+# A program in a container looks up where a service runs, as docs/lookup.md
+# says: it waits for the file master, and asks the master in it. The masters
+# here say that they are reached at 127.0.0.1, which in a container is the
+# container itself; this master listens on every address, so the script goes to
+# this machine's address on the network instead. Not Docker's gateway: Docker
+# Desktop runs containers in a machine of its own. It writes what goes wrong too.
 reach=$(ip -4 route get 1.1.1.1 | awk '{ for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1) }')
 cat >"$dir/data/lookup.py" <<'END'
-import json, socket, ssl, sys, traceback
-host, port = sys.argv[1].rsplit(":", 1)
-tls = ssl.create_default_context(cafile="/run/atlas/ca.pem")
-tls.load_cert_chain("/run/atlas/cert.pem", "/run/atlas/key.pem")
+import json, os, socket, ssl, sys, time, traceback
+folder, output, loopback = sys.argv[1:4] # loopback: where 127.0.0.1 is reached from here
+for _ in range(120):
+    if os.path.exists(os.path.join(folder, "master")):
+        break
+    time.sleep(0.5)
+host, port = open(os.path.join(folder, "master")).read().strip().rsplit(":", 1)
+host = loopback if host == "127.0.0.1" else host
+tls = ssl.create_default_context(cafile=os.path.join(folder, "ca.pem"))
+tls.load_cert_chain(os.path.join(folder, "cert.pem"), os.path.join(folder, "key.pem"))
 def ask(request):
     method, path = request.split(" ") if " " in request else ("GET", request)
     with socket.create_connection((host, int(port))) as raw, tls.wrap_socket(raw, server_hostname="atlas-master") as s:
         s.sendall(("%s %s HTTP/1.1\r\nHost: atlas-master\r\nContent-Length: 0\r\nConnection: close\r\n\r\n" % (method, path)).encode())
         answer = b"".join(iter(lambda: s.recv(4096), b"")).decode()
         return answer.split(" ")[1] + " " + json.dumps(json.loads(answer.split("\r\n\r\n", 1)[1]), sort_keys=True)
-with open("/data/lookup.out", "w") as out:
-    for path in sys.argv[2:]:
+with open(output, "w") as out:
+    for path in sys.argv[4:]:
         try:
             print(ask(path), file=out)
         except Exception:
@@ -552,13 +560,15 @@ db() { # node
     echo '{ "services": { "db": { "image": "'$image'", "memory": "16m", "ports": ["18095:5432", "18096:9000/local"], "nodes": ["'$1'"],
         "args": ["sh", "-c", "trap exit TERM; while :; do sleep 0.2; done"] } } }' >"$dir/services.json"
 }
+look_command="python /data/lookup.py /run/atlas /data/lookup.out $reach /api/v1/lookup/db /api/v1/lookup/nothing /api/v1/masters 'POST /api/v1/manager'"
 look_up() { # name
     rm -f "$dir/data/lookup.out"
-    execute_wait $1 --docker-image=python:3-alpine --mount atlas.lookup:/run/atlas:ro --mount e2e-data:/data \
-        --command="python /data/lookup.py $reach:${api1#*:} /api/v1/lookup/db /api/v1/lookup/nothing /api/v1/masters 'POST /api/v1/manager'"
+    execute_wait $1 --docker-image=python:3-alpine --mount atlas.lookup:/run/atlas:ro --mount e2e-data:/data --command="$look_command"
     cat "$dir/data/lookup.out"
 }
 check "a worker offers the certificate for lookups" within 1 "atlas.lookup" atlas nodes
+check "and says where its master is reached" within 1 "^$api1$" cat "$dir/e2e-1/lookup/master"
+check "in a file that is replaced whole" [ ! -e "$dir/e2e-1/lookup/master.new" ]
 db e2e-1
 check "a service to look up runs" within 20 "services/db.* e2e-1 +running" atlas tasks
 look_up look1 >lookup1.txt
@@ -571,6 +581,17 @@ db e2e-2
 check "when the service moves" within 30 "services/db.* e2e-2 +running" atlas tasks
 look_up look2 >lookup2.txt
 check "the answer moves with it" within 1 '"address": "10.9.0.2"' cat lookup2.txt
+
+# A container that starts before the file is there waits for it. The worker
+# writes it whenever a master takes it in: here when it is started again.
+rm -f "$dir/e2e-2/lookup/master" "$dir/data/lookup.out"
+execute look3 --docker-image=python:3-alpine --mount atlas.lookup:/run/atlas:ro --mount e2e-data:/data \
+    --command="python /data/lookup.py /run/atlas /data/lookup.out $reach /api/v1/masters"
+check "a container that has no master to ask waits" task 20 look3 running
+kill $worker2; wait $worker2 2>/dev/null
+start_worker 2
+check "until its worker has written where one is" within 20 "^200 .*$api1" cat "$dir/data/lookup.out"
+wait $xpid_look3 2>/dev/null
 check "a person cannot use the name lookup" within 1 "names that start with atlas. are Atlas's own" timeout 5 "$bin/atlas" worker e2e-1 --volume atlas.lookup=/tmp
 echo '{ "services": {} }' >"$dir/services.json"
 check "and it stops" absent 15 T-db containers
@@ -623,6 +644,8 @@ leader() { atlas --master $all masters | sed -n 's/^m\([123]\) .* leader .*/\1/p
 kill_master() { eval "kill -9 \$m$1; wait \$m$1" 2>/dev/null; }
 restart_master() { if [ $1 = 1 ]; then start_m1; else start_m $1; fi; }
 log_of() { if [ $1 = 1 ]; then echo "$dir/master.log"; else echo "$dir/m$1.log"; fi; } # number
+api_of() { atlas --master $all masters | awk -v m=m$1 '$1 == m { print $3 }'; } # number
+master_file() { cat "$dir/e2e-1/lookup/master"; } # where the worker says that programs start
 
 (cd "$dir" && timeout 3 "$bin/atlas" master --listen $third --tls m3 --journal none.journal 2>blank.log)
 check "a master does not start a new cluster by accident" grep -q "no master to ask to join" "$dir/blank.log"
@@ -706,6 +729,7 @@ kill_master $old
 check "another one takes over" within 10 "^m[^$old] .* leader" atlas --master $all masters
 check "the workers find it" within 12 "e2e-1 +up" atlas --master $all nodes
 check "both of them" within 12 "e2e-2 +up" atlas --master $all nodes
+check "a worker that moves to another master says where that one is" within 5 "^$(api_of $(leader))$" master_file
 check "so does a person" within 1 "e2e-1 +up" person nodes
 export ATLAS_MASTER=$all
 check "and nothing has happened to the service" within 2 "copies: 2" copies
@@ -1078,9 +1102,14 @@ since() { tail -n +$((mark1 + 1)) "$dir/standby1.log"; tail -n +$((mark2 + 1)) "
 admin manager --create-config prober >/dev/null # apitest is blocked by now
 mark
 old=$(leader)
+removed_api=$(api_of $old)
 check "a leader can be removed" within 5 "m$old removed" atlas remove master m$old
 check "another takes its place" within 15 "^m[^$old] .* leader" atlas masters
 check "and it is not in the list" [ -z "$(atlas masters | grep "^m$old ")" ]
+check "the workers say where the new one is" within 15 "^$(api_of $(leader))$" master_file
+$python "$dir/data/lookup.py" "$dir/e2e-1/lookup" fresh.txt 127.0.0.1 /api/v1/masters
+check "a program that starts now finds the masters from it" within 0 "^200 .*$(api_of $(leader))" cat fresh.txt
+check "without the one that was removed" absent 0 "$removed_api" cat fresh.txt
 check "a leader that was removed knows it" within 5 "this master was removed from the cluster" cat "$(log_of $old)"
 check "and tells managers so, and sends them nowhere" within 5 "^410 $" api_call probe "$(eval echo \$api$old)" prober
 check "and admins on its page" within 0 "^status 410" web get "$(eval echo \$api$old)" admin /admin/state
