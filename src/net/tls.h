@@ -26,6 +26,7 @@ typedef struct {
 int at_tls_signed(at_tls *t, const uint8_t hash[32], const uint8_t *signature, size_t len);
 int at_tls_check_signer(at_tls *t, const uint8_t *der, size_t len, const uint8_t hash[32], const uint8_t *signature, size_t sig_len, at_signer *who);
 int at_tls_signer_valid(const at_signer *who, uint64_t now);
+int at_tls_check_cert(at_tls *t, const uint8_t *der, size_t len, at_signer *who);
 
 at_tls_session *at_tls_open(at_tls *t, int server);
 at_tls_session *at_tls_open_to(at_tls *t, const char *name);
@@ -37,9 +38,10 @@ int      at_tls_read(at_tls_session *s, uint8_t *buf, size_t size);
 int      at_tls_write(at_tls_session *s, const uint8_t *data, size_t n);
 uint8_t *at_tls_take(at_tls_session *s, size_t *n);
 
-const char *at_tls_error(const at_tls_session *s);
-const char *at_tls_peer_role(const at_tls_session *s);
-const char *at_tls_peer_id(const at_tls_session *s);
-uint64_t    at_tls_peer_made(const at_tls_session *s);
+const char    *at_tls_error(const at_tls_session *s);
+const char    *at_tls_peer_role(const at_tls_session *s);
+const char    *at_tls_peer_id(const at_tls_session *s);
+uint64_t       at_tls_peer_made(const at_tls_session *s);
+const uint8_t *at_tls_peer_cert(const at_tls_session *s, size_t *len);
 
 #endif

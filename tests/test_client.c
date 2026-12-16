@@ -206,15 +206,12 @@ static void test_inbound_others(void) {
     at_line_heartbeat(&line);
     CHECK(!inbound(&line, &type, &msg));
 
-    /* The document and secret are named after the manager, which the events leave out. */
+    /* The document is named after the manager, which the events leave out. */
     at_document text;
     line.len = 0;
     at_line_text(&line, "document", "{}", 2);
     CHECK(inbound(&line, &type, &msg) && type == AT_MSG_DOCUMENT);
     CHECK(at_decode_document(&arena, msg.data, msg.len, &text) == AT_OK && strcmp(text.name, "services") == 0 && text.len == 2);
-    line.len = 0;
-    at_line_text(&line, "secret", "", 0);
-    CHECK(inbound(&line, &type, &msg) && type == AT_MSG_SECRET);
 
     at_arena_free(&arena);
     at_buf_free(&line);

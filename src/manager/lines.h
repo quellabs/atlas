@@ -51,7 +51,8 @@ enum at_ask_kind {
     AT_ASK_STOP,
     AT_ASK_SEEN,
     AT_ASK_LOG,
-    AT_ASK_DOCUMENT
+    AT_ASK_DOCUMENT,
+    AT_ASK_STATUS
 };
 
 typedef struct {
@@ -59,7 +60,7 @@ typedef struct {
     int                kind;
     char              *id;    /* of the claim, as JSON; NULL if it has none */
     at_claim           claim; /* still without a number */
-    const char        *text;  /* the task, or the document */
+    const char        *text;  /* the task, the document or the status */
     size_t             len;
     uint32_t           lines;
     char               error[256];

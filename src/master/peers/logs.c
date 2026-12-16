@@ -1,5 +1,6 @@
 #include "master/peers/logs.h"
 
+#include "master/api/output.h"
 #include "master/master.h"
 
 #include <stdio.h>
@@ -82,5 +83,8 @@ int at_logs_pass(const char *node, const at_frame *f, at_arena *arena) {
         at_link_send(l, AT_MSG_LOG, 0, &b);
     }
     at_buf_free(&b);
+
+    /* Or the admins' page asked, which has no link. */
+    at_output_got(f->request_id, node, &m);
     return 1;
 }

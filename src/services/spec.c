@@ -92,6 +92,9 @@ static void hash_task(at_service *s) {
 
     /* Then the parts that came later, and the hash as text. */
     hash = hash_more(hash, t);
+    if (s->restarted) {
+        hash = hash_text(hash_text(hash, "restarted"), s->restarted);
+    }
     snprintf(s->hash, sizeof s->hash, "%08x", (unsigned)hash);
 }
 
@@ -126,6 +129,21 @@ static int read_overlap(const reader *r, yyjson_val *v) {
 }
 
 /**
+ * Reads when a service was last restarted: any text, which only has to change.
+ * @param r  the reader
+ * @param v  the JSON value, or NULL
+ * @return   nonzero if it is valid
+ */
+static int read_restarted(const reader *r, yyjson_val *v) {
+    r->service->restarted = yyjson_get_str(v);
+    if (v && (!yyjson_is_str(v) || !yyjson_get_len(v) || yyjson_get_len(v) > 64)) {
+        snprintf(r->error, r->size, "service \"%s\": \"restarted\" is not a short text", r->service->task.group);
+        return 0;
+    }
+    return 1;
+}
+
+/**
  * Reads a service.
  * @param r     the reader
  * @param name  the service's name
@@ -133,7 +151,7 @@ static int read_overlap(const reader *r, yyjson_val *v) {
  * @return      nonzero if it is valid
  */
 static int read_service(const reader *r, const char *name, yyjson_val *v) {
-    static const char *const others[] = { "count", "overlap", NULL };
+    static const char *const others[] = { "count", "overlap", "restarted", NULL };
     if (!at_id_valid(name) || strlen(name) > AT_SERVICE_ID_MAX || !yyjson_is_obj(v)) {
         snprintf(r->error, r->size, "\"%s\" is not a valid name for a service, or it is not an object", name);
         return 0;
@@ -143,6 +161,10 @@ static int read_service(const reader *r, const char *name, yyjson_val *v) {
     at_task_reader task = { &s->task, "service", name, r->error, r->size };
     s->task.group       = name;
     if (!at_task_read(&task, v, others) || !read_count(r, yyjson_obj_get(v, "count")) || !read_overlap(r, yyjson_obj_get(v, "overlap"))) {
+        return 0;
+    }
+
+    if (!read_restarted(r, yyjson_obj_get(v, "restarted"))) {
         return 0;
     }
     hash_task(s);

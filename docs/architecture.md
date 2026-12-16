@@ -29,7 +29,11 @@ services has no advantage over one that you write yourself.
 **atlas master** holds the state of the cluster, and is the only one that can
 change it. It decides whether a claim is accepted. It does *not* decide what
 should run or where: it knows nothing about services. Several masters keep the
-same state; one of them, the leader, does the talking.
+same state; one of them, the leader, does the talking. The masters also serve a
+[web page](web.md) to admins: the cluster as it is, of every manager alike. Services
+are on it from what the supervisor stores and publishes, as any manager may
+([status](managers.md#status)); an admin changes them there by storing its document,
+as `atlas deploy` does.
 
 **atlas worker** runs on every node. It starts and stops containers as it is told
 to, and reports what became of them.
@@ -118,5 +122,5 @@ Linux is the main platform; Windows works too.
 | `src/raft` | Raft itself, without any input or output |
 | `src/master`, `src/worker`, `src/services`, `src/names`, `src/cli` | The parts, and the commands |
 | `src/manager` | The JSON of the [managers' API](managers.md), and the client of it that the supervisor and names use |
-| `src/web` | HTTP, for the managers' API and the supervisor's [web page](web.md) |
+| `src/web` | HTTP, for the managers' API and the [web page](web.md) that the masters serve to admins |
 | `tests` | Unit tests; `tools/e2e.sh` tests everything with real containers |

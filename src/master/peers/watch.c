@@ -158,17 +158,85 @@ void at_watch_task_changed(const at_cluster_task *t, void *ctx) {
     at_buf_free(&b);
 }
 
+/* Where every node, task and manager goes: to a watcher, or into a view. */
+typedef struct {
+    void  (*put)(uint16_t type, const at_buf *b, void *ctx);
+    void *ctx;
+} sink;
+
 /**
- * Sends a new watcher what is known of a manager.
+ * Hands on what is known of a manager.
  * @param id   the manager's ID
- * @param ctx  the watcher's link
+ * @param ctx  the sink
  */
-static void send_manager(const char *id, void *ctx) {
+static void put_manager(const char *id, void *ctx) {
     at_buf b = { 0 };
     if (encode_manager(&b, id)) {
-        at_link_send(ctx, AT_MSG_MANAGER_STATUS, 0, &b);
+        const sink *s = ctx;
+        s->put(AT_MSG_MANAGER_STATUS, &b, s->ctx);
     }
     at_buf_free(&b);
+}
+
+/**
+ * Hands on every node, every task and every manager.
+ * @param s  the sink
+ */
+static void put_everything(const sink *s) {
+    const at_cluster *c = at_master_cluster();
+    at_buf            b = { 0 };
+    for (size_t i = 0; i < c->nnodes; i++) {
+        if (!encode_node(&b, c->nodes[i])) {
+            continue;
+        }
+        s->put(AT_MSG_NODE, &b, s->ctx);
+    }
+
+    for (size_t i = 0; i < c->ntasks; i++) {
+        if (!encode_task(&b, c->tasks[i])) {
+            continue;
+        }
+        s->put(AT_MSG_TASK, &b, s->ctx);
+    }
+    at_buf_free(&b);
+    at_managers_each(put_manager, (void *)(uintptr_t)s);
+}
+
+/**
+ * Sends a watcher a message.
+ * @param type  the message type
+ * @param b     the message
+ * @param ctx   the watcher's link
+ */
+static void to_link(uint16_t type, const at_buf *b, void *ctx) {
+    at_link_send(ctx, type, 0, b);
+}
+
+/**
+ * Puts a message into a view, as a watcher that receives it would.
+ * @param type  the message type
+ * @param b     the message
+ * @param ctx   the view
+ */
+static void to_view(uint16_t type, const at_buf *b, void *ctx) {
+    at_frame f = { type, 0, 0, b->data, b->len };
+    if (type == AT_MSG_NODE) {
+        at_view_got_node(ctx, &f);
+    } else if (type == AT_MSG_TASK) {
+        at_view_got_task(ctx, &f);
+    } else {
+        at_view_got_manager(ctx, &f);
+    }
+}
+
+/**
+ * Fills a view with every node, task and manager, as a watcher sees them
+ * after WATCH: for the admins' web page (docs/web.md).
+ * @param v  the view, empty
+ */
+void at_watch_view(at_view *v) {
+    sink s = { to_view, v };
+    put_everything(&s);
 }
 
 /**
@@ -179,21 +247,9 @@ static void send_manager(const char *id, void *ctx) {
 static void send_snapshot(const at_link *l) {
     const at_cluster *c = at_master_cluster();
     at_buf            b = { 0 };
-    for (size_t i = 0; i < c->nnodes; i++) {
-        if (!encode_node(&b, c->nodes[i])) {
-            continue;
-        }
-        at_link_send(l, AT_MSG_NODE, 0, &b);
-    }
+    sink              s = { to_link, (void *)(uintptr_t)l };
+    put_everything(&s);
 
-    for (size_t i = 0; i < c->ntasks; i++) {
-        if (!encode_task(&b, c->tasks[i])) {
-            continue;
-        }
-        at_link_send(l, AT_MSG_TASK, 0, &b);
-    }
-
-    at_managers_each(send_manager, (void *)(uintptr_t)l);
     if (encode_recovery(&b)) {
         at_link_send(l, AT_MSG_RECOVERY, 0, &b);
     }
@@ -233,26 +289,14 @@ static void send_own_document(const at_link *l) {
 }
 
 /**
- * Sends a manager its secret, if there is one.
- * @param l  the manager's link
- */
-static void send_secret(const at_link *l) {
-    const at_stored_document *d = at_cluster_secret(at_master_cluster(), at_link_id(l));
-    if (d) {
-        at_watch_send_document(l, AT_MSG_SECRET, 0, d->name, d);
-    }
-}
-
-/**
  * Starts telling a manager or an admin of every change. A manager gets its
- * document and secret first.
+ * document first.
  * @param l  its link
  */
 void at_watch_start(at_link *l) {
     l->watching = 1;
     if (l->role != AT_ROLE_ADMIN) {
         send_own_document(l);
-        send_secret(l);
     }
     send_snapshot(l);
 }
@@ -275,16 +319,5 @@ void at_watch_document_changed(const char *name) {
     const at_link *owner = find_watcher(name);
     if (owner) {
         send_own_document(owner);
-    }
-}
-
-/**
- * Gives a manager its secret again, after it has changed, if it watches.
- * @param name  the manager's ID, the secret's name
- */
-void at_watch_secret_changed(const char *name) {
-    const at_link *owner = find_watcher(name);
-    if (owner) {
-        send_secret(owner);
     }
 }

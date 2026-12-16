@@ -634,7 +634,6 @@ static void test_managers(void) {
     CHECK(!at_cluster_manager(c, "web", &info) && !at_cluster_manager(c, "none", &info));
     at_cluster_set_document(c, "web", (const uint8_t *)"x", 1);
     CHECK(at_cluster_manager(c, "web", &info) && !info.ntasks);
-    at_cluster_set_secret(c, "web", (const uint8_t *)"y", 1);
     at_cluster_set_document(c, "other", (const uint8_t *)"z", 1);
 
     keep = 1;
@@ -651,7 +650,7 @@ static void test_managers(void) {
     size_t n = c->ntasks;
     CHECK(at_cluster_remove_manager(c, "web") == 2 && !known("done") && !known("lost") && c->ntasks == n - 2);
     CHECK(at_cluster_find_task(c, "web", "a")->stop && at_cluster_find_task(c, "web", "b")->stop && !at_cluster_find_task(c, "other", "a")->stop);
-    CHECK(!at_cluster_document(c, "web") && !at_cluster_secret(c, "web") && at_cluster_document(c, "other")->data[0] == 'z');
+    CHECK(!at_cluster_document(c, "web") && at_cluster_document(c, "other")->data[0] == 'z');
     CHECK(at_fence_removed(c->fence, AT_ROLE_MANAGER, "web") && !at_fence_removed(c->fence, AT_ROLE_MANAGER, "other"));
 
     /* An old instance is fenced off; and there is nothing left to see. */
@@ -798,7 +797,6 @@ static void test_snapshot(void) {
     at_cluster_set_document(c, "web", (const uint8_t *)"a longer one", 12);
     at_cluster_set_document(c, "db", (const uint8_t *)"x", 1);
     at_cluster_set_document(c, "web", (const uint8_t *)"{}", 2);
-    at_cluster_set_secret(c, "web", (const uint8_t *)"hush", 4);
     c->revision = 99;
     at_cluster_set_version(c, AT_STATE_VERSION);
 
@@ -807,9 +805,7 @@ static void test_snapshot(void) {
 
     /* And everything still works. */
     const at_stored_document *d = at_cluster_document(c, "web");
-    CHECK(c->ndocuments == 3 && d && d->len == 2 && !memcmp(d->data, "{}", 2) && !at_cluster_document(c, "none"));
-    d = at_cluster_secret(c, "web");
-    CHECK(d && d->len == 4 && !memcmp(d->data, "hush", 4) && !at_cluster_secret(c, "db"));
+    CHECK(c->ndocuments == 2 && d && d->len == 2 && !memcmp(d->data, "{}", 2) && !at_cluster_document(c, "none"));
     CHECK(at_cluster_node(c, "n1")->nvolumes == 2 && !strcmp(at_cluster_node(c, "n1")->volumes[1], "data"));
     const at_cluster_task *t = at_cluster_find_task(c, "web", "stopping");
     CHECK(t && t->stop && c->revision == 99 && c->version == AT_STATE_VERSION && before.parts[0].kind == AT_SAVED_VERSION);

@@ -58,7 +58,9 @@ keys from their own folders. A manager should skip keys that it does not know.
 
 ## Connecting
 
-Every request is a `POST` to `/api/v1/manager` of a master, with a body of JSON.
+Every request is a `POST` to `/api/v1/manager` of a master, with a body of JSON. The same port
+serves the masters' [web page](web.md), whose requests a master passes on to
+the leader; a manager's are never passed on.
 
 **TLS.** The manager connects with its certificate, and checks the master's against `ca.pem` and the
 name `atlas-master`, whatever address it connects to: every master's certificate has that name, so
@@ -128,7 +130,6 @@ is one.
 | `{"task": {...}}` | A task, as it is now; also those of other managers |
 | `{"manager": {"id": "names", "status": "connected"}}` | Every manager that the cluster knows, this one too, and what the leader knows of it: `connected`, `away` or `removed`. It comes before `ready`, and again whenever one connects, disconnects or is removed. See [whether a manager is connected](#whether-a-manager-is-connected) |
 | `{"document": "..."}` | Its [document](state.md#documents), if it has one, and again when it changes |
-| `{"secret": "..."}` | Its secret, if it has one |
 | `{"recovery": {"generation": 2, "state": "recovering"}}` | Only in a cluster that was [recovered](recovery.md): whether claims are refused until an admin says that it is done (`recovering`), or not any more (`done`). It comes before `ready`, and again when it changes |
 | `{"ready": {}}` | That was everything. From here on, what changes |
 | `{"claim": {...}}` | The answer to a claim |
@@ -180,6 +181,7 @@ A call is a `POST` to the same path, at the master that the stream comes from, w
 | `{"seen": "job-1"}` | It knows how this task ended, so the cluster may forget it |
 | `{"log": {"task": "job-1", "lines": 100}}` | What has this task written last? One at a time |
 | `{"document": "..."}` | Keep this text, at most 512 KiB. The masters store it, so it survives any machine |
+| `{"status": "..."}` | What it says of itself, for the [web page](web.md), at most 64 KiB. See [status](#status) |
 
 The answer is `202`: the call was taken, and what becomes of it comes on the stream. Or it is refused
 at once:
@@ -191,6 +193,27 @@ at once:
 | `404` | `no_stream` | There is no such stream here. It has ended, or this master does not lead any more: subscribe again |
 | `409` | `busy` | It asks for the output of a task while it waits for that of another |
 | `429` | `too_many` | 1024 claims of this stream wait for an answer |
+
+### Status
+
+A manager may say how it is doing, for people: the [web page](web.md) shows it. It is any text, at
+most 64 KiB, and replaces the one before. The masters do not look inside, and do not store it: only
+the leader keeps the last one, in memory, with when it came. A new leader has none, so a manager
+publishes it again when it connects, and whenever it changes. Only the manager itself can publish
+its own.
+
+The page knows one format, which the supervisor publishes; a manager of your own that has services
+can publish the same, and its services are shown as the supervisor's are:
+
+```json
+{"format": "atlas.services/1", "file": false, "applied": "5429f5710a7e3c21", "refused": "",
+ "services": [{"name": "web", "image": "nginx", "count": 2, "running": 2, "kind": "well", "text": "running"}]}
+```
+
+`applied` is the hash of the [document](state.md#documents) that it uses, as the masters give it
+on the page (64-bit FNV-1a of its bytes, as 16 hexadecimal digits), or empty if it uses none;
+`refused` is why it did not use a later one. `file` is true if it reads its services from a file,
+so that they cannot be changed on the page. `kind` is `well`, `busy` or `stuck`.
 
 ### Claims
 
@@ -291,7 +314,7 @@ atlas remove manager batch
 ```
 
 A manager that is gone for good leaves its tasks running. Removing it stops them, and the masters
-forget its document, its secret, and how its tasks ended. **This cannot be undone.** For the supervisor that means all
+forget its document, its status, and how its tasks ended. **This cannot be undone.** For the supervisor that means all
 its services. The masters keep its ID, as `removed` in the [`manager` events](#whether-a-manager-is-connected).
 
 It has to be stopped first: a manager that runs would start everything again. If an instance of it is still running

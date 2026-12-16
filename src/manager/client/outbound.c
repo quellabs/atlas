@@ -131,13 +131,14 @@ static int write_about_task(at_arena *arena, uint16_t type, const at_buf *messag
 }
 
 /**
- * Writes a call to store the manager's document.
+ * Writes a call to store the manager's document, or what it says of itself.
  * @param arena    holds what is decoded
- * @param message  the document, an at_document
+ * @param key      "document" or "status"
+ * @param message  the text, an at_document
  * @param out      set to the call
  * @return         an at_outbound_result
  */
-static int write_document(at_arena *arena, const at_buf *message, at_buf *out) {
+static int write_text(at_arena *arena, const char *key, const at_buf *message, at_buf *out) {
     at_document     m;
     yyjson_mut_doc *doc;
     if (at_decode_document(arena, message->data, message->len, &m) != AT_OK) {
@@ -145,7 +146,7 @@ static int write_document(at_arena *arena, const at_buf *message, at_buf *out) {
     }
 
     yyjson_mut_val *root = begin(&doc);
-    yyjson_mut_obj_add_strncpy(doc, root, "document", (const char *)m.data, m.len);
+    yyjson_mut_obj_add_strncpy(doc, root, key, (const char *)m.data, m.len);
     return write_call(doc, out);
 }
 
@@ -180,7 +181,11 @@ int at_outbound_call(uint16_t type, const at_buf *message, at_buf *out) {
         break;
 
     case AT_MSG_DOCUMENT_SET:
-        result = write_document(&arena, message, out);
+        result = write_text(&arena, "document", message, out);
+        break;
+
+    case AT_MSG_STATUS_SET:
+        result = write_text(&arena, "status", message, out);
         break;
 
     default:

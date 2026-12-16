@@ -15,6 +15,9 @@
  *         "stop_timeout": 60,               seconds; default 10
  *         "health": { "command": "wget -qO- localhost", "every": 10, "grace": 30 }
  *                                           or only the command
+ *         "restarted": "2026-12-16T10:00:00Z"
+ *                                           any text; a change replaces every copy, as
+ *                                           Restart on the web page does
  *       }
  *     }
  *   }
@@ -33,11 +36,15 @@
 #define AT_SERVICES_MAX 1000
 #define AT_COPIES_MAX   1000
 
+/* The format of the status that a supervisor publishes (docs/web.md). */
+#define AT_SERVICES_FORMAT "atlas.services/1"
+
 typedef struct {
-    at_task  task; /* its group is the service's name; its ID is not set */
-    uint32_t count;
-    int      overlap;               /* a copy may be replaced while its node may still run it */
-    char     hash[AT_HASH_LEN + 1]; /* differs when the task does */
+    at_task     task; /* its group is the service's name; its ID is not set */
+    uint32_t    count;
+    int         overlap;               /* a copy may be replaced while its node may still run it */
+    const char *restarted;             /* when it was last restarted, as text; or NULL */
+    char        hash[AT_HASH_LEN + 1]; /* differs when the task does */
 } at_service;
 
 typedef struct {

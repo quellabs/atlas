@@ -61,6 +61,7 @@ void        at_link_send(const at_link *l, uint16_t type, uint64_t request, cons
 void        at_link_reject(at_link *l, int code, const char *where, const char *message);
 
 void     at_peers_start(void);
+uint64_t at_peers_nonce(void);
 at_link *at_peers_first(void);
 int      at_peers_accepted(const at_link *l);
 at_link *at_peers_find(int role, const char *id);

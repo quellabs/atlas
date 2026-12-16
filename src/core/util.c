@@ -387,6 +387,22 @@ void at_to_hex(char *out, const uint8_t *data, size_t n) {
 }
 
 /**
+ * Identifies a text, such as a document, so that a change is only made to the
+ * one that someone was looking at: its FNV-1a hash, in 16 hexadecimal digits.
+ * @param data  the text, or NULL for none
+ * @param len   its length
+ * @param out   set to the hash
+ */
+void at_text_hash(const void *data, size_t len, char out[17]) {
+    const uint8_t *p    = data;
+    uint64_t       hash = 14695981039346656037u;
+    for (size_t i = 0; p && i < len; i++) {
+        hash = (hash ^ p[i]) * 1099511628211u;
+    }
+    snprintf(out, 17, "%016llx", (unsigned long long)hash);
+}
+
+/**
  * Reads bytes from hexadecimal digits.
  * @param out  set to the bytes
  * @param n    how many there must be

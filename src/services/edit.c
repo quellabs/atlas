@@ -1,16 +1,13 @@
 #include "services/edit.h"
 
-#include "core/util.h"
-#include "services/spec.h"
-
 #include <stdlib.h>
 #include <string.h>
 #include <yyjson.h>
 
-/* The first line of a description that was changed on the page. It is a comment
- * in the JSON, so that nothing else has to know of it. */
+/* How the first line of a description that was changed on the page starts;
+ * the page writes it (src/web/page.js), with the time after it. It is a
+ * comment in the JSON, so that nothing else has to know of it. */
 #define MARK "// Changed on the Atlas page at "
-#define REST " UTC. Keep this line: atlas deploy looks at it.\n"
 
 #define FLAGS (YYJSON_READ_ALLOW_COMMENTS | YYJSON_READ_ALLOW_TRAILING_COMMAS | YYJSON_READ_ALLOW_BOM)
 
@@ -22,91 +19,6 @@
  */
 static yyjson_doc *read_json(const char *text, size_t len) {
     return yyjson_read_opts((char *)(uintptr_t)text, len, FLAGS, NULL, NULL);
-}
-
-/* ---- changing it ---- */
-
-/**
- * Replaces, adds or removes a service in a description.
- * @param doc      the description
- * @param name     the service's name
- * @param service  the service, or NULL to remove it
- * @return         nonzero on success
- */
-static int put_service(yyjson_mut_doc *doc, const char *name, const yyjson_val *service) {
-    yyjson_mut_val *list = yyjson_mut_obj_get(yyjson_mut_doc_get_root(doc), "services");
-    yyjson_mut_val *key  = yyjson_mut_strcpy(doc, name);
-    if (!yyjson_mut_is_obj(list)) {
-        return 0;
-    }
-    if (!service) {
-        yyjson_mut_obj_remove_key(list, name);
-        return 1;
-    }
-
-    /* Where it was, if it was there. */
-    yyjson_mut_val *value = yyjson_val_mut_copy(doc, service);
-    return yyjson_mut_obj_get(list, name) ? yyjson_mut_obj_replace(list, key, value) : yyjson_mut_obj_add(list, key, value);
-}
-
-/**
- * Writes a description, with the line above it that shows that it was changed.
- * @param doc  the description
- * @param now  the time
- * @param len  set to its length
- * @return     the text, to be freed
- */
-static char *write_marked(const yyjson_mut_doc *doc, time_t now, size_t *len) {
-    char             when[32] = "";
-    const struct tm *t        = gmtime(&now);
-    char            *json     = yyjson_mut_write(doc, YYJSON_WRITE_PRETTY_TWO_SPACES | YYJSON_WRITE_NEWLINE_AT_END, NULL);
-    if (!json) {
-        return NULL;
-    }
-    if (t) {
-        strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", t);
-    }
-
-    size_t size = sizeof MARK + sizeof when + sizeof REST + strlen(json);
-    char  *out  = at_xcalloc(1, size);
-    *len        = (size_t)snprintf(out, size, MARK "%s" REST "%s", when, json);
-    free(json);
-    return out;
-}
-
-/**
- * Replaces, adds or removes a service. Comments in the description are lost.
- * @param text     the description
- * @param len      its length; 0 if there is none yet
- * @param name     the service's name
- * @param service  the service, or NULL to remove it
- * @param now      the time
- * @param out_len  set to the length of the result
- * @param error    set to what is wrong
- * @param size     room in error
- * @return         the new description, to be freed; or NULL if it would not be
- *                 valid
- */
-char *at_edit_service(const char *text, size_t len, const char *name, const yyjson_val *service, time_t now, size_t *out_len, char *error, size_t size) {
-    static const char none[] = "{ \"services\": {} }";
-    yyjson_doc       *old    = len ? read_json(text, len) : read_json(none, sizeof none - 1);
-    yyjson_mut_doc   *doc    = old ? yyjson_doc_mut_copy(old, NULL) : NULL;
-    char             *out    = NULL;
-    if (doc && put_service(doc, name, service)) {
-        out = write_marked(doc, now, out_len);
-    }
-    yyjson_mut_doc_free(doc);
-    yyjson_doc_free(old);
-
-    at_services parsed;
-    if (!out || *out_len > AT_MAX_DOCUMENT) {
-        snprintf(error, size, out ? "that is too much text" : "what was deployed is not valid");
-    } else if (at_services_parse(&parsed, out, *out_len, error, size)) {
-        at_services_free(&parsed);
-        return out;
-    }
-    free(out);
-    return NULL;
 }
 
 /* ---- noticing that it was changed ---- */

@@ -37,7 +37,6 @@ h1 span { color: var(--soft); font-weight: 400; }
 h2 { margin: 0; font-size: 1.1rem; }
 section { margin-top: 2rem; }
 section > h2, .title { margin-bottom: .75rem; }
-nav { display: flex; align-items: center; gap: 1rem; font-size: .9rem; }
 a { color: var(--main); }
 pre { font: .85rem/1.45 ui-monospace, Consolas, monospace; }
 small { color: var(--soft); font-size: .8rem; font-weight: 400; }
@@ -55,16 +54,18 @@ small { color: var(--soft); font-size: .8rem; font-weight: 400; }
   padding: .85rem 1rem;
 }
 
-.narrow { max-width: 24rem; margin: 3rem auto; display: grid; gap: .9rem; }
-.narrow pre { margin: 0; padding: .6rem .8rem; border-radius: .35rem; background: var(--ground); }
-.narrow p { margin: 0; }
-
+/* A service in the list of tasks; its copies are indented under it. */
 .service {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
   gap: .35rem 1.25rem;
   align-items: center;
+  padding: .6rem 0;
+  border-top: 1px solid var(--line);
+  font-size: 1rem;
 }
+.card > .rows:first-child > .service:first-child { border-top: 0; padding-top: 0; }
+.trow.copy { padding-left: 1.25rem; }
 
 .name { font-weight: 600; overflow-wrap: anywhere; }
 .about { color: var(--soft); font-size: .9rem; overflow-wrap: anywhere; }
@@ -87,6 +88,24 @@ small { color: var(--soft); font-size: .8rem; font-weight: 400; }
 .count { display: flex; align-items: center; gap: .35rem; }
 .count output { min-width: 2.2rem; text-align: center; font-variant-numeric: tabular-nums; }
 .actions { display: flex; flex-wrap: wrap; gap: .35rem; justify-content: flex-end; }
+
+/* The task manager: its tools, then a row for each task, with its details under it when they are open. */
+.tools { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-bottom: .75rem; }
+.tools input[type="search"] { flex: 1 1 14rem; width: auto; margin: 0; }
+.tools select { padding: .4rem .5rem; border: 1px solid var(--line); border-radius: .35rem; background: var(--ground); color: var(--ink); font: inherit; }
+.tools label { display: flex; gap: .35rem; align-items: center; font-weight: 400; }
+.tools label input { width: auto; margin: 0; }
+.rows { margin: .5rem 0 0; padding: 0; list-style: none; font-size: .9rem; }
+.trow { display: grid; grid-template-columns: minmax(8rem, 1.3fr) minmax(0, 2fr) auto; gap: .2rem 1rem; align-items: center; padding: .4rem 0; border-top: 1px solid var(--line); }
+.card > .rows:first-child { margin-top: 0; }
+.card > .rows:first-child > .trow:first-child { border-top: 0; padding-top: 0; }
+.trow .id { justify-self: start; text-align: left; overflow-wrap: anywhere; }
+.trow .where { color: var(--soft); overflow-wrap: anywhere; }
+.trow .actions { gap: .35rem; }
+.details { padding: .2rem 0 .6rem 1rem; }
+.details dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .15rem 1rem; margin: 0; }
+.details dt { color: var(--soft); }
+.details dd { margin: 0; overflow-wrap: anywhere; }
 
 .copies { grid-column: 1 / -1; margin: .25rem 0 0; padding: .5rem 0 0; border-top: 1px solid var(--line); list-style: none; font-size: .9rem; }
 .copies li { display: flex; flex-wrap: wrap; gap: 0 1rem; align-items: center; justify-content: space-between; }
@@ -128,6 +147,19 @@ button:disabled { opacity: .45; cursor: default; border-color: var(--line); }
 button.main { background: var(--main); border-color: var(--main); color: var(--on-main); }
 button.plain { border: 0; padding: 0; background: none; color: var(--main); text-decoration: underline; }
 button.step { width: 2.1rem; padding: 0; font-size: 1.1rem; }
+
+/* A button that opens a window: a frame with an arrow out of it, in the button's colour. The page's Content-Security-Policy allows
+   images only as data: URLs. */
+button.opens::after {
+  content: "";
+  display: inline-block;
+  width: .85em;
+  height: .85em;
+  margin-left: .4em;
+  vertical-align: -.08em;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9.5 1.5h5v5M14.5 1.5 7.5 8.5M12.5 9.5v4a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h4'/%3E%3C/svg%3E") center / contain no-repeat;
+}
 :focus-visible { outline: 2px solid var(--main); outline-offset: 2px; }
 
 form { display: grid; gap: .9rem; }
@@ -168,7 +200,7 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 .notice { margin: 1rem 0 0; padding: .6rem .9rem; border-left: 3px solid var(--busy); border-radius: .25rem; background: var(--card); }
 
 @media (max-width: 40rem) {
-  .service, .node, .pools { grid-template-columns: minmax(0, 1fr); }
+  .service, .node, .pools, .trow { grid-template-columns: minmax(0, 1fr); }
   .users th, .users td { padding-right: .75rem; }
   .actions { justify-content: flex-start; }
 }

@@ -59,7 +59,6 @@ add_library(atlas_net STATIC
   src/net/frame.c
   src/net/instance.c
   src/net/msg.c
-  src/net/password.c
   src/net/program.c
   src/net/seal.c
   src/net/session.c
@@ -126,7 +125,6 @@ add_executable(atlas
   src/cli/commands/tail.c
   src/cli/commands/upgrade.c
   src/cli/parts.c
-  src/cli/password.c
   src/cli/progress.c
   src/cli/settings.c
   src/core/json.c
@@ -140,9 +138,13 @@ add_executable(atlas
   src/master/state/journal.c
   src/master/recovery/census.c
   src/master/security/logins.c
+  src/master/api/admin.c
   src/master/api/api.c
   src/master/api/calls.c
+  src/master/api/documents.c
   src/master/api/events.c
+  src/master/api/forward.c
+  src/master/api/output.c
   src/master/api/processes.c
   src/master/main.c
   src/master/master.c
@@ -151,6 +153,7 @@ add_executable(atlas
   src/master/peers/admins.c
   src/master/peers/logs.c
   src/master/peers/managers.c
+  src/master/peers/statuses.c
   src/master/peers/peers.c
   src/master/peers/watch.c
   src/master/peers/workers.c
@@ -177,11 +180,9 @@ add_executable(atlas
   src/upgrade/register.c
   src/upgrade/rollout.c
   src/upgrade/updater.c
+  src/web/cluster.c
   src/web/http.c
   src/web/httpc.c
-  src/web/lock.c
-  src/web/state.c
-  src/web/web.c
   ${CMAKE_BINARY_DIR}/web_files.c
 )
 target_include_directories(atlas PRIVATE src)
@@ -217,7 +218,7 @@ target_sources(test_services PRIVATE src/core/json.c src/services/plan.c src/ser
 target_link_libraries(test_services PRIVATE yyjson)
 target_sources(test_config PRIVATE src/cli/config.c src/cli/files.c)
 target_link_libraries(test_config PRIVATE yyjson)
-target_sources(test_web PRIVATE src/core/json.c src/services/edit.c src/services/plan.c src/services/spec.c src/services/status.c src/web/http.c src/web/lock.c src/web/state.c)
+target_sources(test_web PRIVATE src/core/json.c src/services/edit.c src/services/spec.c src/web/cluster.c src/web/http.c)
 target_link_libraries(test_web PRIVATE llhttp_static yyjson)
 target_sources(test_settings PRIVATE src/cli/files.c src/cli/settings.c)
 target_link_libraries(test_settings PRIVATE yyjson)

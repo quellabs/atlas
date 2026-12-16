@@ -28,6 +28,15 @@ void at_peers_start(void) {
     last_nonce = at_random64();
 }
 
+/**
+ * Gives out a nonce that no link has: for who asks without one, such as the
+ * admins' page for the output of a task.
+ * @return  the nonce
+ */
+uint64_t at_peers_nonce(void) {
+    return ++last_nonce;
+}
+
 /* ---- links, whatever they use ---- */
 
 /**

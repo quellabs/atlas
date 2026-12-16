@@ -96,6 +96,34 @@ static uint64_t time_made(const mbedtls_x509_crt *cert) {
 }
 
 /**
+ * Reads a certificate, and checks that our CA made it. Dates do not count
+ * here: anything else that is wrong does.
+ * @param t     our certificates
+ * @param der   the certificate
+ * @param len   its length
+ * @param cert  set to it, to be freed by the caller
+ * @param who   set to what it says, its dates included
+ * @return      nonzero if it is valid
+ */
+static int check_cert(at_tls *t, const uint8_t *der, size_t len, mbedtls_x509_crt *cert, at_signer *who) {
+    const uint32_t dates = MBEDTLS_X509_BADCERT_EXPIRED | MBEDTLS_X509_BADCERT_FUTURE;
+    uint32_t       flags = 0;
+    if (mbedtls_x509_crt_parse_der(cert, der, len) != 0) {
+        return 0;
+    }
+    mbedtls_x509_crt_verify(cert, &t->ca, NULL, NULL, &flags, NULL, NULL);
+    if (flags & ~dates || !read_names(cert, who->role, who->id)) {
+        return 0;
+    }
+
+    /* Its dates are only told. */
+    int64_t expires = seconds_of(&cert->valid_to);
+    who->made       = time_made(cert);
+    who->expires    = expires > 0 ? (uint64_t)expires : 0;
+    return 1;
+}
+
+/**
  * Checks a certificate that comes with something that it signed: our CA made
  * it, and its key made the signature. Whether it was valid at the time that
  * matters is for the caller to decide: the dates are only told.
@@ -109,25 +137,27 @@ static uint64_t time_made(const mbedtls_x509_crt *cert) {
  * @return           nonzero if both are valid
  */
 int at_tls_check_signer(at_tls *t, const uint8_t *der, size_t len, const uint8_t hash[32], const uint8_t *signature, size_t sig_len, at_signer *who) {
-    const uint32_t   dates = MBEDTLS_X509_BADCERT_EXPIRED | MBEDTLS_X509_BADCERT_FUTURE;
     mbedtls_x509_crt cert;
-    uint32_t         flags = 0;
     mbedtls_x509_crt_init(&cert);
+    int ok = check_cert(t, der, len, &cert, who) && mbedtls_pk_verify(&cert.pk, MBEDTLS_MD_SHA256, hash, 32, signature, sig_len) == 0;
+    mbedtls_x509_crt_free(&cert);
+    return ok;
+}
 
-    /* Dates do not count here: anything else that is wrong does. */
-    int ok = mbedtls_x509_crt_parse_der(&cert, der, len) == 0;
-    if (ok) {
-        mbedtls_x509_crt_verify(&cert, &t->ca, NULL, NULL, &flags, NULL, NULL);
-        ok = !(flags & ~dates) && read_names(&cert, who->role, who->id);
-        ok = ok && mbedtls_pk_verify(&cert.pk, MBEDTLS_MD_SHA256, hash, 32, signature, sig_len) == 0;
-    }
-
-    /* Its dates are only told. */
-    if (ok) {
-        int64_t expires = seconds_of(&cert.valid_to);
-        who->made       = time_made(&cert);
-        who->expires    = expires > 0 ? (uint64_t)expires : 0;
-    }
+/**
+ * Checks a certificate that another master passes on: one that someone used
+ * to connect to it (docs/security.md). Whether it is valid now is for the
+ * caller to decide: the dates are only told.
+ * @param t    our certificates
+ * @param der  the certificate
+ * @param len  its length
+ * @param who  set to what the certificate says
+ * @return     nonzero if our CA made it
+ */
+int at_tls_check_cert(at_tls *t, const uint8_t *der, size_t len, at_signer *who) {
+    mbedtls_x509_crt cert;
+    mbedtls_x509_crt_init(&cert);
+    int ok = check_cert(t, der, len, &cert, who);
     mbedtls_x509_crt_free(&cert);
     return ok;
 }
@@ -699,4 +729,17 @@ const char *at_tls_peer_id(const at_tls_session *s) {
  */
 uint64_t at_tls_peer_made(const at_tls_session *s) {
     return s->made;
+}
+
+/**
+ * Gives the certificate of the other end, as it was received, after the
+ * handshake. It lasts as long as the session.
+ * @param s    the session
+ * @param len  set to its length; 0 if there is none
+ * @return     the certificate, or NULL
+ */
+const uint8_t *at_tls_peer_cert(const at_tls_session *s, size_t *len) {
+    const mbedtls_x509_crt *cert = s->page ? NULL : mbedtls_ssl_get_peer_cert(&s->ssl);
+    *len                         = cert ? cert->raw.len : 0;
+    return cert ? cert->raw.p : NULL;
 }

@@ -15,16 +15,14 @@
 #define API_CONNS  1024        /* each manager keeps a stream, and makes calls next to it */
 #define QUEUE_MAX  (16u << 20) /* bytes of a stream that a client has not taken yet */
 #define HEAD_MAX   16384u
-#define BODY_MAX   (AT_MAX_DOCUMENT + 4096u)
+#define BODY_MAX   (2u * AT_MAX_DOCUMENT + 4096u) /* a document as a JSON string, with room for escapes */
 #define BUFFER     16384
 #define SILENCE_MS 30000 /* how long a browser may keep us waiting */
 #define TLS_FIRST  0x16  /* the first byte of every TLS connection (RFC 8446, 5.1) */
 
 /* What every answer to a browser says: nothing of this may be kept, framed by
  * another site, or load anything from one. */
-#define SAFETY                                                                                                                \
-    "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n" \
-    "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n"
+#define SAFETY "Cache-Control: no-store\r\n" AT_HTTP_BROWSER
 
 typedef struct at_http_conn {
     uv_tcp_t             tcp;
@@ -341,6 +339,20 @@ void at_http_end(at_http_request *r) {
     send_bytes(c, last, 5, 1);
 }
 
+/**
+ * Checks that a request comes from a page of this server itself: it has the
+ * header X-Atlas, which a page of another site cannot add without asking
+ * first, and is not allowed to; and its Origin, if any, is this server.
+ * @param r       the request
+ * @param secure  whether the server uses TLS
+ * @return        nonzero if it does
+ */
+int at_http_from_page(const at_http_request *r, int secure) {
+    char ours[300];
+    snprintf(ours, sizeof ours, "%s://%s", secure ? "https" : "http", r->host);
+    return strcmp(r->mark, "1") == 0 && (!r->origin[0] || strcmp(r->origin, ours) == 0);
+}
+
 /* ---- reading a request ---- */
 
 /**
@@ -439,6 +451,9 @@ static int on_value(llhttp_t *p, const char *at, size_t n) {
     if (strcasecmp(c->name, "atlas-stream-id") == 0) {
         return add_text(c, r->stream, sizeof r->stream, at, n);
     }
+    if (strcasecmp(c->name, "atlas-admin") == 0) {
+        return add_text(c, r->admin, sizeof r->admin, at, n);
+    }
 
     /* Other headers are not kept, but they count. */
     c->head += n;
@@ -526,6 +541,7 @@ static void tell_who(conn *c) {
     snprintf(c->r.role, sizeof c->r.role, "%s", role);
     snprintf(c->r.id, sizeof c->r.id, "%s", id);
     c->r.made = at_tls_peer_made(c->tls);
+    c->r.cert = at_tls_peer_cert(c->tls, &c->r.cert_len);
 }
 
 /**

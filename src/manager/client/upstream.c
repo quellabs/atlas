@@ -495,7 +495,7 @@ static void open_stream(at_upstream *u) {
         drop(u, "the master's address is not valid");
         return;
     }
-    at_httpc_post(u->stream, PATH, "", body, (size_t)n);
+    at_httpc_send(u->stream, "POST", PATH, "", body, (size_t)n);
 }
 
 /* ---- calls ---- */
@@ -594,7 +594,7 @@ static void pump(at_upstream *u) {
 
     snprintf(header, sizeof header, "Atlas-Stream-Id: %s\r\n", u->stream_id);
     u->calling = 1;
-    at_httpc_post(u->calls, PATH, header, u->queue[0].data, u->queue[0].len);
+    at_httpc_send(u->calls, "POST", PATH, header, u->queue[0].data, u->queue[0].len);
 }
 
 /**

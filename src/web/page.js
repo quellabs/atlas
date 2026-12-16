@@ -1,20 +1,36 @@
 "use strict";
 
-// The web page of Atlas. Everything that comes from the cluster is put on the
-// page as text, never as HTML.
+// The web page of Atlas, which the masters serve to admins at /admin/. Everything that comes from the cluster is put on the page as
+// text, never as HTML.
+//
+// Services are not the masters' business: a supervisor reads them from its document, which an admin may change, and publishes how
+// they are doing as its status (docs/web.md). The page changes a service by storing a changed document, and only if nobody else has
+// changed it in the meantime; the supervisor does the rest when it reads it.
 
 const POLL_MS = 2000;
 const $ = (id) => document.getElementById(id);
 
-let state = null;      // as the supervisor last told
+// What a supervisor publishes, and the hash of no document, as the masters compute it (at_text_hash): a document is stored only
+// over the one that it was made from.
+const SERVICES_FORMAT = "atlas.services/1";
+const NO_DOCUMENT = "cbf29ce484222325";
+
+// The first line of a document that the page has written. atlas deploy looks for it, so that a file does not undo a change made
+// here by accident (src/services/edit.c).
+const MARK = "// Changed on the Atlas page at ";
+const MARK_REST = " UTC. Keep this line: atlas deploy looks at it.";
+
+let state = null;      // as the masters last told
 let shown = "";        // the same as text, to notice changes
 let timer = 0;
 let saving = false;    // a change is under way
-let editing = null;    // the service in the form, or null for a new one
-let editBase = "";     // what the description was when the form was opened
+let editing = null;    // { manager, name, base } of the service in the form; name is null for a new one
 let message = "";      // what went wrong last, until it is replaced
 let messageUntil = 0;
-const opened = new Set(); // the nodes whose tasks are listed
+let suppliers = [];    // the managers that have services, as findSuppliers() makes them
+const documents = new Map(); // manager ID -> { hash, text, json }, as the masters last gave it
+const opened = new Set();    // the nodes whose tasks are listed
+const inspected = new Set(); // the tasks whose details are open, as owner/id
 
 /* ---- helpers ---- */
 
@@ -36,7 +52,7 @@ function make(tag, props, ...children) {
   return e;
 }
 
-// Asks the supervisor something. Throws what is wrong, as text for the person.
+// Asks the masters something. Throws what is wrong, as text for the person, with the HTTP status.
 async function call(url, body) {
   let response;
   const options = { headers: { "X-Atlas": "1" }, cache: "no-store" };
@@ -48,47 +64,23 @@ async function call(url, body) {
   try {
     response = await fetch(url, options);
   } catch {
-    throw new Error("The supervisor cannot be reached. Trying again.");
+    throw new Error("The master cannot be reached. Trying again.");
   }
 
   const text = await response.text();
-  if (response.status === 401) {
-    const why = JSON.parse(text);
-    $("set-password").textContent = "atlas password" + (why.id && why.id !== "services" ? " " + why.id : "");
-    show(why.password ? "login" : why.connected === false ? "" : "no-password");
-    throw new Error(why.connected === false ? "The supervisor has no connection to the masters yet." : "");
-  }
   if (!response.ok) {
     let why = text;
     try {
       why = JSON.parse(text).error;
     } catch { /* it is not JSON, so it is the text itself */ }
-    throw new Error(why);
+    throw Object.assign(new Error(why), { status: response.status });
   }
   return text;
 }
 
-// Shows one of the parts of the page.
-function show(part) {
-  for (const id of ["login", "no-password", "page"]) {
-    $(id).hidden = id !== part;
-  }
-  $("menu").hidden = part !== "page";
-  if (part === "login" && document.activeElement === document.body) {
-    $("password").focus();
-  }
-  if (part !== "page") {
-    shown = "";
-    document.querySelectorAll("dialog[open]").forEach((d) => d.close());
-  }
-}
-
 // Shows what is wrong in the bar at the top.
 function notice() {
-  let text = Date.now() < messageUntil ? message : "";
-  if (!text && state && !$("page").hidden) {
-    text = state.connected ? state.fixed : "The supervisor has lost the masters, so what you see may be out of date. Your tasks keep running.";
-  }
+  const text = Date.now() < messageUntil ? message : "";
   $("notice").hidden = !text;
   if ($("notice").textContent !== text) {
     $("notice").textContent = text;
@@ -116,48 +108,182 @@ function size(bytes) {
 
 const cores = (milli) => (milli / 1000).toFixed(1).replace(/\.0$/, "");
 const lines = (text) => text.split("\n").map((l) => l.trim()).filter((l) => l);
+const plural = (n, one, more) => `${n} ${n === 1 ? one : more || one + "s"}`;
+
+// Goes past a JSON string that starts at i. Returns where it ends.
+function skipString(text, i) {
+  let j = i + 1;
+  while (j < text.length && text[j] !== '"') {
+    j += text[j] === "\\" ? 2 : 1;
+  }
+  return j;
+}
+
+// Reads JSON as Atlas does in files that people write: with comments and trailing commas. Returns null if it is not valid.
+function readLenient(text) {
+  // First without the comments.
+  let bare = "";
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '"') {
+      const end = skipString(text, i);
+      bare += text.slice(i, end + 1);
+      i = end;
+    } else if (text.startsWith("//", i)) {
+      const end = text.indexOf("\n", i);
+      i = end < 0 ? text.length : end - 1;
+    } else if (text.startsWith("/*", i)) {
+      const end = text.indexOf("*/", i + 2);
+      i = end < 0 ? text.length : end + 1;
+    } else if (text[i] !== "﻿") {
+      bare += text[i];
+    }
+  }
+
+  // Then without a comma before the end of an object or list.
+  let out = "";
+  const closes = /\s*[}\]]/y;
+  for (let i = 0; i < bare.length; i++) {
+    if (bare[i] === '"') {
+      const end = skipString(bare, i);
+      out += bare.slice(i, end + 1);
+      i = end;
+      continue;
+    }
+    closes.lastIndex = i + 1;
+    if (bare[i] !== "," || !closes.test(bare)) {
+      out += bare[i];
+    }
+  }
+  try {
+    return JSON.parse(out);
+  } catch {
+    return null;
+  }
+}
 
 /* ---- what there is ---- */
 
+// Gets the state, and the documents that have changed since. A document that cannot be had now is tried again next time.
 async function refresh() {
   clearTimeout(timer);
   try {
-    const text = await call("/api/state");
+    const text = await call("/admin/state");
     state = JSON.parse(text);
-    show("page");
-    if (text !== shown) {
+    const changed = await fetchDocuments();
+    if (text !== shown || changed) {
       shown = text;
       draw();
     }
     notice();
   } catch (e) {
-    if (e.message) {
-      complain(e, POLL_MS * 2);
-    }
+    complain(e, POLL_MS * 2);
   }
   if (!document.hidden) {
     timer = setTimeout(refresh, POLL_MS);
   }
 }
 
+// Gets each manager's document whose hash has changed, and forgets those that are gone. Returns whether any has changed.
+async function fetchDocuments() {
+  let changed = false;
+  for (const id of documents.keys()) {
+    if (!state.managers.some((m) => m.id === id && m.document)) {
+      documents.delete(id);
+      changed = true;
+    }
+  }
+  for (const m of state.managers.filter((m) => m.document && documents.get(m.id)?.hash !== m.document)) {
+    const d = JSON.parse(await call("/admin/document?manager=" + encodeURIComponent(m.id)));
+    documents.set(m.id, { hash: d.hash, text: d.text, json: readLenient(d.text) });
+    changed = true;
+  }
+  return changed;
+}
+
 function draw() {
   $("cluster").textContent = state.cluster === "atlas" ? "" : state.cluster;
   document.title = state.cluster + " – Atlas";
-  $("add").disabled = !canChange();
+  suppliers = findSuppliers();
 
   const users = usage();
   $("whole").replaceChildren(...drawMachine());
   $("managers").replaceChildren(drawManagers(users));
-  $("tasks").replaceChildren(...drawRunning(users));
+  $("add").disabled = !suppliers.some(canChange);
+  drawTaskManager();
   drawNodes();
 }
 
-const canChange = () => state.connected && !state.fixed && !saving;
+// Every task that has not ended.
+const running = () => state.tasks.filter((t) => !t.ended);
+
+/* ---- the services ---- */
+
+// What a manager has published of itself, if it is in a format that the page knows.
+function statusOf(m) {
+  try {
+    const status = JSON.parse(m.published);
+    return status && status.format === SERVICES_FORMAT ? status : null;
+  } catch {
+    return null;
+  }
+}
+
+// The managers that have services: those that publish a services status, and those whose document describes services. The latter
+// are known also while their manager is away, as the masters keep the document but not the status.
+function findSuppliers() {
+  const found = [];
+  for (const m of state.managers.filter((m) => m.status !== "removed")) {
+    const status = m.published ? statusOf(m) : null;
+    const json = documents.get(m.id)?.json;
+    const described = json && typeof json === "object" && json.services && typeof json.services === "object" && !Array.isArray(json.services);
+    if (status || described) {
+      found.push({ manager: m, status, json: described ? json : null, hash: m.document || NO_DOCUMENT });
+    }
+  }
+  return found.map((s) => ({ ...s, services: servicesOf(s) }));
+}
+
+// The services of a manager: from its document, as that is what an admin changes, or else from its status, as when it reads its
+// services from a file. Each with its copies, and how it is doing if the manager has said so of the document as it is now.
+function servicesOf(s) {
+  const current = s.status && s.manager.status === "connected" && (s.status.file || s.status.applied === (s.manager.document || ""));
+  const told = new Map((s.status?.services || []).map((x) => [x.name, x]));
+  const names = s.json ? Object.keys(s.json.services) : [...told.keys()];
+  return names.map((name) => {
+    const spec = s.json ? s.json.services[name] || {} : null;
+    return {
+      supplier: s,
+      name,
+      image: spec ? spec.image : told.get(name).image,
+      count: spec ? spec.count ?? 1 : told.get(name).count,
+      told: current ? told.get(name) || null : null,
+      copies: state.tasks.filter((t) => t.owner === s.manager.id && t.group === name),
+    };
+  });
+}
+
+// Why what is stored is not, or not yet, in effect; or "".
+function pending(s) {
+  if (s.status?.file) {
+    return `${s.manager.id} reads its services from a file, so they are changed there.`;
+  }
+  if (s.manager.status !== "connected") {
+    return `${s.manager.id} is away: its tasks keep running, and it takes up changes when it is back.`;
+  }
+  if (!s.status) {
+    return `Waiting for ${s.manager.id} to say how its services are doing.`;
+  }
+  if (s.status.applied === (s.manager.document || "")) {
+    return "";
+  }
+  return s.status.refused ? `${s.manager.id} refused the latest change: ${s.status.refused}` : `Waiting for ${s.manager.id} to take up the latest change.`;
+}
+
+// Whether the services of a manager can be changed here: not while a change is under way, not when its manager reads them from a
+// file, and not when its document is something else than services.
+const canChange = (s) => !saving && !s.status?.file && (!!s.json || s.hash === NO_DOCUMENT);
 
 /* ---- the overall machine ---- */
-
-// Every task that has not ended: the copies of services, and the others.
-const running = () => [...state.services.flatMap((s) => s.copies.filter((c) => !c.ended)), ...state.others];
 
 // One meter for all CPUs or all memory of the overall machine: how much there is, how much is used, and how much is free.
 function meter(label, used, all, text) {
@@ -176,13 +302,13 @@ function drawMachine() {
   const sum = (key) => up.reduce((total, n) => total + n[key], 0);
   const tasks = running().length;
   const words = [...new Set(state.nodes.map((n) => n.status))].filter((w) => w !== "up").map((w) => `${state.nodes.filter((n) => n.status === w).length} ${w}`);
-  const nodes = `${state.nodes.length} node${state.nodes.length === 1 ? "" : "s"}` + (!state.nodes.length ? "" : words.length ? `: ${up.length} up, ${words.join(", ")}` : up.length === 1 ? ", up" : ", all up");
+  const nodes = plural(state.nodes.length, "node") + (!state.nodes.length ? "" : words.length ? `: ${up.length} up, ${words.join(", ")}` : up.length === 1 ? ", up" : ", all up");
 
   return [
     make("div", { class: "pools" },
       meter("CPUs", sum("cpu_used"), sum("cpu"), cores),
       meter("memory", sum("memory_used"), sum("memory"), size)),
-    make("div", { class: "about" }, `${tasks} running task${tasks === 1 ? "" : "s"} · ${nodes}`),
+    make("div", { class: "about" }, `${plural(tasks, "running task")} · ${nodes}`),
   ];
 }
 
@@ -193,9 +319,6 @@ function drawMachine() {
 function usage() {
   const user = (id, status) => ({ id, status, tasks: 0, cpu: 0, memory: 0 });
   const all = new Map(state.managers.map((m) => [m.id, user(m.id, m.status)]));
-  if (!all.has(state.id)) {
-    all.set(state.id, user(state.id, "away")); // this supervisor, before the master has told it anything
-  }
   for (const t of running()) {
     const u = all.get(t.owner) || all.set(t.owner, user(t.owner, null)).get(t.owner);
     u.tasks++;
@@ -210,8 +333,7 @@ function standing(u) {
   if (u.status === null) {
     return make("td", { class: "gone" }, "started by hand");
   }
-  const word = u.status + (u.id === state.id ? "; it serves this page" : "");
-  return make("td", { class: u.status === "away" ? "stuck" : u.status === "removed" ? "gone" : "well" }, word);
+  return make("td", { class: u.status === "away" ? "stuck" : u.status === "removed" ? "gone" : "well" }, u.status);
 }
 
 // Every manager that the cluster knows, also without tasks, and what part of the overall machine its running tasks use. What people
@@ -227,74 +349,183 @@ function drawManagers(users) {
   return make("div", { class: "card" }, make("table", { class: "users" }, make("thead", {}, head), make("tbody", {}, ...rows)));
 }
 
-/* ---- the tasks ---- */
+/* ---- the tasks: services and the others ---- */
 
-// What runs, and where: every service, as one with its copies and their nodes, also when none runs, as it is changed here; then every
-// other task that runs, with its manager and node.
-function drawRunning(users) {
-  const others = [...state.others].sort((a, b) => a.owner.localeCompare(b.owner) || a.id.localeCompare(b.id));
-  const list = [...state.services.map(drawService), ...others.map((t) => drawOther(t, users.get(t.owner)))];
-  if (!list.length) {
-    return [make("p", { class: "card empty" }, "Nothing runs yet. Add a service, or use atlas deploy.")];
+// What the list shows: every service, also without copies, and every task that is not a copy of one. The tools above the list
+// choose which, and in what order.
+function drawList() {
+  const text = $("task-search").value.trim().toLowerCase();
+  const which = $("task-state").value;
+  const services = suppliers.flatMap((s) => s.services);
+  const copies = new Set(services.flatMap((v) => v.copies));
+  const items = [
+    ...services.filter((v) => serviceWanted(v, which, text)).map((v) => ({ service: v, ...sums(v.copies.filter((t) => !t.ended)) })),
+    ...state.tasks.filter((t) => !copies.has(t) && wanted(t, which) && found(t, text)).map((t) => ({ task: t })),
+  ];
+
+  const sort = SORTS[$("task-sort").value];
+  items.sort((a, b) => sort(fact(a), fact(b)) || fact(a).owner.localeCompare(fact(b).owner) || fact(a).name.localeCompare(fact(b).name));
+  if (!items.length) {
+    return [make("p", { class: "card empty" }, services.length || state.tasks.length ? "Nothing is like that." : "Nothing runs, and there are no services.")];
   }
-  return list;
+  return [make("div", { class: "card" }, make("ul", { class: "rows" }, ...items.flatMap((i) => i.service ? drawService(i.service) : drawRow(i.task, true))))];
 }
 
-// What a service is doing, in a few words. During an update the old copies run on, and only the new ones count.
-function describe(s) {
-  if (s.kind === "well") {
-    return s.count === 0 ? "switched off" : `${s.running} of ${s.count} running`;
-  }
-  if (s.text === "updating") {
-    return `updating: ${s.running} of ${s.count} replaced`;
-  }
-  return `${s.running} of ${s.count} running: ` + s.text.replace("; see atlas logs", "; see its output below");
+// What tasks claim together.
+function sums(tasks) {
+  return { cpu: tasks.reduce((all, t) => all + t.cpu, 0), memory: tasks.reduce((all, t) => all + t.memory, 0) };
 }
 
-function drawService(s) {
-  const off = !canChange();
+// What a row is sorted by.
+function fact(i) {
+  if (i.task) {
+    return { name: i.task.group || i.task.id, owner: i.task.owner, node: i.task.node, state: i.task.state, cpu: i.task.cpu, memory: i.task.memory };
+  }
+  return { name: i.service.name, owner: i.service.supplier.manager.id, node: "", state: i.service.told?.kind || "", cpu: i.cpu, memory: i.memory };
+}
+
+// Whether a service is listed: when it or one of its copies is searched for, and, if the tools ask for copies in some state, when it
+// has such a copy. A service with no copies is a service all the same.
+function serviceWanted(v, which, text) {
+  const named = !text || [v.name, v.image || "", v.supplier.manager.id].some((s) => s.toLowerCase().includes(text));
+  if (!named && !v.copies.some((t) => found(t, text))) {
+    return false;
+  }
+  return which === "live" || which === "all" || v.copies.some((t) => wanted(t, which));
+}
+
+// Whether a task is in the state that the tools ask for. A task that is claimed has not started yet.
+function wanted(t, which) {
+  if (which === "all") {
+    return true;
+  }
+  if (which === "live" || which === "ended") {
+    return t.ended === (which === "ended");
+  }
+  return which === "starting" ? t.state === "claimed" || t.state === "starting" : t.state === which;
+}
+
+// Whether a task's ID, manager, group, image or node contains what is searched for.
+const found = (t, text) => !text || [t.id, t.owner, t.group, t.image, t.node].some((s) => s.toLowerCase().includes(text));
+
+// The orders that the tools offer. Use goes from most to least.
+const SORTS = {
+  name: (a, b) => a.name.localeCompare(b.name),
+  owner: (a, b) => a.owner.localeCompare(b.owner),
+  node: (a, b) => a.node.localeCompare(b.node),
+  state: (a, b) => a.state.localeCompare(b.state),
+  cpu: (a, b) => b.cpu - a.cpu,
+  memory: (a, b) => b.memory - a.memory,
+};
+
+// How a service is doing, in a few words: as its manager says, or as far as the page can tell when it says nothing of what is stored
+// now. During an update the old copies run on, and only the new ones count.
+function describe(v) {
+  const t = v.told;
+  if (!t) {
+    return { kind: "busy", text: `${v.copies.filter((c) => c.state === "running").length} running, ${v.count} wanted` };
+  }
+  if (t.kind === "well") {
+    return { kind: "well", text: t.count === 0 ? "switched off" : `${t.running} of ${t.count} running` };
+  }
+  if (t.text === "updating") {
+    return { kind: "busy", text: `updating: ${t.running} of ${t.count} replaced` };
+  }
+  return { kind: t.kind, text: `${t.running} of ${t.count} running: ` + t.text.replace("; see atlas logs", "; see the logs of its copies") };
+}
+
+// A service: its name, manager and image, how it is doing, and what can be done with it; then its copies, each as any other task.
+function drawService(v) {
+  const doing = describe(v);
+  const why = pending(v.supplier);
+  const off = !canChange(v.supplier);
+  const live = v.copies.filter((t) => !t.ended);
   const step = (by, sign, label) => make("button", {
-    class: "step", disabled: off || s.count + by < 0, "aria-label": label + " " + s.name, onclick: () => setCount(s, s.count + by),
+    class: "step", disabled: off || v.count + by < 0, "aria-label": label + " " + v.name, onclick: () => setCount(v, v.count + by),
   }, sign);
-  const summary = describe(s);
 
-  return make("div", { class: "card service" },
+  const row = make("li", { class: "service" },
     make("div", {},
-      make("div", { class: "name" }, s.name),
-      make("div", { class: "about" }, s.image),
-      make("div", { class: "about" }, "Manager: " + state.id),
-      make("div", { class: "state " + s.kind }, summary)),
+      make("div", { class: "name" }, v.name),
+      make("div", { class: "about" }, `Service of ${v.supplier.manager.id} · ${v.image || "no image"}`),
+      make("div", { class: "about" }, `${plural(live.length, "copy", "copies")} · ${cores(sums(live).cpu * 1000)} CPUs, ${size(sums(live).memory)} claimed`),
+      make("div", { class: "state " + doing.kind }, doing.text),
+      why ? make("div", { class: "about" }, why) : null),
     make("div", { class: "count" },
       step(-1, "–", "One copy less of"),
-      make("output", { "aria-label": "Copies" }, String(s.count)),
+      make("output", { "aria-label": "Copies wanted" }, String(v.count)),
       step(1, "+", "One copy more of")),
     make("div", { class: "actions" },
-      make("button", { disabled: off, onclick: () => openForm(s.name) }, "Change"),
-      make("button", { disabled: !state.connected, onclick: () => restart(s) }, "Restart"),
-      make("button", { disabled: off, onclick: () => remove(s) }, "Remove")),
-    drawCopies(s));
+      make("button", { disabled: off, onclick: () => openForm(v.supplier, v.name) }, "Change"),
+      make("button", { disabled: off, onclick: () => restart(v) }, "Restart"),
+      make("button", { disabled: off, onclick: () => remove(v) }, "Remove")));
+  const listed = v.copies.filter((t) => wanted(t, $("task-state").value));
+  return [row, ...listed.flatMap((t) => drawRow(t, false))];
 }
 
-// Lists the copies that run; or if none does, the last one that has ended.
-function drawCopies(s) {
-  let copies = s.copies.filter((c) => !c.ended);
-  if (!copies.length && s.kind === "stuck") {
-    copies = s.copies.filter((c) => c.ended).slice(-1);
-  }
-  if (!copies.length) {
-    return null;
-  }
-  return make("ul", { class: "copies" }, ...copies.map((c) => make("li", {},
-    make("span", {}, `${c.id}: ${c.state}${c.health ? ", " + c.health : ""} on ${c.node}` + (c.code === undefined ? "" : ` (exit code ${c.code})`) + (c.message && !c.ended ? ": " + c.message : "")),
-    make("button", { class: "plain", onclick: () => openLogs(s.name, c) }, "Output"))));
+// How a task is doing, in a few words.
+const condition = (t) => t.state + (t.health ? ", " + t.health : "") + (t.code === undefined ? "" : ` (exit code ${t.code})`);
+
+// One task: its ID, which opens its details, where it runs and how it is doing, and what can be done with it. Every task can be
+// done the same with, whoever it belongs to.
+function drawRow(t, full) {
+  const key = t.owner + "/" + t.id;
+  const open = inspected.has(key);
+  const row = make("li", { class: "trow" + (full ? "" : " copy") },
+    make("button", { class: "plain id", "data-task": key, "aria-expanded": String(open), onclick: () => inspect(key) }, full ? key : t.id),
+    make("span", { class: "where" }, `${t.node} · ${condition(t)}`),
+    make("span", { class: "actions" },
+      make("button", { class: "opens", "aria-label": `Logs of ${key}`, onclick: () => openLogs(t) }, "Logs"),
+      t.ended ? null : make("button", { disabled: t.state === "stopping", "aria-label": `Stop ${key}`, onclick: () => stopTask(t) }, "Stop")));
+  return open ? [row, make("li", { class: "details" }, drawDetails(t))] : [row];
 }
 
-// A task that is not a copy of a service, with the manager it belongs to; or "cli", if people started it.
-function drawOther(t, u) {
-  return make("div", { class: "card" },
-    make("div", { class: "name" }, t.id),
-    make("div", { class: "about" }, `${t.image}, ${t.state}${t.health ? ", " + t.health : ""} on ${t.node}` + (t.message ? ": " + t.message : "")),
-    make("div", { class: "about" }, u.status === null ? "Started by hand (cli)" : "Manager: " + u.id));
+// All that the masters know of a task.
+function drawDetails(t) {
+  const facts = [
+    ["Task", t.id],
+    ["Belongs to", t.owner],
+    ["Group", t.group || "none"],
+    ["Image", t.image],
+    ["Node", t.node],
+    ["State", condition(t)],
+    ["Last message", t.message],
+    ["Claimed", `${cores(t.cpu * 1000)} CPUs, ${size(t.memory)}`],
+    ["Ports", t.ports.join(", ")],
+  ];
+  return make("dl", {}, ...facts.filter(([, value]) => value).flatMap(([name, value]) => [make("dt", {}, name), make("dd", {}, value)]));
+}
+
+// Opens or closes the details of a task.
+function inspect(key) {
+  if (!inspected.delete(key)) {
+    inspected.add(key);
+  }
+  drawTaskManager(key);
+}
+
+// Draws the list anew. The button that had the focus keeps it, as the page is drawn every few seconds; the details of a task that
+// has gone are forgotten.
+function drawTaskManager(focus) {
+  const active = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.task : undefined;
+  $("tasks").replaceChildren(...drawList());
+  const again = [...$("tasks").querySelectorAll("button[data-task]")].find((b) => b.dataset.task === (focus || active));
+  if (again) {
+    again.focus();
+  }
+  for (const key of inspected) {
+    if (!state.tasks.some((t) => t.owner + "/" + t.id === key)) {
+      inspected.delete(key);
+    }
+  }
+}
+
+// Stops a task, as atlas stop does. Its manager decides what happens next: it may start another one.
+function stopTask(t) {
+  ask(`Stop ${t.owner}/${t.id}?`, t.owner === "cli" ? "Its container is stopped." : `Its container is stopped. ${t.owner} decides whether to start another.`, "Stop", async () => {
+    await call("/admin/stop", { owner: t.owner, id: t.id });
+    await refresh();
+  });
 }
 
 /* ---- the nodes that make up the cluster ---- */
@@ -317,10 +548,10 @@ function drawNodes() {
   }
 }
 
-// Why a node is not up. A lost node's tasks are lost: the supervisor starts its copies elsewhere, and other managers decide about theirs.
+// Why a node is not up. A lost node's tasks are lost: their managers decide what to do about them.
 const away = {
   down: "not connected; its tasks count as running until it is back, or lost after a minute",
-  lost: "lost, and its tasks with it. The supervisor starts its copies on other nodes; other managers decide about their own tasks",
+  lost: "lost, and its tasks with it. Their managers decide whether to start them elsewhere",
   unverified: "unverified: its containers are taken over once an admin trusts it (atlas nodes trust)",
   removed: "removed",
 };
@@ -329,7 +560,7 @@ function drawNode(n, i) {
   const gone = n.status !== "up";
   const use = (label, used, all, text) => make("div", { class: "use" }, `${text(used)} of ${text(all)} ${label}`,
     make("meter", { value: used, max: all || 1, "aria-label": label }));
-  const count = `${n.tasks} task${n.tasks === 1 ? "" : "s"}`;
+  const count = plural(n.tasks, "task");
   const list = "tasks-" + i;
 
   // A list that cannot be shown is closed, so that it does not open by itself later.
@@ -357,25 +588,35 @@ function toggle(name) {
   draw();
 }
 
-// Lists the tasks that run on a node: the copies of services, then the others, each by its task ID.
+// Lists the tasks that run on a node, each by its manager and task ID.
 function drawTasks(name, id) {
-  const line = (label, t) => `${label}: ${t.image}, ${t.state}${t.health ? ", " + t.health : ""}` + (t.message ? ": " + t.message : "");
-  const copies = state.services.flatMap((s) => s.copies.filter((c) => !c.ended && c.node === name).map((c) => make("li", {},
-    make("span", {}, line(c.id, c)),
-    make("button", { class: "plain", onclick: () => openLogs(s.name, c) }, "Output"))));
-  const others = state.others.filter((t) => t.node === name).map((t) => make("li", {},
-    make("span", {}, line(t.owner + "/" + t.id, t))));
-  return make("ul", { class: "copies", id }, ...copies, ...others);
+  const line = (t) => `${t.owner}/${t.id}: ${t.image}, ${t.state}${t.health ? ", " + t.health : ""}` + (t.message ? ": " + t.message : "");
+  return make("ul", { class: "copies", id }, ...running().filter((t) => t.node === name).map((t) => make("li", {},
+    make("span", {}, line(t)),
+    make("button", { class: "opens", "aria-label": `Logs of ${t.owner}/${t.id}`, onclick: () => openLogs(t) }, "Logs"))));
 }
 
-/* ---- changing things ---- */
+/* ---- changing services ---- */
 
-// Saves a service, or with null removes it.
-async function save(name, service, base, isNew) {
+// The first line of what the page writes, with the time in UTC.
+const mark = () => MARK + new Date().toISOString().slice(0, 19).replace("T", " ") + MARK_REST;
+
+// Changes a manager's document: apply() gets a copy of its description to change. It is stored only over the one with the hash base,
+// which the admin was looking at, so that nobody's change is lost. Its manager takes it up when it reads it; if it is away, that
+// waits, and the page says so.
+async function change(s, base, apply) {
+  const description = s.json ? structuredClone(s.json) : { services: {} };
+  apply(description);
+  const text = mark() + "\n" + JSON.stringify(description, null, 2) + "\n";
   saving = true;
   draw();
   try {
-    await call("/api/service", { name, service, base, new: isNew });
+    await call("/admin/document", { manager: s.manager.id, base, text });
+    if (s.manager.status !== "connected") {
+      complain(new Error(`Stored. ${s.manager.id} is away, so it takes effect when it is back.`));
+    }
+  } catch (e) {
+    throw e.status === 409 ? new Error("Someone else has changed the services in the meantime. Look at them again, and try again.") : e;
   } finally {
     saving = false;
     shown = "";
@@ -383,9 +624,11 @@ async function save(name, service, base, isNew) {
   }
 }
 
-async function setCount(s, count) {
+async function setCount(v, count) {
   try {
-    await save(s.name, { ...state.description[s.name], count }, state.base, false);
+    await change(v.supplier, v.supplier.hash, (d) => {
+      d.services[v.name] = { ...d.services[v.name], count };
+    });
   } catch (e) {
     complain(e);
   }
@@ -407,16 +650,20 @@ function ask(title, text, yes, action) {
   $("ask").showModal();
 }
 
-function remove(s) {
-  const base = state.base;
-  ask(`Remove ${s.name}?`, "Its copies stop. What is in its volumes stays.", "Remove", () => save(s.name, null, base, false));
+function remove(v) {
+  const base = v.supplier.hash;
+  ask(`Remove ${v.name}?`, "Its copies stop. What is in its volumes stays.", "Remove", () => change(v.supplier, base, (d) => {
+    delete d.services[v.name];
+  }));
 }
 
-function restart(s) {
-  ask(`Restart ${s.name}?`, s.count > 1 ? "Its copies are replaced one at a time." : "It is away for a moment.", "Restart", async () => {
-    await call("/api/restart", { name: s.name });
-    await refresh();
-  });
+// A restart is a change to the service, so that its manager replaces the copies as with any other change. It is in the description,
+// so it is not lost while the manager is away.
+function restart(v) {
+  const base = v.supplier.hash;
+  ask(`Restart ${v.name}?`, v.count > 1 ? "Its copies are replaced one at a time." : "It is away for a moment.", "Restart", () => change(v.supplier, base, (d) => {
+    d.services[v.name] = { ...d.services[v.name], restarted: new Date().toISOString() };
+  }));
 }
 
 /* ---- the form ---- */
@@ -439,14 +686,20 @@ const fields = {
   health: (s) => healthCommand(s.health),
 };
 
-function openForm(name) {
-  editing = name;
-  editBase = state.base;
-  const service = name ? state.description[name] : {};
+// Opens the form for a service of a manager, or for a new one when name is null. A new one goes to the first manager whose services
+// can be changed, unless the admin chooses another.
+function openForm(s, name) {
+  const choices = suppliers.filter(canChange);
+  const supplier = s || choices[0];
+  editing = { manager: supplier.manager.id, name, base: supplier.hash };
+  const service = name ? supplier.json.services[name] || {} : {};
   $("edit-title").textContent = name ? "Change " + name : "Add a service";
   $("name-part").hidden = !!name;
   $("f-name").required = !name;
   $("f-name").value = "";
+  $("manager-part").hidden = !!name || choices.length < 2;
+  $("f-manager").replaceChildren(...choices.map((c) => make("option", { value: c.manager.id }, c.manager.id)));
+  $("f-manager").value = supplier.manager.id;
   for (const [key, text] of Object.entries(fields)) {
     $("f-" + key).value = text(service);
   }
@@ -487,10 +740,8 @@ function read(key) {
   }
 }
 
-// Reads the form. What has not been touched stays exactly as it is, and so do
-// settings that the form does not show.
-function readForm() {
-  const old = editing ? state.description[editing] || {} : {};
+// Reads the form. What has not been touched stays exactly as it is, and so do settings that the form does not show.
+function readForm(old) {
   const service = { ...old };
   for (const [key, text] of Object.entries(fields)) {
     if ($("f-" + key).value === String(text(old))) {
@@ -508,34 +759,60 @@ function readForm() {
   return service;
 }
 
+// Saves the form. A new service may not take the name of one that there is; whether the rest is valid, its manager decides when it
+// reads it, and the page shows what it says.
+async function saveForm() {
+  const manager = editing.name ? editing.manager : $("f-manager").value;
+  const s = suppliers.find((x) => x.manager.id === manager);
+  const name = editing.name || $("f-name").value.trim();
+  const old = editing.name && s.json ? s.json.services[name] || {} : {};
+  if (!editing.name && s.json && s.json.services[name]) {
+    throw new Error(`There is a service ${name} already.`);
+  }
+  const service = readForm(old);
+  if (!service.image) {
+    throw new Error("A service needs an image.");
+  }
+  await change(s, editing.name ? editing.base : s.hash, (d) => {
+    d.services[name] = service;
+  });
+}
+
 $("edit-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   setError("edit-error", "");
   try {
-    await save(editing || $("f-name").value.trim(), readForm(), editBase, !editing);
+    await saveForm();
     $("edit").close();
   } catch (e) {
     setError("edit-error", e.message);
   }
 });
 
-$("add").addEventListener("click", () => openForm(null));
+$("add").addEventListener("click", () => openForm(null, null));
 
 /* ---- output ---- */
 
-function openLogs(name, copy) {
+// The logs of any task: the last lines that its container has written, which the master asks its node for, as atlas logs does.
+function openLogs(t) {
+  const task = encodeURIComponent(t.owner) + "/" + encodeURIComponent(t.id);
+  showLogs(`Logs of ${t.owner}/${t.id} on ${t.node}`, async () => JSON.parse(await call("/admin/logs?task=" + task)).output);
+}
+
+// Shows the last lines that a container has written, which read() gets; they can be read again.
+function showLogs(title, read) {
   const load = async () => {
     const box = $("logs-text");
     $("logs-again").disabled = true;
     try {
-      box.textContent = await call("/api/logs?task=" + encodeURIComponent(copy.id)) || "It has written nothing yet.";
+      box.textContent = await read() || "It has written nothing yet.";
     } catch (e) {
       box.textContent = e.message;
     }
     $("logs-again").disabled = false;
     box.scrollTop = box.scrollHeight;
   };
-  $("logs-title").textContent = `Output of ${name} on ${copy.node}`;
+  $("logs-title").textContent = title;
   $("logs-text").textContent = "…";
   $("logs-again").onclick = load;
   $("logs").showModal();
@@ -544,26 +821,10 @@ function openLogs(name, copy) {
 
 /* ---- the rest ---- */
 
-$("login-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  setError("login-error", "");
-  try {
-    await call("/api/login", { password: $("password").value });
-    $("password").value = "";
-    await refresh();
-  } catch (e) {
-    setError("login-error", e.message);
-  }
-});
-
-$("logout").addEventListener("click", async () => {
-  try {
-    await call("/api/logout", {});
-  } catch (e) {
-    complain(e);
-  }
-  refresh();
-});
+// The tools above the list change only what it shows.
+for (const id of ["task-search", "task-state", "task-sort"]) {
+  $(id).addEventListener(id === "task-search" ? "input" : "change", () => drawTaskManager());
+}
 
 document.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => b.closest("dialog").close()));
 document.addEventListener("visibilitychange", () => document.hidden || refresh());

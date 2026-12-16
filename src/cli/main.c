@@ -54,8 +54,7 @@ static void print_usage(FILE *out) {
                  "                             do; ID is their supervisor's, default services; with\n"
                  "                             --replace even if they were changed on the web page\n");
 
-    fprintf(out, "  password [ID]              set the password of the web page; ID as for services\n"
-                 "  status [ID]                how the services are doing\n"
+    fprintf(out, "  status [ID]                how the services are doing\n"
                  "  logs [--lines N] NAME      what a service or task has written; default 100 lines\n"
                  "  services [ID]              print what was deployed\n");
 
@@ -160,7 +159,7 @@ static int parse_options(int argc, char **argv) {
 static const at_command *parse_command(int argc, char **argv) {
     typedef const at_command *parser(int argc, char **argv);
     static parser *const      parsers[]  = { at_look_parse, at_execute_parse, at_stop_parse, at_deploy_parse, at_tail_parse, at_certs_parse, at_membership_parse, at_upgrade_parse };
-    static const char *const  commands[] = { "nodes", "tasks", "masters", "managers", "remove", "cert", "services", "status", "logs", "execute", "stop", "deploy", "connect", "password", "upgrade", "master", "worker", "manager", "dev" };
+    static const char *const  commands[] = { "nodes", "tasks", "masters", "managers", "remove", "cert", "services", "status", "logs", "execute", "stop", "deploy", "connect", "upgrade", "master", "worker", "manager", "dev" };
     for (size_t i = 0; i < sizeof parsers / sizeof *parsers; i++) {
         const at_command *cmd = parsers[i](argc, argv);
         if (cmd) {

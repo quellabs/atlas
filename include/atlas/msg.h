@@ -53,6 +53,7 @@
 #define AT_API_LISTEN         "127.0.0.1:7401"               /* where a master listens for managers, unless told */
 #define AT_MAX_RECORD         (AT_FRAME_MAX_PAYLOAD - 4096u) /* a claim or such; a little less than fits in a frame, so that it fits in other messages */
 #define AT_MAX_DOCUMENT       (512u * 1024u)
+#define AT_MAX_STATUS         (64u * 1024u) /* what a manager publishes of itself */
 #define AT_MAX_LOG            (512u * 1024u)
 #define AT_MAX_LOG_LINES      10000
 #define AT_MAX_SERVERS        10000
@@ -110,9 +111,6 @@ enum at_msg_type {
     /* An at_task_ref: the manager knows how its task has ended, so the
      * master may forget that. Until then the master keeps it. */
     AT_MSG_TASK_SEEN = 0x0307, /* manager -> master */
-    /* An at_document, for the manager that it is named after: what nobody
-     * else may know. Sent when DOCUMENT is. */
-    AT_MSG_SECRET = 0x0308, /* master -> manager */
     /* An at_recovery_state, for a cluster that was recovered: before SYNCED,
      * and whenever it changes. See docs/recovery.md. */
     AT_MSG_RECOVERY = 0x0309, /* master -> manager */
@@ -120,6 +118,10 @@ enum at_msg_type {
      * or removed by an admin. Every manager that the cluster knows before
      * SYNCED, and again whenever one connects, disconnects or is removed. */
     AT_MSG_MANAGER_STATUS = 0x030a, /* master -> manager */
+    /* An at_document, named after the manager: what it says of itself, for
+     * the admins' web page. The leader keeps the last one while it leads.
+     * See docs/managers.md. */
+    AT_MSG_STATUS_SET = 0x030b, /* manager -> master */
     /* Admins */
     AT_MSG_MASTERS        = 0x0400, /* admin -> master (empty), and an at_master_list back */
     AT_MSG_MASTER_REMOVE  = 0x0401, /* admin -> master: an at_document without data, named after the master */
@@ -132,7 +134,6 @@ enum at_msg_type {
     AT_MSG_LOG            = 0x0407, /* worker -> master -> admin: an at_log_lines, with the request ID of AT_MSG_LOGS */
     AT_MSG_LOGIN_SET      = 0x0408, /* admin -> master: an at_login, or one without a username to remove it;
                                 * and an at_master_result back */
-    AT_MSG_SECRET_SET     = 0x0409, /* admin -> master: an at_document, see SECRET; and an at_master_result back */
     AT_MSG_MANAGERS       = 0x040a, /* admin -> master (empty), and an at_manager_list back */
     AT_MSG_MANAGER_REMOVE = 0x040b, /* admin -> master: an at_document without data; and an at_master_result
                                 * back: how many tasks are being stopped, or why it was refused */

@@ -1,9 +1,12 @@
 #include "master/state/apply.h"
 
+#include "core/util.h"
+#include "master/api/documents.h"
 #include "master/master.h"
 #include "master/peers/admins.h"
 #include "master/peers/managers.h"
 #include "master/peers/peers.h"
+#include "master/peers/statuses.h"
 #include "master/peers/watch.h"
 #include "master/peers/workers.h"
 #include "master/recovery/recover.h"
@@ -250,14 +253,23 @@ static void apply_document(const at_record *r) {
 }
 
 /**
- * Applies R_SECRET: stores it, and tells whoever sent it and the manager it
- * is for.
+ * Applies R_DOCUMENT_IF: stores the document only if the one there has the
+ * hash that it was made from, and tells the web page that asked.
  * @param r  the record
  */
-static void apply_secret(const at_record *r) {
-    at_cluster_set_secret(at_master_cluster(), r->id, r->data, r->len);
-    at_peers_tell_asker(r->num, AT_MSG_SECRET_SET, 1, "");
-    at_watch_secret_changed(r->id);
+static void apply_document_if(const at_record *r) {
+    const at_stored_document *d = at_cluster_document(at_master_cluster(), r->id);
+    char                      now[17];
+    at_text_hash(d ? d->data : NULL, d ? d->len : 0, now);
+    if (r->len <= 16 || memcmp(r->data, now, 16) != 0) {
+        at_documents_stored(r->num, 0, now);
+        return;
+    }
+
+    at_cluster_set_document(at_master_cluster(), r->id, (const uint8_t *)r->data + 16, r->len - 16);
+    at_text_hash((const uint8_t *)r->data + 16, r->len - 16, now);
+    at_documents_stored(r->num, 1, now);
+    at_watch_document_changed(r->id);
 }
 
 /**
@@ -280,6 +292,7 @@ static void apply_remove(const at_record *r) {
         snprintf(message, sizeof message, n == 1 ? "its task is being stopped" : "its %zu tasks are being stopped", n);
     }
     at_peers_tell_asker(r->num, AT_MSG_MANAGER_REMOVE, 1, message);
+    at_statuses_forget(r->id);
     at_watch_manager(r->id);
 }
 
@@ -380,9 +393,8 @@ static int apply_other(const at_record *r) {
     case R_DOCUMENT:
         apply_document(r);
         return 1;
-
-    case R_SECRET:
-        apply_secret(r);
+    case R_DOCUMENT_IF:
+        apply_document_if(r);
         return 1;
 
     case R_REMOVE:

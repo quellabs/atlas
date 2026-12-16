@@ -500,6 +500,18 @@ static int read_document(at_ask *a, yyjson_val *v) {
     return a->text && a->len && a->len <= AT_MAX_DOCUMENT ? 1 : wrong(a, "a document is a text, not empty or too long");
 }
 
+/**
+ * Reads what a manager says of itself: any text, also an empty one.
+ * @param a  set to it
+ * @param v  the JSON value
+ * @return   nonzero if it is valid
+ */
+static int read_status(at_ask *a, yyjson_val *v) {
+    a->text = yyjson_get_str(v);
+    a->len  = yyjson_get_len(v);
+    return a->text && a->len <= AT_MAX_STATUS ? 1 : wrong(a, "a status is a text, not too long");
+}
+
 /* A kind of line, by the key that it has, and how to read it. */
 typedef struct {
     const char *key;
@@ -521,6 +533,7 @@ int at_ask_parse(at_ask *a, const char *text, size_t len) {
         { "seen",     AT_ASK_SEEN,     read_ref      },
         { "log",      AT_ASK_LOG,      read_log      },
         { "document", AT_ASK_DOCUMENT, read_document },
+        { "status",   AT_ASK_STATUS,   read_status   },
     };
 
     memset(a, 0, sizeof *a);

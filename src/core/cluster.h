@@ -50,7 +50,6 @@ typedef struct {
 
 typedef struct {
     char     name[AT_ID_MAX + 1];
-    int      secret;
     uint8_t *data;
     size_t   len;
 } at_stored_document;
@@ -121,11 +120,9 @@ void at_cluster_claim(at_cluster *c, const char *owner, uint64_t epoch, const at
                       at_claim_result *result);
 
 const at_stored_document *at_cluster_document(const at_cluster *c, const char *name);
-const at_stored_document *at_cluster_secret(const at_cluster *c, const char *name);
 void                      at_cluster_check_version(uint64_t version);
 void                      at_cluster_set_version(at_cluster *c, uint64_t version);
 void                      at_cluster_set_document(at_cluster *c, const char *name, const uint8_t *data, size_t len);
-void                      at_cluster_set_secret(at_cluster *c, const char *name, const uint8_t *data, size_t len);
 
 void                   at_cluster_block(at_cluster *c, const at_block_info *info, const at_block *b, const at_cert *cert);
 void                   at_cluster_clear_blocks(at_cluster *c);
@@ -147,7 +144,6 @@ enum at_saved_kind {
     AT_SAVED_ENDED,
     AT_SAVED_REVISION,
     AT_SAVED_DOCUMENT,
-    AT_SAVED_SECRET,
     AT_SAVED_VERSION,    /* comes first; num = the version of all this */
     AT_SAVED_BLOCK,      /* data = an at_saved_block; after the certificates */
     AT_SAVED_CHAIN,      /* data = an at_chain */
