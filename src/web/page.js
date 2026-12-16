@@ -149,9 +149,20 @@ function draw() {
   if (!state.services.length) {
     $("services").append(make("p", { class: "card empty" }, "Nothing runs yet. Add a service, or use atlas deploy."));
   }
+  // The machines are drawn anew, so the button that had the focus is replaced: give it to the new one.
+  const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.machine : undefined;
   $("machines").replaceChildren(...state.machines.map(drawMachine));
   if (!state.machines.length) {
     $("machines").append(make("p", { class: "card empty" }, "There are no machines yet. Start a worker on one: atlas worker."));
+  }
+  const again = [...$("machines").querySelectorAll("button[data-machine]")].find((b) => b.dataset.machine === focused);
+  if (again) {
+    again.focus();
+  }
+  for (const name of opened) {
+    if (!state.machines.some((m) => m.name === name)) {
+      opened.delete(name);
+    }
   }
   $("others").replaceChildren(...state.others.map(drawOther));
   $("others-part").hidden = !state.others.length;
@@ -207,22 +218,28 @@ function drawCopies(s) {
     make("button", { class: "plain", onclick: () => openLogs(s.name, c) }, "Output"))));
 }
 
-function drawMachine(m) {
+function drawMachine(m, i) {
   const away = m.status !== "up";
   const use = (label, used, all, text) => make("div", { class: "use" }, `${text(used)} of ${text(all)} ${label}`,
     make("meter", { value: used, max: all || 1, "aria-label": label }));
   const count = `${m.containers} container${m.containers === 1 ? "" : "s"}`;
-  const listed = opened.has(m.name) && !away && m.containers > 0;
+  const list = "containers-" + i;
+
+  // A list that cannot be shown is closed, so that it does not open by itself later.
+  if (away || !m.containers) {
+    opened.delete(m.name);
+  }
+  const listed = opened.has(m.name);
   return make("div", { class: "card machine" + (away ? " away" : "") },
     make("div", {},
       make("div", { class: "name" }, m.name),
       make("div", { class: "about" }, away ? (m.status === "down" ? "not connected" : "lost; its containers are replaced elsewhere")
-        : m.containers ? make("button", { class: "plain", "aria-expanded": String(listed), onclick: () => toggle(m.name) }, count) : count),
+        : m.containers ? make("button", { class: "plain", "data-machine": m.name, "aria-expanded": String(listed), "aria-controls": list, onclick: () => toggle(m.name) }, count) : count),
       m.volumes.length ? make("div", { class: "about" }, "Volumes: " + m.volumes.join(", ")) : null,
       m.ports.length ? make("div", { class: "about" }, "Ports in use: " + m.ports.join(", ")) : null),
     use("CPUs", m.cpu_used, m.cpu, cores),
     use("memory", m.memory_used, m.memory, size),
-    listed ? drawContainers(m.name) : null);
+    listed ? drawContainers(m.name, list) : null);
 }
 
 // Shows or hides the containers of a machine.
@@ -234,14 +251,14 @@ function toggle(name) {
 }
 
 // Lists the containers that run on a machine: the copies of services, then the others, each by its task ID.
-function drawContainers(name) {
+function drawContainers(name, id) {
   const line = (label, t) => `${label}: ${t.image}, ${t.state}${t.health ? ", " + t.health : ""}` + (t.message ? ": " + t.message : "");
   const copies = state.services.flatMap((s) => s.copies.filter((c) => !c.ended && c.machine === name).map((c) => make("li", {},
     make("span", {}, line(c.id, c)),
     make("button", { class: "plain", onclick: () => openLogs(s.name, c) }, "Output"))));
   const others = state.others.filter((t) => t.machine === name).map((t) => make("li", {},
     make("span", {}, line(t.owner + "/" + t.id, t))));
-  return make("ul", { class: "copies" }, ...copies, ...others);
+  return make("ul", { class: "copies", id }, ...copies, ...others);
 }
 
 function drawOther(t) {
