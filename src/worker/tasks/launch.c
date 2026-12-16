@@ -97,21 +97,22 @@ static void on_created(int status, const char *body, size_t len, void *ctx) {
 }
 
 /**
- * Checks whether a file or directory exists, where Docker would not.
+ * Checks whether a file or directory exists, where Docker would not. Docker
+ * Engine refuses a bind mount whose source is not there; Docker Desktop, on
+ * any operating system, creates a directory instead. Otherwise only Docker is
+ * asked, as a worker in a container cannot see the paths of its machine.
  * @param path  its path
  * @return      nonzero if it does, or if Docker will check it
  */
 static int path_exists(const char *path) {
-#ifdef _WIN32
-    /* Docker Desktop creates a directory that does not exist. */
+    if (!at_worker_settings_get()->desktop) {
+        return 1;
+    }
+
     uv_fs_t req;
     int     r = uv_fs_stat(NULL, &req, path, NULL);
     uv_fs_req_cleanup(&req);
     return r == 0;
-#else
-    (void)path; /* if the worker is in a container itself, only Docker can tell */
-    return 1;
-#endif
 }
 
 /**
@@ -129,7 +130,6 @@ static int check_volumes(const at_task *s, char *error, size_t size) {
             return 0;
         }
 
-        // cppcheck-suppress knownConditionTrueFalse ; not on Windows
         if (!path_exists(path)) {
             snprintf(error, size, "volume %s: %s does not exist", s->mounts[i].volume, path);
             return 0;

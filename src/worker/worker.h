@@ -23,6 +23,7 @@ typedef struct {
     const char  *address;         /* where others reach this machine; NULL = find out */
     const char  *dns[AT_DNS_MAX]; /* what containers ask for names; none = as Docker has it */
     size_t       ndns;
+    int          desktop; /* Docker is Docker Desktop, which creates a volume's directory that does not exist */
 } at_worker_settings;
 
 at_worker_settings *at_worker_settings_get(void);
