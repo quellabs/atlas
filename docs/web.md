@@ -1,7 +1,9 @@
 # The web page
 
 Every supervisor has a web page. On it you see the services and the machines, change how many copies
-a service has, change its settings, restart it, read its output, add a service or remove one.
+a service has, change its settings, restart it, read its output, add a service or remove one. A
+click on the number of containers of a machine lists them: the copies of services, and others, such
+as those of another manager.
 
 ## Opening it
 

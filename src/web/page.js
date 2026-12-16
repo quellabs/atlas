@@ -14,6 +14,7 @@ let editing = null;    // the service in the form, or null for a new one
 let editBase = "";     // what the description was when the form was opened
 let message = "";      // what went wrong last, until it is replaced
 let messageUntil = 0;
+const opened = new Set(); // the machines whose containers are listed
 
 /* ---- helpers ---- */
 
@@ -210,14 +211,37 @@ function drawMachine(m) {
   const away = m.status !== "up";
   const use = (label, used, all, text) => make("div", { class: "use" }, `${text(used)} of ${text(all)} ${label}`,
     make("meter", { value: used, max: all || 1, "aria-label": label }));
+  const count = `${m.containers} container${m.containers === 1 ? "" : "s"}`;
+  const listed = opened.has(m.name) && !away && m.containers > 0;
   return make("div", { class: "card machine" + (away ? " away" : "") },
     make("div", {},
       make("div", { class: "name" }, m.name),
-      make("div", { class: "about" }, away ? (m.status === "down" ? "not connected" : "lost; its containers are replaced elsewhere") : `${m.containers} container${m.containers === 1 ? "" : "s"}`),
+      make("div", { class: "about" }, away ? (m.status === "down" ? "not connected" : "lost; its containers are replaced elsewhere")
+        : m.containers ? make("button", { class: "plain", "aria-expanded": String(listed), onclick: () => toggle(m.name) }, count) : count),
       m.volumes.length ? make("div", { class: "about" }, "Volumes: " + m.volumes.join(", ")) : null,
       m.ports.length ? make("div", { class: "about" }, "Ports in use: " + m.ports.join(", ")) : null),
     use("CPUs", m.cpu_used, m.cpu, cores),
-    use("memory", m.memory_used, m.memory, size));
+    use("memory", m.memory_used, m.memory, size),
+    listed ? drawContainers(m.name) : null);
+}
+
+// Shows or hides the containers of a machine.
+function toggle(name) {
+  if (!opened.delete(name)) {
+    opened.add(name);
+  }
+  draw();
+}
+
+// Lists the containers that run on a machine: the copies of services, then the others.
+function drawContainers(name) {
+  const line = (label, t) => `${label}: ${t.image}, ${t.state}${t.health ? ", " + t.health : ""}` + (t.message ? ": " + t.message : "");
+  const copies = state.services.flatMap((s) => s.copies.filter((c) => !c.ended && c.machine === name).map((c) => make("li", {},
+    make("span", {}, line(s.name, c)),
+    make("button", { class: "plain", onclick: () => openLogs(s.name, c) }, "Output"))));
+  const others = state.others.filter((t) => t.machine === name).map((t) => make("li", {},
+    make("span", {}, line(t.owner + "/" + t.id, t))));
+  return make("ul", { class: "copies" }, ...copies, ...others);
 }
 
 function drawOther(t) {
