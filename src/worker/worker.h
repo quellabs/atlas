@@ -7,8 +7,9 @@
 #include "atlas/session.h"
 #include "worker/docker/docker.h"
 
-#define AT_POLL_MS 2000 /* how often containers are compared with what Docker has */
-#define AT_DNS_MAX 3    /* programs use no more (resolv.conf(5)) */
+#define AT_POLL_MS       2000           /* how often containers are compared with what Docker has */
+#define AT_DNS_MAX       3              /* programs use no more (resolv.conf(5)) */
+#define AT_LOOKUP_VOLUME "atlas.lookup" /* the certificate for lookups, for containers (docs/lookup.md) */
 
 /* What this node is and offers, as the options and Docker say. */
 typedef struct {

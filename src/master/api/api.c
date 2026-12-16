@@ -3,6 +3,7 @@
 #include "master/api/admin.h"
 #include "master/api/documents.h"
 #include "master/api/forward.h"
+#include "master/api/lookup.h"
 #include "master/api/output.h"
 #include "core/util.h"
 #include "manager/lines.h"
@@ -424,11 +425,11 @@ static void call(at_http_request *r) {
 
 /**
  * Handles a request: a subscription, or a call; or one of a process that is
- * upgraded. Only the leader answers. The admins' page is handled apart.
+ * upgraded. Only the leader answers. The admins' page, and lookups, are handled apart.
  * @param r  the request
  */
 static void on_request(at_http_request *r) {
-    if (at_admin_request(r)) {
+    if (at_admin_request(r) || at_lookup_request(r, secure)) {
         return;
     }
 

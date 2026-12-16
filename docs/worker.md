@@ -49,6 +49,10 @@ the worker: nobody else has to know them, and a task can get at nothing that was
 - **Atlas copies nothing.** Two nodes should only offer the same name if they really have the
   same files, because a service may be moved from one to the other.
 
+Names that start with `atlas.` are Atlas's own: the worker refuses such a `--volume`. It offers one
+itself, `atlas.lookup`, with the certificate that containers use to [look up a service](lookup.md),
+if its folder has one, as `atlas worker --create-config` makes it.
+
 The options are read when the worker starts. Restarting it stops no tasks.
 
 ## Its address

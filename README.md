@@ -62,7 +62,7 @@ Atlas is for a handful of servers, run by people who trust each other. It has no
 or fair division between teams, and one kind of admin, who may do everything.
 
 Not yet: containers reach each other through the servers' ports, with no network of their own, no
-way to look a service up by name, and no load balancer; an update has a short gap per copy, as the new one starts after the old one has ended;
+DNS name for a service (a program [asks the masters](docs/lookup.md) where it runs), and no load balancer; an update has a short gap per copy, as the new one starts after the old one has ended;
 and secrets in environment variables can be read by every admin. [The guide](docs/guide.md#what-it-does-not-do-yet)
 has the full list.
 

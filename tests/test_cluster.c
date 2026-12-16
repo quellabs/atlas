@@ -1,5 +1,6 @@
 #include "check.h"
 #include "core/cluster.h"
+#include "core/lookup.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -841,6 +842,125 @@ static void test_saving_recovery(void) {
     CHECK(claim1(1, "n1", "a", 100, GB) == AT_CLAIM_RECOVERING);
 }
 
+/* ---- lookups ---- */
+
+static int parses(const char *url, const char *name, const char *manager) {
+    char n[AT_ID_MAX + 1], m[AT_ID_MAX + 1];
+    return at_lookup_parse(url, n, m) && strcmp(n, name) == 0 && strcmp(m, manager) == 0;
+}
+
+static void test_lookup_urls(void) {
+    char n[AT_ID_MAX + 1], m[AT_ID_MAX + 1];
+    CHECK(parses("/api/v1/lookup/db", "db", ""));
+    CHECK(parses("/api/v1/lookup/db?manager=staging", "db", "staging"));
+    CHECK(!at_lookup_parse("/api/v1/lookup/", n, m));
+    CHECK(!at_lookup_parse("/api/v1/lookup/DB", n, m));
+    CHECK(!at_lookup_parse("/api/v1/lookup/db/x", n, m));
+    CHECK(!at_lookup_parse("/api/v1/lookup/db?manager=", n, m));
+    CHECK(!at_lookup_parse("/api/v1/lookup/db?other=x", n, m));
+    CHECK(!at_lookup_parse("/api/v1/lookup/db?manager=a&x=1", n, m));
+    CHECK(!at_lookup_parse("/api/v1/lookups/db", n, m));
+}
+
+/* A copy of the group g of web, on n1, with a port that others can reach and
+ * one that only its machine can. */
+static void run_copy(uint64_t seq, const char *id, const char *node) {
+    static at_port ports[] = {
+        { 5432, 5432, AT_TCP, 0 },
+        { 9000, 9000, AT_TCP, 1 }
+    };
+    at_placement p = place(node, id, 1, 1);
+    p.task.ports   = ports;
+    p.task.nports  = 2;
+    CHECK(claim_as("web", 1, seq, &p, 1).code == AT_CLAIM_ACCEPTED);
+    status(node, id, AT_TASK_RUNNING);
+}
+
+static size_t found(const char *name, const char *manager, int result) {
+    at_lookup l;
+    at_lookup_find(c, name, manager, &l);
+    size_t n = l.result == result ? l.ncopies : 99;
+    at_lookup_free(&l);
+    return n;
+}
+
+static void test_lookup(void) {
+    setup();
+    CHECK(found("g", "", AT_LOOKUP_UNKNOWN) == 0);
+    run_copy(1, "a", "n1");
+    run_copy(2, "b", "n2");
+    CHECK(found("g", "", AT_LOOKUP_FOUND) == 2 && found("g", "web", AT_LOOKUP_FOUND) == 2);
+    CHECK(found("g", "other", AT_LOOKUP_UNKNOWN) == 0 && found("h", "", AT_LOOKUP_UNKNOWN) == 0);
+
+    /* Only those that can be reached count. */
+    health("a", AT_TASK_RUNNING, AT_HEALTH_BAD);
+    CHECK(found("g", "", AT_LOOKUP_FOUND) == 1);
+    health("a", AT_TASK_RUNNING, AT_HEALTH_UNKNOWN);
+    CHECK(found("g", "", AT_LOOKUP_FOUND) == 1);
+    health("a", AT_TASK_RUNNING, AT_HEALTH_GOOD);
+    CHECK(found("g", "", AT_LOOKUP_FOUND) == 2);
+    at_task_ref b = { "web", "b" };
+    CHECK(at_cluster_task_stop(c, 1, &b));
+    CHECK(found("g", "", AT_LOOKUP_FOUND) == 1);
+    at_cluster_node_down(c, "n1");
+    CHECK(found("g", "", AT_LOOKUP_FOUND) == 0);
+}
+
+static void test_lookup_ports(void) {
+    setup();
+    run_copy(1, "a", "n1");
+    at_lookup l;
+    at_lookup_find(c, "g", "", &l);
+    CHECK(l.ncopies == 1 && !strcmp(l.copies[0]->node->address, "10.0.0.7"));
+    CHECK(at_lookup_port_public(&l.copies[0]->spec.task.ports[0]) && !at_lookup_port_public(&l.copies[0]->spec.task.ports[1]));
+    at_lookup_free(&l);
+
+    /* With only a port for its own machine, or none, it cannot be reached. */
+    static at_port local = { 7000, 7000, AT_TCP, 1 };
+    at_placement   p     = place("n2", "c", 1, 1);
+    p.task.ports         = &local;
+    p.task.nports        = 1;
+    CHECK(claim_as("web", 1, 2, &p, 1).code == AT_CLAIM_ACCEPTED);
+    status("n2", "c", AT_TASK_RUNNING);
+    p = place("n2", "d", 1, 1);
+    CHECK(claim_as("web", 1, 3, &p, 1).code == AT_CLAIM_ACCEPTED);
+    status("n2", "d", AT_TASK_RUNNING);
+    CHECK(found("g", "", AT_LOOKUP_FOUND) == 1);
+
+    /* Nor on a node without an address. */
+    at_resources   total = { 4000, 8 * GB };
+    at_node_report r     = { "linux", "amd64", total, NULL, 0, NULL, 0, "" };
+    at_cluster_node_up(c, "n1", &r);
+    CHECK(found("g", "", AT_LOOKUP_FOUND) == 0);
+}
+
+/* Two managers with the same name need one to be named. */
+static void test_lookup_two_managers(void) {
+    setup();
+    run_copy(1, "a", "n1");
+    uint64_t epoch;
+    at_fence_admit(c->fence, AT_ROLE_MANAGER, "staging", 0, &epoch);
+    at_placement p = place("n2", "b", 1, 1);
+    CHECK(claim_as("staging", epoch, 1, &p, 1).code == AT_CLAIM_ACCEPTED);
+
+    at_lookup l;
+    at_lookup_find(c, "g", "", &l);
+    CHECK(l.result == AT_LOOKUP_AMBIGUOUS && l.nowners == 2 && !l.copies);
+    at_lookup_free(&l);
+    CHECK(found("g", "web", AT_LOOKUP_FOUND) == 1 && found("g", "staging", AT_LOOKUP_FOUND) == 0);
+
+    /* One whose tasks have all ended no longer has the name. */
+    at_task_status s = {
+        { "staging", "b" },
+        AT_TASK_EXITED,
+        0,
+        "",
+        AT_HEALTH_UNCHECKED
+    };
+    at_cluster_task_status(c, "n2", &s);
+    CHECK(found("g", "", AT_LOOKUP_FOUND) == 1);
+}
+
 int main(void) {
     test_resources();
     test_all_or_nothing();
@@ -863,6 +983,10 @@ int main(void) {
     test_managers();
     test_snapshot();
     test_saving_recovery();
+    test_lookup_urls();
+    test_lookup();
+    test_lookup_ports();
+    test_lookup_two_managers();
     at_cluster_free(c);
     puts("test_cluster ok");
     return 0;

@@ -24,7 +24,7 @@ static struct {
 
 /* ---- certificates ---- */
 
-static const char *const dirs[] = { "tls-ca", "tls-ca2", "tls-master", "tls-worker", "tls-worker2", "tls-manager", "tls-admin", "tls-stranger", "tls-old" };
+static const char *const dirs[] = { "tls-ca", "tls-ca2", "tls-master", "tls-worker", "tls-worker2", "tls-manager", "tls-admin", "tls-stranger", "tls-old", "tls-lookup" };
 
 static void clean_up(void) {
     remove_cert_folders(dirs, sizeof dirs / sizeof *dirs);
@@ -85,6 +85,7 @@ static void test_certificates(void) {
     CHECK(issue("tls-ca", "worker", "node-2", "tls-worker2", 10));
     CHECK(issue("tls-ca", "manager", "services", "tls-manager", 10));
     CHECK(issue("tls-ca", "admin", "floris", "tls-admin", 10));
+    CHECK(issue("tls-ca", "lookup", "lookup", "tls-lookup", 10)); /* for lookups from containers */
     CHECK(issue("tls-ca2", "worker", "node-1", "tls-stranger", 10));
     CHECK(issue("tls-ca", "worker", "node-1", "tls-old", -1));
 

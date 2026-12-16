@@ -99,6 +99,9 @@ cannot be sent there. So with such an `--api` a master does not start without `-
 `--api-advertise` itself can never be one. A concrete address, such as `10.0.0.1:7401`, is advertised
 as it is. In a settings file these are `api` and `api_advertise`.
 
+Programs in containers that [look up a service](lookup.md) reach the masters here too, so for them a
+master needs an `--api` on an address of the network, and a firewall that lets the nodes reach it.
+
 Giving `--api-advertise` never changes where the master listens. Atlas checks only what it can see on
 the machine itself, when a master starts and when `--create-config` makes its folder:
 

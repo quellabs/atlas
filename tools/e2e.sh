@@ -29,7 +29,7 @@ admin() { (unset ATLAS_MASTER ATLAS_TLS; HOME=$admin_home USERPROFILE=$admin_hom
 person() { (cd /; unset ATLAS_MASTER ATLAS_TLS; HOME=$home USERPROFILE=$home "$bin/atlas" "$@" 2>&1 | tr -d '\r'); }
 
 start_master() {
-    (cd "$dir" && exec "$bin/atlas" master --new-cluster --listen 127.0.0.1:$port --api $api1 --tls m1 --lost-after $patience --compact 4k 2>>master.log) &
+    (cd "$dir" && exec "$bin/atlas" master --new-cluster --listen 127.0.0.1:$port --api 0.0.0.0:${api1#*:} --api-advertise $api1 --tls m1 --lost-after $patience --compact 4k 2>>master.log) &
     master=$!
 }
 # The second node has volumes. Docker for Windows wants Windows paths.
@@ -524,6 +524,56 @@ sleep 8
 check "nothing changes when the master restarts" within 5 "copies: 3" copies
 echo '{ "services": {} }' >"$dir/services.json"
 check "removing a service stops it" absent 15 T-web containers
+
+# A program in a container looks up where a service runs. The master listens
+# on every address, so the container reaches it at this machine's address on
+# the network: Docker Desktop runs containers in a machine of its own, so
+# Docker's gateway would not be this one. The script writes what goes wrong too.
+reach=$(ip -4 route get 1.1.1.1 | awk '{ for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1) }')
+cat >"$dir/data/lookup.py" <<'END'
+import json, socket, ssl, sys, traceback
+host, port = sys.argv[1].rsplit(":", 1)
+tls = ssl.create_default_context(cafile="/run/atlas/ca.pem")
+tls.load_cert_chain("/run/atlas/cert.pem", "/run/atlas/key.pem")
+def ask(request):
+    method, path = request.split(" ") if " " in request else ("GET", request)
+    with socket.create_connection((host, int(port))) as raw, tls.wrap_socket(raw, server_hostname="atlas-master") as s:
+        s.sendall(("%s %s HTTP/1.1\r\nHost: atlas-master\r\nContent-Length: 0\r\nConnection: close\r\n\r\n" % (method, path)).encode())
+        answer = b"".join(iter(lambda: s.recv(4096), b"")).decode()
+        return answer.split(" ")[1] + " " + json.dumps(json.loads(answer.split("\r\n\r\n", 1)[1]), sort_keys=True)
+with open("/data/lookup.out", "w") as out:
+    for path in sys.argv[2:]:
+        try:
+            print(ask(path), file=out)
+        except Exception:
+            traceback.print_exc(file=out)
+END
+db() { # node
+    echo '{ "services": { "db": { "image": "'$image'", "memory": "16m", "ports": ["18095:5432", "18096:9000/local"], "nodes": ["'$1'"],
+        "args": ["sh", "-c", "trap exit TERM; while :; do sleep 0.2; done"] } } }' >"$dir/services.json"
+}
+look_up() { # name
+    rm -f "$dir/data/lookup.out"
+    execute_wait $1 --docker-image=python:3-alpine --mount atlas.lookup:/run/atlas:ro --mount e2e-data:/data \
+        --command="python /data/lookup.py $reach:${api1#*:} /api/v1/lookup/db /api/v1/lookup/nothing /api/v1/masters 'POST /api/v1/manager'"
+    cat "$dir/data/lookup.out"
+}
+check "a worker offers the certificate for lookups" within 1 "atlas.lookup" atlas nodes
+db e2e-1
+check "a service to look up runs" within 20 "services/db.* e2e-1 +running" atlas tasks
+look_up look1 >lookup1.txt
+check "a container looks it up, and gets its address and the ports that others reach" \
+    within 1 '^200 \{"copies": \[\{"address": "10.9.0.1", "ports": \["18095:5432"\]\}\]\}$' cat lookup1.txt
+check "a name that nothing has is not found" within 1 "^404 .*not_found" cat lookup1.txt
+check "it asks where the masters are" within 1 "^200 \{\"masters\": \[\"$api1\"\]\}$" cat lookup1.txt
+check "and may do nothing else" within 1 "^403 .*the certificate of a manager" cat lookup1.txt
+db e2e-2
+check "when the service moves" within 30 "services/db.* e2e-2 +running" atlas tasks
+look_up look2 >lookup2.txt
+check "the answer moves with it" within 1 '"address": "10.9.0.2"' cat lookup2.txt
+check "a person cannot use the name lookup" within 1 "names that start with atlas. are Atlas's own" timeout 5 "$bin/atlas" worker e2e-1 --volume atlas.lookup=/tmp
+echo '{ "services": {} }' >"$dir/services.json"
+check "and it stops" absent 15 T-db containers
 
 # One copy, where the volume is, that takes three seconds to stop.
 slow() { # version, volume
