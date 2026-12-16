@@ -10,8 +10,8 @@
 #include <string.h>
 #include <strings.h>
 
-#define BUFFER   16384
-#define NAME_MAX 16 /* of a header that matters: only Location does */
+#define BUFFER         16384
+#define ATLAS_NAME_MAX 16 /* of a header that matters: only Location does */
 
 struct at_httpc {
     uv_tcp_t          tcp;
@@ -25,7 +25,7 @@ struct at_httpc {
     int               closing; /* no more calls to the handlers */
 
     llhttp_t parser;
-    char     name[NAME_MAX];
+    char     name[ATLAS_NAME_MAX];
     size_t   name_len;
     char     location[AT_ADDR_MAX + 64];
     at_buf   waiting; /* what is to be sent once the connection is ready */

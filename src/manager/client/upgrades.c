@@ -11,14 +11,14 @@
 #include <string.h>
 #include <yyjson.h>
 
-#define SILENCE_MS   60000 /* nothing heard for this long: the master is gone. It beats every 15 s */
-#define CONNECT_MS   15000 /* to be answered at all */
-#define TICK_MS      5000
-#define RETRY_MS     1000
-#define MAX_RETRY_MS 5000
-#define REDIRECTS    4                              /* in a row: more is a loop */
-#define LINE_MAX     (2u * AT_MAX_DOCUMENT + 4096u) /* an order, in hexadecimal */
-#define CALLS_MAX    4                              /* that wait to be sent */
+#define SILENCE_MS     60000 /* nothing heard for this long: the master is gone. It beats every 15 s */
+#define CONNECT_MS     15000 /* to be answered at all */
+#define TICK_MS        5000
+#define RETRY_MS       1000
+#define MAX_RETRY_MS   5000
+#define REDIRECTS      4                              /* in a row: more is a loop */
+#define ATLAS_LINE_MAX (2u * AT_MAX_DOCUMENT + 4096u) /* an order, in hexadecimal */
+#define CALLS_MAX      4                              /* that wait to be sent */
 
 /* A request other than the registration: for a piece, or a refusal. */
 typedef struct {
@@ -203,7 +203,7 @@ static void on_stream_body(at_httpc *c, const char *data, size_t n, void *ctx) {
     (void)ctx;
     heard = uv_now(loop);
 
-    if (in.len + n > LINE_MAX) {
+    if (in.len + n > ATLAS_LINE_MAX) {
         drop("the master sent too much at once");
         return;
     }
