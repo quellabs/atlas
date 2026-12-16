@@ -170,6 +170,8 @@ check "including which managers are connected, itself too" grep -q "^managers: a
 check "it cannot say that it is another" grep -q "^other-id: 403" api.out
 check "a call names its stream" grep -q "^call: 202" api.out
 check "a worker's certificate does not make a manager" grep -q "^worker: 403" api.out
+check "the same instance subscribing again replaces its old stream" grep -q "^again: 200 replaced$" api.out
+check "a new instance fences the old one" grep -q "^newer: 200 fenced$" api.out
 
 # A manager of one's own: the example, which runs jobs. It reads its folder's
 # config.json, and uses the API as any manager does; Atlas does not start it.

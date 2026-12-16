@@ -310,8 +310,8 @@ static void subscribed(at_upstream *u, yyjson_val *o) {
 }
 
 /**
- * Handles the last event of a stream that the master ends: one that another
- * instance replaced, or whose certificate is blocked, stops.
+ * Handles the last event of a stream that the master ends: one that a newer
+ * instance has taken over, or whose certificate is blocked, stops.
  * @param u  the connection
  * @param o  what "error" says
  */

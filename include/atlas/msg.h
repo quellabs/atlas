@@ -327,8 +327,9 @@ enum at_reject_code {
     AT_REJECT_FENCED,         /* this and the next two are final */
     AT_REJECT_VERSION,
     AT_REJECT_DENIED,
-    AT_REJECT_BUSY,   /* another instance is connected; retry, if standing by */
-    AT_REJECT_REMOVED /* to a master: it was removed from the cluster */
+    AT_REJECT_BUSY,    /* another instance is connected; retry, if standing by */
+    AT_REJECT_REMOVED, /* to a master: it was removed from the cluster */
+    AT_REJECT_REPLACED /* the manager API only: the same instance subscribed again; not final */
 };
 
 typedef struct {
