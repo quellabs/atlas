@@ -67,8 +67,9 @@ by then, tries again.
 
 What a node has is part of that shared state: its resources, its platform, and the names of
 the [volumes](worker.md#volumes) it offers. A claim always names a node, but how a manager
-picks one is its own business. `atlas manager supervisor` goes by what a service needs, and has no way
-to name a node; nor has `atlas execute`.
+picks one is its own business. `atlas manager supervisor` goes by what a service needs, and by the
+nodes that a service may list for itself; `atlas execute` only by what the task needs. The masters
+do not know about either: they check the claim, whatever node it names.
 
 ## Rules that the rest follows from
 

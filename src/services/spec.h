@@ -18,6 +18,8 @@
  *         "restarted": "2026-12-16T10:00:00Z"
  *                                           any text; a change replaces every copy, as
  *                                           Restart on the web page does
+ *         "nodes":  ["disk-1", "disk-2"]    the only nodes it may run on, by the
+ *                                           workers' names; default: any
  *       }
  *     }
  *   }
@@ -33,18 +35,21 @@
 #define AT_COPY_LEN       8
 #define AT_SERVICE_ID_MAX (AT_ID_MAX - AT_HASH_LEN - AT_COPY_LEN - 2)
 
-#define AT_SERVICES_MAX 1000
-#define AT_COPIES_MAX   1000
+#define AT_SERVICES_MAX      1000
+#define AT_COPIES_MAX        1000
+#define AT_SERVICE_NODES_MAX 1000 /* that a service lists */
 
 /* The format of the status that a supervisor publishes (docs/web.md). */
 #define AT_SERVICES_FORMAT "atlas.services/1"
 
 typedef struct {
-    at_task     task; /* its group is the service's name; its ID is not set */
-    uint32_t    count;
-    int         overlap;               /* a copy may be replaced while its node may still run it */
-    const char *restarted;             /* when it was last restarted, as text; or NULL */
-    char        hash[AT_HASH_LEN + 1]; /* differs when the task does */
+    at_task      task; /* its group is the service's name; its ID is not set */
+    uint32_t     count;
+    int          overlap;   /* a copy may be replaced while its node may still run it */
+    const char  *restarted; /* when it was last restarted, as text; or NULL */
+    const char **nodes;     /* the only ones it may run on, in order of name; or NULL: any */
+    uint32_t     nnodes;
+    char         hash[AT_HASH_LEN + 1]; /* differs when the task or its nodes do */
 } at_service;
 
 typedef struct {
@@ -57,5 +62,6 @@ int  at_services_parse(at_services *out, const char *text, size_t len, char *err
 void at_services_free(at_services *s);
 
 const at_service *at_services_find(const at_services *s, const char *name);
+int               at_services_allows(const at_service *s, const char *node);
 
 #endif
