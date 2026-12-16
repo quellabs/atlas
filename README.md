@@ -1,6 +1,6 @@
 # Atlas
 
-Atlas runs Docker containers on a small group of servers, as if they were one computer. You say what
+Atlas runs Docker containers on a group of servers, as if they were one computer. You say what
 should run; Atlas picks a server with room, starts it there, and keeps it running when containers or
 servers fail.
 
@@ -21,9 +21,9 @@ atlas deploy services.json        # what should run
 
 ## Who it is for
 
-- **A team with a few servers** that wants its applications to survive a failed container or server,
-  and to be updated without logging in to each machine, but has no use for Kubernetes and the people
-  it takes to run it.
+- **Teams running their own servers** that want their applications to survive a failed container or server,
+  and to be updated without logging in to each machine, without the weight of Kubernetes and the
+  people it takes to run it.
 - **People who write their own scheduler.** What runs on the cluster is decided by *managers*:
   programs that talk to Atlas through a documented HTTP API, in any language. The one for services
   comes with Atlas, and has no rights that yours lacks.
@@ -68,8 +68,8 @@ put back there, and the upgrade stops.
 
 ## What it does not do
 
-Atlas is for a handful of servers, run by people who trust each other. It has no quotas, priorities
-or fair division between teams, and one kind of admin, who may do everything.
+Atlas is run by people who trust each other. It has no quotas, priorities or fair division between
+teams, and one kind of admin, who may do everything.
 
 An update has a short gap per copy, as the new one starts after the old one has ended, and secrets in
 environment variables can be read by every admin. [The guide](docs/guide.md#what-it-does-not-do-yet)
@@ -106,8 +106,8 @@ and daily operation.
 
 ## Where the ideas come from
 
-Atlas is built on three papers on cluster management. It copies none of them, but takes what fits a
-small cluster.
+Atlas is built on three papers on cluster management. It copies none of them, but takes what Atlas
+needs.
 
 ### Mesos: the shape
 
@@ -144,7 +144,7 @@ From Borg come the things that make a cluster dependable:
 
 ### Left out on purpose
 
-These systems were made for many thousands of machines shared by many teams. Atlas has no quotas,
+These systems were made for clusters shared by many teams that do not trust each other. Atlas has no quotas,
 priorities, preemption or fair division between managers, and nothing like Kubernetes' Pods or
 Operators. It adds an idea only when it needs one.
 
