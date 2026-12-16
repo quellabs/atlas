@@ -103,8 +103,9 @@ typedef struct {
      * must stop acting: another one has taken over. */
     void (*on_fatal)(at_client *c, int reject_code, const char *message, void *ctx);
     /* Where managers reach the master that we are connected to: at every
-     * connect, before on_ready, and when that changes. Not if the master's
-     * list does not have the address that we connected to. */
+     * connect, before on_ready, and when that changes. That master is the one
+     * whose ID is in its certificate, so only with TLS; not while the list of
+     * masters lacks it. */
     void (*on_master)(at_client *c, const char *api, void *ctx);
 } at_client_handlers;
 

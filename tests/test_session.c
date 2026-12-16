@@ -505,77 +505,27 @@ static void test_instances(void) {
 
 /* ---- where the master that we are connected to is reached ---- */
 
-static char masters_api[8][64]; /* what on_master said, in turn */
-static int  nmasters_api, ready_then;
+static int nmasters_api;
 
 static void on_master(at_client *c, const char *api, void *ctx) {
     (void)c;
-    if (nmasters_api < 8) {
-        snprintf(masters_api[nmasters_api], sizeof masters_api[0], "%s", api);
-    }
+    (void)api;
+    (void)ctx;
     nmasters_api++;
-    ready_then = ((cli *)ctx)->ready;
 }
 
 static const at_client_handlers api_handlers = { on_ready, on_message, on_down, on_fatal, on_master };
 
-static void start_api(cli *x) {
+/* Without TLS no master says who it is, so none is named, also when the list
+ * has the address that was dialed (test_tls.c has the rest). */
+static void test_master_api(void) {
     static const char *const masters[] = { ADDR };
     at_client_options        o         = { .masters = masters, .nmasters = 1, .id = "node-1", .role = AT_ROLE_WORKER };
-    x->client                          = at_client_start(net, &o, &api_handlers, x);
-    CHECK(x->client);
-}
-
-static at_master two[] = {
-    { "m1", ADDR,  "10.0.0.1:7401", 1, 0 },
-    { "m2", ADDR2, "10.0.0.2:7401", 1, 0 }
-};
-
-/* Its address changes, and then only another master does. */
-static void step_api(uv_timer_t *t) {
-    static int step;
-    if (step++ == 0) {
-        CHECK(nmasters_api == 1 && !strcmp(masters_api[0], "10.0.0.1:7401") && ready_then == 0);
-        at_master moved[] = {
-            { "m1", ADDR, "10.0.0.9:7401", 1, 0 },
-            two[1]
-        };
-        at_server_set_masters(server, moved, 2);
-        uv_timer_start(t, step_api, 300, 0);
-        return;
-    }
-    CHECK(nmasters_api == 2 && !strcmp(masters_api[1], "10.0.0.9:7401"));
-    at_master other[] = {
-        { "m1", ADDR,  "10.0.0.9:7401", 1, 0 },
-        { "m2", ADDR2, "10.0.0.8:7401", 1, 0 }
-    };
-    at_server_set_masters(server, other, 2);
-}
-
-static void test_master_api(void) {
-    /* Said at once, before the session is ready; again only when it changes. */
     setup();
     nmasters_api = 0;
-    at_server_set_masters(server, two, 2);
-    start_api(&a);
-    uv_timer_start(&step_timer, step_api, 300, 0);
-    finish(1000);
-    CHECK(nmasters_api == 2);
-
-    /* Sent on to another master, it says where that one is. */
-    setup();
-    nmasters_api = 0;
-    m.redirect   = 1;
-    at_server_set_masters(server2, two, 2);
-    start_api(&a);
-    finish(300);
-    CHECK(m.accepted_by == 2 && nmasters_api == 1 && !strcmp(masters_api[0], "10.0.0.2:7401"));
-
-    /* Not if the list does not have the address that it connected to. */
-    setup();
-    nmasters_api = 0;
-    at_server_set_masters(server, &(at_master){ "m9", "127.0.0.1:17499", "10.0.0.9:7401", 1, 0 }, 1);
-    start_api(&a);
+    at_server_set_masters(server, &(at_master){ "m1", ADDR, "10.0.0.1:7401", 1, 0 }, 1);
+    a.client = at_client_start(net, &o, &api_handlers, &a);
+    CHECK(a.client);
     finish(300);
     CHECK(before_a.ready == 1 && nmasters_api == 0);
 }

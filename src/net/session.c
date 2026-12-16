@@ -815,22 +815,40 @@ static void start_session(at_client *c, const at_welcome *m) {
 }
 
 /**
- * Notes where managers reach the master that we are connected to, from the
- * list of masters that it sent, and says so if that is new, or if asked.
+ * Finds a master in a list of masters by its ID.
+ * @param list  the masters
+ * @param n     how many
+ * @param id    the ID
+ * @return      where managers reach it, or NULL if it is not there or has no such address
+ */
+static const char *api_of(const at_master *list, uint32_t n, const char *id) {
+    for (uint32_t i = 0; i < n; i++) {
+        if (!list[i].id || strcmp(list[i].id, id) != 0) {
+            continue;
+        }
+        return list[i].api && *list[i].api ? list[i].api : NULL;
+    }
+    return NULL;
+}
+
+/**
+ * Notes where managers reach the master that we are connected to, and says
+ * so if that is new, or if asked. That master is found in the list that it
+ * sent by the ID in its certificate, not by the address that we dialed, which
+ * may be another name for it. If it is not there, nothing is said: the next
+ * list may have it.
  * @param c       the client
  * @param list    the masters
  * @param n       how many
  * @param always  say it even if it is the same
  */
 static void note_api(at_client *c, const at_master *list, uint32_t n, int always) {
-    const char *api = "";
-    for (uint32_t i = 0; i < n; i++) {
-        if (!list[i].addr || !list[i].api || strcmp(list[i].addr, c->addr) != 0) {
-            continue;
-        }
-        api = list[i].api;
+    const char *id  = c->h.on_master && c->conn ? at_conn_peer_id(c->conn) : NULL; /* NULL without TLS */
+    const char *api = id ? api_of(list, n, id) : NULL;
+    if (id && !api) {
+        at_log("master %s is not in the list of masters that it sent, or has no API address there", id);
     }
-    if (!*api || (!always && strcmp(api, c->api) == 0)) {
+    if (!api || (!always && strcmp(api, c->api) == 0)) {
         return;
     }
 
