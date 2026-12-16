@@ -770,6 +770,10 @@ settings="$dir/home/.atlas/config.json"
 cp "$settings" plain.json
 remember() { sed "0,/{/s//{ \"registries\": { \"$registry\": $1 },/" plain.json >"$settings"; }
 forget_image() { docker rmi -f $private; true; }
+# The containers made from the private image. Not by Docker's ancestor filter:
+# $private is busybox under another name, and Docker Engine would match the
+# containers of every busybox task with it.
+private_containers() { docker ps -a --filter "$label" --format '{{.ID}} {{.Image}}' | awk -v i="$private" '$2 == i { print $1 }'; }
 # The file has alice and registry-secret, as htpasswd -B makes it.
 docker rm -f atlas-e2e-registry >/dev/null 2>&1
 docker run -d --name atlas-e2e-registry -p $registry:5000 -e REGISTRY_AUTH=htpasswd -e REGISTRY_AUTH_HTPASSWD_REALM=e2e \
@@ -802,7 +806,7 @@ check "really" within 1 "registry-secret" cat "$settings"
 atlas deploy --replace page.json >/dev/null
 atlas stop $(owned private1) >/dev/null 2>&1
 check "the copies end" absent 30 "$private" docker ps --format '{{.Image}}'
-docker rm -f $(docker ps -aq --filter "ancestor=$private") >/dev/null 2>&1
+docker rm -f $(private_containers) >/dev/null 2>&1
 forget_image >/dev/null 2>&1
 old=$(leader)
 kill_master $old
@@ -818,7 +822,7 @@ check "its task ends" task 15 private2 exited
 service 2 $image deployed
 remember false
 check "a login can be removed" within 1 "Logged out of $registry" person deploy --replace --prune "$host/services.json"
-docker rm -f $(docker ps -aq --filter "ancestor=$private") >/dev/null 2>&1
+docker rm -f $(private_containers) >/dev/null 2>&1
 forget_image >/dev/null 2>&1
 execute_wait private3 --docker-image=$private --command=true
 check "then the image cannot be used any more" within 1 "no basic auth" said private3
