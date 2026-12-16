@@ -3,7 +3,8 @@
   "on": {
     "push": { "branches": ["main"] },
     "pull_request": {},
-    "workflow_dispatch": {}
+    "workflow_dispatch": {},
+    "schedule": [{ "cron": "0 3 * * *" }]
   },
   "permissions": { "contents": "read" },
   "concurrency": { "group": "ci-${{ github.ref }}", "cancel-in-progress": true },
@@ -62,8 +63,20 @@
       "name": "End-to-end test, with Docker Engine",
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 60,
+      "if": "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'",
+      "env": { "IMAGES": "busybox:1.36.0-musl registry:2 python:3-alpine", "IMAGES_KEY": "busybox-1.36.0-musl-registry-2-python-3-alpine-1" },
       "steps": [
         { "uses": "actions/checkout@v7" },
+        {
+          "name": "Cache the images that the tests use, so that Docker Hub is not asked every time",
+          "id": "images",
+          "uses": "actions/cache@v6",
+          "with": { "path": "~/images.tar", "key": "images-${{ env.IMAGES_KEY }}" }
+        },
+        {
+          "name": "Load them, or pull them once",
+          "run": "if [ -f ~/images.tar ]; then docker load -i ~/images.tar; else for i in $IMAGES; do docker pull -q $i; done; docker save -o ~/images.tar $IMAGES; fi"
+        },
         { "run": "sudo apt-get update && sudo apt-get install -y ninja-build" },
         { "name": "Build; the checks run in the other job", "run": "cmake -B build -G Ninja -DATLAS_CHECKS=OFF\ncmake --build build" },
         {
@@ -81,8 +94,20 @@
       "name": "Rolling upgrade, with Docker Engine",
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 30,
+      "if": "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'",
+      "env": { "IMAGES": "busybox:1.36.0-musl registry:2 python:3-alpine", "IMAGES_KEY": "busybox-1.36.0-musl-registry-2-python-3-alpine-1" },
       "steps": [
         { "uses": "actions/checkout@v7" },
+        {
+          "name": "Cache the images that the tests use, so that Docker Hub is not asked every time",
+          "id": "images",
+          "uses": "actions/cache@v6",
+          "with": { "path": "~/images.tar", "key": "images-${{ env.IMAGES_KEY }}" }
+        },
+        {
+          "name": "Load them, or pull them once",
+          "run": "if [ -f ~/images.tar ]; then docker load -i ~/images.tar; else for i in $IMAGES; do docker pull -q $i; done; docker save -o ~/images.tar $IMAGES; fi"
+        },
         { "run": "sudo apt-get update && sudo apt-get install -y ninja-build" },
         {
           "name": "Build this version, and a newer one that speaks protocol 2",
