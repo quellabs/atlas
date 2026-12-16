@@ -1,3 +1,5 @@
 build/
 # private keys
 *.pem
+plans/
+atlas.journal
