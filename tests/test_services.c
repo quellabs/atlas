@@ -587,6 +587,57 @@ static void test_progress(void) {
     at_progress_free(&p, &services);
 }
 
+/* What a warning function wrote, and how many warnings it counted. */
+static char   warned[1024];
+static size_t nwarned;
+
+static int warns(const char *text) {
+    return strstr(warned, text) != NULL;
+}
+
+/* Reads what one of them wrote. */
+static void read_warned(FILE *f) {
+    CHECK(fseek(f, 0, SEEK_SET) == 0);
+    warned[fread(warned, 1, sizeof warned - 1, f)] = 0;
+    fclose(f);
+}
+
+static void warn_copies(const char *file) {
+    FILE *f = tmpfile();
+    CHECK(f);
+    use(file);
+    nwarned = at_progress_warn_copies(f, &services);
+    read_warned(f);
+}
+
+static void warn_nodes(const char *file) {
+    FILE *f = tmpfile();
+    CHECK(f);
+    reset(file);
+    nwarned = at_progress_warn_nodes(f, &view, &services);
+    read_warned(f);
+}
+
+static void test_warnings(void) {
+    /* Copies with ports that cannot all have a node of their own. */
+    warn_copies(WEB(", \"count\": 3, \"ports\": [\"80:80\"], \"nodes\": [\"n1\", \"n2\"]"));
+    CHECK(nwarned == 1 && warns("warning: web has ports, 3 copies and 2 nodes, so 1 of its copies can never run"));
+    warn_copies(WEB(", \"count\": 2, \"ports\": [\"80:80\"], \"nodes\": [\"n1\", \"n2\"]"));
+    CHECK(nwarned == 0 && !*warned);
+    warn_copies(WEB(", \"count\": 3, \"nodes\": [\"n1\"]")); /* no ports: they can share it */
+    CHECK(nwarned == 0);
+    warn_copies(WEB(", \"count\": 3, \"ports\": [\"80:80\"]")); /* any node: the cluster may grow */
+    CHECK(nwarned == 0);
+
+    /* Nodes that the cluster does not know. */
+    warn_nodes(WEB(", \"nodes\": [\"n1\", \"n7\", \"n9\"]"));
+    CHECK(nwarned == 2 && warns("warning: web lists the node n7, which the cluster does not know; it may be added later") && warns("node n9"));
+    warn_nodes(WEB(", \"nodes\": [\"n2\"]"));
+    CHECK(nwarned == 0);
+    node("n2", AT_NODE_LOST, 0); /* lost, but known */
+    CHECK(at_progress_warn_nodes(stdout, &view, &services) == 0);
+}
+
 int main(void) {
     test_parse();
     test_invalid();
@@ -602,6 +653,7 @@ int main(void) {
     test_status();
     test_status_pinned();
     test_progress();
+    test_warnings();
     at_view_clear(&view);
     at_services_free(&services);
     puts("test_services ok");

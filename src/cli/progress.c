@@ -41,6 +41,49 @@ int at_progress_print(const at_view *v, const char *owner, const at_services *s,
 }
 
 /**
+ * Warns about services with ports that have more copies than nodes to run
+ * on. Two copies with ports cannot be on one node, so the rest never run.
+ * @param out  where to
+ * @param s    the services
+ * @return     how many warnings
+ */
+size_t at_progress_warn_copies(FILE *out, const at_services *s) {
+    size_t n = 0;
+    for (size_t i = 0; i < s->n; i++) {
+        const at_service *x = &s->items[i];
+        if (!x->task.nports || !x->nnodes || x->count <= x->nnodes) {
+            continue;
+        }
+        fprintf(out, "warning: %s has ports, %u copies and %u nodes, so %u of its copies can never run: two copies with ports cannot share a node\n", x->task.group, (unsigned)x->count, (unsigned)x->nnodes, (unsigned)(x->count - x->nnodes));
+        n++;
+    }
+    return n;
+}
+
+/**
+ * Warns about nodes that services list, but that the cluster does not know.
+ * @param out  where to
+ * @param v    the view of the cluster
+ * @param s    the services
+ * @return     how many warnings
+ */
+size_t at_progress_warn_nodes(FILE *out, const at_view *v, const at_services *s) {
+    size_t n = 0;
+
+    for (size_t i = 0; i < s->n; i++) {
+        const at_service *x = &s->items[i];
+        for (uint32_t k = 0; k < x->nnodes; k++) {
+            if (at_view_find_node(v, x->nodes[k])) {
+                continue;
+            }
+            fprintf(out, "warning: %s lists the node %s, which the cluster does not know; it may be added later\n", x->task.group, x->nodes[k]);
+            n++;
+        }
+    }
+    return n;
+}
+
+/**
  * Prints how a service is doing, if that has changed.
  * @param last  what was printed before, or NULL; replaced
  * @param s     the service

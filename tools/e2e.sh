@@ -707,6 +707,9 @@ sleep 2
 check "and changes nothing" [ "$(containers | grep T-web | sort)" = "$before" ]
 echo '{ "services": { "web": { "count": 1 } } }' >"$dir/bad.json"
 check "a file with a mistake is not deployed" within 1 "bad.json: .*image" atlas deploy bad.json
+# It leaves out web, so nothing is deployed without --prune; the warning comes first.
+echo '{ "services": { "pair": { "image": "'$image'", "count": 2, "ports": ["18090:80"], "nodes": ["e2e-1"] } } }' >"$dir/pair.json"
+check "a deploy warns about copies that can never run" within 1 "warning: pair has ports, 2 copies and 1 nodes, so 1 of its copies can never run" atlas deploy pair.json
 service 2 $image deployed
 atlas deploy services.json >/dev/null
 deployed() { echo "deployed: $(versions | grep -c V=deployed)"; }

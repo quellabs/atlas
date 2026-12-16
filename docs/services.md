@@ -130,6 +130,11 @@ cluster is not an error: it may be added later.
 Two copies that need the same port cannot share a node, so a service with ports and `"count": 3`
 needs three nodes in its list; with fewer, the rest of the copies wait.
 
+`atlas deploy` warns about both, without stopping the deploy: a service with ports that has more
+copies than nodes, whose other copies can never run, and a node in a list that the cluster does not
+know, which may be added later. The second needs the state of the cluster, so `--no-wait` does not
+give it.
+
 The list is part of the service's [hash](#how-it-works), so changing it replaces the copies one at a
 time, as any other change does, and moves them to the nodes that it lists now. Its order does not
 matter.
