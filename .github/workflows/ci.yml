@@ -1,0 +1,95 @@
+{
+  "name": "CI",
+  "on": {
+    "push": { "branches": ["main"] },
+    "pull_request": {},
+    "workflow_dispatch": {}
+  },
+  "permissions": { "contents": "read" },
+  "concurrency": { "group": "ci-${{ github.ref }}", "cancel-in-progress": true },
+  "jobs": {
+    "linux": {
+      "name": "Linux: checks and tests",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 45,
+      "steps": [
+        { "uses": "actions/checkout@v7" },
+        {
+          "name": "Install Ninja, and clang and clang-format 23 from apt.llvm.org",
+          "run": "sudo install -d /etc/apt/keyrings\ncurl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/keyrings/llvm.asc >/dev/null\necho 'deb [signed-by=/etc/apt/keyrings/llvm.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-23 main' | sudo tee /etc/apt/sources.list.d/llvm.list\nsudo apt-get update\nsudo apt-get install -y ninja-build clang-23 clang-format-23\necho /usr/lib/llvm-23/bin >>\"$GITHUB_PATH\""
+        },
+        {
+          "name": "Cache cppcheck",
+          "id": "cppcheck",
+          "uses": "actions/cache@v6",
+          "with": { "path": "~/cppcheck", "key": "cppcheck-2.22.0-ubuntu-24.04" }
+        },
+        {
+          "name": "Build cppcheck 2.22.0",
+          "if": "steps.cppcheck.outputs.cache-hit != 'true'",
+          "run": "curl -fsSL https://github.com/danmar/cppcheck/archive/refs/tags/2.22.0.tar.gz | tar xz -C \"$RUNNER_TEMP\"\ncmake -S \"$RUNNER_TEMP/cppcheck-2.22.0\" -B \"$RUNNER_TEMP/cppcheck-build\" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=\"$HOME/cppcheck\"\ncmake --build \"$RUNNER_TEMP/cppcheck-build\"\ncmake --install \"$RUNNER_TEMP/cppcheck-build\""
+        },
+        { "run": "echo \"$HOME/cppcheck/bin\" >>\"$GITHUB_PATH\"" },
+        { "uses": "actions/setup-node@v7", "with": { "node-version": "24" } },
+        { "run": "npm install -g jscpd@5.4.3" },
+        {
+          "name": "Configure, and fail if a check would be skipped",
+          "run": "cmake -B build -G Ninja 2>&1 | tee configure.log\n! grep -iE 'skipping|not checked' configure.log"
+        },
+        { "name": "Build, with all checks", "run": "cmake --build build" },
+        { "name": "Unit tests", "run": "ctest --test-dir build --output-on-failure" }
+      ]
+    },
+    "windows": {
+      "name": "Windows: tests",
+      "runs-on": "windows-2025",
+      "timeout-minutes": 45,
+      "defaults": { "run": { "shell": "msys2 {0}" } },
+      "steps": [
+        { "uses": "actions/checkout@v7" },
+        {
+          "uses": "msys2/setup-msys2@v2",
+          "with": {
+            "msystem": "UCRT64",
+            "install": "git mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja"
+          }
+        },
+        { "name": "Build; the checks run on Linux", "run": "cmake -B build -G Ninja -DATLAS_CHECKS=OFF\ncmake --build build" },
+        { "name": "Unit tests", "run": "ctest --test-dir build --output-on-failure" }
+      ]
+    },
+    "e2e": {
+      "name": "End-to-end test, with Docker Engine",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 60,
+      "steps": [
+        { "uses": "actions/checkout@v7" },
+        { "run": "sudo apt-get update && sudo apt-get install -y ninja-build" },
+        { "name": "Build; the checks run in the other job", "run": "cmake -B build -G Ninja -DATLAS_CHECKS=OFF\ncmake --build build" },
+        {
+          "name": "End-to-end test; a failed one keeps its directory, with every log",
+          "run": "mkdir \"$RUNNER_TEMP/e2e\"\nTMPDIR=\"$RUNNER_TEMP/e2e\" sh tools/e2e.sh build"
+        },
+        {
+          "if": "failure()",
+          "uses": "actions/upload-artifact@v7",
+          "with": { "name": "e2e", "path": "${{ runner.temp }}/e2e", "retention-days": 7, "if-no-files-found": "ignore" }
+        }
+      ]
+    },
+    "upgrade": {
+      "name": "Rolling upgrade, with Docker Engine",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 30,
+      "steps": [
+        { "uses": "actions/checkout@v7" },
+        { "run": "sudo apt-get update && sudo apt-get install -y ninja-build" },
+        {
+          "name": "Build this version, and a newer one that speaks protocol 2",
+          "run": "cmake -B build -G Ninja -DATLAS_CHECKS=OFF\ncmake --build build\ncmake -B build-next -G Ninja -DATLAS_CHECKS=OFF -DATLAS_RELEASE=9.9.9-next -DCMAKE_C_FLAGS=-DAT_PROTOCOL_VERSION=2\ncmake --build build-next"
+        },
+        { "run": "sh tools/test-upgrade.sh build/atlas build-next/atlas" }
+      ]
+    }
+  }
+}
