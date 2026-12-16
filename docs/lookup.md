@@ -9,8 +9,10 @@ of its copies that can be reached now.
          "env": { "ATLAS_MASTER": "10.0.0.1:7401" } }
 ```
 
-The mount gives `web` the certificate for lookups, in `/run/atlas`. `ATLAS_MASTER` is one master's
-API address; any name for it will do, as it is for the program. Then:
+The mount gives `web` the certificate for lookups, in `/run/atlas`. `ATLAS_MASTER` is the
+program's **bootstrap address**: one master's API address, where it asks for the
+[list of masters](#the-masters) when it starts. After that it uses the list, not this address. Any
+name for it will do, as it is for the program. Then:
 
 ```
 GET https://10.0.0.1:7401/api/v1/lookup/db
@@ -48,24 +50,24 @@ GET https://10.0.0.1:7401/api/v1/masters
 {"masters": ["10.0.0.1:7401", "10.0.0.2:7401", "10.0.0.3:7401"]}
 ```
 
-Keeping this list is the program's own work; Atlas does nothing for it:
+This list is how a program finds the masters. The masters keep it through Raft, so every one of
+them has the current one, also one that is cut off. Keeping a copy of it is the program's own
+work:
 
-1. When it starts, it asks the one master that it was given for the list, and keeps it.
-2. Now and then it asks again, at a master that answers, and keeps what it gets: masters are added,
-   removed and moved.
-3. When its master answers `503` or `410`, or cannot be reached, it tries the others in its list,
-   and fetches the list again from the first one that answers.
+1. When it starts, it asks its bootstrap address for the list, and keeps it.
+2. From then on it may ask any master in the list, for lookups and for the list.
+3. Now and then it fetches the list again, from a master that answers, so that it learns which
+   masters were added, removed or moved.
+4. When a master answers `503` or `410`, or cannot be reached, it tries the others in its list.
 
-A master that is cut off still gives this list. The masters agree on it through Raft, so every
-one of them has the current one.
+The bootstrap address is only used to get the first list. While that master does not answer, for
+instance while it restarts, the program tries again until it does.
 
-A program that starts has no list yet: only the master that it was given. While that one does not
-answer, for instance while it restarts, the program tries again until it does.
-
-A master that is retired for good is different: new copies of every service that was given it,
-started when another copy crashes or moves, never reach a master. So before retiring a master,
-give those services another one, such as `"ATLAS_MASTER": "10.0.0.2:7401"`, and deploy them.
-Copies that run already have the list, and are not affected.
+A program that starts has no list yet, so it depends on its bootstrap address. If that master has
+been retired for good, new copies of the services that use it, started when a copy crashes or
+moves, cannot reach any master. So before retiring a master for good, change `ATLAS_MASTER` in the
+services that still use it, such as to `"ATLAS_MASTER": "10.0.0.2:7401"`, and deploy them. Copies
+that run already have the list, and keep working.
 
 ## Connecting
 

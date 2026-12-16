@@ -144,8 +144,8 @@ in it takes no part in anything, so it does no harm if it should have had a jour
 A master that is gone for good is removed with `atlas remove master m2`. If it comes back, its
 `cluster.json` says that it belonged to this cluster, and it is refused; to let it join again,
 delete its journal and its `cluster.json`.
-Services whose programs [look things up](lookup.md#the-masters) at that master should be given
-another one first.
+Services that have it as the bootstrap address for [lookups](lookup.md#the-masters) should be given
+another one first, and deployed: new copies of them would reach no master.
 
 A master is removed in one change of the list, which the masters that remain commit; the one removed
 takes no part in that, and is not waited for. Raft sends entries only to the masters in the list, so a
