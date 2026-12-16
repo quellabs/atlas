@@ -83,7 +83,8 @@ A change on the page is a change of the document: the page reads it, changes tha
 and stores the whole description again, as `atlas deploy` would. The supervisor reads it as it
 reads any new description, and does the rest. A restart is a change too: the page sets
 `"restarted"` in that service to the time, which gives its copies another hash, so that they are
-replaced one at a time, as with any other change ([services](services.md)).
+replaced one at a time, as with any other change ([services](services.md)). Settings that the
+page does not show, such as `nodes`, stay as they are.
 
 The page says what has happened with it:
 

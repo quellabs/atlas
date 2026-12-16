@@ -118,6 +118,13 @@ static void test_parse(void) {
 
     use(WEB(""));
     CHECK(services.items[0].count == 1 && services.items[0].task.resources.cpu_milli == 100);
+    CHECK(!services.items[0].nnodes && at_services_allows(&services.items[0], "n9"));
+
+    /* Its nodes, in order of name. */
+    use(WEB(", \"nodes\": [\"n2\", \"n1\"]"));
+    const at_service *pinned = &services.items[0];
+    CHECK(pinned->nnodes == 2 && !strcmp(pinned->nodes[0], "n1") && !strcmp(pinned->nodes[1], "n2"));
+    CHECK(at_services_allows(pinned, "n2") && !at_services_allows(pinned, "n3"));
 
     at_services none;
     CHECK(parse(&none, "{\"services\": {}}") && none.n == 0);
@@ -181,6 +188,13 @@ static void test_invalid(void) {
         WEB(", \"stop_timeout\": 3601"),
         WEB(", \"stop_timeout\": \"10\""),
         WEB(", \"node\": \"n1\""),
+        WEB(", \"nodes\": \"n1\""),
+        WEB(", \"nodes\": []"),
+        WEB(", \"nodes\": [1]"),
+        WEB(", \"nodes\": [\"\"]"),
+        WEB(", \"nodes\": [\"N1\"]"),
+        WEB(", \"nodes\": [\"n1\", \"n1\"]"),
+        WEB(", \"nodes\": null"),
         WEB(", \"health\": \"\""),
         WEB(", \"health\": 1"),
         WEB(", \"health\": []"),
@@ -226,6 +240,8 @@ static void test_hash(void) {
         WEB(", \"health\": [\"a\"]"),
         WEB(", \"health\": {\"command\": \"a\", \"every\": 9}"),
         WEB(", \"health\": {\"command\": \"a\", \"grace\": 9}"),
+        WEB(", \"nodes\": [\"n1\"]"),
+        WEB(", \"nodes\": [\"n1\", \"n2\"]"),
     };
     char hashes[COUNT(different)][AT_HASH_LEN + 1];
     for (size_t i = 0; i < COUNT(different); i++) {
@@ -236,9 +252,11 @@ static void test_hash(void) {
         }
     }
 
-    /* Another count needs no new copies. */
+    /* Another count needs no new copies, nor the same nodes in another order. */
     use(WEB(", \"count\": 9, \"cpu\": 0.1"));
     CHECK(!strcmp(services.items[0].hash, hashes[0]));
+    use(WEB(", \"nodes\": [\"n2\", \"n1\"]"));
+    CHECK(!strcmp(services.items[0].hash, hashes[COUNT(different) - 1]));
 }
 
 static void test_count(void) {
@@ -340,6 +358,14 @@ static void test_place(void) {
     node("n2", AT_NODE_DOWN, 0);
     CHECK(placed_on(""));
     reset(WEB(", \"mounts\": [\"data:/a\", \"other:/b\"]"));
+    CHECK(placed_on(""));
+
+    /* Only on its nodes, even when another has more room. */
+    reset(WEB(", \"count\": 2, \"nodes\": [\"n2\"]"));
+    CHECK(placed_on("n2"));
+    copy(NULL, "a", "n2", AT_TASK_RUNNING);
+    CHECK(placed_on("n2"));
+    node("n2", AT_NODE_DOWN, 0);
     CHECK(placed_on(""));
 }
 
@@ -522,6 +548,26 @@ static void test_status(void) {
     CHECK(status_is(AT_STATUS_STUCK, 0, "waiting: no node is connected"));
 }
 
+/**
+ * Checks why a copy of a service that lists its nodes waits: the reason is
+ * about those nodes, and names them.
+ */
+static void test_status_pinned(void) {
+    reset(WEB(", \"nodes\": [\"n2\", \"n3\"]"));
+    node("n2", AT_NODE_DOWN, 0);
+    CHECK(placed_on("") && status_is(AT_STATUS_STUCK, 0, "waiting: none of its nodes is connected (n2, n3)"));
+    reset(WEB(", \"nodes\": [\"n1\"], \"mounts\": [\"data:/a\"]"));
+    CHECK(status_is(AT_STATUS_STUCK, 0, "waiting: none of its nodes has the volume data (n1)"));
+    reset(WEB(", \"nodes\": [\"n2\"], \"memory\": \"1000m\""));
+    CHECK(status_is(AT_STATUS_STUCK, 0, "waiting: none of its nodes has room for 0.10 CPU and 1000 MiB (n2)"));
+
+    /* n1 has a free port, but the service may not run there. */
+    reset(WEB(", \"nodes\": [\"n2\"], \"ports\": [\"80:1\"]"));
+    at_taken_port http = { 80, AT_TCP };
+    taken("n2", http, 1);
+    CHECK(placed_on("") && status_is(AT_STATUS_STUCK, 0, "waiting: its ports are taken on each of its nodes that has room (n2)"));
+}
+
 static void test_progress(void) {
     at_progress p = { 0 };
     reset(WEB(""));
@@ -554,6 +600,7 @@ int main(void) {
     test_health_backoff();
     test_health_status();
     test_status();
+    test_status_pinned();
     test_progress();
     at_view_clear(&view);
     at_services_free(&services);

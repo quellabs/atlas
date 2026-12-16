@@ -504,6 +504,20 @@ check "a service moves off a dead node" within 25 "copies: 3" copies e2e-2
 start_worker 1
 check "its old copies are stopped" absent 30 "T-web" sh -c "docker ps --filter '$label' --filter label=atlas.node=e2e-1 --format '{{.Names}}'"
 
+# A service that may only run on the nodes that it lists.
+service 2 $image one ', "nodes": ["e2e-1"]'
+check "a service with nodes runs on those" within 40 "copies: 2" copies e2e-1
+check "and nowhere else" within 30 "copies: 0" copies e2e-2
+service 2 $image one ', "nodes": ["e2e-2"]'
+check "changing its nodes moves it" within 40 "copies: 2" copies e2e-2
+check "off the others" within 30 "copies: 0" copies e2e-1
+kill -9 $worker2; wait $worker2 2>/dev/null
+service 3 $image one ', "nodes": ["e2e-2"]'
+check "it waits while its node is down, and says why" within 10 "web is waiting: none of its nodes is connected \(e2e-2\)" cat "$dir/services.log"
+check "rather than run elsewhere" within 1 "copies: 0" copies e2e-1
+start_worker 2
+check "and runs there once it is back" within 30 "copies: 3" copies e2e-2
+
 kill -9 $master; wait $master 2>/dev/null # its port must be free
 start_master
 sleep 8

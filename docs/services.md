@@ -18,7 +18,8 @@ it that way.
       "stop_timeout": 60,        // seconds; default 10
       "overlap": false,          // replace a copy only once it is known to be gone; default true
       "health": { "command": "wget -qO- localhost", "every": 10, "grace": 30 },
-      "restarted": "2026-12-16T10:00:00Z" // any text; a change replaces every copy
+      "restarted": "2026-12-16T10:00:00Z", // any text; a change replaces every copy
+      "nodes":  ["disk-1", "disk-2"] // the only nodes it may run on; default: any
     }
   }
 }
@@ -87,7 +88,8 @@ Without `--standby`, a new instance takes over at once and the older one stops.
   that is how **Restart** on the [web page](web.md#changing-a-service) works, which sets it to the
   time. It can be left out.
 
-A service says what it *needs*, and never where it runs. So there is no way to name a node.
+- `nodes` lists the only nodes the service may run on, by the names the workers have (as
+  `atlas nodes` shows them). Leave it out to let it run on any node. See [below](#on-particular-nodes).
 
 ## How it works
 
@@ -108,6 +110,29 @@ memory. Two copies that need the same port cannot share a node. A node that turn
 no room is left alone for 10 seconds.
 
 If no node will do, the service waits, and `atlas status` says why.
+
+### On particular nodes
+
+Usually a service says only what it needs, and any node that has it will do. When one machine is
+different, such as the one with the large disk, a licence that is tied to it, or a place in a
+particular network, `nodes` keeps a service to it:
+
+```jsonc
+"reports": { "image": "reports:2.1", "nodes": ["storage-1"] }
+```
+
+The copies then run only on the nodes that it lists, and go there by the same rules as above. It is
+a requirement, not a preference: while none of them will do, the copies wait, even when other nodes
+have room, and `atlas status`, and so `atlas deploy`, say why and name the nodes, such as
+`waiting: none of its nodes is connected (storage-1)`. A node in the list that is not part of the
+cluster is not an error: it may be added later.
+
+Two copies that need the same port cannot share a node, so a service with ports and `"count": 3`
+needs three nodes in its list; with fewer, the rest of the copies wait.
+
+The list is part of the service's [hash](#how-it-works), so changing it replaces the copies one at a
+time, as any other change does, and moves them to the nodes that it lists now. Its order does not
+matter.
 
 ## Updates
 

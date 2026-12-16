@@ -220,6 +220,9 @@ at_plan at_plan_service(const at_view *v, const char *owner, const at_service *s
  * @return        nonzero if it can
  */
 static int has_place(const at_view_node *n, const at_service *s, const at_service_state *state, size_t copies) {
+    if (!at_services_allows(s, n->info.id)) {
+        return 0;
+    }
     for (size_t i = 0; i < state->navoid; i++) {
         if (strcmp(state->avoid[i], n->info.id) == 0) {
             return 0;
@@ -260,14 +263,39 @@ const char *at_plan_node(const at_view *v, const char *owner, const at_service *
     return best;
 }
 
+/* How the reasons to wait are said: of every node, or of the nodes that a
+ * service lists, which are named after the reason. */
+typedef struct {
+    const char *none_up, *volume, *volumes, *room, *ports;
+} wording;
+
+static const wording of_all = {
+    "no node is connected",
+    "no connected node has the volume %s",
+    "no connected node has all the volumes it needs",
+    "no node has room for %.2f CPU and %llu MiB",
+    "its ports are taken on every node that has room",
+};
+
+static const wording of_its_own = {
+    "none of its nodes is connected",
+    "none of its nodes has the volume %s",
+    "none of its nodes has all the volumes it needs",
+    "none of its nodes has room for %.2f CPU and %llu MiB",
+    "its ports are taken on each of its nodes that has room",
+};
+
 /**
- * Says why there is no place for another copy of a service.
- * @param v     the view
+ * Says the first reason that applies why no node of a view has a place for
+ * another copy of a service; the order matters.
+ * @param v     the nodes to consider
  * @param s     the service
+ * @param w     how to say it
  * @param out   set to the reason
  * @param size  room in out
+ * @return      nonzero if the reason is about those nodes
  */
-void at_plan_why_waiting(const at_view *v, const at_service *s, char *out, size_t size) {
+static int say_why(const at_view *v, const at_service *s, const wording *w, char *out, size_t size) {
     size_t up = 0, with_volumes = 0, with_room = 0;
     for (size_t i = 0; i < v->nnodes; i++) {
         up += v->nodes[i]->info.status == AT_NODE_UP;
@@ -275,32 +303,81 @@ void at_plan_why_waiting(const at_view *v, const at_service *s, char *out, size_
         with_room += at_view_has_room(v->nodes[i], &s->task) != 0;
     }
 
-    /* The first reason that applies is the one to tell, so the order matters. */
     const char         *volume = at_view_missing_volume(v, &s->task);
     const at_resources *r      = &s->task.resources;
     if (!up) {
-        snprintf(out, size, "waiting: no node is connected");
-        return;
-    }
-    if (volume) {
-        snprintf(out, size, "waiting: no connected node has the volume %s", volume);
-        return;
+        snprintf(out, size, "waiting: %s", w->none_up);
+        return 1;
     }
 
-    if (!with_volumes) {
-        snprintf(out, size, "waiting: no connected node has all the volumes it needs");
-        return;
+    if (volume) {
+        snprintf(out, size, "waiting: ");
+        snprintf(out + strlen(out), size - strlen(out), w->volume, volume);
+        return 1;
     }
+    if (!with_volumes) {
+        snprintf(out, size, "waiting: %s", w->volumes);
+        return 1;
+    }
+
     if (!with_room) {
-        snprintf(out, size, "waiting: no node has room for %.2f CPU and %llu MiB", r->cpu_milli / 1000.0, (unsigned long long)(r->memory >> 20));
-        return;
+        snprintf(out, size, "waiting: ");
+        snprintf(out + strlen(out), size - strlen(out), w->room, r->cpu_milli / 1000.0, (unsigned long long)(r->memory >> 20));
+        return 1;
     }
 
     if (s->task.nports) {
-        snprintf(out, size, "waiting: its ports are taken on every node that has room");
-        return;
+        snprintf(out, size, "waiting: %s", w->ports);
+        return 1;
     }
     snprintf(out, size, "waiting: the supervisor has not found it a place yet");
+    return 0;
+}
+
+/**
+ * Names the nodes that a service lists after the reason, as " (a, b)".
+ * @param s     the service
+ * @param out   the reason
+ * @param size  room in out
+ */
+static void name_nodes(const at_service *s, char *out, size_t size) {
+    for (uint32_t i = 0; i < s->nnodes; i++) {
+        size_t len = strlen(out);
+        snprintf(out + len, size - len, "%s%s", i ? ", " : " (", s->nodes[i]);
+    }
+
+    size_t len = strlen(out);
+    snprintf(out + len, size - len, ")");
+}
+
+/**
+ * Says why there is no place for another copy of a service. One that lists
+ * its nodes is only told about those.
+ * @param v     the view
+ * @param s     the service
+ * @param out   set to the reason
+ * @param size  room in out
+ */
+void at_plan_why_waiting(const at_view *v, const at_service *s, char *out, size_t size) {
+    if (!s->nnodes) {
+        say_why(v, s, &of_all, out, size);
+        return;
+    }
+
+    /* A view of only its nodes, of those that the cluster has. */
+    at_view       own = { 0 };
+    at_view_node *nodes[AT_SERVICE_NODES_MAX];
+    own.nodes = nodes;
+    for (size_t i = 0; i < v->nnodes && own.nnodes < AT_SERVICE_NODES_MAX; i++) {
+        if (!at_services_allows(s, v->nodes[i]->info.id)) {
+            continue;
+        }
+        nodes[own.nnodes++] = v->nodes[i];
+    }
+
+    if (say_why(&own, s, &of_its_own, out, size)) {
+        name_nodes(s, out, size);
+    }
 }
 
 /**
