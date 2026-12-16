@@ -52,8 +52,12 @@ static void apply_admit(const at_record *r) {
         return;
     }
 
-    if (at_peers_admitted(l, granted)) {
-        at_log("%s %s connected, epoch %llu", l->role == AT_ROLE_WORKER ? "worker" : "manager", r->id, (unsigned long long)granted);
+    if (!at_peers_admitted(l, granted)) {
+        return;
+    }
+    at_log("%s %s connected, epoch %llu", l->role == AT_ROLE_WORKER ? "worker" : "manager", r->id, (unsigned long long)granted);
+    if (l->role == AT_ROLE_MANAGER) {
+        at_watch_manager(r->id);
     }
 }
 
@@ -276,6 +280,7 @@ static void apply_remove(const at_record *r) {
         snprintf(message, sizeof message, n == 1 ? "its task is being stopped" : "its %zu tasks are being stopped", n);
     }
     at_peers_tell_asker(r->num, AT_MSG_MANAGER_REMOVE, 1, message);
+    at_watch_manager(r->id);
 }
 
 /**

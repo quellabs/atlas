@@ -482,6 +482,17 @@ static void got_node(const at_frame *f) {
 }
 
 /**
+ * Takes note of whether a manager is connected, away or removed, for the web
+ * page.
+ * @param f  the message
+ */
+static void got_manager(const at_frame *f) {
+    if (!at_view_got_manager(&whole, f)) {
+        at_die("bad message from the master");
+    }
+}
+
+/**
  * Handles the master's word that we know the whole cluster now.
  */
 static void got_synced(void) {
@@ -525,6 +536,10 @@ static void on_message(at_upstream *u, const at_frame *f, void *ctx) {
     case AT_MSG_TASK:
         got_any_task(f);
         got_task(f);
+        break;
+
+    case AT_MSG_MANAGER_STATUS:
+        got_manager(f);
         break;
 
     case AT_MSG_LOG:

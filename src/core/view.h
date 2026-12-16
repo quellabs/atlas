@@ -1,5 +1,5 @@
-/* The cluster as seen by someone who watches it: the nodes and tasks that the
- * master told us about. */
+/* The cluster as seen by someone who watches it: the nodes, tasks and managers
+ * that the master told us about. */
 #ifndef ATLAS_VIEW_H
 #define ATLAS_VIEW_H
 
@@ -20,15 +20,23 @@ typedef struct {
     int      ended_before;  /* it had ended when we began to pay attention */
 } at_view_task;
 
+/* A manager that the cluster knows. */
+typedef struct {
+    char id[AT_ID_MAX + 1];
+    int  status; /* an at_manager_state */
+} at_view_manager;
+
 /* Zero-initialize. */
 typedef struct {
-    at_view_node **nodes;
-    at_view_task **tasks;
-    size_t         nnodes, ntasks;
+    at_view_node   **nodes;
+    at_view_task   **tasks;
+    at_view_manager *managers;
+    size_t           nnodes, ntasks, nmanagers;
 } at_view;
 
 at_view_node *at_view_got_node(at_view *v, const at_frame *f);
 at_view_task *at_view_got_task(at_view *v, const at_frame *f);
+int           at_view_got_manager(at_view *v, const at_frame *f);
 
 at_view_node *at_view_find_node(const at_view *v, const char *id);
 at_view_task *at_view_find_task(const at_view *v, const char *owner, const char *id);

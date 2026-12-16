@@ -92,8 +92,8 @@ void at_cluster_save(const at_cluster *c, at_save_cb save, void *ctx) {
         save(AT_SAVED_VERSION, "", (uint64_t)c->version, NULL, 0, ctx);
     }
     for (size_t i = 0; at_fence_get(c->fence, i, &role, &id, &epoch); i++) {
-        uint8_t byte = (uint8_t)role;
-        save(AT_SAVED_EPOCH, id, epoch, &byte, 1, ctx);
+        uint8_t bytes[2] = { (uint8_t)role, (uint8_t)at_fence_removed(c->fence, role, id) };
+        save(AT_SAVED_EPOCH, id, epoch, bytes, 2, ctx);
     }
 
     /* The nodes come before what refers to them: a part is loaded as it comes. */
@@ -128,6 +128,24 @@ void at_cluster_save(const at_cluster *c, at_save_cb save, void *ctx) {
 
     save(AT_SAVED_ENDED, "", c->ended, NULL, 0, ctx);
     save(AT_SAVED_REVISION, "", c->revision, NULL, 0, ctx);
+}
+
+/**
+ * Loads an identity's epoch, and whether an admin removed it.
+ * @param c     the cluster
+ * @param id    its ID
+ * @param num   its epoch
+ * @param data  its role, then 1 if it was removed
+ * @param len   length of the data
+ * @return      nonzero if it is valid
+ */
+static int load_epoch(at_cluster *c, const char *id, uint64_t num, const uint8_t *data, size_t len) {
+    uint64_t granted;
+    if (len != 2 || !num || data[1] > 1 || at_fence_admit(c->fence, data[0], id, num, &granted) != AT_OK) {
+        return 0;
+    }
+    at_fence_set_removed(c->fence, data[0], id, data[1]);
+    return 1;
 }
 
 /**
@@ -292,12 +310,10 @@ static int load_history(at_cluster *c, const uint8_t *data, size_t len) {
  * @return      nonzero if it is valid
  */
 int at_cluster_load(at_cluster *c, int kind, const char *id, uint64_t num, const uint8_t *data, size_t len) {
-    uint64_t granted;
-
     switch (kind) {
     /* Epochs, nodes and tasks. */
     case AT_SAVED_EPOCH:
-        return len == 1 && num && at_fence_admit(c->fence, data[0], id, num, &granted) == AT_OK;
+        return load_epoch(c, id, num, data, len);
     case AT_SAVED_NODE:
         return load_node(c, data, len);
     case AT_SAVED_TASK:

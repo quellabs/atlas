@@ -42,6 +42,7 @@ typedef struct {
     int      role;
     char     id[AT_ID_MAX + 1];
     uint64_t epoch;
+    int      removed; /* by an admin, and not let in since */
 } fence_entry;
 
 struct at_fence {
@@ -144,8 +145,9 @@ int at_fence_admit(at_fence *f, int role, const char *id, uint64_t epoch, uint64
     if (epoch < e->epoch) {
         return AT_ERR_FENCED;
     }
-    e->epoch = epoch;
-    *granted = epoch;
+    e->epoch   = epoch;
+    e->removed = 0;
+    *granted   = epoch;
     return AT_OK;
 }
 
@@ -180,4 +182,32 @@ int at_fence_get(const at_fence *f, size_t i, int *role, const char **id, uint64
     *id    = f->entries[i].id;
     *epoch = f->entries[i].epoch;
     return 1;
+}
+
+/**
+ * Marks an identity as removed by an admin, or not. Letting it in again
+ * clears the mark.
+ * @param f        the fence
+ * @param role     the at_role
+ * @param id       the ID within that role, which the fence knows
+ * @param removed  whether it is
+ */
+// cppcheck-suppress constParameterPointer ; the entry it changes is f's
+void at_fence_set_removed(at_fence *f, int role, const char *id, int removed) {
+    fence_entry *e = find(f, role, id);
+    if (e) {
+        e->removed = removed;
+    }
+}
+
+/**
+ * Tells whether an identity was removed by an admin, and not let in since.
+ * @param f     the fence
+ * @param role  the at_role
+ * @param id    the ID within that role
+ * @return      nonzero if it was
+ */
+int at_fence_removed(const at_fence *f, int role, const char *id) {
+    const fence_entry *e = find(f, role, id);
+    return e && e->removed;
 }

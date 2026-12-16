@@ -33,6 +33,7 @@ void at_line_heartbeat(at_buf *out);
 void at_line_error(at_buf *out, const char *code, const char *message, const char *where);
 void at_line_ready(at_buf *out);
 void at_line_recovery(at_buf *out, const at_recovery_state *m);
+void at_line_manager(at_buf *out, const at_manager_status *m);
 void at_line_node(at_buf *out, const at_node_info *n);
 void at_line_task(at_buf *out, const at_task_info *t);
 void at_line_text(at_buf *out, const char *key, const void *text, size_t len);

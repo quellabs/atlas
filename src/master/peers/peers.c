@@ -5,6 +5,7 @@
 #include "master/master.h"
 #include "master/members/members.h"
 #include "master/peers/managers.h"
+#include "master/peers/watch.h"
 #include "master/peers/workers.h"
 #include "master/recovery/joining.h"
 #include "master/recovery/recover.h"
@@ -284,6 +285,19 @@ static void unlink_link(at_link *l) {
 }
 
 /**
+ * Tells watchers that a manager has disconnected, once its link is out of the
+ * list: another instance of it may still be connected. One that was never let
+ * in had not connected.
+ * @param l  the link
+ */
+static void manager_gone(const at_link *l) {
+    if (l->role != AT_ROLE_MANAGER || !at_link_epoch(l) || at_master_stopping()) {
+        return;
+    }
+    at_watch_manager(at_link_id(l));
+}
+
+/**
  * Frees a link, once it is out of the list.
  * @param l  the link
  */
@@ -533,6 +547,7 @@ void at_peers_closed(at_peer *p, int reason, void *ctx) {
     if (l->role == AT_ROLE_WORKER) {
         at_credentials_worker_gone(at_peer_id(p));
     }
+    manager_gone(l);
     free_link(l);
 }
 
@@ -543,5 +558,6 @@ void at_peers_closed(at_peer *p, int reason, void *ctx) {
  */
 void at_peers_api_closed(at_link *l) {
     unlink_link(l);
+    manager_gone(l);
     free_link(l);
 }

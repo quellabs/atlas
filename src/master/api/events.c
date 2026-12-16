@@ -88,8 +88,8 @@ static int answer(at_buf *out, at_api_stream *s, const at_buf *b, at_arena *aren
 /* ---- the rest ---- */
 
 /**
- * Turns what the cluster is into an event: a node, a task, the state of a
- * recovery, or that everything has been told.
+ * Turns what the cluster is into an event: a node, a task, a manager, the
+ * state of a recovery, or that everything has been told.
  * @param out    the buffer
  * @param type   the message type
  * @param b      the message
@@ -99,6 +99,7 @@ static int answer(at_buf *out, at_api_stream *s, const at_buf *b, at_arena *aren
 static int encode_state(at_buf *out, uint16_t type, const at_buf *b, at_arena *arena) {
     at_node_info      node;
     at_task_info      task;
+    at_manager_status manager;
     at_recovery_state recovery;
 
     if (type == AT_MSG_NODE && at_decode_node_info(arena, b->data, b->len, &node) == AT_OK) {
@@ -107,6 +108,12 @@ static int encode_state(at_buf *out, uint16_t type, const at_buf *b, at_arena *a
     }
     if (type == AT_MSG_TASK && at_decode_task_info(arena, b->data, b->len, &task) == AT_OK) {
         at_line_task(out, &task);
+        return 1;
+    }
+
+    /* Whether a manager is connected. */
+    if (type == AT_MSG_MANAGER_STATUS && at_decode_manager_status(arena, b->data, b->len, &manager) == AT_OK) {
+        at_line_manager(out, &manager);
         return 1;
     }
 

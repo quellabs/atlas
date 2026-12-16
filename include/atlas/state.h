@@ -26,13 +26,16 @@ const char *at_task_state_name(int state);
 /* ---- fencing ----
  *
  * Each identity (role + ID) has an epoch. A new instance asks for epoch 0 and
- * gets the next one, which fences off every older instance. */
+ * gets the next one, which fences off every older instance. A manager that an
+ * admin removed keeps its entry, marked as removed until it is let in again. */
 typedef struct at_fence at_fence;
 at_fence               *at_fence_create(void);
 void                    at_fence_free(at_fence *f);
 
-int at_fence_admit(at_fence *f, int role, const char *id, uint64_t epoch, uint64_t *granted);
-int at_fence_current(const at_fence *f, int role, const char *id, uint64_t epoch);
-int at_fence_get(const at_fence *f, size_t i, int *role, const char **id, uint64_t *epoch);
+int  at_fence_admit(at_fence *f, int role, const char *id, uint64_t epoch, uint64_t *granted);
+int  at_fence_current(const at_fence *f, int role, const char *id, uint64_t epoch);
+int  at_fence_get(const at_fence *f, size_t i, int *role, const char **id, uint64_t *epoch);
+void at_fence_set_removed(at_fence *f, int role, const char *id, int removed);
+int  at_fence_removed(const at_fence *f, int role, const char *id);
 
 #endif

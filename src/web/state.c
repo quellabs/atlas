@@ -46,8 +46,12 @@ static void add_task(yyjson_mut_doc *doc, yyjson_mut_val *list, const at_view_ta
     yyjson_mut_val       *o     = yyjson_mut_arr_add_obj(doc, list);
     yyjson_mut_obj_add_str(doc, o, "owner", s->task.owner);
     yyjson_mut_obj_add_str(doc, o, "id", s->task.id);
-    yyjson_mut_obj_add_str(doc, o, "machine", t->info.node);
+    yyjson_mut_obj_add_str(doc, o, "node", t->info.node);
     yyjson_mut_obj_add_str(doc, o, "image", t->info.image);
+
+    /* What it has claimed: CPUs, and memory in bytes. */
+    yyjson_mut_obj_add_real(doc, o, "cpu", t->info.resources.cpu_milli / 1000.0);
+    yyjson_mut_obj_add_uint(doc, o, "memory", t->info.resources.memory);
 
     /* How it is doing. */
     yyjson_mut_obj_add_str(doc, o, "state", t->stopping && !ended ? "stopping" : at_task_state_name(s->state));
@@ -89,9 +93,9 @@ static void add_service(const at_web_state *s, yyjson_mut_doc *doc, yyjson_mut_v
 }
 
 /**
- * Counts the containers on a machine.
+ * Counts the tasks on a node.
  * @param v     the view
- * @param node  the machine's ID
+ * @param node  the node's ID
  * @return      how many have not ended
  */
 static size_t count_tasks(const at_view *v, const char *node) {
@@ -103,13 +107,13 @@ static size_t count_tasks(const at_view *v, const char *node) {
 }
 
 /**
- * Adds a machine.
+ * Adds a node.
  * @param s     the state
  * @param doc   the JSON
  * @param list  where to add it
- * @param n     the machine
+ * @param n     the node
  */
-static void add_machine(const at_web_state *s, yyjson_mut_doc *doc, yyjson_mut_val *list, const at_node_info *n) {
+static void add_node(const at_web_state *s, yyjson_mut_doc *doc, yyjson_mut_val *list, const at_node_info *n) {
     yyjson_mut_val *o = yyjson_mut_arr_add_obj(doc, list);
     yyjson_mut_obj_add_str(doc, o, "name", n->id);
     yyjson_mut_obj_add_str(doc, o, "status", at_node_status_word(n->status));
@@ -117,9 +121,25 @@ static void add_machine(const at_web_state *s, yyjson_mut_doc *doc, yyjson_mut_v
     yyjson_mut_obj_add_uint(doc, o, "cpu", n->total.cpu_milli);
     yyjson_mut_obj_add_uint(doc, o, "memory_used", n->used.memory);
     yyjson_mut_obj_add_uint(doc, o, "memory", n->total.memory);
-    yyjson_mut_obj_add_uint(doc, o, "containers", count_tasks(s->view, n->id));
+    yyjson_mut_obj_add_uint(doc, o, "tasks", count_tasks(s->view, n->id));
 
     at_json_add_offers(doc, o, n);
+}
+
+/**
+ * Adds the managers that the cluster knows, and whether they are connected to
+ * the leader, away, or removed.
+ * @param s     the state
+ * @param doc   the JSON
+ * @param root  where to add them
+ */
+static void add_managers(const at_web_state *s, yyjson_mut_doc *doc, yyjson_mut_val *root) {
+    yyjson_mut_val *list = yyjson_mut_obj_add_arr(doc, root, "managers");
+    for (size_t i = 0; i < s->view->nmanagers; i++) {
+        yyjson_mut_val *o = yyjson_mut_arr_add_obj(doc, list);
+        yyjson_mut_obj_add_str(doc, o, "id", s->view->managers[i].id);
+        yyjson_mut_obj_add_str(doc, o, "status", at_manager_status_word(s->view->managers[i].status));
+    }
 }
 
 /**
@@ -150,6 +170,7 @@ char *at_web_state_json(const at_web_state *s, size_t *len) {
     yyjson_mut_val *root = yyjson_mut_obj(doc);
     yyjson_mut_doc_set_root(doc, root);
     yyjson_mut_obj_add_str(doc, root, "cluster", s->cluster);
+    yyjson_mut_obj_add_str(doc, root, "id", s->id);
     yyjson_mut_obj_add_bool(doc, root, "connected", s->connected);
     yyjson_mut_obj_add_str(doc, root, "fixed", s->fixed ? s->fixed : "");
     add_description(s, doc, root);
@@ -158,13 +179,14 @@ char *at_web_state_json(const at_web_state *s, size_t *len) {
     for (size_t i = 0; i < s->services->n; i++) {
         add_service(s, doc, services, &s->services->items[i]);
     }
-    yyjson_mut_val *machines = yyjson_mut_obj_add_arr(doc, root, "machines");
+    yyjson_mut_val *nodes = yyjson_mut_obj_add_arr(doc, root, "nodes");
     for (size_t i = 0; i < s->view->nnodes; i++) {
-        add_machine(s, doc, machines, &s->view->nodes[i]->info);
+        add_node(s, doc, nodes, &s->view->nodes[i]->info);
     }
+    add_managers(s, doc, root);
 
-    /* Containers that run and are not of a service: started by hand, by
-     * another supervisor, or of a service that was removed. */
+    /* Tasks that run and are not of a service: started by hand, by another
+     * manager, or of a service that was removed. */
     yyjson_mut_val *others = yyjson_mut_obj_add_arr(doc, root, "others");
     for (size_t i = 0; i < s->view->ntasks; i++) {
         const at_view_task *t    = s->view->tasks[i];

@@ -1,6 +1,7 @@
 #include "master/peers/watch.h"
 
 #include "master/master.h"
+#include "master/peers/managers.h"
 
 #include <stdlib.h>
 
@@ -73,6 +74,24 @@ static int encode_recovery(at_buf *b) {
 }
 
 /**
+ * Encodes whether a manager is connected to us, the leader, away, or removed
+ * by an admin, for watchers. A removed one that connects again is let in, and
+ * so is no longer removed.
+ * @param b   the buffer
+ * @param id  the manager's ID
+ * @return    nonzero on success
+ */
+static int encode_manager(at_buf *b, const char *id) {
+    at_manager_status m = { id, AT_MANAGER_AWAY };
+    if (at_peers_find(AT_ROLE_MANAGER, id)) {
+        m.status = AT_MANAGER_CONNECTED;
+    } else if (at_fence_removed(at_master_cluster()->fence, AT_ROLE_MANAGER, id)) {
+        m.status = AT_MANAGER_REMOVED;
+    }
+    return at_encode_manager_status(b, &m) == AT_OK;
+}
+
+/**
  * Sends a message to everyone who is watching.
  * @param type  the message type
  * @param b     the message
@@ -93,6 +112,20 @@ void at_watch_recovery(void) {
     at_buf b = { 0 };
     if (encode_recovery(&b)) {
         tell_watchers(AT_MSG_RECOVERY, &b);
+    }
+    at_buf_free(&b);
+}
+
+/**
+ * Tells watchers what is known of a manager, after it has connected,
+ * disconnected or been removed. Another instance of it may still be
+ * connected, or already.
+ * @param id  the manager's ID
+ */
+void at_watch_manager(const char *id) {
+    at_buf b = { 0 };
+    if (encode_manager(&b, id)) {
+        tell_watchers(AT_MSG_MANAGER_STATUS, &b);
     }
     at_buf_free(&b);
 }
@@ -126,8 +159,21 @@ void at_watch_task_changed(const at_cluster_task *t, void *ctx) {
 }
 
 /**
- * Sends a new watcher everything there is: every node, every task, whether
- * the cluster is being recovered, and then SYNCED.
+ * Sends a new watcher what is known of a manager.
+ * @param id   the manager's ID
+ * @param ctx  the watcher's link
+ */
+static void send_manager(const char *id, void *ctx) {
+    at_buf b = { 0 };
+    if (encode_manager(&b, id)) {
+        at_link_send(ctx, AT_MSG_MANAGER_STATUS, 0, &b);
+    }
+    at_buf_free(&b);
+}
+
+/**
+ * Sends a new watcher everything there is: every node, every task, every
+ * manager, whether the cluster is being recovered, and then SYNCED.
  * @param l  its link
  */
 static void send_snapshot(const at_link *l) {
@@ -147,6 +193,7 @@ static void send_snapshot(const at_link *l) {
         at_link_send(l, AT_MSG_TASK, 0, &b);
     }
 
+    at_managers_each(send_manager, (void *)(uintptr_t)l);
     if (encode_recovery(&b)) {
         at_link_send(l, AT_MSG_RECOVERY, 0, &b);
     }
