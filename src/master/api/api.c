@@ -250,12 +250,15 @@ static void last_event(at_api_stream *s, const char *code, const char *message, 
  * @return        the word
  */
 static const char *reject_word(int code, int *status) {
-    *status = code == AT_REJECT_FENCED || code == AT_REJECT_BUSY ? 409 : 403;
+    *status = code == AT_REJECT_FENCED || code == AT_REJECT_BUSY || code == AT_REJECT_REPLACED ? 409 : 403;
     if (code == AT_REJECT_NOT_LEADER) {
         return "not_leader";
     }
     if (code == AT_REJECT_FENCED) {
         return "fenced";
+    }
+    if (code == AT_REJECT_REPLACED) {
+        return "replaced";
     }
     return code == AT_REJECT_BUSY ? "busy" : "denied";
 }

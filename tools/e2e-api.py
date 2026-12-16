@@ -86,6 +86,18 @@ def told_everything(r, managers=None):
     return False
 
 
+def last_code(r):
+    """Reads a stream up to its last event, and tells its code."""
+    try:
+        for line in r:
+            (kind, value), = json.loads(line).items()
+            if kind == "error":
+                return value.get("code")
+    except (OSError, http.client.HTTPException):
+        return "lost"
+    return "none"
+
+
 def tls(addr, manager, worker):
     """Tries what a manager may and may not do; prints one line for each."""
     ctx = context(manager)
@@ -108,6 +120,11 @@ def tls(addr, manager, worker):
     print("other-id:", post(addr, ctx, {"subscribe": {"id": "someone-else"}}).status)
     print("call:", post(addr, ctx, {"document": "e2e"}, sub.get("stream", "")).status)
     print("worker:", post(addr, context(worker), {"subscribe": {}}).status)
+
+    # The same instance again, and then a new one.
+    again = post(addr, ctx, {"subscribe": {"epoch": sub.get("epoch")}})
+    print("again:", again.status, last_code(r))
+    print("newer:", post(addr, ctx, {"subscribe": {}}).status, last_code(again))
 
 
 def probe(addr, manager):

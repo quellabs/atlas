@@ -165,7 +165,8 @@ true, if it was taken over with the proof of a master that was blocked later: se
 [recovery](recovery.md#the-boundary).
 
 The last event says why the stream ends: `fenced` (another instance has taken over; this one should
-stop), `denied` (its certificate has been blocked), `not_leader` (this master leads no more;
+stop), `replaced` (this instance has subscribed again, on another connection; this stream is no
+longer needed, and the manager goes on with the newer one), `denied` (its certificate has been blocked), `not_leader` (this master leads no more;
 `where` is the new leader's API, if it is known), or `removed` (this master was removed from the
 cluster; it answers `410` from now on, and the manager needs the address of another master). Without a last event the connection was lost.
 
@@ -271,7 +272,9 @@ is *unknown* while its node is not up: its machine may still be running it. Once
 started can tell these apart; [examples/batch.py](../examples/batch.py) does.
 
 **Two with one ID.** The newest takes over, and the stream of the other ends with `fenced`. One that
-subscribes with `standby` waits instead, until the other is gone.
+subscribes with `standby` waits instead, until the other is gone. An instance that subscribes again
+with its own epoch, because its connection broke before the master noticed, is no other instance:
+its old stream ends with `replaced`.
 
 ## Whether a manager is connected
 

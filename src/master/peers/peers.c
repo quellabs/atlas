@@ -485,8 +485,10 @@ int at_peers_admitted(at_link *l, uint64_t epoch) {
         at_link_reject(l, AT_REJECT_FENCED, NULL, "a newer instance is connected");
         return 0;
     }
-    if (older && (!l->peer || !older->peer)) {
-        at_link_reject(older, AT_REJECT_FENCED, NULL, at_link_epoch(older) < epoch ? "a newer instance has taken over" : "this instance has connected again");
+    if (older && (!l->peer || !older->peer) && at_link_epoch(older) < epoch) {
+        at_link_reject(older, AT_REJECT_FENCED, NULL, "a newer instance has taken over");
+    } else if (older && (!l->peer || !older->peer)) {
+        at_link_reject(older, AT_REJECT_REPLACED, NULL, "this instance has subscribed again");
     }
 
     int ok = l->peer ? at_peer_accept(l->peer, epoch) == AT_OK : at_api_accept(l, epoch);
