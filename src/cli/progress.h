@@ -4,7 +4,13 @@
 
 #include "services/status.h"
 
+#include <stdio.h>
+
 int at_progress_print(const at_view *v, const char *owner, const at_services *s, int supervisor);
+
+/* Warnings about a file of services, that do not stop a deploy. */
+size_t at_progress_warn_copies(FILE *out, const at_services *s);
+size_t at_progress_warn_nodes(FILE *out, const at_view *v, const at_services *s);
 
 enum at_progress_result {
     AT_PROGRESS_GOING,
