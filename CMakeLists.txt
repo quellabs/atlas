@@ -18,7 +18,7 @@ if(ATLAS_SANITIZE)
   add_link_options(-fsanitize=address,undefined)
 endif()
 
-include(FetchContent)
+include(FetchContent) # a library that is added or changes version: update THIRD-PARTY-NOTICES
 set(LIBUV_BUILD_SHARED OFF CACHE BOOL "" FORCE)
 set(LIBUV_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(LIBUV_BUILD_BENCH OFF CACHE BOOL "" FORCE)
