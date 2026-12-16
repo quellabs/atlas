@@ -81,3 +81,9 @@ The result is `build/atlas`. `atlas dev` runs a whole cluster on one machine, to
 ## More
 
 [docs/](docs/README.md) explains how to use Atlas, how it works inside, and why it was built that way.
+
+## License
+
+Atlas is free software under the [Apache License, Version 2.0](LICENSE): you may use, change and
+pass it on, also commercially. The libraries in the program have licenses of their own:
+see [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES).
