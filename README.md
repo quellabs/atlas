@@ -15,7 +15,7 @@ agent other than its own. Containers keep running when any part of Atlas stops.
 ```
 atlas master --new-cluster        # keeps the state of the cluster
 atlas worker                      # one on every server: runs the containers
-atlas manager supervisor          # keeps your services running
+atlas supervisor                  # keeps your services running
 atlas deploy services.json        # what should run
 ```
 
@@ -115,9 +115,9 @@ Mesos treats the machines of a data centre as one pool of CPU and memory. Its ma
 that pool. *What* runs is decided by separate programs, which Mesos calls frameworks.
 
 Atlas has the same split. The master keeps the state of the cluster and checks every claim against it,
-but has no scheduler. **Managers** decide what runs and where: `atlas manager supervisor` for
-services, and any program of your own for other work. Every manager is equal, uses the same documented
-protocol, and may run anywhere. A worker on every machine runs the containers, and decides nothing.
+but has no scheduler. **Managers** decide what runs and where: `atlas supervisor` for services, and
+any program of your own for other work. Every manager is equal, uses the same documented protocol,
+and may run anywhere. A worker on every machine runs the containers, and decides nothing.
 
 ### Omega: how decisions are made
 

@@ -38,7 +38,7 @@ as `atlas deploy` does.
 **atlas worker** runs on every node. It starts and stops containers as it is told
 to, and reports what became of them.
 
-**Managers** decide what runs where; Mesos calls them frameworks. `atlas manager supervisor` is one: it gets a
+**Managers** decide what runs where; Mesos calls them frameworks. `atlas supervisor` is one: it gets a
 description of services and keeps them running. You can [write one](managers.md) in any language, without
 changing the master.
 
@@ -65,11 +65,11 @@ by then, tries again.
 - The cost is that some claims are rejected. That is cheap, and rare as long as
   nodes have room.
 
-What a node has is part of that shared state: its resources, its platform, and the names of
-the [volumes](worker.md#volumes) it offers. A claim always names a node, but how a manager
-picks one is its own business. `atlas manager supervisor` goes by what a service needs, and by the
-nodes that a service may list for itself; `atlas execute` only by what the task needs. The masters
-do not know about either: they check the claim, whatever node it names.
+What a node has is part of that shared state: its resources, its platform, and the names of the
+[volumes](worker.md#volumes) it offers. A claim always names a node, but how a manager picks one is
+its own business. `atlas supervisor` goes by what a service needs, and by the nodes that a service
+may list for itself; `atlas execute` only by what the task needs. The masters do not know about
+either: they check the claim, whatever node it names.
 
 ## Rules that the rest follows from
 
@@ -121,6 +121,6 @@ Linux is the main platform; Windows works too.
 | `src/core` | The cluster state and its rules; shared helpers |
 | `src/raft` | Raft itself, without any input or output |
 | `src/master`, `src/worker`, `src/services`, `src/cli` | The parts, and the commands |
-| `src/manager` | The JSON of the [managers' API](managers.md), and the client of it that the supervisor and names use |
+| `src/manager` | The JSON of the [managers' API](managers.md), and the client of it that the supervisor uses |
 | `src/web` | HTTP, for the managers' API and the [web page](web.md) that the masters serve to admins |
 | `tests` | Unit tests; `tools/e2e.sh` tests everything with real containers |

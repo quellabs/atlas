@@ -92,7 +92,7 @@ start() { # m1, m2, m3, w1, w2, services or standby: each is a server of its own
     w?) args="worker --name $1 --keep 600" ;;
     esac
     case $1 in
-    services | standby) args="manager supervisor --master $api --standby" ;;
+    services | standby) args="supervisor --master $api --standby" ;;
     *) args="$args --master 127.0.0.1:17801 --master 127.0.0.1:17802 --master 127.0.0.1:17803" ;;
     esac
     (cd $1 && exec ./atlas$exe $args --tls . 2>>log) &
@@ -138,7 +138,7 @@ leftovers
 "$new" master --create-config m1 --new-cluster >/dev/null
 for m in m2 m3; do "$new" master --create-config $m >/dev/null; done # they join by themselves
 for w in w1 w2; do "$new" worker --create-config $w >/dev/null; done
-"$new" manager supervisor --create-config services >/dev/null
+"$new" supervisor --create-config services >/dev/null
 cp -r services standby # the same supervisor: one process of it stands by
 for p in m1 m2 m3 w1 w2 services standby; do cp "$new" $p/atlas$exe; done
 docker rm -f $(docker ps -aq --filter "$label") >/dev/null 2>&1

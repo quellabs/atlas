@@ -48,7 +48,7 @@ END
     eval "worker$1=$!"
 }
 start_services() {
-    (cd "$dir" && exec "$bin/atlas" manager supervisor --master $api1 --tls services --services services.json 2>>services.log) &
+    (cd "$dir" && exec "$bin/atlas" supervisor --master $api1 --tls services --services services.json 2>>services.log) &
     services=$!
 }
 # Describes a service that stops quickly when asked to.
@@ -136,7 +136,7 @@ check "they know where to ask to join" grep -q "$ATLAS_MASTER" m2/config.json
 admin worker --create-config e2e-1 >/dev/null
 admin worker --create-config e2e-2 >/dev/null
 check "the others know where the masters are" grep -q "$ATLAS_MASTER" e2e-1/config.json
-admin manager supervisor --create-config services >/dev/null
+admin supervisor --create-config services >/dev/null
 check "atlas init replaces nothing" within 0 "me-$cluster is here already" admin init $cluster me
 check "and makes what is missing" [ "$(admin init $cluster bob | grep -c '^Made')" = 1 ]
 cp -r ca-$cluster ca-third
@@ -662,7 +662,7 @@ start_worker() { # number, and how many seconds it keeps an ended container: 4 i
     eval "worker$1=$!"
 }
 start_services() { # the API of the master it enters at; m1's if not given
-    (cd "$dir" && exec "$bin/atlas" manager supervisor --master ${1:-$api1} --tls services --services services.json 2>>services.log) &
+    (cd "$dir" && exec "$bin/atlas" supervisor --master ${1:-$api1} --tls services --services services.json 2>>services.log) &
     services=$!
 }
 service 2 $image one
@@ -765,7 +765,7 @@ check "three again" within 15 "^m$old .* up +yes" atlas masters
 # The services move into the cluster.
 kill -9 $services
 standby() { # number, the master's API: m1's if not given
-    "$bin/atlas" manager supervisor --master ${2:-$api1} --tls services --standby 2>>"$dir/standby$1.log" &
+    "$bin/atlas" supervisor --master ${2:-$api1} --tls services --standby 2>>"$dir/standby$1.log" &
     eval "s$1=$!"
     services="${s1:-} ${s2:-}" # for cleanup, and the end
 }

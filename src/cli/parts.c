@@ -21,7 +21,7 @@ typedef int part_main(int argc, char **argv);
 typedef struct {
     const char *name;
     part_main  *run;
-    int         manager; /* its name follows "atlas manager" */
+    int         manager; /* it keeps no more than the instance it accepted */
 } part_entry;
 
 /**
@@ -55,7 +55,7 @@ static void forget_identity(const char *path) {
  * Makes a part forget which instance of its cluster it belongs to, so that it
  * can join another. See docs/recovery.md.
  * @param part     the part, whose settings have been read
- * @param manager  nonzero for the supervisor or names, which keep less
+ * @param manager  nonzero for the supervisor, which keeps less
  * @return         the exit status
  */
 static int leave(const char *part, int manager) {
@@ -79,15 +79,14 @@ static int leave(const char *part, int manager) {
 }
 
 /**
- * Explains what atlas manager does, other than starting the supervisor.
+ * Explains what atlas manager does.
  * @return  the exit status
  */
 static int manager_usage(void) {
-    printf("usage: atlas manager supervisor ...   keeps the services running\n"
-           "       atlas manager --create-config NAME [--master ADDR]\n"
+    printf("usage: atlas manager --create-config NAME [--master ADDR]\n"
            "\n");
 
-    printf("The last makes a folder for a manager of your own: a program, in any language, that\n"
+    printf("This makes a folder for a manager of your own: a program, in any language, that\n"
            "decides what runs, through a master's API. Its config.json says the manager's ID, the\n"
            "folder with its certificate, and the master it reaches; without --master, 127.0.0.1:7401.\n"
            "The manager reads it itself, and is started however its operator likes: see\n"
@@ -96,8 +95,8 @@ static int manager_usage(void) {
 }
 
 /**
- * Handles atlas manager with something else than the supervisor:
- * making a folder for a manager of one's own, or explaining that.
+ * Handles atlas manager: making a folder for a manager of one's own, or
+ * explaining that.
  * @param argc  number of arguments
  * @param argv  "manager", and the rest
  * @return      the exit status
@@ -109,7 +108,7 @@ static int run_manager(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "--help") == 0) {
         return manager_usage();
     }
-    at_misuse("atlas manager --help", "which manager? Atlas has atlas manager supervisor. A manager of your own runs by itself, with a folder from atlas manager --create-config NAME");
+    at_misuse("atlas manager --help", "a manager of your own runs by itself, with a folder from atlas manager --create-config NAME");
 }
 
 /**
@@ -151,18 +150,11 @@ int at_parts_run(int argc, char **argv) {
         { "dev",        at_dev_main,        0 },
     };
 
-    /* A manager's name follows: the supervisor's. */
-    int manager = argc > 1 && strcmp(argv[1], "manager") == 0;
-    if (manager) {
-        argc--;
-        argv++;
+    if (argc > 1 && strcmp(argv[1], "manager") == 0) {
+        return run_manager(argc - 1, argv + 1);
     }
-    if (manager && (argc < 2 || strcmp(argv[1], "supervisor") != 0)) {
-        return run_manager(argc, argv);
-    }
-
     for (size_t i = 0; argc > 1 && i < sizeof parts / sizeof *parts; i++) {
-        if (strcmp(argv[1], parts[i].name) != 0 || manager != parts[i].manager) {
+        if (strcmp(argv[1], parts[i].name) != 0) {
             continue;
         }
         at_log_as(parts[i].name);

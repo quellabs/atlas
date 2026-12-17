@@ -35,7 +35,7 @@ int at_progress_print(const at_view *v, const char *owner, const at_services *s,
         well = 0;
     }
     if (!supervisor) {
-        printf("The supervisor is not connected, so nothing is started or replaced. Start it: atlas manager supervisor\n");
+        printf("The supervisor is not connected, so nothing is started or replaced. Start it: atlas supervisor\n");
     }
     return well;
 }

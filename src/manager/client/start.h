@@ -1,7 +1,7 @@
-/* What the managers that are a part of Atlas, the supervisor and names, do the
- * same to connect through the API: one master's address, their certificates
- * and their ID, running until they are asked to stop, and stopping when they
- * are refused for good; and being upgraded (manager/client/upgrades.h). */
+/* How the supervisor, the manager that is a part of Atlas, connects through
+ * the API: one master's address, its certificates and its ID, running until it
+ * is asked to stop, and stopping when it is refused for good; and being
+ * upgraded (manager/client/upgrades.h). */
 #ifndef ATLAS_START_H
 #define ATLAS_START_H
 

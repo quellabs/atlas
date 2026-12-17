@@ -117,8 +117,8 @@ A document is a text of at most 512 KiB, with the ID of the manager it is for as
 That manager gets it after it connects, and whenever it changes; no other does. Storing it
 again replaces it, and the last one counts.
 
-The masters do not look inside. Only `atlas manager supervisor` knows what a service is, so a new kind
-of manager needs no change to the masters. See [deploying](services.md#deploying).
+The masters do not look inside. Only `atlas supervisor` knows what a service is, so a new kind of
+manager needs no change to the masters. See [deploying](services.md#deploying).
 
 The web page stores one only over the one it was made from: its record has the hash of that one,
 and is applied only if it still matches, so of two changes made from the same document, the

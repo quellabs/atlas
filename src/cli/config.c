@@ -44,15 +44,6 @@ static const struct {
     { "dns",           "--dns",           "w",   LIST   },
 };
 
-/**
- * Returns the command that starts a part.
- * @param part  the part
- * @return      the command, without "atlas"
- */
-const char *at_part_command(const char *part) {
-    return strcmp(part, "supervisor") == 0 ? "manager supervisor" : part;
-}
-
 /* ---- from keys to options ---- */
 
 /**
@@ -199,7 +190,7 @@ static int read_all(at_config *c, const char *part, const char *dir, yyjson_val 
             k++;
         }
         if (k == nkeys) {
-            snprintf(error, size, "there is no setting \"%s\" for atlas %s", name, at_part_command(part));
+            snprintf(error, size, "there is no setting \"%s\" for atlas %s", name, part);
             return 0;
         }
 
@@ -305,8 +296,8 @@ char **at_config_args(const char *part, int *argc, char **argv) {
     char *path = at_path_join(argv[1], "config.json");
     if (!at_path_exists(path)) {
         char help[64];
-        snprintf(help, sizeof help, "atlas %s --help", at_part_command(part));
-        at_misuse(help, "there is no %s. To make such a folder, on your own computer: atlas %s --create-config NAME", path, at_part_command(part));
+        snprintf(help, sizeof help, "atlas %s --help", part);
+        at_misuse(help, "there is no %s. To make such a folder, on your own computer: atlas %s --create-config NAME", path, part);
     }
 
     settings_folder = argv[1];

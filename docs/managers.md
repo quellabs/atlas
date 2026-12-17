@@ -75,8 +75,8 @@ moment later, at the address in `config.json`.
 **One address.** A manager knows one master, and enters the cluster there. While that master is down
 it cannot subscribe, even if another one leads: it waits, and tries again. What runs keeps running
 meanwhile. A master that was [removed](setup.md#removing) from the cluster answers `410` with the code
-`removed`, and sends nobody on: the manager needs the address of another master. The supervisor and
-names read it at the start, so they are restarted with it. Removing the leader,
+`removed`, and sends nobody on: the manager needs the address of another master. The supervisor
+reads it at the start, so it is restarted with it. Removing the leader,
 or any other master, changes nothing for a manager that enters elsewhere. See
 [where a manager connects](setup.md#where-a-manager-connects) for why, and what to do instead.
 
@@ -115,7 +115,7 @@ in once the other is gone.
 | `403` | `denied` | The certificate is not a manager's, it is blocked, the ID is not its own, or reserved |
 | `409` | `busy` | Another instance is connected, and this one stands by |
 | `409` | `fenced` | Its `epoch` is out of date: a newer instance has taken over. This is final |
-| `410` | `removed` | This master was removed from the cluster. Give the manager another master's address (the supervisor and names: and restart them); until then it may try again, in case a master is at this address again |
+| `410` | `removed` | This master was removed from the cluster. Give the manager another master's address (the supervisor: and restart it); until then it may try again, in case a master is at this address again |
 | `503` | `no_leader`, `stopping` | Try again later |
 
 A refusal is `{"error": {"code": "...", "message": "...", "where": "..."}}`; `where` only when there
