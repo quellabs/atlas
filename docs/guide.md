@@ -180,9 +180,7 @@ sends nothing, so no master needs to run yet: the commands that need the cluster
 Atlas remembers this in `.atlas`, in your home directory, with a copy of your certificate, so that
 moving `alice-prod` breaks nothing. Each command that reaches a master of the cluster learns from it
 where all of its masters are. For more than one cluster, see [setup.md](setup.md#several-clusters):
-`atlas cluster staging` switches to another. Scripts can use `--master` and `--tls`, or
-`ATLAS_MASTER` and `ATLAS_TLS`, instead. Naming a master there means that nothing in the file
-counts.
+`atlas cluster staging` switches to another.
 
 ### 2. The masters
 

@@ -17,16 +17,16 @@ patience=5 # seconds until a node is lost
 services=
 xpids= # of atlas execute, in the background
 MSYS_NO_PATHCONV=1
-export ATLAS_MASTER=127.0.0.1:$port MSYS_NO_PATHCONV
+masters=127.0.0.1:$port # where commands find the masters; all three, once there are
+export MSYS_NO_PATHCONV
 cd "$dir" # certificates are in directories here, by their role or name
-export ATLAS_TLS=admin
 # The admin's computer, and a person's. Not the home directory of whoever runs
 # this: they may use a real one.
 mkdir "$dir/admin-home" "$dir/home"
 admin_home=$(cygpath -w "$dir/admin-home" 2>/dev/null || echo "$dir/admin-home")
 home=$(cygpath -w "$dir/home" 2>/dev/null || echo "$dir/home")
-admin() { (unset ATLAS_MASTER ATLAS_TLS; HOME=$admin_home USERPROFILE=$admin_home "$bin/atlas" "$@" 2>&1 | tr -d '\r'); }
-person() { (cd /; unset ATLAS_MASTER ATLAS_TLS; HOME=$home USERPROFILE=$home "$bin/atlas" "$@" 2>&1 | tr -d '\r'); }
+admin() { (HOME=$admin_home USERPROFILE=$admin_home "$bin/atlas" "$@" 2>&1 | tr -d '\r'); }
+person() { (cd /; HOME=$home USERPROFILE=$home "$bin/atlas" "$@" 2>&1 | tr -d '\r'); }
 
 start_master() {
     (cd "$dir" && exec "$bin/atlas" master --new-cluster --listen 127.0.0.1:$port --api 0.0.0.0:${api1#*:} --api-advertise $api1 --tls m1 --lost-after $patience --compact 4k 2>>master.log) &
@@ -39,7 +39,7 @@ volumes() { [ $1 = 1 ] || echo "--volume e2e-data=$host/data --volume e2e-gone=$
 start_worker() { # number
     cat >"$dir/e2e-$1/config.json" <<END
 {
-  "name": "e2e-$1", "tls": ".", "masters": ["$ATLAS_MASTER"],
+  "name": "e2e-$1", "tls": ".", "masters": ["$masters"],
   "cpu": 1, "memory": "512m", "keep": 4, "address": "10.9.0.$1",
   "volumes": { $([ $1 = 1 ] || echo "\"e2e-data\": \"$host/data\", \"e2e-gone\": \"$host/gone\"") }
 }
@@ -60,7 +60,29 @@ END
 }
 copies() { echo "copies: $(atlas tasks | grep "services/web.* running" | grep -c "${1:-}")"; }
 versions() { docker inspect -f '{{.Config.Env}}' $(containers | grep T-web); }
-atlas() { "$bin/atlas" "$@" 2>&1 | tr -d '\r'; }
+# Each set of certificates is a person with a home directory of their own, in
+# which atlas cluster was run once: "" has none. They enter the cluster at
+# $entry, and from then on know where its masters are.
+entry=$masters
+winpath() { cygpath -w "$1" 2>/dev/null || echo "$1"; }
+home_of() { # certificates, and optionally another master to enter at: prints that home, made the first time
+    _h="$dir/as-${1:-none}${2:+-at-${2##*:}}"
+    if [ ! -d "$_h" ]; then
+        mkdir "$_h"
+        case $1 in stranger) _c=other ;; *) _c=$cluster ;; esac # whose CA made them
+        HOME=$(winpath "$_h") USERPROFILE=$(winpath "$_h") "$bin/atlas" cluster $_c --master ${2:-$entry} ${1:+--tls "$host/$1"} >/dev/null
+    fi
+    winpath "$_h"
+}
+as() { # certificates, command...
+    _home=$(home_of "$1"); shift
+    HOME=$_home USERPROFILE=$_home "$bin/atlas" "$@"
+}
+enters_at() { # a master, command...: the admin, who enters the cluster there
+    _home=$(home_of admin "$1"); shift
+    HOME=$_home USERPROFILE=$_home "$bin/atlas" "$@" 2>&1 | tr -d '\r'
+}
+atlas() { as admin "$@" 2>&1 | tr -d '\r'; }
 containers() { docker ps "$@" --filter "$label" --format '{{.Names}}'; }
 cleanup() {
     kill -9 $master ${m1:-} ${m2:-} ${m3:-} $worker1 $worker2 ${worker3:-} ${worker4:-} ${worker5:-} $services $xpids 2>/dev/null
@@ -101,7 +123,7 @@ task() { within "$1" "$(owned $2) .* $3" atlas tasks --all; }
 # in x-NAME.log, and its process is xpid_NAME.
 execute() { # name, options...
     _name=$1; shift
-    "$bin/atlas" execute "$@" >"$dir/x-$_name.log" 2>&1 &
+    as admin execute "$@" >"$dir/x-$_name.log" 2>&1 &
     eval "xpid_$_name=$!"
     xpids="$xpids $!"
     _tries=60
@@ -124,18 +146,18 @@ docker rmi $image >/dev/null 2>&1
 # Set up as docs/setup.md says, before any master runs.
 admin init $cluster --admin me >/dev/null
 cp -r me-$cluster admin
-check "atlas cluster needs no master yet" within 0 "$cluster is now the current cluster" admin cluster $cluster --master $ATLAS_MASTER
-check "atlas cluster lists the clusters" within 0 "^\* $cluster +$ATLAS_MASTER" admin cluster
+check "atlas cluster needs no master yet" within 0 "$cluster is now the current cluster" admin cluster $cluster --master $masters
+check "atlas cluster lists the clusters" within 0 "^\* $cluster +$masters" admin cluster
 admin master --create-config m1 --new-cluster >/dev/null
-check "a master's folder says where it is" grep -q "\"address\": \"$ATLAS_MASTER\"" m1/config.json
+check "a master's folder says where it is" grep -q "\"address\": \"$masters\"" m1/config.json
 check "and that it starts the cluster" grep -q '"new_cluster": true' m1/config.json
 for m in 2 3; do admin master --create-config m$m >/dev/null; done
 check "only one starts it" [ -z "$(grep new_cluster m2/config.json)" ]
 check "the others need no address: it is where they connect from" [ -z "$(grep address m2/config.json)" ]
-check "they know where to ask to join" grep -q "$ATLAS_MASTER" m2/config.json
+check "they know where to ask to join" grep -q "$masters" m2/config.json
 admin worker --create-config e2e-1 >/dev/null
 admin worker --create-config e2e-2 >/dev/null
-check "the others know where the masters are" grep -q "$ATLAS_MASTER" e2e-1/config.json
+check "the others know where the masters are" grep -q "$masters" e2e-1/config.json
 admin supervisor --create-config services >/dev/null
 check "atlas init replaces nothing" within 0 "me-$cluster is here already" admin init $cluster --admin me
 check "and makes what is missing" [ "$(admin init $cluster --admin bob | grep -c '^Made')" = 1 ]
@@ -243,9 +265,12 @@ check "so it cannot be removed again" within 1 "no such manager" atlas remove ma
 check "nor what people run" within 1 "no such manager" atlas remove manager cli
 
 with() { # certificates, command...
-    tls=$1; shift
-    if [ "$tls" ]; then timeout 5 "$bin/atlas" --tls "$tls" "$@" 2>&1
-    else ATLAS_TLS= timeout 5 "$bin/atlas" "$@" 2>&1; fi
+    _home=$(home_of "$1"); shift
+    HOME=$_home USERPROFILE=$_home timeout 5 "$bin/atlas" "$@" 2>&1
+}
+faraway() { # a person without a certificate, whose cluster is on another machine
+    _home=$(home_of "" 192.0.2.1:7700)
+    HOME=$_home USERPROFILE=$_home timeout 5 "$bin/atlas" "$@" 2>&1
 }
 people() { atlas tasks --all | grep -c "^cli/"; }
 refuses() { # certificates: they must not be able to run anything
@@ -257,7 +282,7 @@ check "a worker's certificate is refused" within 1 "another role" with e2e-1 nod
 check "a worker cannot run tasks" refuses e2e-1
 check "another cluster's certificate cannot run tasks" refuses stranger
 check "without a certificate one cannot run tasks" refuses ""
-check "without a certificate one cannot connect elsewhere" within 1 "takes --tls" with "" --master 192.0.2.1:7700 nodes
+check "without a certificate one cannot connect elsewhere" within 1 "takes your certificate" faraway nodes
 
 # A person runs a task, as an admin: atlas execute. Atlas names it, picks the
 # node with the most free memory, and gives it 0.1 CPU and 64 MiB. The master
@@ -298,7 +323,7 @@ check "with the code that it had" [ $xcode_stopped != 0 ]
 # What people run and what managers claim are different messages, and each
 # role may send only its own. A peer of the test sends the same task as either.
 admin manager --create-config tester >/dev/null
-session() { "$bin/e2e-session" $ATLAS_MASTER "$1" "$2" "$3" "$4" e2e-1 $image "$5" 2>/dev/null | tr -d '\r'; } # TLS role ID kind task
+session() { "$bin/e2e-session" $masters "$1" "$2" "$3" "$4" e2e-1 $image "$5" 2>/dev/null | tr -d '\r'; } # TLS role ID kind task
 check "an admin may run a task" within 1 "^answer: accepted$" session admin admin cli-e2e execute role-execute
 check "which is a person's" within 15 "^cli/role-execute .* exited" atlas tasks --all
 check "but not claim it as a manager does" within 1 "^refused: unacceptable message$" session admin admin cli-e2e claim role-claim
@@ -628,7 +653,7 @@ check "never two at once, even if the supervisor restarts" [ $most = 1 ]
 echo '{ "services": {} }' >"$dir/services.json"
 check "and it can be removed" absent 15 T-slow containers
 
-"$bin/atlas" worker --master $ATLAS_MASTER --tls e2e-2 --name e2e-2 2>>"$dir/twin.log" &
+"$bin/atlas" worker --master $masters --tls e2e-2 --name e2e-2 2>>"$dir/twin.log" &
 twin=$!
 check "a worker whose name is taken over exits" within 10 "newer instance has taken over" cat "$dir/worker2.log"
 kill -9 $twin 2>/dev/null
@@ -644,17 +669,23 @@ start_m() { # number: 2 or 3
         --journal m$1.journal --lost-after $patience --compact 4k 2>>"$dir/m$1.log" &
     eval "m$1=$!"
 }
-leader() { atlas --master $all masters | sed -n 's/^m\([123]\) .* leader .*/\1/p'; }
+leader() { atlas masters | sed -n 's/^m\([123]\) .* leader .*/\1/p'; }
 kill_master() { eval "kill -9 \$m$1; wait \$m$1" 2>/dev/null; }
 restart_master() { if [ $1 = 1 ]; then start_m1; else start_m $1; fi; }
 log_of() { if [ $1 = 1 ]; then echo "$dir/master.log"; else echo "$dir/m$1.log"; fi; } # number
-api_of() { atlas --master $all masters | awk -v m=m$1 '$1 == m { print $3 }'; } # number
+api_of() { atlas masters | awk -v m=m$1 '$1 == m { print $3 }'; } # number
 master_file() { cat "$dir/e2e-1/lookup/master"; } # where the worker says that programs start
 
 (cd "$dir" && timeout 3 "$bin/atlas" master --listen $third --tls m3 --journal none.journal 2>blank.log)
 check "a master does not start a new cluster by accident" grep -q "no master to ask to join" "$dir/blank.log"
 (cd "$dir" && timeout 3 "$bin/atlas" master --listen $third --api 0.0.0.0:17719 --tls m3 --journal none.journal 2>blank.log)
 check "a master says where managers reach it" grep -q "managers could not reach this master (--api 0.0.0.0:17719, --api-advertise not given): it listens on every address" "$dir/blank.log"
+# One whose bootstrap address does not answer has not joined: it knows neither
+# the masters nor which one leads.
+(cd "$dir" && exec "$bin/atlas" master --listen $third --api 127.0.0.1:17719 --master 127.0.0.1:17798 --tls m3 --journal joining.journal 2>joining.log) &
+joining=$!
+check "a master that has not joined does not list the masters" within 5 '^503 .*joining' api_call get 127.0.0.1:17719 apitest /api/v1/masters
+kill $joining; wait $joining 2>/dev/null
 
 # From here on, the workers and the supervisor know all three. Finding the next
 # leader can take them more than five seconds.
@@ -695,18 +726,18 @@ follower=$(for i in 1 2 3; do [ $i = "$(leader)" ] || echo $i; done | head -n 1)
 kill_master $follower
 eval "api$follower=127.0.0.1:1772$follower"
 restart_master $follower
-check "a master that comes back with another API address says so" within 10 "^m$follower .* 127.0.0.1:1772$follower +up +yes" atlas --master $all masters
+check "a master that comes back with another API address says so" within 10 "^m$follower .* 127.0.0.1:1772$follower +up +yes" atlas masters
 check "the leader writes it down" grep -q "managers reach master m$follower at 127.0.0.1:1772$follower now" "$(log_of $(leader))"
 old=$(leader)
 kill_master $old
 eval "api$old=127.0.0.1:1772$old"
 restart_master $old
 # What each try saw is kept, and shown if it fails. It may win the election again.
-masters_seen() { out=$(atlas --master $all masters); printf '%s\n%s\n' "$(date '+%T')" "$out" >>"$dir/masters-led.out"; echo "$out"; }
+masters_seen() { out=$(atlas masters); printf '%s\n%s\n' "$(date '+%T')" "$out" >>"$dir/masters-led.out"; echo "$out"; }
 failed=$failures
 check "so does one that led" within 15 "^m$old .* 127.0.0.1:1772$old +(up|leader) +yes" masters_seen
 [ $failures = $failed ] || sed 's/^/      /' "$dir/masters-led.out"
-check "a master that does not lead knows who does" within 1 "e2e-1 +up" atlas --master $third nodes
+check "a master that does not lead knows who does" within 1 "e2e-1 +up" enters_at $third nodes
 check "a certificate of a worker does not make a master" [ -z "$(atlas masters | grep e2e)" ]
 
 check "an address needs the name of its cluster" within 0 "Say its name" person cluster --master $first
@@ -720,7 +751,7 @@ check "a command learns where all masters are" [ "$(grep -c 127.0.0.1: "$dir/hom
 check "and keeps where to start" [ "$(grep -c 127.0.0.1: "$dir/home/.atlas/config.json")" = 1 ]
 check "without the CA no folders are made" within 1 "does not have the CA of the cluster $cluster" person worker --create-config new
 check "a cluster that is not known cannot be made current" within 0 "does not know the cluster staging" person cluster staging
-check "naming a master means another cluster" within 1 "takes --tls" person --master 192.0.2.1:7700 nodes
+check "a command takes no master: the current cluster says where" within 1 "does not belong before the command" person --master 192.0.2.1:7700 nodes
 
 # A manager enters the cluster at the one master it was given: here the leader.
 # When that one is gone, the other masters elect a leader, and the workers,
@@ -730,12 +761,13 @@ kill $services; wait $services 2>/dev/null
 start_services $boot
 check "a supervisor enters at the leader" within 10 "connected to the master" sh -c "tail -n 1 '$dir/services.log'"
 kill_master $old
-check "another one takes over" within 10 "^m[^$old] .* leader" atlas --master $all masters
-check "the workers find it" within 12 "e2e-1 +up" atlas --master $all nodes
-check "both of them" within 12 "e2e-2 +up" atlas --master $all nodes
+check "another one takes over" within 10 "^m[^$old] .* leader" atlas masters
+check "the workers find it" within 12 "e2e-1 +up" atlas nodes
+check "both of them" within 12 "e2e-2 +up" atlas nodes
 check "a worker that moves to another master says where that one is" within 5 "^$(api_of $(leader))$" master_file
 check "so does a person" within 1 "e2e-1 +up" person nodes
-export ATLAS_MASTER=$all
+masters=$all
+case $(leader) in 1) entry=$first ;; 2) entry=$second ;; *) entry=$third ;; esac # people who come later enter where it leads
 check "and nothing has happened to the service" within 2 "copies: 2" copies
 execute f --docker-image=$image --command="sleep 600"
 check "it accepts claims" within 15 "^cli/x-.* running" said f
@@ -825,7 +857,7 @@ check "which runs" within 20 "^paged +1 of 1" atlas status
 check "deploying a file does not undo that" within 1 "paged: it is not in the file" atlas deploy services.json
 check "and says that it would take --prune as well" within 1 "atlas deploy --replace --prune FILE$" atlas deploy services.json
 check "by accident" within 1 "^paged +1 of 1" atlas status
-"$bin/atlas" services >page.json
+as admin services >page.json
 check "but one made from it can be deployed" within 1 "all is well" atlas deploy page.json
 check "--replace does not remove what is not in it" within 1 "^  paged$" atlas deploy --replace services.json
 check "but says how to" within 1 "^Nothing has been deployed. To remove them: atlas deploy --prune FILE$" atlas deploy --replace services.json
@@ -951,7 +983,7 @@ check "which returns" within 15 "^m$old .* up +yes" atlas masters
 # A certificate is blocked: that of a person, while they are connected.
 admin init $cluster --admin eve >/dev/null
 cp -r eve-$cluster eve
-(export ATLAS_TLS=eve; exec "$bin/atlas" execute --docker-image=$image --command="sleep 600") >"$dir/eve.log" 2>&1 &
+(as eve execute --docker-image=$image --command="sleep 600") >"$dir/eve.log" 2>&1 &
 eve=$!
 check "an admin is connected" within 8 "^cli/x-.* running" cat "$dir/eve.log"
 x_v=$(grep -o -m 1 'cli/x-[0-9a-f]*' "$dir/eve.log" | cut -d/ -f2)
@@ -959,7 +991,7 @@ check "their certificate is blocked" within 0 "eve is blocked.* 1 disconnected" 
 wait $eve; code=$?
 check "which disconnects them" [ $code = 1 ]
 check "with the reason" grep -q "this certificate has been blocked" "$dir/eve.log"
-check "and keeps them out" within 0 "this certificate has been blocked" sh -c "ATLAS_TLS=eve '$bin/atlas' nodes"
+check "and keeps them out" within 0 "this certificate has been blocked" as eve nodes
 check "what they started runs" task 0 v running
 check "it shows who did that" within 0 "^eve +blocked +20.* me +20" atlas cert blocked
 check "one can block oneself, except for what one uses" within 0 "me is blocked, except for" atlas cert block me

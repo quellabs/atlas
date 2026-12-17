@@ -33,7 +33,7 @@
  * @param out  where to
  */
 static void print_usage(FILE *out) {
-    fprintf(out, "usage: atlas [--master ADDR]... [--tls DIR] COMMAND\n");
+    fprintf(out, "usage: atlas COMMAND\n");
 
     fprintf(out, "\n"
                  "Clusters, on your own computer:\n"
@@ -114,43 +114,30 @@ static void print_usage(FILE *out) {
                  "                                 atlas manager --help\n");
 
     fprintf(out, "For their options: atlas worker --help, and so on. All three, to try Atlas on this\n"
-                 "machine, without a FOLDER: atlas dev [WORKER OPTION]...\n"
-                 "\n"
-                 "For scripts: --master and --tls, or ATLAS_MASTER (separated by commas) and ATLAS_TLS,\n"
-                 "go before the current cluster.\n");
+                 "machine, without a FOLDER: atlas dev [WORKER OPTION]...\n");
 }
 
 /**
- * Reads the options before the command.
+ * Reads what comes before the command: only a request for help. Which cluster
+ * the command works on comes from atlas cluster.
  * @param argc  number of arguments
  * @param argv  the arguments
  * @return      the index of the command
  */
 static int parse_options(int argc, char **argv) {
-    static const char *const options[] = { "--master", "--tls", NULL };
-    int                      i         = 1;
-    for (; i < argc && argv[i][0] == '-'; i += 2) {
-        if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
-            print_usage(stdout);
-            exit(0);
-        }
-
-        if (i + 1 == argc) {
-            at_bad_option(AT_HELP, options, argv[i], NULL);
-        } else if (strcmp(argv[i], "--master") == 0) {
-            at_current_add_masters(argv[i + 1]);
-        } else if (strcmp(argv[i], "--tls") == 0) {
-            at_current_set_tls(argv[i + 1]);
-        } else {
-            at_bad_option(AT_HELP, options, argv[i], argv[i + 1]);
-        }
+    if (argc > 1 && (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0)) {
+        print_usage(stdout);
+        exit(0);
     }
-
-    if (i >= argc) {
+    if (argc < 2) {
         print_usage(stderr);
         exit(2);
     }
-    return i;
+
+    if (argv[1][0] == '-') {
+        at_misuse(AT_HELP, "%s does not belong before the command: the cluster to work on is chosen with atlas cluster", argv[1]);
+    }
+    return 1;
 }
 
 /**

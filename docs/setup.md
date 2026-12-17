@@ -324,8 +324,8 @@ atlas cluster                                # which clusters there are, and whi
 An admin whose identity was made on another computer says once where it is:
 `atlas cluster prod --master 10.0.0.1:7400 --tls bob-prod`.
 
-The current cluster is the same in every terminal. Scripts that must not depend on it say which
-masters they mean with `--master`, or `ATLAS_MASTER`.
+The current cluster is the same in every terminal. A script that must not depend on it runs with a
+home directory of its own, in which `atlas cluster` was run once.
 
 ## What is kept
 

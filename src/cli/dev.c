@@ -147,8 +147,6 @@ int at_dev_main(int argc, char **argv) {
         uv_unref((uv_handle_t *)&signals[i]);
     }
 
-    /* Each part would need a certificate of its own. */
-    uv_os_unsetenv("ATLAS_TLS");
     start_parts(argc, argv);
     uv_run(&loop, UV_RUN_DEFAULT);
 
