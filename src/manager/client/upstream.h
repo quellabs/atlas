@@ -13,6 +13,7 @@
 
 #include "atlas/msg.h"
 #include "atlas/net.h"
+#include "manager/client/identity.h"
 
 typedef struct at_upstream at_upstream;
 
@@ -33,10 +34,11 @@ typedef struct {
     void (*on_fatal)(at_upstream *u, const char *why, void *ctx);
 } at_upstream_handlers;
 
-at_upstream *at_upstream_start(at_net *net, const at_upstream_options *o, const at_upstream_handlers *h, void *ctx, char *why, size_t size);
-int          at_upstream_send(at_upstream *u, uint16_t type, uint64_t request, const at_buf *payload);
-int          at_upstream_waiting(const at_upstream *u);
-const char  *at_upstream_other(const at_upstream *u);
-void         at_upstream_stop(at_upstream *u);
+at_upstream       *at_upstream_start(at_net *net, const at_upstream_options *o, const at_upstream_handlers *h, void *ctx, char *why, size_t size);
+int                at_upstream_send(at_upstream *u, uint16_t type, uint64_t request, const at_buf *payload);
+int                at_upstream_waiting(const at_upstream *u);
+const char        *at_upstream_other(const at_upstream *u);
+const at_identity *at_upstream_known(const at_upstream *u);
+void               at_upstream_stop(at_upstream *u);
 
 #endif

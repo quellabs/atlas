@@ -27,7 +27,8 @@ static void answer(at_http_request *r, yyjson_mut_doc *doc) {
 
 /**
  * Checks who may look things up. With TLS that is the certificate of the
- * role lookup, if it has not been blocked; without, only this machine.
+ * role lookup, or of a manager, which sees all of it on its stream anyway; if
+ * it has not been blocked. Without TLS, only this machine.
  * @param r       the request
  * @param secure  whether there is TLS
  * @return        NULL, or why not
@@ -36,8 +37,8 @@ static const char *who_may_not(const at_http_request *r, int secure) {
     if (!secure) {
         return r->loopback ? NULL : "without TLS, only this machine may connect";
     }
-    if (strcmp(r->role, "lookup") != 0) {
-        return "this takes the certificate of the role lookup";
+    if (strcmp(r->role, "lookup") != 0 && strcmp(r->role, "manager") != 0) {
+        return "this takes the certificate of the role lookup, or of a manager";
     }
     return at_cluster_is_blocked(at_master_cluster(), r->id, r->made) ? "this certificate has been blocked" : NULL;
 }

@@ -13,7 +13,8 @@ jobs.json is a list of them. Each is a task as in docs/managers.md, without a no
     [{ "id": "job-1", "image": "busybox", "args": ["echo", "hello"], "cpu": 0.5, "memory": 67108864 }]
 
 results.txt says where each job was started, and how it ended. It can be stopped and started at any
-time. After the masters have lost everything (docs/recovery.md), a job whose container is gone is
+time. In cluster.json in the folder it keeps where all masters are, as one of them said, so that it
+finds the leader also while the master in config.json is down. After the masters have lost everything (docs/recovery.md), a job whose container is gone is
 written down as absent: how it ended is not known, so it is not run again. To run it again anyway,
 delete its lines.
 """
@@ -27,9 +28,11 @@ import sys
 import time
 
 PATH = "/api/v1/manager"
+MASTERS_PATH = "/api/v1/masters"
 MASTER_NAME = "atlas-master"  # in every master's certificate, whatever its address
 DEFAULT_MASTER = "127.0.0.1:7401"
 SILENCE = 45                  # seconds; the master sends something every 15
+REFRESH = 600                 # seconds; how often it asks where the masters are again
 
 folder = sys.argv[1]
 config = json.load(open(os.path.join(folder, "config.json")))
@@ -51,9 +54,16 @@ for line in results:
     else:
         done.add(words[0])
 
+cluster_file = os.path.join(folder, "cluster.json")
+try:
+    masters = json.load(open(cluster_file))["masters"]  # what a master said last
+except (OSError, ValueError, KeyError):
+    masters = []
+
 me = config["id"]
 epoch = 0           # of this instance; kept when it subscribes again
 leader = None       # the API address of the master that leads
+asked = 0           # when it last asked where the masters are
 stream = None       # the ID of our subscription, which calls name
 ready = False       # we know everything about the cluster
 recovering = False  # claims are refused until the recovery is done
@@ -69,7 +79,7 @@ def log(*words):
 
 # ---- talking to the master ----
 
-def post(addr, body, headers=None, timeout=10):
+def request(addr, method, path, body=None, headers=None, timeout=10):
     """Sends a request to a master; returns the response, still open. The master is checked by its
     certificate: signed by the cluster's CA, for the name atlas-master."""
     host, port = addr.rsplit(":", 1)
@@ -78,8 +88,38 @@ def post(addr, body, headers=None, timeout=10):
     if tls:
         conn.sock = tls.wrap_socket(socket.create_connection((host, int(port)), timeout=timeout),
                                     server_hostname=MASTER_NAME)
-    conn.request("POST", PATH, json.dumps(body), {"Content-Type": "application/json", **(headers or {})})
+    conn.request(method, path, body and json.dumps(body), {"Content-Type": "application/json", **(headers or {})})
     return conn.getresponse()
+
+
+def post(addr, body, headers=None, timeout=10):
+    """Sends a subscription or a call to a master."""
+    return request(addr, "POST", PATH, body, headers, timeout)
+
+
+def ask_masters():
+    """Asks the leader where all masters are, and keeps that if it is new. Not hearing is no harm:
+    the list from before still holds."""
+    global masters, asked
+    asked = time.monotonic()
+    try:
+        response = request(leader, "GET", MASTERS_PATH)
+        now = json.loads(response.read())["masters"] if response.status == 200 else masters
+    except (OSError, http.client.HTTPException, ValueError, KeyError):
+        return
+    if now and now != masters:
+        masters = now
+        with open(cluster_file + ".new", "w") as f:
+            json.dump({"masters": masters}, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(cluster_file + ".new", cluster_file)
+
+
+def candidates():
+    """The masters to try, in turn: the leader it was with, the one in config.json, then the others."""
+    given = config.get("master", DEFAULT_MASTER)
+    return list(dict.fromkeys([a for a in (leader, given, *masters) if a]))
 
 
 def error_of(response):
@@ -91,17 +131,33 @@ def error_of(response):
         return "", f"the master answered {response.status}"
 
 
-def subscribe():
-    """Subscribes at the master in config.json, which sends us on to the leader. Returns the stream,
-    or None to try again later."""
-    global leader
+def subscribe_at(addr):
+    """Subscribes at a master, which sends us on to the leader. Returns the response, and the
+    address that gave it."""
     body = {"id": me, "standby": True, **({"epoch": epoch} if epoch else {})}
-    addr = config.get("master", DEFAULT_MASTER)
     for _ in range(4):
         response = post(addr, {"subscribe": body}, timeout=SILENCE)
         if response.status != 307:
             break
         addr = response.getheader("Location").split("//", 1)[1].split("/", 1)[0]
+    return response, addr
+
+
+def subscribe():
+    """Subscribes at the first master that answers, one that was removed from the cluster aside.
+    Returns the stream, or None to try again later."""
+    global leader
+    for addr in candidates():
+        try:
+            response, addr = subscribe_at(addr)
+        except (OSError, http.client.HTTPException) as e:
+            log(f"cannot reach the master at {addr}: {e}")
+            continue
+        if response.status != 410:
+            break
+        log(f"the master at {addr} was removed from the cluster")
+    else:
+        return None
     leader = addr
     if response.status == 200:
         return response
@@ -203,6 +259,7 @@ def handle(kind, value):
         stream, epoch = value["stream"], value["epoch"]
         ready, recovering, nodes, listed, claim = False, False, {}, set(), None
         log(f"subscribed at {leader}")
+        ask_masters()
     elif kind == "error":  # the last event of the stream
         if value["code"] in ("fenced", "denied"):
             sys.exit(f"the master ended the stream: {value['message']}")
@@ -220,6 +277,8 @@ def handle(kind, value):
             record(value)
     elif kind == "claim":
         answered(value)
+    elif kind == "heartbeat" and time.monotonic() - asked > REFRESH:
+        ask_masters()
 
     if ready:
         check_missing()

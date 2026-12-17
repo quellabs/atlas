@@ -6,6 +6,7 @@
 #include <time.h>
 #include <string.h>
 #include <uv.h>
+#include <yyjson.h>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -510,4 +511,20 @@ int at_replace_file(const char *path, const char *text, size_t len, int mode) {
         return 0;
     }
     return write_durably(fresh, text, len, mode) && rename_durably(fresh, path);
+}
+
+/**
+ * Writes a JSON document as a file that only its owner can read, in place of
+ * the one that was there, as at_replace_file does.
+ * @param doc   the document, which is freed
+ * @param path  the file
+ * @return      nonzero on success
+ */
+int at_save_json(struct yyjson_mut_doc *doc, const char *path) {
+    size_t len  = 0;
+    char  *text = yyjson_mut_write(doc, YYJSON_WRITE_PRETTY, &len);
+    int    ok   = text && at_replace_file(path, text, len, 0600);
+    free(text);
+    yyjson_mut_doc_free(doc);
+    return ok;
 }

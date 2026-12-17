@@ -3,6 +3,7 @@
 #include "core/util.h"
 #include "manager/client/identity.h"
 #include "manager/client/inbound.h"
+#include "manager/client/masters.h"
 #include "manager/client/outbound.h"
 #include "web/httpc.h"
 
@@ -21,6 +22,7 @@
 #define ATLAS_LINE_MAX (2u * AT_MAX_DOCUMENT + 65536u) /* an event, escaped */
 #define ANSWER_MAX     65536u                          /* of an answer that is not a stream */
 #define CALLS_MAX      1024                            /* that wait to be sent */
+#define REFRESH_MS     600000                          /* how often it asks for the masters again */
 
 struct at_upstream {
     uv_loop_t           *loop;
@@ -29,6 +31,9 @@ struct at_upstream {
     void                *ctx;
     char                 master[AT_ADDR_MAX + 1]; /* where it enters the cluster */
     char                 target[AT_ADDR_MAX + 1]; /* where it was sent: the leader */
+    char                 leader[AT_ADDR_MAX + 1]; /* the one it was subscribed at last, or "" */
+    size_t               turn;                    /* masters tried since then */
+    at_masters_query    *query;                   /* asking for the masters */
     char                 id[AT_ID_MAX + 1];
     int                  standby;
     const char          *identity_file;
@@ -57,12 +62,13 @@ struct at_upstream {
     char       complaint[256]; /* what went wrong last, so that it is told once */
     int        stopped;
     uint64_t   retry_ms;
-    uv_timer_t tick, retry;
+    uv_timer_t tick, retry, refresh;
     int        handles;
 };
 
 static void open_stream(at_upstream *u);
 static void pump(at_upstream *u);
+static void ask_masters(at_upstream *u);
 
 /* ---- going wrong ---- */
 
@@ -80,7 +86,9 @@ static void complain(at_upstream *u, const char *why) {
 }
 
 /**
- * Called when it is time to try again: at the one address it enters at.
+ * Called when it is time to try again: at the leader it was with, then at the
+ * address it was given, then at the other masters, in turn. One that does not
+ * lead sends it on.
  * @param timer  the timer
  */
 static void on_retry(uv_timer_t *timer) {
@@ -89,8 +97,7 @@ static void on_retry(uv_timer_t *timer) {
         return;
     }
 
-    /* The leader may have changed: the master it enters at knows which. */
-    snprintf(u->target, sizeof u->target, "%s", u->master);
+    snprintf(u->target, sizeof u->target, "%s", at_masters_pick(&u->identity, u->master, u->leader, u->turn++));
     u->redirects = 0;
     open_stream(u);
 }
@@ -112,8 +119,8 @@ static void drop_calls(at_upstream *u) {
 }
 
 /**
- * Ends the subscription, and starts again after a while, at the address it
- * enters at: the leader may be another one by then.
+ * Ends the subscription, and starts again after a while, at another master
+ * perhaps: the leader may be another one by then.
  * @param u    the connection
  * @param why  what happened
  */
@@ -177,13 +184,15 @@ static void read_error(const at_buf *answer, const char **code, char *message, s
 }
 
 /**
- * Waits for its master, which was removed from the cluster, to be replaced: it
- * enters the cluster at that address only, and is not sent on from there.
+ * Goes on to another master: the one it asked was removed from the cluster,
+ * and sends nobody on. Without others, it can only wait for a master to be at
+ * that address again.
  * @param u  the connection
  */
 static void removed(at_upstream *u) {
     char why[200];
-    snprintf(why, sizeof why, "the master at %s was removed from the cluster; give this manager the address of another master", u->master);
+    int  alone = !u->identity.nmasters;
+    snprintf(why, sizeof why, "the master at %s was removed from the cluster%s", u->target, alone ? "; give this manager the address of another master" : "");
     drop(u, why);
 }
 
@@ -270,8 +279,11 @@ static int check_instance(at_upstream *u, yyjson_val *o) {
         return 0;
     }
 
-    /* It goes with this one from now on. */
-    at_identity now = { instance, generation };
+    /* It goes with this one from now on, and keeps the masters it knows. */
+    at_identity now = u->identity;
+    now.instance    = instance;
+    now.generation  = generation;
+
     if (u->identity.instance && instance != u->identity.instance) {
         at_log("the masters lead instance %016llx now, which a recovery made from %016llx", (unsigned long long)instance, (unsigned long long)u->identity.instance);
     }
@@ -280,6 +292,58 @@ static int check_instance(at_upstream *u, yyjson_val *o) {
     }
     u->identity = now;
     return 1;
+}
+
+/**
+ * Keeps the masters that the leader told of, if they are new.
+ * @param ctx      the connection
+ * @param masters  their API addresses
+ * @param n        how many; 0 if it did not tell
+ */
+static void on_masters(void *ctx, const at_master_addr *masters, size_t n) {
+    at_upstream *u   = ctx;
+    at_identity  now = u->identity;
+    u->query         = NULL;
+    if (!n) {
+        return;
+    }
+
+    /* The unused entries are zero, as in what was read, so that the same list compares equal. */
+    now.nmasters = n;
+    memset(now.masters, 0, sizeof now.masters);
+    memcpy(now.masters, masters, n * sizeof *masters);
+    if (now.nmasters == u->identity.nmasters && memcmp(now.masters, u->identity.masters, sizeof now.masters) == 0) {
+        return;
+    }
+
+    if (!at_identity_save(&now, u->identity_file)) {
+        at_log("cannot write %s", u->identity_file);
+    }
+    u->identity = now;
+}
+
+/**
+ * Asks the master it is subscribed at where all masters are, unless it is
+ * asking already.
+ * @param u  the connection
+ */
+static void ask_masters(at_upstream *u) {
+    if (u->query || !u->subscribed) {
+        return;
+    }
+    u->query = at_masters_ask(u->loop, u->tls, u->target, on_masters, u);
+}
+
+/**
+ * Asks for the masters again now and then: some may have been added, removed
+ * or moved since. One question that is still not answered is given up.
+ * @param timer  the timer
+ */
+static void on_refresh(uv_timer_t *timer) {
+    at_upstream *u = timer->data;
+    at_masters_cancel(u->query);
+    u->query = NULL;
+    ask_masters(u);
 }
 
 /**
@@ -306,6 +370,11 @@ static void subscribed(at_upstream *u, yyjson_val *o) {
     u->waiting      = 0;
     u->retry_ms     = RETRY_MS;
     u->complaint[0] = '\0';
+
+    /* Next time it starts with this one, and learns where the others are. */
+    snprintf(u->leader, sizeof u->leader, "%s", u->target);
+    u->turn = 0;
+    ask_masters(u);
     u->h.on_ready(u, u->ctx);
 }
 
@@ -704,8 +773,10 @@ at_upstream *at_upstream_start(at_net *net, const at_upstream_options *o, const 
 
     uv_timer_init(u->loop, &u->tick);
     uv_timer_init(u->loop, &u->retry);
-    u->tick.data = u->retry.data = u;
+    uv_timer_init(u->loop, &u->refresh);
+    u->tick.data = u->retry.data = u->refresh.data = u;
     uv_timer_start(&u->tick, on_tick, TICK_MS, TICK_MS);
+    uv_timer_start(&u->refresh, on_refresh, REFRESH_MS, REFRESH_MS);
     open_stream(u);
     return u;
 }
@@ -726,6 +797,17 @@ int at_upstream_waiting(const at_upstream *u) {
  */
 const char *at_upstream_other(const at_upstream *u) {
     return u->other;
+}
+
+/**
+ * Tells what the manager keeps of the cluster, with where the masters are: for
+ * what else of the process needs to find them. It stays valid until
+ * at_upstream_stop.
+ * @param u  the connection
+ * @return   what it keeps
+ */
+const at_identity *at_upstream_known(const at_upstream *u) {
+    return &u->identity;
 }
 
 /**
@@ -760,7 +842,11 @@ void at_upstream_stop(at_upstream *u) {
     u->subscribed = 0;
     drop_calls(u);
 
-    u->handles = 2;
+    at_masters_cancel(u->query);
+    u->query = NULL;
+
+    u->handles = 3;
     uv_close((uv_handle_t *)&u->tick, on_timer_closed);
     uv_close((uv_handle_t *)&u->retry, on_timer_closed);
+    uv_close((uv_handle_t *)&u->refresh, on_timer_closed);
 }

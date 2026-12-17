@@ -7,6 +7,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+struct yyjson_mut_doc;
+
 #if defined(__MINGW32__)
 #define AT_PRINTF(f, a) __attribute__((format(gnu_printf, f, a)))
 #elif defined(__GNUC__)
@@ -37,6 +39,7 @@ void at_image_registry(const char *image, char out[AT_REGISTRY_MAX + 1]);
 
 char *at_read_file(const char *path, size_t max, size_t *len);
 int   at_replace_file(const char *path, const char *text, size_t len, int mode);
+int   at_save_json(struct yyjson_mut_doc *doc, const char *path);
 
 void at_to_hex(char *out, const uint8_t *data, size_t n);
 void at_text_hash(const void *data, size_t len, char out[17]);

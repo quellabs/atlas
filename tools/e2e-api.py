@@ -134,6 +134,15 @@ def probe(addr, manager):
     print("leads" if r.status == 404 else f"{r.status} {r.getheader('Location', '')}")
 
 
+def get(addr, manager, path):
+    """Asks a master for something, with a manager's certificate, and prints
+    the status and the answer."""
+    conn = connect(addr, context(manager))
+    conn.request("GET", path)
+    r = conn.getresponse()
+    print(r.status, r.read().decode())
+
+
 def hold(addr, manager, secs):
     """Subscribes at a master, following it to the leader, and prints every
     line until the stream ends or the time is up."""
@@ -280,4 +289,4 @@ def follow(r, task, wait):
 
 if __name__ == "__main__":
     mode, args = sys.argv[1], sys.argv[2:]
-    sys.exit({"tls": tls, "probe": probe, "hold": hold, "wrong": wrong, "run": run}[mode](*args))
+    sys.exit({"tls": tls, "probe": probe, "get": get, "hold": hold, "wrong": wrong, "run": run}[mode](*args))

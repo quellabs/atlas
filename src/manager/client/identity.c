@@ -73,9 +73,35 @@ static int read_instance(yyjson_val *v, uint64_t *out) {
 }
 
 /**
- * Reads what a manager accepted last. Without the file it has accepted
- * nothing yet; an admin who removes it lets the manager go to another
- * instance.
+ * Reads the masters' API addresses.
+ * @param out   set to them
+ * @param list  the JSON array, or NULL for none
+ * @return      nonzero if it is valid
+ */
+static int read_masters(at_identity *out, yyjson_val *list) {
+    size_t      i, max;
+    yyjson_val *item;
+    if (!list) {
+        return 1;
+    }
+    if (!yyjson_is_arr(list) || yyjson_arr_size(list) > AT_MAX_MASTERS) {
+        return 0;
+    }
+
+    yyjson_arr_foreach(list, i, max, item) {
+        const char *s = yyjson_get_str(item);
+        if (!s || !*s || strlen(s) > AT_ADDR_MAX) {
+            return 0;
+        }
+        snprintf(out->masters[out->nmasters++], sizeof out->masters[0], "%s", s);
+    }
+    return 1;
+}
+
+/**
+ * Reads what a manager accepted last, and the masters it was told of. Without
+ * the file it has accepted nothing yet; an admin who removes it lets the
+ * manager go to another instance.
  * @param out   set to it
  * @param path  the file, or NULL for none
  * @param why   set to what is wrong
@@ -95,6 +121,7 @@ int at_identity_load(at_identity *out, const char *path, char *why, size_t size)
     yyjson_val *gen  = yyjson_obj_get(root, "generation");
     int         ok   = yyjson_is_obj(root) && read_instance(yyjson_obj_get(root, "instance"), &out->instance) && (!gen || yyjson_is_uint(gen));
     out->generation  = yyjson_get_uint(gen);
+    ok               = ok && read_masters(out, yyjson_obj_get(root, "masters"));
 
     yyjson_doc_free(doc);
     free(text);
@@ -112,10 +139,22 @@ int at_identity_load(at_identity *out, const char *path, char *why, size_t size)
  * @return      nonzero on success
  */
 int at_identity_save(const at_identity *in, const char *path) {
-    char text[128];
+    char instance[17];
     if (!path) {
         return 1;
     }
-    int n = snprintf(text, sizeof text, "{\n  \"instance\": \"%016llx\",\n  \"generation\": %llu\n}\n", (unsigned long long)in->instance, (unsigned long long)in->generation);
-    return at_replace_file(path, text, (size_t)n, 0600);
+
+    yyjson_mut_doc *doc  = yyjson_mut_doc_new(NULL);
+    yyjson_mut_val *root = yyjson_mut_obj(doc);
+    yyjson_mut_doc_set_root(doc, root);
+    snprintf(instance, sizeof instance, "%016llx", (unsigned long long)in->instance);
+    yyjson_mut_obj_add_strcpy(doc, root, "instance", instance);
+    yyjson_mut_obj_add_uint(doc, root, "generation", in->generation);
+
+    yyjson_mut_val *masters = yyjson_mut_obj_add_arr(doc, root, "masters");
+    for (size_t i = 0; i < in->nmasters; i++) {
+        yyjson_mut_arr_add_strcpy(doc, masters, in->masters[i]);
+    }
+
+    return at_save_json(doc, path);
 }

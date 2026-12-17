@@ -1,6 +1,7 @@
 #include "manager/client/upgrades.h"
 
 #include "core/util.h"
+#include "manager/client/masters.h"
 #include "upgrade/install.h"
 #include "upgrade/keeper.h"
 #include "upgrade/register.h"
@@ -32,9 +33,13 @@ static uv_loop_t *loop;
 static at_tls    *tls;
 static char       master[AT_ADDR_MAX + 1]; /* where it enters the cluster */
 static char       target[AT_ADDR_MAX + 1]; /* where it was sent: the leader */
-static int        ready;                   /* the process does its work */
-static int        stopped;
-static char       complaint[256]; /* what went wrong last, so that it is told once */
+static char       leader[AT_ADDR_MAX + 1]; /* where it was registered last, or "" */
+static size_t     turn;                    /* masters tried since then */
+
+static const at_identity *known; /* the subscription's, with where the masters are */
+static int                ready; /* the process does its work */
+static int                stopped;
+static char               complaint[256]; /* what went wrong last, so that it is told once */
 
 /* The registration. */
 static at_httpc  *stream;
@@ -57,8 +62,9 @@ static void feed(uint16_t type, const at_buf *b);
 /* ---- the registration ---- */
 
 /**
- * Called when it is time to register again: at the one address it enters at,
- * which knows which master leads.
+ * Called when it is time to register again: at the leader it was with, the
+ * address it was given, then the other masters, in turn. One that does not
+ * lead sends it on.
  * @param timer  the timer
  */
 static void on_retry(uv_timer_t *timer) {
@@ -66,7 +72,7 @@ static void on_retry(uv_timer_t *timer) {
     if (stopped || stream) {
         return;
     }
-    snprintf(target, sizeof target, "%s", master);
+    snprintf(target, sizeof target, "%s", at_masters_pick(known, master, leader, turn++));
     redirects = 0;
     open_stream();
 }
@@ -131,6 +137,8 @@ static void handle_line(const char *line, size_t len) {
         registered   = 1;
         retry_ms     = RETRY_MS;
         complaint[0] = '\0';
+        turn         = 0;
+        snprintf(leader, sizeof leader, "%s", target);
     } else if ((v = yyjson_obj_get(root, "upgrade"))) {
         ordered(v);
     }
@@ -460,16 +468,18 @@ static void on_tick(uv_timer_t *timer) {
 
 /**
  * Starts registering. Without TLS, nothing is upgraded.
- * @param n     the network: its loop, and the manager's certificates
- * @param addr  one master's API address
+ * @param n      the network: its loop, and the manager's certificates
+ * @param addr   one master's API address
+ * @param masts  what the subscription keeps, with where the masters are; it must stay until at_upgrades_stop
  */
-void at_upgrades_start(at_net *n, const char *addr) {
+void at_upgrades_start(at_net *n, const char *addr, const at_identity *masts) {
     if (!at_net_tls(n)) {
         return;
     }
-    net  = n;
-    loop = at_net_loop(n);
-    tls  = at_net_tls(n);
+    known = masts;
+    net   = n;
+    loop  = at_net_loop(n);
+    tls   = at_net_tls(n);
     snprintf(master, sizeof master, "%s", addr);
     snprintf(target, sizeof target, "%s", addr);
 

@@ -74,7 +74,7 @@ at_upstream *at_start_connect(at_net *net, const at_upstream_options *o, const a
 
     /* The process registers to be upgraded, whether it becomes the active
      * instance or stands by. */
-    at_upgrades_start(net, o->master);
+    at_upgrades_start(net, o->master, at_upstream_known(u));
     return u;
 }
 

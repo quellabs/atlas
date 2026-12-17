@@ -34,12 +34,15 @@ machine can reach them, and so is a copy that has no other.
 | `409` `ambiguous` | More than one manager does, such as two supervisors that both have a `db`. The message names them: ask `/api/v1/lookup/db?manager=staging` |
 | `503` `no_leader` | This master is cut off from the others, so it may not have seen what changed: ask another one. `stopping`: it is stopping |
 | `410` `removed` | This master was removed from the cluster: ask another one |
-| `403` `denied` | The certificate is not the one for lookups, or it has been blocked |
+| `403` `denied` | The certificate is neither the one for lookups nor a manager's, or it has been blocked |
 
 A name is a service of a supervisor, or a group of tasks of any [manager](managers.md): the
 masters do not know the difference. Tasks of `atlas execute` have no group, and no name.
 
 Any master answers, from its own copy of the state: there is no redirect to the leader.
+
+A [manager](managers.md) may ask too, with its own certificate: for a service, as a program in a
+container does, and for the masters, which is how it [finds the leader](managers.md#finding-the-leader).
 
 ## The masters
 

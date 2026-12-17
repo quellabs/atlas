@@ -4,7 +4,8 @@
  * the active instance of its manager or stands by. When the leader orders it,
  * it fetches the new program, which must be signed by the cluster's CA, and
  * stops; the keeper then starts the new program, which registers again under
- * the same number.
+ * the same number. It finds the leader as the subscription does: through the
+ * masters that the subscription keeps (manager/client/masters.h).
  *
  * This is separate from the subscription: it gives no rights over tasks, and
  * does not depend on them. Without TLS nothing is upgraded, and nothing is
@@ -13,8 +14,9 @@
 #define ATLAS_UPGRADES_H
 
 #include "atlas/net.h"
+#include "manager/client/identity.h"
 
-void at_upgrades_start(at_net *net, const char *master);
+void at_upgrades_start(at_net *net, const char *master, const at_identity *known);
 void at_upgrades_ready(void);
 void at_upgrades_stop(void);
 
