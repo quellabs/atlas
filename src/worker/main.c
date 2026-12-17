@@ -57,7 +57,7 @@ static void usage(void) {
     printf("\n"
            "  --master ADDR     may be repeated; default 127.0.0.1:7400\n"
            "  --name NODE       default: the host name\n"
-           "  --tls DIR         certificates; default $ATLAS_TLS\n"
+           "  --tls DIR         certificates\n"
            "  --docker PATH     Docker's socket or named pipe\n");
 
     printf("  --cpu N           offer N CPUs; default: all\n"

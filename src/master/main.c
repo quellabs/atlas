@@ -82,7 +82,7 @@ static void usage(void) {
            "  --api ADDR          where it listens for managers; default 127.0.0.1:7401\n"
            "  --api-advertise ADDR  where managers reach it, if that is different\n");
 
-    printf("  --tls DIR           certificates; default $ATLAS_TLS\n"
+    printf("  --tls DIR           certificates\n"
            "  --journal FILE      default atlas.journal\n"
            "  --lost-after SECS   declare a disconnected node lost; default 60\n");
     exit(0);

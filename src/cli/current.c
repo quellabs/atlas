@@ -15,29 +15,6 @@ static at_known_cluster *known;                     /* the settings tell which; 
 static char             *instance_file, *leave_how; /* of that cluster */
 
 /**
- * Adds addresses of masters.
- * @param list  the addresses, separated by commas
- */
-void at_current_add_masters(const char *list) {
-    char *copy = at_xcalloc(1, strlen(list) + 1); /* stays for good */
-    strcpy(copy, list);
-    for (const char *addr = strtok(copy, ","); addr; addr = strtok(NULL, ",")) {
-        if (nmasters == AT_MAX_MASTERS) {
-            at_die("too many masters");
-        }
-        masters[nmasters++] = addr;
-    }
-}
-
-/**
- * Says where the certificates are, as --tls does.
- * @param dir  the folder
- */
-void at_current_set_tls(const char *dir) {
-    tls_dir = dir;
-}
-
-/**
  * Takes the current cluster from the settings: where its masters are, the
  * certificates, and which instance of it the commands know.
  */
@@ -47,9 +24,7 @@ static void use_current(void) {
     }
     nmasters = known->nmasters;
     memcpy(masters, known->masters, sizeof masters);
-    if (!tls_dir) {
-        tls_dir = at_settings_identity(known->name); /* stays for good */
-    }
+    tls_dir = at_settings_identity(known->name); /* stays for good */
 
     /* Only a master of our instance is believed about where the others are,
      * as workers do it. */
@@ -59,25 +34,16 @@ static void use_current(void) {
 }
 
 /**
- * Finds out which cluster to use: the current one, unless other masters were
- * named. What was remembered describes one cluster as a whole, so it does not
- * count then.
+ * Finds out which cluster to use: the current one. Without one, the master on
+ * this machine, as atlas dev starts it.
  */
 void at_current_choose(void) {
-    const char *env = getenv("ATLAS_MASTER");
-    if (!tls_dir) {
-        tls_dir = getenv("ATLAS_TLS");
-    }
-    if (!nmasters && env) {
-        at_current_add_masters(env);
-    }
-
-    if (!nmasters && at_settings_read(&settings) && (known = at_settings_current(&settings)) != NULL) {
+    if (at_settings_read(&settings) && (known = at_settings_current(&settings)) != NULL) {
         use_current();
+        return;
     }
-    if (!nmasters) {
-        at_current_add_masters("127.0.0.1:7400");
-    }
+    masters[0] = "127.0.0.1:7400";
+    nmasters   = 1;
 }
 
 /**

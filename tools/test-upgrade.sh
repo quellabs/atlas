@@ -16,10 +16,8 @@ cluster=atlas-upgrade
 label="label=atlas.cluster=$cluster"
 image=busybox:1.36.0-musl
 failures=0
-masters=127.0.0.1:17801,127.0.0.1:17802,127.0.0.1:17803
 api=127.0.0.1:17811 # the API of m1, where the supervisor's processes enter the cluster
 case $new in *.exe) exe=.exe ;; *) exe= ;; esac # Windows runs no program without it
-export ATLAS_MASTER=$masters ATLAS_TLS=$dir/alice-$cluster
 cd "$dir"
 # This directory is the admin's computer.
 export HOME=$dir USERPROFILE=$dir
@@ -165,9 +163,9 @@ check "something else is not sent" within 1 "is not an Atlas program" atlas upgr
 check "both supervisor processes are known" processes 2
 numbers >numbers-before
 check "a program needs a signature" within 1 "which cluster" env HOME=$dir/elsewhere USERPROFILE=$dir/elsewhere "$cli" upgrade "$next"
-"$new" cluster other --master 127.0.0.1:17801 >/dev/null # its CA signs, which is not this one's
+mv ca-$cluster ca-own && cp -r ca-other ca-$cluster # another cluster's CA signs, in place of this one's
 check "from the right key" within 2 "not signed by this cluster" atlas upgrade "$next"
-"$new" cluster $cluster >/dev/null
+rm -rf ca-$cluster && mv ca-own ca-$cluster
 fake 'exit 1' $((protocol + 1))
 check "nor one that speaks another language" within 1 "cannot work together" atlas upgrade fake
 fake 'exit 1' $protocol $((state + 1))

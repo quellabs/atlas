@@ -351,15 +351,11 @@ void at_buf_add(at_buf *b, const void *data, size_t len) {
 
 /**
  * Creates the network of a program, or exits.
- * @param tls_dir  the directory with its certificates; NULL means the one in
- *                 ATLAS_TLS, if any
+ * @param tls_dir  the directory with its certificates, or NULL
  * @return         the network
  */
 at_net *at_open_net(const char *tls_dir) {
     at_net_options o = at_net_defaults();
-    if (!tls_dir) {
-        tls_dir = getenv("ATLAS_TLS");
-    }
     if (tls_dir && *tls_dir) {
         char error[512];
         o.tls = at_tls_load(tls_dir, error, sizeof error);

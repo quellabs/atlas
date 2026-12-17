@@ -654,7 +654,7 @@ static void usage(void) {
            "\n");
 
     printf("  --master ADDR     the API of a master; default 127.0.0.1:7401\n"
-           "  --tls DIR         certificates; default $ATLAS_TLS\n"
+           "  --tls DIR         certificates\n"
            "  --id ID           tells supervisors apart; default services. One that starts with an\n"
            "                    ID that is in use takes over from the other\n"
            "  --standby         instead, wait until the other is gone\n");

@@ -93,7 +93,9 @@ any master of the list answers, also after it was restarted. The list is only wh
 masters keep the real one, and a wrong address costs one try.
 
 A master that was [removed](setup.md#removing) from the cluster answers `410` with the code
-`removed`, and sends nobody on: the manager tries the next one. Only a manager that knows no other
+`removed`, and sends nobody on: the manager tries the next one. A new master that has not joined the
+cluster yet answers the list with `503` and the code `joining`: it knows neither the masters nor
+which one leads, so the manager keeps the list it has and asks another one. Only a manager that knows no other
 master, because it never got the list, needs the address of another one in `config.json`.
 
 The supervisor does all this; a manager of your own should too. `cluster.json` may hold more, such as

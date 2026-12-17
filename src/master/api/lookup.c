@@ -49,13 +49,20 @@ static const char *who_may_not(const at_http_request *r, int secure) {
  * @param r  the request
  */
 static void list_masters(at_http_request *r) {
+    /* Until it has been taken in, it knows no masters, nor which one leads:
+     * the replica stops asking to join once it knows them. */
     const at_raft_members *list = at_replica_members(at_master_replica());
-    yyjson_mut_doc        *doc  = yyjson_mut_doc_new(NULL);
-    yyjson_mut_val        *o    = yyjson_mut_obj(doc);
-    yyjson_mut_val        *all  = yyjson_mut_obj_add_arr(doc, o, "masters");
+    if (!list || !list->n) {
+        at_api_error(r, 503, "joining", "this master has not joined the cluster yet: ask another one", NULL);
+        return;
+    }
+
+    yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
+    yyjson_mut_val *o   = yyjson_mut_obj(doc);
+    yyjson_mut_val *all = yyjson_mut_obj_add_arr(doc, o, "masters");
     yyjson_mut_doc_set_root(doc, o);
 
-    for (size_t i = 0; list && i < list->n; i++) {
+    for (size_t i = 0; i < list->n; i++) {
         if (!*list->members[i].api) {
             continue;
         }

@@ -32,7 +32,7 @@ machine can reach them, and so is a copy that has no other.
 | `200` | The copies. The list is empty while none can be reached, for instance during a restart |
 | `404` `not_found` | No manager runs anything of that name |
 | `409` `ambiguous` | More than one manager does, such as two supervisors that both have a `db`. The message names them: ask `/api/v1/lookup/db?manager=staging` |
-| `503` `no_leader` | This master is cut off from the others, so it may not have seen what changed: ask another one. `stopping`: it is stopping |
+| `503` `no_leader` | This master is cut off from the others, so it may not have seen what changed: ask another one. `stopping`: it is stopping. `joining`, for the list of masters: it has not joined the cluster yet, and knows neither the masters nor which one leads |
 | `410` `removed` | This master was removed from the cluster: ask another one |
 | `403` `denied` | The certificate is neither the one for lookups nor a manager's, or it has been blocked |
 
