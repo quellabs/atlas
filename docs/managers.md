@@ -38,6 +38,7 @@ folders of the other parts it takes the CA's key, so the admin makes it (see [se
 | `cert.pem`, `key.pem` | The manager's certificate and key. The certificate says its ID, `NAME` |
 | `ca.pem` | The cluster's CA, which signs the masters' certificates |
 | `config.json` | What follows |
+| `cluster.json` | Written by the manager: where the masters are, and which instance of the cluster it belongs to. See [finding the leader](#finding-the-leader) |
 
 ```json
 {
@@ -51,7 +52,7 @@ folders of the other parts it takes the CA's key, so the admin makes it (see [se
 |---|---|
 | `id` | The manager's ID: the same as in its certificate |
 | `tls` | The folder with `cert.pem`, `key.pem` and `ca.pem`, relative to this one. Without it, the manager uses plain HTTP, which a master only takes from its own machine (`atlas dev`) |
-| `master` | One master's API address, where the manager enters the cluster; without it, `127.0.0.1:7401` |
+| `master` | One master's API address, where the manager enters the cluster the first time; without it, `127.0.0.1:7401` |
 
 The manager reads this file itself. Atlas does not start or watch it: start it as you start any
 program, with systemd, in a container, or by hand. The supervisor reads the same keys from its own
@@ -71,15 +72,33 @@ connections from its own machine.
 **The leader.** Only the master that leads answers. Another one answers `307`, with the leader's API
 in `Location`, such as `https://10.0.0.2:7401/api/v1/manager`; the manager follows it, and sends its
 calls there too. While no master leads, the answer is `503` with the code `no_leader`: try again a
-moment later, at the address in `config.json`.
+moment later.
 
-**One address.** A manager knows one master, and enters the cluster there. While that master is down
-it cannot subscribe, even if another one leads: it waits, and tries again. What runs keeps running
-meanwhile. A master that was [removed](setup.md#removing) from the cluster answers `410` with the code
-`removed`, and sends nobody on: the manager needs the address of another master. The supervisor
-reads it at the start, so it is restarted with it. Removing the leader,
-or any other master, changes nothing for a manager that enters elsewhere. See
-[where a manager connects](setup.md#where-a-manager-connects) for why, and what to do instead.
+### Finding the leader
+
+The address in `config.json` is only the first way in. Once subscribed, the manager asks the leader
+where all masters are:
+
+```
+GET https://10.0.0.2:7401/api/v1/masters
+
+{"masters": ["10.0.0.1:7401", "10.0.0.2:7401", "10.0.0.3:7401"]}
+```
+
+It keeps that list in `cluster.json` in its folder, `{"masters": [...]}`, and asks again every ten
+minutes or so, as masters may be added, removed or moved. When its connection is lost, it tries the
+leader it was with, then the address in `config.json`, then the others in the list, in turn, until
+one answers; one that does not lead sends it on to the one that does. So it finds the leader while
+any master of the list answers, also after it was restarted. The list is only where to look: the
+masters keep the real one, and a wrong address costs one try.
+
+A master that was [removed](setup.md#removing) from the cluster answers `410` with the code
+`removed`, and sends nobody on: the manager tries the next one. Only a manager that knows no other
+master, because it never got the list, needs the address of another one in `config.json`.
+
+The supervisor does all this; a manager of your own should too. `cluster.json` may hold more, such as
+which instance of the cluster the manager belongs to (see [recovery](recovery.md#managers-that-use-the-api)):
+keep what you do not know when you write it.
 
 ## Subscribing
 
@@ -116,7 +135,7 @@ in once the other is gone.
 | `403` | `denied` | The certificate is not a manager's, it is blocked, the ID is not its own, or reserved |
 | `409` | `busy` | Another instance is connected, and this one stands by |
 | `409` | `fenced` | Its `epoch` is out of date: a newer instance has taken over. This is final |
-| `410` | `removed` | This master was removed from the cluster. Give the manager another master's address (the supervisor: and restart it); until then it may try again, in case a master is at this address again |
+| `410` | `removed` | This master was removed from the cluster. Try the next master in the list |
 | `503` | `no_leader`, `stopping` | Try again later |
 | `505` | `http_version` | The request is in HTTP/1.0. The stream is sent in chunks, which need HTTP/1.1; calls may be in HTTP/1.0 |
 
@@ -170,7 +189,7 @@ The last event says why the stream ends: `fenced` (another instance has taken ov
 stop), `replaced` (this instance has subscribed again, on another connection; this stream is no
 longer needed, and the manager goes on with the newer one), `denied` (its certificate has been blocked), `not_leader` (this master leads no more;
 `where` is the new leader's API, if it is known), or `removed` (this master was removed from the
-cluster; it answers `410` from now on, and the manager needs the address of another master). Without a last event the connection was lost.
+cluster; it answers `410` from now on, and the manager tries the other masters). Without a last event the connection was lost.
 
 ## What it can say
 

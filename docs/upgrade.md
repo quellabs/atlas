@@ -38,8 +38,10 @@ To be upgraded, each process of a supervisor registers with the leading master a
 soon as it starts, with its certificate and its number. It does so on a path of the master's API of
 its own, `/api/v1/upgrade`, which is not part of the [manager API](managers.md) and gives no rights
 over tasks. The registration is separate from the subscription, so a process that stands by
-registers too. The leader orders the process to upgrade there, and the process fetches the program
-there too. Without TLS nothing is signed, so nothing is upgraded and nothing registers.
+registers too. It finds the leader as the subscription does, through the masters that the process
+keeps in `cluster.json` ([managers](managers.md#finding-the-leader)), so it registers also while the
+master it was given is down. The leader orders the process to upgrade there, and the process fetches
+the program there too. Without TLS nothing is signed, so nothing is upgraded and nothing registers.
 
 ## What happens
 

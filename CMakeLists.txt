@@ -133,6 +133,7 @@ add_executable(atlas
   src/core/json.c
   src/manager/client/identity.c
   src/manager/client/inbound.c
+  src/manager/client/masters.c
   src/manager/client/outbound.c
   src/manager/client/start.c
   src/manager/client/upgrades.c
@@ -199,8 +200,8 @@ foreach(name test_block test_census test_client test_cluster test_config test_co
 endforeach()
 
 target_sources(test_census PRIVATE src/master/recovery/census.c)
-target_sources(test_client PRIVATE src/core/json.c src/manager/lines.c src/manager/client/identity.c src/manager/client/inbound.c src/manager/client/outbound.c)
-target_link_libraries(test_client PRIVATE yyjson)
+target_sources(test_client PRIVATE src/core/json.c src/manager/lines.c src/manager/client/identity.c src/manager/client/inbound.c src/manager/client/masters.c src/manager/client/outbound.c src/web/httpc.c)
+target_link_libraries(test_client PRIVATE yyjson llhttp_static)
 target_link_libraries(test_tls PRIVATE mbedx509 mbedtls)
 target_sources(test_journal PRIVATE src/master/state/journal.c)
 target_sources(test_logins PRIVATE src/cli/files.c src/master/security/logins.c src/worker/docker/login.c)

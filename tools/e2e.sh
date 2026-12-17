@@ -579,6 +579,8 @@ check "a container looks it up, and gets its address and the ports that others r
 check "a name that nothing has is not found" within 1 "^404 .*not_found" cat lookup1.txt
 check "it asks where the masters are" within 1 "^200 \{\"masters\": \[\"$api1\"\]\}$" cat lookup1.txt
 check "and may do nothing else" within 1 "^403 .*the certificate of a manager" cat lookup1.txt
+check "a manager may look it up too" within 1 '^200 .*"address":"10.9.0.1"' api_call get $api1 apitest /api/v1/lookup/db
+check "and ask where the masters are" within 1 "^200 .*$api1" api_call get $api1 apitest /api/v1/masters
 db e2e-2
 check "when the service moves" within 30 "services/db.* e2e-2 +running" atlas tasks
 look_up look2 >lookup2.txt
@@ -721,8 +723,8 @@ check "a cluster that is not known cannot be made current" within 0 "does not kn
 check "naming a master means another cluster" within 1 "takes --tls" person --master 192.0.2.1:7700 nodes
 
 # A manager enters the cluster at the one master it was given: here the leader.
-# When that one is gone, the other masters elect a leader, and the workers and
-# people find it. The manager does not: it waits for its own master.
+# When that one is gone, the other masters elect a leader, and the workers,
+# people and managers find it: a manager through the masters it was told of.
 old=$(leader); eval "boot=\$api$old"
 kill $services; wait $services 2>/dev/null
 start_services $boot
@@ -739,11 +741,11 @@ execute f --docker-image=$image --command="sleep 600"
 check "it accepts claims" within 15 "^cli/x-.* running" said f
 docker kill $(containers | grep T-web | head -n 1) >/dev/null
 check "the supervisor knows it has lost its master" within 5 "lost the master at $boot" cat "$dir/services.log"
-sleep 15
-check "and does not look for another one" [ "$(copies)" = "copies: 1" ]
+check "it finds the new leader through the others: a copy that died is replaced" within 25 "copies: 2" copies
+check "while its own master is still away" [ -z "$(atlas masters | grep "^m$old .* up +yes")" ]
 restart_master $old
 check "the old one returns" within 10 "^m$old .* up +yes" atlas masters
-check "and the supervisor with it: a copy that died is replaced" within 25 "copies: 2" copies
+check "and the supervisor stays connected" within 1 "^services +connected" atlas managers
 sleep 12
 check "no node was lost in between" [ -z "$(atlas nodes | grep -E "lost|down")" ]
 old=$(leader)
@@ -1126,21 +1128,28 @@ rm "$dir/m$old.journal"
 start_m $old
 check "a master that was removed joins again without its journal" within 30 "^m$old .* up +yes" atlas masters
 
-# A manager whose own master is removed has to be given another. That master
-# is a follower, which Raft does not send the list without it: the leader tells
-# it, and again when it connects after a restart.
+# A manager whose own master is removed finds the others in the list that it
+# keeps in cluster.json. That master is a follower, which Raft does not send the
+# list without it: the leader tells it, and again when it connects after a
+# restart. These supervisors run from their folder, which keeps the list.
 lead=$(leader)
 gone=2; [ "$lead" = 2 ] && gone=3 # neither m1 nor the leader
 api_gone=$(eval echo \$api$gone)
 told() { echo "told: $(grep -c "master m$gone was removed from the cluster, and is told so" "$(log_of $lead)")"; }
 kill -9 $s1 $s2; wait $s1 $s2 2>/dev/null
+kept() { # number, the master's API: a supervisor that runs from its folder
+    "$bin/atlas" supervisor services --master $2 --standby 2>>"$dir/standby$1.log" &
+    eval "s$1=$!"
+    services="${s1:-} ${s2:-}"
+}
 check "the supervisors are away" within 20 "^services +away" atlas managers
 check "the page shows that" within 0 '"id":"services","status":"away"' state
 check "a change on the page is stored all the same" within 0 '^status 200' change web same
 check "and waits for them" absent 0 '"document":"([0-9a-f]{16})","published":".*\\"applied\\":\\"\1\\"' state
 mark
-standby 1 $api_gone; standby 2 $api_gone
+kept 1 $api_gone; kept 2 $api_gone
 check "they can enter at another master" within 20 "^services +connected" atlas managers
+check "and keep where all masters are" within 10 "$api1" cat services/cluster.json
 check "and take up what was stored while they were away" within 20 '"document":"([0-9a-f]{16})","published":".*\\"applied\\":\\"\1\\"' state
 check "a follower can be removed" within 5 "m$gone removed" atlas remove master m$gone
 check "the leader tells it" within 10 "^told: 1$" told
@@ -1150,11 +1159,10 @@ check "a stream that the leader has stays" within 0 "^services +connected" atlas
 kill -9 $s1 $s2; wait $s1 $s2 2>/dev/null
 check "the supervisors are away again" within 20 "^services +away" atlas managers
 mark
-standby 1 $api_gone; standby 2 $api_gone
-check "restarted, they say why they cannot enter" within 20 "the master at $api_gone was removed from the cluster; give this manager the address of another master" since
-check "they keep running" kill -0 $s1 $s2
-check "and so do their containers" [ "$(containers | grep -c T-web)" = 2 ]
-check "they are outside the cluster" within 0 "^services +away" atlas managers
+kept 1 $api_gone; kept 2 $api_gone
+check "restarted, they hear that their master was removed" within 20 "the master at $api_gone was removed from the cluster" since
+check "and enter at another one that they kept" within 20 "^services +connected" atlas managers
+check "their containers keep running" [ "$(containers | grep -c T-web)" = 2 ]
 n=$(told | cut -d' ' -f2)
 kill_master $gone; restart_master $gone
 check "restarted with its journal, it is told when it connects" within 20 "^told: $((n + 1))$" told

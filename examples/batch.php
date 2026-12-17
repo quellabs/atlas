@@ -15,7 +15,8 @@
  *     [{ "id": "job-1", "image": "busybox", "args": ["echo", "hello"], "cpu": 0.5, "memory": 67108864 }]
  *
  * results.txt says where each job was started, and how it ended. It can be stopped and started at any
- * time. After the masters have lost everything (docs/recovery.md), a job whose container is gone is
+ * time. In cluster.json in the folder it keeps where all masters are, as one of them said, so that it
+ * finds the leader also while the master in config.json is down. After the masters have lost everything (docs/recovery.md), a job whose container is gone is
  * written down as absent: how it ended is not known, so it is not run again. To run it again anyway,
  * delete its lines.
  *
@@ -29,6 +30,8 @@ const PATH           = '/api/v1/manager';
 const MASTER_NAME    = 'atlas-master';   // in every master's certificate, whatever its address
 const DEFAULT_MASTER = '127.0.0.1:7401';
 const SILENCE        = 45;               // seconds; the master sends something every 15
+const MASTERS_PATH   = '/api/v1/masters';
+const REFRESH        = 600;              // seconds; how often it asks where the masters are again
 
 /** The connection to a master was lost, or the master ended the stream. */
 final class Lost extends Exception
@@ -56,8 +59,14 @@ final class Response
     {
     }
 
-    /** Sends a request to a master; returns the response, still open. */
+    /** Sends a subscription or a call to a master; returns the response, still open. */
     public static function post(string $addr, ?array $tls, array $body, array $headers, int $timeout): self
+    {
+        return self::send($addr, $tls, 'POST', PATH, $body, $headers, $timeout);
+    }
+
+    /** Sends a request to a master; returns the response, still open. */
+    public static function send(string $addr, ?array $tls, string $method, string $path, ?array $body, array $headers, int $timeout): self
     {
         $fields = ['Content-Type: application/json', 'Connection: close'];
         foreach ($headers as $name => $value) {
@@ -65,9 +74,9 @@ final class Response
         }
         $context = stream_context_create([
             'http' => [
-                'method'           => 'POST',
+                'method'           => $method,
                 'header'           => implode("\r\n", $fields),
-                'content'          => json_encode($body, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+                'content'          => $body === null ? '' : json_encode($body, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
                 'protocol_version' => 1.1,   // so that the stream's chunks are decoded
                 'follow_location'  => 0,     // a redirect to the leader is ours to follow
                 'ignore_errors'    => true,  // a refusal has a body too
@@ -76,7 +85,7 @@ final class Response
             'ssl'  => $tls ?? [],
         ]);
 
-        $stream = @fopen(($tls ? 'https' : 'http') . "://$addr" . PATH, 'r', false, $context);
+        $stream = @fopen(($tls ? 'https' : 'http') . "://$addr" . $path, 'r', false, $context);
         if (!$stream) {
             throw new Lost("cannot reach $addr: " . (error_get_last()['message'] ?? 'no answer'));
         }
@@ -148,6 +157,9 @@ final class Batch
 
     private int $epoch        = 0;     // of this instance; kept when it subscribes again
     private ?string $leader   = null;  // the API address of the master that leads
+    private string $clusterFile;       // cluster.json, where it keeps where the masters are
+    private array $masters    = [];    // their API addresses, as one of them said last
+    private float $asked      = 0;     // when it last asked where the masters are
     private ?string $stream   = null;  // the ID of our subscription, which calls name
     private bool $ready       = false; // we know everything about the cluster
     private bool $recovering  = false; // claims are refused until the recovery is done
@@ -161,6 +173,10 @@ final class Batch
         $config       = json_decode(file_get_contents("$folder/config.json"), true, flags: JSON_THROW_ON_ERROR);
         $this->config = $config;
         $this->me     = $config['id'];
+
+        $this->clusterFile = "$folder/cluster.json";
+        $kept              = is_file($this->clusterFile) ? json_decode((string)file_get_contents($this->clusterFile), true) : null;
+        $this->masters     = is_array($kept['masters'] ?? null) ? $kept['masters'] : [];
         if (isset($config['tls'])) {
             $certs     = "$folder/{$config['tls']}";
             $this->tls = [
@@ -225,14 +241,40 @@ final class Batch
         return [$error['code'] ?? '', $error['message'] ?? ''];
     }
 
+    /** The masters to try, in turn: the leader it was with, the one in config.json, then the others. */
+    private function candidates(): array
+    {
+        $given = $this->config['master'] ?? DEFAULT_MASTER;
+        return array_values(array_unique(array_filter([$this->leader, $given, ...$this->masters])));
+    }
+
     /**
-     * Subscribes at the master in config.json, which sends us on to the leader. Returns the stream,
-     * or null to try again later.
+     * Asks the leader where all masters are, and keeps that if it is new. Not hearing is no harm: the
+     * list from before still holds.
      */
-    private function subscribe(): ?Response
+    private function askMasters(): void
+    {
+        $this->asked = microtime(true);
+        try {
+            $response = Response::send($this->leader, $this->tls, 'GET', MASTERS_PATH, null, [], 10);
+            $now      = $response->status === 200 ? (json_decode($response->body(), true)['masters'] ?? null) : null;
+            $response->close();
+        } catch (Lost) {
+            return;
+        }
+        if (!is_array($now) || !$now || $now === $this->masters) {
+            return;
+        }
+
+        $this->masters = $now;
+        file_put_contents("{$this->clusterFile}.new", json_encode(['masters' => $now], JSON_UNESCAPED_SLASHES));
+        rename("{$this->clusterFile}.new", $this->clusterFile);
+    }
+
+    /** Subscribes at a master, which sends us on to the leader. Returns the response, and the address that gave it. */
+    private function subscribeAt(string $addr): array
     {
         $body = ['id' => $this->me, 'standby' => true] + ($this->epoch ? ['epoch' => $this->epoch] : []);
-        $addr = $this->config['master'] ?? DEFAULT_MASTER;
         for ($i = 0; $i < 4; $i++) {
             $response = Response::post($addr, $this->tls, ['subscribe' => $body], [], SILENCE);
             if ($response->status !== 307) {
@@ -241,6 +283,35 @@ final class Batch
             $addr = explode('/', explode('//', (string)$response->header('location'), 2)[1], 2)[0];
             $response->close();
         }
+        return [$response, $addr];
+    }
+
+    /**
+     * Subscribes at the first master that answers, one that was removed from the cluster aside.
+     * Returns the stream, or null to try again later.
+     */
+    private function subscribe(): ?Response
+    {
+        $response = null;
+        foreach ($this->candidates() as $addr) {
+            try {
+                [$response, $addr] = $this->subscribeAt($addr);
+            } catch (Lost $e) {
+                say($e->getMessage());
+                $response = null;
+                continue;
+            }
+            if ($response->status !== 410) {
+                break;
+            }
+            say("the master at $addr was removed from the cluster");
+            $response->close();
+            $response = null;
+        }
+        if (!$response) {
+            return null;
+        }
+
         $this->leader = $addr;
         if ($response->status === 200) {
             return $response;
@@ -385,6 +456,7 @@ final class Batch
                 $this->nodes      = $this->listed = [];
                 $this->claim      = null;
                 say("subscribed at {$this->leader}");
+                $this->askMasters();
                 break;
             case 'error': // the last event of the stream
                 if ($value['code'] === 'fenced' || $value['code'] === 'denied') {
@@ -412,6 +484,11 @@ final class Batch
                 break;
             case 'claim':
                 $this->answered($value);
+                break;
+            case 'heartbeat':
+                if (microtime(true) - $this->asked > REFRESH) {
+                    $this->askMasters();
+                }
                 break;
         }
 

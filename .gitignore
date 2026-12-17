@@ -3,3 +3,4 @@ build/
 *.pem
 plans/
 atlas.journal
+__pycache__/

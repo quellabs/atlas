@@ -516,12 +516,7 @@ int at_instance_save(const at_instance *in, const char *path) {
         at_buf_free(&b);
     }
 
-    size_t len  = 0;
-    char  *text = yyjson_mut_write(doc, YYJSON_WRITE_PRETTY, &len);
-    int    ok   = text && at_replace_file(path, text, len, 0600);
-    free(text);
-    yyjson_mut_doc_free(doc);
-    return ok;
+    return at_save_json(doc, path);
 }
 
 /**

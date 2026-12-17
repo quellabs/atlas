@@ -1,6 +1,7 @@
 #include "check.h"
 #include "core/util.h"
 #include "manager/client/identity.h"
+#include "manager/client/masters.h"
 #include "manager/client/inbound.h"
 #include "manager/client/outbound.h"
 #include "manager/lines.h"
@@ -36,7 +37,7 @@ static int may(at_identity have, uint64_t instance, uint64_t generation, const u
  */
 static void test_identity(void) {
     const uint64_t only_a[] = { A }, a_b[] = { A, B }, a_b_c[] = { A, B, C }, c_b[] = { C, B };
-    at_identity    none = { 0, 0 }, at_a = { A, 0 }, at_b = { B, 1 };
+    at_identity    none = { .instance = 0, .generation = 0 }, at_a = { .instance = A, .generation = 0 }, at_b = { .instance = B, .generation = 1 };
 
     /* A history must be whole, and end with the instance itself. */
     CHECK(may(none, A, 0, only_a, 1));
@@ -48,7 +49,7 @@ static void test_identity(void) {
     /* The same instance, as long as it does not go back. */
     CHECK(may(at_a, A, 0, only_a, 1));
     CHECK(may(at_b, B, 1, a_b, 2));
-    CHECK(!may((at_identity){ B, 2 }, B, 1, a_b, 2));
+    CHECK(!may((at_identity){ .instance = B, .generation = 2 }, B, 1, a_b, 2));
 
     /* Another instance only if it follows ours, at our generation. */
     CHECK(may(at_a, B, 1, a_b, 2));
@@ -56,8 +57,8 @@ static void test_identity(void) {
     CHECK(may(at_b, C, 2, a_b_c, 3));
     CHECK(!may(at_a, B, 1, c_b, 2));
     CHECK(!may(at_b, A, 0, only_a, 1));
-    CHECK(!may((at_identity){ C, 1 }, B, 1, a_b, 2));
-    CHECK(!may((at_identity){ C, 0 }, C, 0, only_a, 1));
+    CHECK(!may((at_identity){ .instance = C, .generation = 1 }, B, 1, a_b, 2));
+    CHECK(!may((at_identity){ .instance = C, .generation = 0 }, C, 0, only_a, 1));
 }
 
 /**
@@ -66,7 +67,7 @@ static void test_identity(void) {
  */
 static void test_identity_file(void) {
     const char *path = "identity.json";
-    at_identity in   = { B, 7 }, out;
+    at_identity in   = { .instance = B, .generation = 7 }, out;
     remove(path);
     CHECK(at_identity_load(&out, path, why, sizeof why) && out.instance == 0);
     CHECK(at_identity_load(&out, NULL, why, sizeof why) && out.instance == 0);
@@ -74,11 +75,45 @@ static void test_identity_file(void) {
 
     CHECK(at_identity_save(&in, path));
     CHECK(at_identity_load(&out, path, why, sizeof why));
-    CHECK(out.instance == B && out.generation == 7);
+    CHECK(out.instance == B && out.generation == 7 && out.nmasters == 0);
+
+    /* The masters are kept with it. */
+    in.nmasters = 2;
+    strcpy(in.masters[0], "10.0.0.1:7401");
+    strcpy(in.masters[1], "10.0.0.2:7401");
+    CHECK(at_identity_save(&in, path));
+    CHECK(at_identity_load(&out, path, why, sizeof why));
+    CHECK(out.instance == B && out.nmasters == 2 && strcmp(out.masters[1], "10.0.0.2:7401") == 0);
+
+    CHECK(at_replace_file(path, "{\"masters\": [\"\"]}", 17, 0600));
+    CHECK(!at_identity_load(&out, path, why, sizeof why));
 
     CHECK(at_replace_file(path, "{\"instance\": \"xyz\"}", 19, 0600));
     CHECK(!at_identity_load(&out, path, why, sizeof why) && strstr(why, "remove it"));
     remove(path);
+}
+
+/**
+ * Checks the order in which a manager tries the masters: the leader it was
+ * with, the address it was given, then the others, each once a round.
+ */
+static void test_masters_order(void) {
+    at_identity known   = { 0 };
+    const char *order[] = { "10.0.0.3:7401", "10.0.0.1:7401", "10.0.0.2:7401" };
+    CHECK(strcmp(at_masters_pick(&known, "10.0.0.1:7401", "", 0), "10.0.0.1:7401") == 0);
+    CHECK(strcmp(at_masters_pick(&known, "10.0.0.1:7401", "", 5), "10.0.0.1:7401") == 0);
+
+    known.nmasters = 3;
+    strcpy(known.masters[0], "10.0.0.1:7401");
+    strcpy(known.masters[1], "10.0.0.2:7401");
+    strcpy(known.masters[2], "10.0.0.3:7401");
+    for (size_t turn = 0; turn < 6; turn++) {
+        CHECK(strcmp(at_masters_pick(&known, "10.0.0.1:7401", "10.0.0.3:7401", turn), order[turn % 3]) == 0);
+    }
+
+    /* Without a leader, the address it was given comes first. */
+    CHECK(strcmp(at_masters_pick(&known, "10.0.0.2:7401", "", 0), "10.0.0.2:7401") == 0);
+    CHECK(strcmp(at_masters_pick(&known, "10.0.0.2:7401", "", 1), "10.0.0.1:7401") == 0);
 }
 
 /**
@@ -289,6 +324,7 @@ static void test_outbound_others(void) {
 int main(void) {
     test_identity();
     test_identity_file();
+    test_masters_order();
     test_inbound_node();
     test_inbound_task();
     test_inbound_others();
