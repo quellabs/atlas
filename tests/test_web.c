@@ -189,6 +189,9 @@ static void on_request(at_http_request *r) {
         return;
     }
     snprintf(body, sizeof body, "%s %s host=%s mark=%s admin=%s len=%zu from=%s|", r->method, r->url, r->host, r->mark, r->admin, r->len, r->from);
+    if (strcmp(r->url, "/stream") == 0) {
+        snprintf(body, sizeof body, "stream=%d|", at_http_can_stream(r));
+    }
     at_http_answer(r, 200, "text/plain", "X-More: 1\r\n", body, strlen(body));
 }
 
@@ -292,6 +295,23 @@ static void refused(const char *text) {
     hang_up();
 }
 
+/* HTTP/1.0 is answered as any other; only a stream needs HTTP/1.1. */
+static void test_old_http(void) {
+    dial();
+    CHECK(strstr(say("GET /a HTTP/1.0\r\nHost: h\r\n\r\n", "|"), "GET /a host=h "));
+    CHECK(strncmp(got, "HTTP/1.1 200 OK\r\n", 17) == 0 && strstr(got, "Connection: close\r\n"));
+    go();
+    CHECK(closed);
+    hang_up();
+
+    dial();
+    CHECK(strstr(say("GET /stream HTTP/1.0\r\n\r\n", "|"), "stream=0|"));
+    hang_up();
+    dial();
+    CHECK(strstr(say("GET /stream HTTP/1.1\r\n\r\n", "|"), "stream=1|"));
+    hang_up();
+}
+
 static void test_bad_http(void) {
     static char big[600000];
     refused("nonsense\r\n\r\n");
@@ -358,6 +378,7 @@ int main(void) {
     server = at_http_start(&loop, ADDRESS, NULL, &h);
     CHECK(server);
     test_http();
+    test_old_http();
     test_bad_http();
     test_late();
     uv_close((uv_handle_t *)&limit, NULL);

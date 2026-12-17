@@ -55,6 +55,20 @@ void at_api_error(at_http_request *r, int status, const char *code, const char *
 }
 
 /**
+ * Refuses a request for a stream that is in HTTP/1.0, whose clients cannot
+ * read the chunks that a stream is sent in. Other requests may be in HTTP/1.0.
+ * @param r  the request
+ * @return   nonzero if it was refused
+ */
+int at_api_refuse_old_http(at_http_request *r) {
+    if (at_http_can_stream(r)) {
+        return 0;
+    }
+    at_api_error(r, 505, "http_version", "a stream needs HTTP/1.1 or later", NULL);
+    return 1;
+}
+
+/**
  * Sends a manager on to the leader, at its API address.
  * @param r  the request
  */
@@ -381,6 +395,10 @@ static void start_stream(at_http_request *r, const char *id, uint64_t epoch, int
  * @param v  what follows "subscribe"
  */
 static void subscribe(at_http_request *r, yyjson_val *v) {
+    if (at_api_refuse_old_http(r)) {
+        return;
+    }
+
     yyjson_val *given = yyjson_obj_get(v, "id"), *epoch = yyjson_obj_get(v, "epoch"), *standby = yyjson_obj_get(v, "standby");
     const char *id = secure ? r->id : yyjson_get_str(given);
     if (!yyjson_is_obj(v) || (given && !yyjson_is_str(given)) || (epoch && !yyjson_is_uint(epoch)) || (standby && !yyjson_is_bool(standby))) {

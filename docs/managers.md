@@ -117,6 +117,7 @@ in once the other is gone.
 | `409` | `fenced` | Its `epoch` is out of date: a newer instance has taken over. This is final |
 | `410` | `removed` | This master was removed from the cluster. Give the manager another master's address (the supervisor: and restart it); until then it may try again, in case a master is at this address again |
 | `503` | `no_leader`, `stopping` | Try again later |
+| `505` | `http_version` | The request is in HTTP/1.0. The stream is sent in chunks, which need HTTP/1.1; calls may be in HTTP/1.0 |
 
 A refusal is `{"error": {"code": "...", "message": "...", "where": "..."}}`; `where` only when there
 is one.

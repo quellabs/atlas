@@ -55,6 +55,7 @@ at_http *at_http_start(struct uv_loop_s *loop, const char *addr, at_tls *tls, co
 void     at_http_stop(at_http *s);
 
 void at_http_answer(at_http_request *r, int status, const char *type, const char *headers, const void *body, size_t len);
+int  at_http_can_stream(const at_http_request *r);
 void at_http_stream(at_http_request *r, const char *type);
 int  at_http_send(at_http_request *r, const void *data, size_t len);
 void at_http_end(at_http_request *r);

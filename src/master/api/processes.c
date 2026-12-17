@@ -194,6 +194,10 @@ static process *read_registration(const at_http_request *r, yyjson_val *v) {
  * @param v  what follows "register"
  */
 static void registration(at_http_request *r, yyjson_val *v) {
+    if (at_api_refuse_old_http(r)) {
+        return;
+    }
+
     process *p = read_registration(r, v);
     if (!p) {
         at_api_error(r, 400, "invalid", "register takes the \"process\", its \"program\" and whether it is \"ready\"", NULL);
