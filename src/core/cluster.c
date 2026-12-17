@@ -13,10 +13,17 @@
 at_cluster *at_cluster_create(const at_cluster_events *events) {
     at_cluster *c = at_xcalloc(1, sizeof *c);
     c->fence      = at_fence_create();
-    if (!c->fence) {
+    c->events     = *events;
+
+    /* The indexes. */
+    c->node_ids    = at_map_create();
+    c->task_ids    = at_map_create();
+    c->owners      = at_map_create();
+    c->named       = at_map_create();
+    c->forgettable = at_map_create();
+    if (!c->fence || !c->node_ids || !c->task_ids || !c->owners || !c->named || !c->forgettable) {
         at_die("out of memory");
     }
-    c->events = *events;
     return c;
 }
 
@@ -84,6 +91,13 @@ void at_cluster_free(at_cluster *c) {
     free(c->nodes);
     free(c->tasks);
     at_fence_free(c->fence);
+
+    /* The indexes, and the lists that they own. */
+    at_map_free(c->node_ids, NULL);
+    at_map_free(c->task_ids, NULL);
+    at_map_free(c->owners, free);
+    at_map_free(c->named, free);
+    at_map_free(c->forgettable, free);
     free(c);
 }
 
@@ -94,12 +108,7 @@ void at_cluster_free(at_cluster *c) {
  * @return    the node, or NULL
  */
 at_node *at_cluster_node(const at_cluster *c, const char *id) {
-    for (size_t i = 0; i < c->nnodes; i++) {
-        if (strcmp(c->nodes[i]->id, id) == 0) {
-            return c->nodes[i];
-        }
-    }
-    return NULL;
+    return at_map_get(c->node_ids, id, "");
 }
 
 /**
@@ -110,13 +119,17 @@ at_node *at_cluster_node(const at_cluster *c, const char *id) {
  * @return       the task, or NULL
  */
 at_cluster_task *at_cluster_find_task(const at_cluster *c, const char *owner, const char *id) {
-    for (size_t i = 0; i < c->ntasks; i++) {
-        at_cluster_task *t = c->tasks[i];
-        if (strcmp(t->spec.task.id, id) == 0 && strcmp(t->spec.owner, owner) == 0) {
-            return t;
-        }
-    }
-    return NULL;
+    return at_map_get(c->task_ids, owner, id);
+}
+
+/**
+ * Finds the tasks of a group, whoever owns them.
+ * @param c      the cluster
+ * @param group  the group
+ * @return       the tasks, in the order of the cluster's; or NULL if there are none
+ */
+const at_task_list *at_cluster_named(const at_cluster *c, const char *group) {
+    return at_map_get(c->named, group, "");
 }
 
 /**
@@ -141,6 +154,195 @@ static void task_changed(at_cluster *c, const at_cluster_task *t) {
     }
 }
 
+/* ---- indexes ---- */
+
+/**
+ * Lets a key of a map lead to a value, or exits.
+ * @param m      the map
+ * @param a      the key's first string
+ * @param b      its second
+ * @param value  the value
+ */
+static void put(at_map *m, const char *a, const char *b, void *value) {
+    if (!at_map_put(m, a, b, value)) {
+        at_die("out of memory");
+    }
+}
+
+/**
+ * Tells the group of a task.
+ * @param t  the task
+ * @return   its group, or "" if it has none
+ */
+static const char *group_of(const at_cluster_task *t) {
+    return t->spec.task.group ? t->spec.task.group : "";
+}
+
+/**
+ * Adds a task at the end of a list.
+ * @param l     the list
+ * @param t     the task
+ * @param link  which of its links the list uses, an at_task_link
+ */
+static void list_append(at_task_list *l, at_cluster_task *t, int link) {
+    t->link[link].prev = l->last;
+    t->link[link].next = NULL;
+    if (l->last) {
+        l->last->link[link].next = t;
+    } else {
+        l->first = t;
+    }
+    l->last = t;
+    l->n++;
+}
+
+/**
+ * Takes a task out of a list. The others keep their order.
+ * @param l     the list
+ * @param t     the task, which is in it
+ * @param link  which of its links the list uses, an at_task_link
+ */
+static void list_unlink(at_task_list *l, at_cluster_task *t, int link) {
+    at_cluster_task *prev = t->link[link].prev, *next = t->link[link].next;
+    if (prev) {
+        prev->link[link].next = next;
+    } else {
+        l->first = next;
+    }
+
+    if (next) {
+        next->link[link].prev = prev;
+    } else {
+        l->last = prev;
+    }
+
+    t->link[link].prev = t->link[link].next = NULL;
+    l->n--;
+}
+
+/**
+ * Finds the list that a key of a map leads to, or makes it.
+ * @param m  the map, of at_task_list
+ * @param a  the key's first string
+ * @param b  its second
+ * @return   the list
+ */
+static at_task_list *list_in(at_map *m, const char *a, const char *b) {
+    at_task_list *l = at_map_get(m, a, b);
+    if (!l) {
+        l = at_xcalloc(1, sizeof *l);
+        put(m, a, b, l);
+    }
+    return l;
+}
+
+/**
+ * Takes a task out of a list that a map has, and the list out of the map once
+ * it is empty.
+ * @param m     the map, of at_task_list
+ * @param a     the list's key, its first string
+ * @param b     its second
+ * @param l     the list
+ * @param t     the task
+ * @param link  which of its links the list uses, an at_task_link
+ */
+static void leave_list(at_map *m, const char *a, const char *b, at_task_list *l, at_cluster_task *t, int link) {
+    list_unlink(l, t, link);
+    if (!l->n) {
+        at_map_remove(m, a, b);
+        free(l);
+    }
+}
+
+/**
+ * Files a task that has just been added: by its ID, its node, its owner and
+ * its group. Each list gets it at the end, as the cluster's array does.
+ * @param c  the cluster
+ * @param t  the task
+ */
+static void file_task(at_cluster *c, at_cluster_task *t) {
+    put(c->task_ids, t->spec.owner, t->spec.task.id, t);
+    list_append(&t->node->tasks, t, AT_LINK_NODE);
+    t->named = list_in(c->named, group_of(t), "");
+    list_append(t->named, t, AT_LINK_NAMED);
+
+    /* The first task of a manager makes its entry. */
+    t->owner = at_map_get(c->owners, t->spec.owner, "");
+    if (!t->owner) {
+        t->owner = at_xcalloc(1, sizeof *t->owner);
+        put(c->owners, t->spec.owner, "", t->owner);
+    }
+    list_append(&t->owner->tasks, t, AT_LINK_OWNER);
+}
+
+/**
+ * Puts a task in the lists of those that may be forgotten, or takes it out.
+ * @param c            the cluster
+ * @param t            the task
+ * @param forgettable  whether it is to be in them
+ */
+static void file_forgettable(at_cluster *c, at_cluster_task *t, int forgettable) {
+    if (forgettable == (t->forgettable != NULL)) {
+        return;
+    }
+
+    if (forgettable) {
+        t->forgettable = list_in(c->forgettable, t->spec.owner, group_of(t));
+        list_append(t->forgettable, t, AT_LINK_FORGETTABLE);
+        list_append(&c->forgettable_all, t, AT_LINK_FORGETTABLE_ALL);
+        return;
+    }
+    leave_list(c->forgettable, t->spec.owner, group_of(t), t->forgettable, t, AT_LINK_FORGETTABLE);
+    list_unlink(&c->forgettable_all, t, AT_LINK_FORGETTABLE_ALL);
+    t->forgettable = NULL;
+}
+
+/**
+ * Files a task as what it is: one that may be forgotten, or that has ended
+ * without its owner having seen it; or neither. Every change to its state,
+ * its end or whether it is unseen is followed by this.
+ * @param c  the cluster
+ * @param t  the task
+ */
+static void classify(at_cluster *c, at_cluster_task *t) {
+    file_forgettable(c, t, t->ended && !t->unseen);
+
+    /* Its owner counts it while it has ended unseen. */
+    int unseen = t->unseen && at_task_final(t->state);
+    if (unseen && !t->filed_unseen) {
+        t->owner->unseen++;
+    }
+    if (!unseen && t->filed_unseen) {
+        t->owner->unseen--;
+    }
+    t->filed_unseen = unseen;
+}
+
+/**
+ * Takes a task out of every index, before it is forgotten.
+ * @param c  the cluster
+ * @param t  the task
+ */
+static void unfile_task(at_cluster *c, at_cluster_task *t) {
+    file_forgettable(c, t, 0);
+    if (t->filed_unseen) {
+        t->owner->unseen--;
+    }
+    t->filed_unseen = 0;
+
+    at_map_remove(c->task_ids, t->spec.owner, t->spec.task.id);
+    list_unlink(&t->node->tasks, t, AT_LINK_NODE);
+    leave_list(c->named, group_of(t), "", t->named, t, AT_LINK_NAMED);
+
+    /* A manager without tasks leaves the index. */
+    list_unlink(&t->owner->tasks, t, AT_LINK_OWNER);
+    if (!t->owner->tasks.n) {
+        at_map_remove(c->owners, t->spec.owner, "");
+        free(t->owner);
+    }
+    t->owner = NULL;
+}
+
 /* ---- tasks ---- */
 
 /**
@@ -150,6 +352,72 @@ static void task_changed(at_cluster *c, const at_cluster_task *t) {
 static void release(at_cluster_task *t) {
     t->node->used_cpu -= t->spec.task.resources.cpu_milli;
     t->node->used_memory -= t->spec.task.resources.memory;
+}
+
+/**
+ * Adds a claimed task, and takes its resources from its node.
+ * @param c      the cluster
+ * @param n      the node
+ * @param start  the task, which is copied
+ * @return       the task
+ */
+static at_cluster_task *add_task(at_cluster *c, at_node *n, const at_task_start *start) {
+    /* Encoding and decoding it makes a copy that lives in the task's arena. */
+    at_cluster_task *t = at_xcalloc(1, sizeof *t);
+    at_buf           b = { 0 };
+    if (at_encode_task_start(&b, start) != AT_OK || at_decode_task_start(&t->arena, b.data, b.len, &t->spec) != AT_OK) {
+        at_die("cannot copy a claimed task");
+    }
+    at_buf_free(&b);
+
+    t->node  = n;
+    t->state = AT_TASK_CLAIMED;
+    n->used_cpu += t->spec.task.resources.cpu_milli;
+    n->used_memory += t->spec.task.resources.memory;
+
+    if (c->ntasks == c->tasks_cap) {
+        c->tasks_cap = c->tasks_cap ? c->tasks_cap * 2 : 64;
+        c->tasks     = at_xrealloc(c->tasks, c->tasks_cap * sizeof *c->tasks);
+    }
+    c->tasks[c->ntasks++] = t;
+    file_task(c, t);
+    return t;
+}
+
+/**
+ * Loads a task as it was saved, onto a node that has been loaded already.
+ * @param c  the cluster
+ * @param m  the task
+ * @return   nonzero if it is valid
+ */
+int at_cluster_load_task(at_cluster *c, const at_saved_task *m) {
+    at_node *n = at_cluster_node(c, m->node);
+    if (!n || at_cluster_find_task(c, m->start.owner, m->start.task.id)) {
+        return 0;
+    }
+
+    at_cluster_task *t = add_task(c, n, &m->start);
+    t->exit_code       = m->exit_code;
+    t->epoch           = m->epoch;
+    t->seq             = m->seq;
+    t->ended           = m->ended;
+    t->stop            = m->stop;
+    t->health          = m->health;
+    t->unseen          = m->unseen;
+
+    /* Whether it was taken over in a recovery, and with whose proof. */
+    t->by_made    = m->by_made;
+    t->taken_over = m->taken_over;
+    snprintf(t->by, sizeof t->by, "%s", m->by);
+
+    /* A task that has ended gives its resources back. */
+    t->state = m->state;
+    snprintf(t->message, sizeof t->message, "%s", m->message);
+    if (at_task_final(t->state)) {
+        release(t);
+    }
+    classify(c, t);
+    return 1;
 }
 
 /**
@@ -170,6 +438,7 @@ static void set_state(at_cluster *c, at_cluster_task *t, uint8_t state, int32_t 
     t->state     = state;
     t->exit_code = exit_code;
     snprintf(t->message, sizeof t->message, "%s", message);
+    classify(c, t);
     if (at_task_final(state)) {
         release(t);
         node_changed(c, t->node);
@@ -178,31 +447,19 @@ static void set_state(at_cluster *c, at_cluster_task *t, uint8_t state, int32_t 
 }
 
 /**
- * Finds the task that ended first, of those that may be forgotten.
- * @param c     the cluster
- * @param like  look only at the group of this task; or NULL
- * @param n     set to the number of tasks that were looked at
- * @return      the task, or NULL
+ * Finds the task that ended first, in a list of those that may be forgotten.
+ * Their order in the list does not count: each end has its own number.
+ * @param l     the list
+ * @param link  which link of the tasks the list uses, an at_task_link
+ * @return      the task, or NULL if the list is empty
  */
-static at_cluster_task *first_ended(const at_cluster *c, const at_cluster_task *like, size_t *n) {
+static at_cluster_task *first_ended(const at_task_list *l, int link) {
     at_cluster_task *first = NULL;
-    *n                     = 0;
-    for (size_t i = 0; i < c->ntasks; i++) {
-        /* Only tasks whose end is confirmed and known to their owner count. */
-        at_cluster_task *t = c->tasks[i];
-        if (!t->ended || t->unseen) {
+    for (at_cluster_task *t = l->first; t; t = t->link[link].next) {
+        if (first && t->ended >= first->ended) {
             continue;
         }
-
-        /* A group is a group of one owner. */
-        if (like && (strcmp(t->spec.owner, like->spec.owner) != 0 || strcmp(t->spec.task.group, like->spec.task.group) != 0)) {
-            continue;
-        }
-
-        (*n)++;
-        if (!first || t->ended < first->ended) {
-            first = t;
-        }
+        first = t;
     }
     return first;
 }
@@ -213,6 +470,7 @@ static at_cluster_task *first_ended(const at_cluster *c, const at_cluster_task *
  * @param t  the task
  */
 static void forget(at_cluster *c, at_cluster_task *t) {
+    unfile_task(c, t);
     size_t i = 0;
     while (c->tasks[i] != t) {
         i++;
@@ -229,14 +487,13 @@ static void forget(at_cluster *c, at_cluster_task *t) {
  * @param t  the task that has been added to those; it may be the one that goes
  */
 static void forget_one(at_cluster *c, const at_cluster_task *t) {
-    size_t           n;
-    at_cluster_task *first = first_ended(c, t, &n);
-    if (n > AT_KEEP_PER_GROUP) {
-        forget(c, first);
+    /* A group is a group of one owner. */
+    const at_task_list *group = at_map_get(c->forgettable, t->spec.owner, group_of(t));
+    if (group && group->n > AT_KEEP_PER_GROUP) {
+        forget(c, first_ended(group, AT_LINK_FORGETTABLE));
     }
-    first = first_ended(c, NULL, &n);
-    if (n > AT_KEEP_ENDED) {
-        forget(c, first);
+    if (c->forgettable_all.n > AT_KEEP_ENDED) {
+        forget(c, first_ended(&c->forgettable_all, AT_LINK_FORGETTABLE_ALL));
     }
 }
 
@@ -250,6 +507,7 @@ static void confirm_end(at_cluster *c, at_cluster_task *t) {
         return;
     }
     t->ended = ++c->ended;
+    classify(c, t);
     if (!t->unseen) {
         forget_one(c, t);
     }
@@ -268,6 +526,7 @@ void at_cluster_task_seen(at_cluster *c, uint64_t epoch, const at_task_ref *ref)
         return;
     }
     t->unseen = 0;
+    classify(c, t);
     if (t->ended) {
         forget_one(c, t);
     }
@@ -345,6 +604,7 @@ at_node *at_cluster_add_node(at_cluster *c, const char *id, const char *os, cons
 
     c->nodes              = at_xrealloc(c->nodes, (c->nnodes + 1) * sizeof *c->nodes);
     c->nodes[c->nnodes++] = n;
+    put(c->node_ids, n->id, "", n);
     return n;
 }
 
@@ -441,12 +701,14 @@ void at_cluster_adopt(at_cluster *c, const char *id, const at_adopt *m) {
         n->status = AT_NODE_DOWN;
     }
 
-    at_cluster_task *t = at_cluster_add_task(c, n, &m->start);
+    at_cluster_task *t = add_task(c, n, &m->start);
     t->state           = AT_TASK_RUNNING; /* never to be started: we do not know all of it */
     t->unseen          = strcmp(m->start.owner, AT_ADMIN_OWNER) != 0;
     t->by_made         = m->by_made;
     t->taken_over      = 1;
     snprintf(t->by, sizeof t->by, "%s", m->by);
+    classify(c, t);
+
     task_changed(c, t);
     node_changed(c, n);
 }
@@ -517,19 +779,48 @@ void at_cluster_trust(const at_cluster *c, const char *id, const char *by) {
 }
 
 /**
- * Checks whether a node's report mentions a task.
- * @param r  the report
- * @param t  the task
- * @return   nonzero if it does
+ * Compares two references to tasks, for sorting.
+ * @param a  one, an at_task_ref *
+ * @param b  the other
+ * @return   their order, as for qsort
  */
-static int mentions(const at_node_report *r, const at_cluster_task *t) {
+static int compare_refs(const void *a, const void *b) {
+    const at_task_ref *p = *(const at_task_ref *const *)a, *q = *(const at_task_ref *const *)b;
+    int                o = strcmp(p->owner, q->owner);
+    return o ? o : strcmp(p->id, q->id);
+}
+
+/**
+ * Lists the tasks of a node that were running and that its report does not
+ * mention: they are gone. One that was not running yet may simply not have
+ * reached the node: it is sent again. One whose end is confirmed already has
+ * nothing left to change.
+ * @param n     the node
+ * @param r     its report
+ * @param gone  set to the tasks, in the order of the node's; to be freed
+ * @return      how many
+ */
+static size_t find_gone(const at_node *n, const at_node_report *r, at_cluster_task ***gone) {
+    /* The tasks of the report, in order, to search. */
+    const at_task_ref **refs = at_xcalloc(r->ntasks + 1, sizeof *refs);
     for (uint32_t i = 0; i < r->ntasks; i++) {
-        const at_task_ref *ref = &r->tasks[i].task;
-        if (strcmp(ref->id, t->spec.task.id) == 0 && strcmp(ref->owner, t->spec.owner) == 0) {
-            return 1;
-        }
+        refs[i] = &r->tasks[i].task;
     }
-    return 0;
+    qsort(refs, r->ntasks, sizeof *refs, compare_refs);
+
+    size_t k = 0;
+    *gone    = at_xcalloc(n->tasks.n + 1, sizeof **gone);
+    for (at_cluster_task *t = n->tasks.first; t; t = t->link[AT_LINK_NODE].next) {
+        at_task_ref        ref = { t->spec.owner, t->spec.task.id };
+        const at_task_ref *key = &ref;
+        if (t->state < AT_TASK_RUNNING || t->ended || bsearch(&key, refs, r->ntasks, sizeof *refs, compare_refs)) {
+            continue;
+        }
+        (*gone)[k++] = t;
+    }
+
+    free(refs);
+    return k;
 }
 
 /**
@@ -550,17 +841,15 @@ void at_cluster_node_up(at_cluster *c, const char *id, const at_node_report *r) 
         at_cluster_task_status(c, id, &r->tasks[i]);
     }
 
-    /* A running task the node does not mention is gone. One that was not
-     * running yet may simply not have reached the node: it is sent again. The
-     * loop goes backward because confirming an end may remove a task. */
-    for (size_t i = c->ntasks; i-- > 0;) {
-        at_cluster_task *t = c->tasks[i];
-        if (t->node != n || t->state < AT_TASK_RUNNING || mentions(r, t)) {
-            continue;
-        }
-        set_state(c, t, AT_TASK_LOST, -1, "the container disappeared");
-        confirm_end(c, t);
+    /* A running task the node does not mention is gone. They are found first,
+     * as confirming an end may forget a task; and the last is done first. */
+    at_cluster_task **gone;
+    size_t            k = find_gone(n, r, &gone);
+    while (k-- > 0) {
+        set_state(c, gone[k], AT_TASK_LOST, -1, "the container disappeared");
+        confirm_end(c, gone[k]);
     }
+    free(gone);
 }
 
 /**
@@ -585,11 +874,8 @@ void at_cluster_node_down(at_cluster *c, const char *id) {
  * @param why  the message of each task
  */
 static void lose_tasks(at_cluster *c, const at_node *n, const char *why) {
-    for (size_t i = 0; i < c->ntasks; i++) {
-        if (c->tasks[i]->node != n) {
-            continue;
-        }
-        set_state(c, c->tasks[i], AT_TASK_LOST, -1, why);
+    for (at_cluster_task *t = n->tasks.first; t; t = t->link[AT_LINK_NODE].next) {
+        set_state(c, t, AT_TASK_LOST, -1, why);
     }
     node_changed(c, n);
 }
@@ -863,15 +1149,11 @@ at_block_info at_cluster_show_block(const at_stored_block *b) {
  *              has not seen, or a document
  */
 int at_cluster_manager(const at_cluster *c, const char *id, at_manager_info *info) {
-    int some = at_cluster_document(c, id) != NULL;
-    *info    = (at_manager_info){ .id = id };
+    int             some = at_cluster_document(c, id) != NULL;
+    const at_owner *o    = at_map_get(c->owners, id, "");
+    *info                = (at_manager_info){ .id = id };
 
-    for (size_t i = 0; i < c->ntasks; i++) {
-        const at_cluster_task *t = c->tasks[i];
-        if (strcmp(t->spec.owner, id) != 0) {
-            continue;
-        }
-
+    for (const at_cluster_task *t = o ? o->tasks.first : NULL; t; t = t->link[AT_LINK_OWNER].next) {
         /* A task that has ended counts only while its end is unseen, and uses
          * nothing any more. */
         some |= t->unseen;
@@ -883,6 +1165,7 @@ int at_cluster_manager(const at_cluster *c, const char *id, at_manager_info *inf
         info->used.cpu_milli += t->spec.task.resources.cpu_milli;
         info->used.memory += t->spec.task.resources.memory;
     }
+
     return some;
 }
 
@@ -918,16 +1201,16 @@ size_t at_cluster_remove_manager(at_cluster *c, const char *id) {
     at_fence_set_removed(c->fence, AT_ROLE_MANAGER, id, 1);
     remove_documents(c, id);
 
-    /* From the end, as some go. */
-    for (size_t i = c->ntasks; i-- > 0;) {
-        at_cluster_task *t = c->tasks[i];
-        if (strcmp(t->spec.owner, id) != 0) {
-            continue;
-        }
+    /* From the end, as some go; and only the one in hand does. */
+    const at_owner  *o    = at_map_get(c->owners, id, "");
+    at_cluster_task *prev = NULL;
+    for (at_cluster_task *t = o ? o->tasks.last : NULL; t; t = prev) {
+        prev = t->link[AT_LINK_OWNER].prev;
 
         /* A task whose end its node has confirmed is forgotten; one that has
          * not ended is to be stopped. */
         t->unseen = 0;
+        classify(c, t);
         if (t->ended) {
             forget(c, t);
         } else if (!at_task_final(t->state)) {
@@ -936,6 +1219,7 @@ size_t at_cluster_remove_manager(at_cluster *c, const char *id) {
             n++;
         }
     }
+
     return n;
 }
 
@@ -968,17 +1252,15 @@ static int compare_ports(const void *a, const void *b) {
 
 /**
  * Lists the ports of a node that tasks have.
- * @param c    the cluster
  * @param n    the node
  * @param out  set to the ports, in order; to be freed
  * @return     how many
  */
-size_t at_cluster_taken_ports(const at_cluster *c, const at_node *n, at_taken_port **out) {
+size_t at_cluster_taken_ports(const at_node *n, at_taken_port **out) {
     size_t count = 0;
     *out         = NULL;
-    for (size_t i = 0; i < c->ntasks; i++) {
-        const at_cluster_task *t = c->tasks[i];
-        if (t->node != n || at_task_final(t->state)) {
+    for (const at_cluster_task *t = n->tasks.first; t; t = t->link[AT_LINK_NODE].next) {
+        if (at_task_final(t->state)) {
             continue;
         }
 
@@ -997,12 +1279,11 @@ size_t at_cluster_taken_ports(const at_cluster *c, const at_node *n, at_taken_po
 
 /**
  * Checks whether a node has the ports free that a task needs.
- * @param c  the cluster
  * @param n  the node
  * @param t  the task
  * @return   nonzero if it has
  */
-static int has_ports(const at_cluster *c, const at_node *n, const at_task *t) {
+static int has_ports(const at_node *n, const at_task *t) {
     for (uint32_t i = 0; i < t->nports; i++) {
         /* The task may not ask for the same port twice. */
         const at_port *p = &t->ports[i];
@@ -1013,9 +1294,8 @@ static int has_ports(const at_cluster *c, const at_node *n, const at_task *t) {
         }
 
         /* No task on the node that has not ended may have it. */
-        for (size_t k = 0; k < c->ntasks; k++) {
-            const at_cluster_task *o = c->tasks[k];
-            if (o->node != n || at_task_final(o->state)) {
+        for (const at_cluster_task *o = n->tasks.first; o; o = o->link[AT_LINK_NODE].next) {
+            if (at_task_final(o->state)) {
                 continue;
             }
             for (uint32_t q = 0; q < o->spec.task.nports; q++) {
@@ -1048,49 +1328,6 @@ static int has_volumes(const at_node *n, const at_task *t) {
 }
 
 /**
- * Adds a claimed task, and takes its resources from its node.
- * @param c      the cluster
- * @param n      the node
- * @param start  the task, which is copied
- * @return       the task
- */
-at_cluster_task *at_cluster_add_task(at_cluster *c, at_node *n, const at_task_start *start) {
-    /* Encoding and decoding it makes a copy that lives in the task's arena. */
-    at_cluster_task *t = at_xcalloc(1, sizeof *t);
-    at_buf           b = { 0 };
-    if (at_encode_task_start(&b, start) != AT_OK || at_decode_task_start(&t->arena, b.data, b.len, &t->spec) != AT_OK) {
-        at_die("cannot copy a claimed task");
-    }
-    at_buf_free(&b);
-
-    t->node  = n;
-    t->state = AT_TASK_CLAIMED;
-    n->used_cpu += t->spec.task.resources.cpu_milli;
-    n->used_memory += t->spec.task.resources.memory;
-
-    if (c->ntasks == c->tasks_cap) {
-        c->tasks_cap = c->tasks_cap ? c->tasks_cap * 2 : 64;
-        c->tasks     = at_xrealloc(c->tasks, c->tasks_cap * sizeof *c->tasks);
-    }
-    c->tasks[c->ntasks++] = t;
-    return t;
-}
-
-/**
- * Sets the state of a task that has just been added, as it was saved.
- * @param t        the task
- * @param state    the state
- * @param message  the reason, or ""
- */
-void at_cluster_load_state(at_cluster_task *t, uint8_t state, const char *message) {
-    t->state = state;
-    snprintf(t->message, sizeof t->message, "%s", message);
-    if (at_task_final(state)) {
-        release(t);
-    }
-}
-
-/**
  * Adds one task of a claim to the cluster.
  * @param c      the cluster
  * @param owner  the manager that owns the task
@@ -1117,15 +1354,16 @@ static int place(at_cluster *c, const char *owner, uint64_t epoch, uint64_t seq,
     if (!fits(n, &p->task)) {
         return AT_CLAIM_NO_FIT;
     }
-    if (!has_ports(c, n, &p->task)) {
+    if (!has_ports(n, &p->task)) {
         return AT_CLAIM_PORT_TAKEN;
     }
 
     at_task_start    start = { owner, p->task };
-    at_cluster_task *t     = at_cluster_add_task(c, n, &start);
+    at_cluster_task *t     = add_task(c, n, &start);
     t->epoch               = epoch;
     t->seq                 = seq;
     t->unseen              = keep;
+    classify(c, t);
     return AT_CLAIM_ACCEPTED;
 }
 
@@ -1137,9 +1375,9 @@ static int place(at_cluster *c, const char *owner, uint64_t epoch, uint64_t seq,
  * @return       nonzero if it holds
  */
 static int holds(const at_cluster *c, const char *owner, const at_condition *k) {
-    for (size_t i = 0; i < c->ntasks; i++) {
-        const at_cluster_task *t = c->tasks[i];
-        if (!at_task_final(t->state) && strcmp(t->spec.owner, owner) == 0 && strcmp(t->node->id, k->node) == 0 && strcmp(t->spec.task.group, k->group) == 0) {
+    const at_node *n = at_cluster_node(c, k->node);
+    for (const at_cluster_task *t = n ? n->tasks.first : NULL; t; t = t->link[AT_LINK_NODE].next) {
+        if (!at_task_final(t->state) && strcmp(t->spec.owner, owner) == 0 && strcmp(t->spec.task.group, k->group) == 0) {
             return 0;
         }
     }
@@ -1172,12 +1410,8 @@ static int already_accepted(const at_cluster *c, const char *owner, uint64_t epo
  * @return       nonzero if it does
  */
 static int leaves_too_many(const at_cluster *c, const char *owner) {
-    size_t n = 0;
-    for (size_t i = 0; i < c->ntasks; i++) {
-        const at_cluster_task *t = c->tasks[i];
-        n += t->unseen && at_task_final(t->state) && strcmp(t->spec.owner, owner) == 0;
-    }
-    return n >= AT_KEEP_UNSEEN;
+    const at_owner *o = at_map_get(c->owners, owner, "");
+    return o && o->unseen >= AT_KEEP_UNSEEN;
 }
 
 /**
@@ -1221,6 +1455,7 @@ static int decide(at_cluster *c, const char *owner, uint64_t epoch, const at_cla
 static void undo_claim(at_cluster *c, size_t first) {
     while (c->ntasks > first) {
         at_cluster_task *t = c->tasks[--c->ntasks];
+        unfile_task(c, t);
         release(t);
         task_free(t);
     }

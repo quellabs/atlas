@@ -309,13 +309,22 @@ static void test_fence(void) {
     CHECK(at_fence_admit(f, AT_ROLE_WORKER, "n", 4, &e) == AT_OK && e == 4);
     CHECK(at_fence_admit(f, AT_ROLE_WORKER, "n", 5, &e) == AT_OK && e == 5);
     CHECK(at_fence_admit(f, AT_ROLE_WORKER, "n", 4, &e) == AT_ERR_FENCED);
-    /* Survives growing. */
-    for (int i = 0; i < 100; i++) {
+    /* Survives growing: each is still found, and they are listed in the
+     * order in which they came. */
+    for (int i = 0; i < 1000; i++) {
         char id[16];
         snprintf(id, sizeof id, "node-%d", i);
         CHECK(at_fence_admit(f, AT_ROLE_WORKER, id, 0, &e) == AT_OK && e == 1);
     }
-    CHECK(at_fence_current(f, AT_ROLE_MANAGER, "web", 2));
+    for (int i = 0; i < 1000; i++) {
+        char        id[16];
+        int         role;
+        const char *listed;
+        snprintf(id, sizeof id, "node-%d", i);
+        CHECK(at_fence_current(f, AT_ROLE_WORKER, id, 1) && !at_fence_current(f, AT_ROLE_MANAGER, id, 1));
+        CHECK(at_fence_get(f, (size_t)i + 3, &role, &listed, &e) && role == AT_ROLE_WORKER && !strcmp(listed, id));
+    }
+    CHECK(at_fence_current(f, AT_ROLE_MANAGER, "web", 2) && at_fence_current(f, AT_ROLE_WORKER, "n", 5));
     at_fence_free(f);
 }
 

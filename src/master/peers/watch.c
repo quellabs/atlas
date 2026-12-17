@@ -14,7 +14,7 @@
 static int encode_node(at_buf *b, const at_node *n) {
     const at_cluster *c = at_master_cluster();
     at_taken_port    *ports;
-    size_t            count = at_cluster_taken_ports(c, n, &ports);
+    size_t            count = at_cluster_taken_ports(n, &ports);
     at_node_info      m     = { 0 };
 
     /* What it is, and what it has used of what it has. */
