@@ -144,9 +144,10 @@ exit_was() { eval "[ \"\${xcode_$1:-}\" = $2 ]"; } # name, exit status
 docker rm -f $(containers -a) >/dev/null 2>&1
 docker rmi $image >/dev/null 2>&1
 # Set up as docs/setup.md says, before any master runs.
-admin init $cluster --admin me >/dev/null
-cp -r me-$cluster admin
+admin init $cluster >/dev/null
 check "atlas cluster needs no master yet" within 0 "$cluster is now the current cluster" admin cluster $cluster --master $masters
+check "atlas admin --create makes the first identity yours" within 0 "It is yours" admin admin --create me
+cp -r me-$cluster admin
 check "atlas cluster lists the clusters" within 0 "^\* $cluster +$masters" admin cluster
 admin master --create-config m1 --new-cluster >/dev/null
 check "a master's folder says where it is" grep -q "\"address\": \"$masters\"" m1/config.json
@@ -159,13 +160,18 @@ admin worker --create-config e2e-1 >/dev/null
 admin worker --create-config e2e-2 >/dev/null
 check "the others know where the masters are" grep -q "$masters" e2e-1/config.json
 admin supervisor --create-config services >/dev/null
-check "atlas init replaces nothing" within 0 "me-$cluster is here already" admin init $cluster --admin me
-check "and makes what is missing" [ "$(admin init $cluster --admin bob | grep -c '^Made')" = 1 ]
+check "atlas admin --create replaces nothing" within 0 "me-$cluster is here already" admin admin --create me
+check "and makes another to give away" within 0 "Give it to bob" admin admin --create bob
+check "and keeps the CA it has" within 0 "remembers the cluster $cluster" admin init $cluster
 cp -r ca-$cluster ca-third
-check "and refuses the CA of another cluster" within 0 "not the CA of the cluster third" admin init third --admin me
-admin init other --admin me >/dev/null
-cp -r me-other stranger
+check "but refuses the CA of another cluster" within 0 "not the CA of the cluster third" admin init third
+admin init other >/dev/null
 check "another cluster does not become the current one" within 0 "^\* $cluster" admin cluster
+# A person of the other cluster, which never runs: its CA makes them.
+admin cluster other --master 127.0.0.1:1 >/dev/null
+admin admin --create me >/dev/null
+admin cluster $cluster >/dev/null
+cp -r me-other stranger
 
 start_master; start_worker 1; start_worker 2
 
@@ -981,7 +987,7 @@ restart_master $old
 check "which returns" within 15 "^m$old .* up +yes" atlas masters
 
 # A certificate is blocked: that of a person, while they are connected.
-admin init $cluster --admin eve >/dev/null
+admin admin --create eve >/dev/null
 cp -r eve-$cluster eve
 (as eve execute --docker-image=$image --command="sleep 600") >"$dir/eve.log" 2>&1 &
 eve=$!

@@ -17,6 +17,23 @@ static const char       *given_addr, *given_name; /* --master, and the name */
 static int               given_leave;             /* --leave */
 
 /**
+ * Says which certificate the commands use in the cluster that was named. One
+ * that this computer has the CA of can make it.
+ * @param path  the file with the settings
+ */
+static void say_certificate(const char *path) {
+    char *own = at_settings_identity(known->name);
+    if (own) {
+        printf("They use your certificate in %s.\n", own);
+    } else if (known->ca) {
+        printf("You have no certificate for it yet. Make yours with its CA: atlas admin --create YOUR-NAME\n");
+    } else {
+        printf("There is no certificate of yours for it, in %s: that works only on this machine.\n", path);
+    }
+    free(own);
+}
+
+/**
  * Remembers where to find the masters of a cluster, with the certificates to
  * use, and makes it the current cluster. Nothing is sent: the commands that
  * need the cluster connect to it, and check it then.
@@ -41,14 +58,11 @@ static int remember_where(void) {
         at_die("cannot write %s", path);
     }
 
-    /* Say what the commands will use from now on. */
-    char *own = at_settings_identity(known->name);
     printf("%s is now the current cluster. Commands look for its masters at %s first.\n", known->name, given_addr);
-    printf(own ? "They use your certificate in %s.\n" : "There is no certificate of yours for it, in %s: that works only on this machine.\n", own ? own : path);
+    say_certificate(path);
     for (size_t i = 0; i < settings.nlogins; i++) {
         printf("The next atlas deploy logs the cluster in to %s.\n", settings.logins[i].registry);
     }
-    free(own);
     free(path);
     return 0;
 }
@@ -80,7 +94,7 @@ static int forget_instance(const char *cluster) {
  */
 static void list_known(void) {
     if (!settings.nclusters) {
-        printf("This computer knows no cluster. To make one: atlas init NAME --admin YOUR-NAME\n");
+        printf("This computer knows no cluster. To make one: atlas init NAME\n");
     }
 
     for (size_t i = 0; i < settings.nclusters; i++) {

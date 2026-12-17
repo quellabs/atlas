@@ -8,19 +8,19 @@ machines, masters and managers there are.
 
 | What | Made with | Where it stays |
 |---|---|---|
-| The CA of the cluster | `atlas init prod --admin alice` | The folder `ca-prod`, on the admin's own computer. Never copied to a server |
-| An admin | The same command | The folder `alice-prod`, on that admin's computer |
+| The CA of the cluster | `atlas init prod` | The folder `ca-prod`, on the admin's own computer. Never copied to a server |
+| An admin | `atlas admin --create alice` | The folder `alice-prod`, on that admin's computer |
 | A part | `atlas master --create-config m1`, and so on | A folder that is copied to the server where it runs |
 
 The CA signs every identity. Its key is needed to make identities, to [recover](recovery.md), and to
 [upgrade](upgrade.md), and for nothing else: no part needs it to connect.
 
-`atlas init prod --admin alice` makes what is missing, and never replaces anything. The first time, that is the
-CA of the cluster `prod` and the identity of the admin `alice`. Later, on the computer that has the CA,
-`atlas init prod --admin bob` makes only an identity for another admin, to give to them. `atlas init` remembers
-where both are, under the name of the cluster: the commands that need them find them by the
-[current cluster](#several-clusters). `atlas cert` has only what concerns identities in a running cluster: `block`, `unblock` and
-`blocked`.
+`atlas init prod` makes the CA of the cluster `prod`, unless it is there, and remembers where it is,
+under the name of the cluster: the commands that need it find it by the
+[current cluster](#several-clusters). `atlas admin --create alice` makes the identity of the admin `alice`
+with the CA of the current cluster, and never replaces one. The first one in a cluster is yours: the
+commands on this computer use it. Others are for other admins, to give to them. `atlas cert` has only
+what concerns identities in a running cluster: `block`, `unblock` and `blocked`.
 
 The name of the cluster is in the CA's certificate, so every identity that the CA makes is of that
 cluster, without saying it again.
@@ -38,8 +38,9 @@ read the whole state; but with that key they could already command the workers.
 On the admin's computer:
 
 ```
-atlas init prod --admin alice
+atlas init prod
 atlas cluster prod --master 10.0.0.1:7400
+atlas admin --create alice
 atlas master --create-config m1 --new-cluster
 atlas master --create-config m2
 atlas worker --create-config node-1
@@ -308,14 +309,16 @@ cluster, and every command works on that one: `atlas nodes`, `atlas deploy`, and
 the CA of one cluster and the masters of another.
 
 ```
-atlas init prod --admin alice
-atlas init staging --admin alice
+atlas init prod
+atlas init staging
 
 atlas cluster prod --master 10.0.0.1:7400    # remember where prod is, and make it current
+atlas admin --create alice                   # your identity in prod
 atlas worker --create-config node-1          # of prod
 atlas nodes                                  # of prod
 
 atlas cluster staging --master 10.1.0.1:7400 # current: staging
+atlas admin --create alice                   # your identity in staging
 atlas worker --create-config node-1          # of staging
 atlas cluster prod                           # back to prod, known already
 atlas cluster                                # which clusters there are, and which is current
