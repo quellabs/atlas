@@ -55,9 +55,12 @@ machine it runs on, a resource like CPU and memory, which the master gives to on
 [asks the masters](docs/lookup.md) where another service runs, and gets the addresses and ports of
 its healthy copies.
 
-**Keeping running.** Three masters agree through Raft, so one may fail. A spare supervisor takes over
-from the first. If most masters are lost for good, the cluster can be [recovered](docs/recovery.md)
-from the workers, which know what runs.
+**Keeping running.** Three masters agree through Raft, so one may fail. Each part needs only one
+master's address to start: it asks that master where all masters are, and keeps the list. Workers,
+the `atlas` command, the supervisor and other managers find the leader through it, also while the
+master they were given is down or has been removed. A spare supervisor takes over from the first. If
+most masters are lost for good, the cluster can be [recovered](docs/recovery.md) from the workers,
+which know what runs.
 
 **Security.** Every connection is mutual TLS, with certificates from the cluster's own CA. A lost
 certificate can be blocked. See [security.md](docs/security.md).
