@@ -43,6 +43,7 @@ typedef struct at_http_conn {
     int             writing;   /* the answer is on its way */
     int             streaming; /* the answer is a stream, which has begun */
     int             keep;      /* stay connected */
+    int             old;       /* the request is in a version of HTTP before 1.1, which has no chunks */
     char            in[BUFFER];
 } conn;
 
@@ -214,6 +215,8 @@ static const char *status_name(int status) {
 
     case 500:
         return "Internal Server Error";
+    case 505:
+        return "HTTP Version Not Supported";
 
     default:
         return "Service Unavailable";
@@ -292,6 +295,16 @@ void at_http_stream(at_http_request *r, const char *type) {
     c->keep      = 0;
     uv_timer_stop(&c->timer);
     send_bytes(c, (uint8_t *)head, (size_t)n, 0);
+}
+
+/**
+ * Tells whether a request may be answered with a stream: only one in HTTP/1.1
+ * or later can, as a stream is sent in chunks.
+ * @param r  the request
+ * @return   nonzero if it may
+ */
+int at_http_can_stream(const at_http_request *r) {
+    return !r->conn->old;
 }
 
 /**
@@ -503,6 +516,10 @@ static int on_end(llhttp_t *p) {
     c->complete = 1;
     c->keep     = llhttp_should_keep_alive(p);
     c->r.method = llhttp_method_name(llhttp_get_method(p));
+
+    /* A stream is sent in chunks, which only HTTP/1.1 has (RFC 9112, 6.1). */
+    int major = llhttp_get_http_major(p), minor = llhttp_get_http_minor(p);
+    c->old = major < 1 || (major == 1 && minor < 1);
     return 0;
 }
 

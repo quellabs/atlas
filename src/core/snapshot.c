@@ -182,33 +182,9 @@ static int load_node(at_cluster *c, const uint8_t *data, size_t len) {
 static int load_task(at_cluster *c, const uint8_t *data, size_t len) {
     at_arena      arena = { 0 };
     at_saved_task m;
-    at_node      *n = NULL;
-    if (at_decode_saved_task(&arena, data, len, &m) == AT_OK) {
-        n = at_cluster_node(c, m.node);
-    }
-    if (!n || at_cluster_find_task(c, m.start.owner, m.start.task.id)) {
-        at_arena_free(&arena);
-        return 0;
-    }
-
-    at_cluster_task *t = at_cluster_add_task(c, n, &m.start);
-    t->exit_code       = m.exit_code;
-    t->epoch           = m.epoch;
-    t->seq             = m.seq;
-    t->ended           = m.ended;
-    t->stop            = m.stop;
-    t->health          = m.health;
-    t->unseen          = m.unseen;
-
-    /* Whether it was taken over in a recovery, and with whose proof. */
-    t->by_made    = m.by_made;
-    t->taken_over = m.taken_over;
-    snprintf(t->by, sizeof t->by, "%s", m.by);
-
-    /* A task that has ended gives its resources back. */
-    at_cluster_load_state(t, m.state, m.message);
+    int           ok = at_decode_saved_task(&arena, data, len, &m) == AT_OK && at_cluster_load_task(c, &m);
     at_arena_free(&arena);
-    return 1;
+    return ok;
 }
 
 /**

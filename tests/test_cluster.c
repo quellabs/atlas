@@ -1,6 +1,7 @@
 #include "check.h"
 #include "core/cluster.h"
 #include "core/lookup.h"
+#include "core/util.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -9,6 +10,15 @@
 
 static at_cluster *c;
 static int         node_events, task_events;
+
+/* The indexes agree with the nodes and tasks. */
+static void verify(const at_cluster *of) {
+    const char *e = at_cluster_verify(of);
+    if (e) {
+        fprintf(stderr, "indexes: %s\n", e);
+    }
+    CHECK(!e);
+}
 
 static void on_node(const at_node *n, void *ctx) {
     (void)n;
@@ -29,6 +39,7 @@ static void up(const char *id, at_task_status *tasks, uint32_t n) {
     at_resources   total = { 4000, 8 * GB };
     at_node_report r     = { "linux", "amd64", total, tasks, n, volumes, nvolumes, "10.0.0.7" };
     at_cluster_node_up(c, id, &r);
+    verify(c);
 }
 
 static void setup(void) {
@@ -59,6 +70,7 @@ static at_claim_result claim_as(const char *owner, uint64_t epoch, uint64_t seq,
     at_claim_result r;
     at_cluster_claim(c, owner, epoch, &m, keep, &r);
     CHECK(r.seq == seq && r.message);
+    verify(c);
     return r;
 }
 
@@ -76,6 +88,7 @@ static void status(const char *node, const char *id, uint8_t state) {
         AT_HEALTH_UNCHECKED
     };
     at_cluster_task_status(c, node, &s);
+    verify(c);
 }
 
 static int state(const char *id) {
@@ -206,7 +219,7 @@ static void test_freeing_ports(void) {
 /* How many ports of a node are taken. They are in order, TCP first. */
 static size_t taken(const char *node) {
     at_taken_port *ports;
-    size_t         n = at_cluster_taken_ports(c, at_cluster_node(c, node), &ports);
+    size_t         n = at_cluster_taken_ports(at_cluster_node(c, node), &ports);
     CHECK(n == 0 || ports[0].port == 80);
     CHECK(n < 2 || (ports[0].protocol == AT_TCP && ports[1].port == 80 && ports[1].protocol == AT_UDP));
     free(ports);
@@ -350,6 +363,7 @@ static void health(const char *id, uint8_t task_state, uint8_t h) {
         h
     };
     at_cluster_task_status(c, "n1", &s);
+    verify(c);
 }
 
 static void test_health(void) {
@@ -422,6 +436,7 @@ static void block(const char *id, int blocked, uint64_t until) {
 
 static void copy_to(int kind, const char *id, uint64_t num, const uint8_t *data, size_t len, void *ctx) {
     CHECK(at_cluster_load(ctx, kind, id, num, data, len));
+    verify(ctx);
 }
 
 static void test_adopting(void) {
@@ -586,6 +601,7 @@ static void test_forgetting(void) {
 static void seen(uint64_t epoch, const char *id) {
     at_task_ref ref = { "web", id };
     at_cluster_task_seen(c, epoch, &ref);
+    verify(c);
 }
 
 static void test_blocks(void) {
@@ -767,6 +783,7 @@ static void reload(snapshot *before, snapshot *after) {
         const part *q = &before->parts[i];
         CHECK(at_cluster_load(c, q->kind, q->id, q->num, q->data, q->len));
     }
+    verify(c);
     at_cluster_save(c, on_part, after);
     CHECK(before->n == after->n && memcmp(before, after, sizeof *before) == 0);
 }
@@ -961,6 +978,305 @@ static void test_lookup_two_managers(void) {
     CHECK(found("g", "", AT_LOOKUP_FOUND) == 1);
 }
 
+/* ---- the order of what is told ---- */
+
+static char told[16][8]; /* the tasks that were told of, in order */
+static int  ntold;
+
+static void on_told(const at_cluster_task *t, void *ctx) {
+    (void)ctx;
+    CHECK(ntold < 16);
+    snprintf(told[ntold++], sizeof told[0], "%s", t->spec.task.id);
+}
+
+/* Tasks are told of in the order in which they were claimed, as the cluster's
+ * array has them, whatever was forgotten in between; a node's tasks that are
+ * gone, the last first. */
+static void test_order(void) {
+    setup();
+    at_cluster_events e = { on_node, on_told, NULL };
+    c->events           = e;
+    const char *ids[]   = { "a", "b", "x", "c", "d" };
+    for (int i = 0; i < 5; i++) {
+        CHECK(claim1((uint64_t)i + 1, i == 2 ? "n2" : "n1", ids[i], 1, 1) == AT_CLAIM_ACCEPTED);
+        status(i == 2 ? "n2" : "n1", ids[i], AT_TASK_RUNNING);
+    }
+    status("n1", "b", AT_TASK_EXITED); /* told of, and not again */
+    CHECK(claim1(6, "n1", "e", 1, 1) == AT_CLAIM_ACCEPTED);
+    status("n1", "e", AT_TASK_RUNNING);
+
+    ntold = 0;
+    at_cluster_node_down(c, "n1");
+    at_cluster_node_lost(c, "n1");
+    CHECK(ntold == 4 && !strcmp(told[0], "a") && !strcmp(told[1], "c") && !strcmp(told[2], "d") && !strcmp(told[3], "e"));
+    verify(c);
+
+    /* The container disappeared: those that are gone go the other way round. */
+    ntold = 0;
+    up("n2", NULL, 0);
+    CHECK(ntold == 1 && !strcmp(told[0], "x"));
+    for (int i = 0; i < 3; i++) {
+        char id[8];
+        snprintf(id, sizeof id, "y%d", i);
+        CHECK(claim1(10 + (uint64_t)i, "n2", id, 1, 1) == AT_CLAIM_ACCEPTED);
+        status("n2", id, AT_TASK_RUNNING);
+    }
+    ntold = 0;
+    up("n2", NULL, 0);
+    CHECK(ntold == 3 && !strcmp(told[0], "y2") && !strcmp(told[1], "y1") && !strcmp(told[2], "y0"));
+    c->events.task_changed = on_task;
+}
+
+/* ---- the indexes, under changes in any order ---- */
+
+static uint64_t          random_state;
+static const char *const rnodes[] = { "r0", "r1", "r2", "r3", "r4" };
+static const char *const owners[] = { "web", "batch", AT_ADMIN_OWNER };
+static uint64_t          epochs[3], next_id, next_seq;
+
+/* A number below n, from xorshift64, so that a run can be repeated. */
+static uint32_t rnd(uint32_t n) {
+    random_state ^= random_state << 13;
+    random_state ^= random_state >> 7;
+    random_state ^= random_state << 17;
+    return (uint32_t)(random_state % n);
+}
+
+static int owner_of(const char *owner) {
+    for (int i = 0; i < 3; i++) {
+        if (!strcmp(owners[i], owner)) {
+            return i;
+        }
+    }
+    CHECK(0);
+    return 0;
+}
+
+static void random_claim(void) {
+    int          o = (int)rnd(3);
+    uint32_t     n = 1 + rnd(3);
+    char         ids[3][24], group[8];
+    at_port      ports[3];
+    at_placement p[3];
+    snprintf(group, sizeof group, "g%u", rnd(100));
+    for (uint32_t i = 0; i < n; i++) {
+        snprintf(ids[i], sizeof ids[i], "t%llu", (unsigned long long)next_id++);
+        p[i]            = place(rnodes[rnd(5)], ids[i], 1, 1);
+        p[i].task.group = group;
+        if (rnd(4) == 0) {
+            ports[i]         = (at_port){ 80, 8000 + (uint16_t)rnd(3), AT_TCP, 0 };
+            p[i].task.ports  = &ports[i];
+            p[i].task.nports = 1;
+        }
+    }
+
+    /* Sometimes an ID that is in use, or a condition. */
+    if (rnd(10) == 0 && c->ntasks) {
+        p[0].task.id = c->tasks[rnd((uint32_t)c->ntasks)]->spec.task.id;
+    }
+    at_condition    k = { AT_IF_GROUP_ABSENT, rnodes[rnd(5)], group };
+    at_claim        m = { next_seq++, p, &k, n, rnd(4) == 0 };
+    at_claim_result r;
+    at_cluster_claim(c, owners[o], epochs[o], &m, o != 2 && rnd(4) == 0, &r);
+}
+
+/* What a task's node, or another, says of it. */
+static void random_status(void) {
+    static const uint8_t states[] = { AT_TASK_STARTING, AT_TASK_RUNNING, AT_TASK_RUNNING, AT_TASK_EXITED, AT_TASK_FAILED, AT_TASK_LOST };
+    if (!c->ntasks) {
+        return;
+    }
+    const at_cluster_task *t = c->tasks[rnd((uint32_t)c->ntasks)];
+    char                   owner[AT_ID_MAX + 1], id[AT_ID_MAX + 1], node[AT_ID_MAX + 1];
+    snprintf(owner, sizeof owner, "%s", t->spec.owner);
+    snprintf(id, sizeof id, "%s", t->spec.task.id);
+    snprintf(node, sizeof node, "%s", rnd(8) ? t->node->id : rnodes[rnd(5)]);
+    at_task_status s = {
+        { owner, id },
+        states[rnd(6)],
+        0,
+        "",
+        (uint8_t)rnd(3)
+    };
+    at_cluster_task_status(c, node, &s);
+}
+
+/* A manager stops a task, or says that it has seen its end. */
+static void random_stop_or_seen(void) {
+    if (!c->ntasks) {
+        return;
+    }
+    const at_cluster_task *t = c->tasks[rnd((uint32_t)c->ntasks)];
+    char                   owner[AT_ID_MAX + 1], id[AT_ID_MAX + 1];
+    snprintf(owner, sizeof owner, "%s", t->spec.owner);
+    snprintf(id, sizeof id, "%s", t->spec.task.id);
+    at_task_ref ref = { owner, id };
+    if (rnd(3) == 0) {
+        at_cluster_task_stop(c, epochs[owner_of(owner)], &ref);
+        return;
+    }
+    at_cluster_task_seen(c, epochs[owner_of(owner)], &ref);
+}
+
+/* A node reports some of its tasks, running or ended; the rest are gone. */
+static void random_up(const char *node) {
+    at_task_status *s                          = at_xcalloc(c->ntasks + 1, sizeof *s);
+    char            (*names)[2][AT_ID_MAX + 1] = at_xcalloc(c->ntasks + 1, sizeof *names);
+    uint32_t        k                          = 0;
+    for (size_t i = 0; i < c->ntasks; i++) {
+        const at_cluster_task *t = c->tasks[i];
+        if (strcmp(t->node->id, node) != 0 || rnd(3) == 0) {
+            continue;
+        }
+        snprintf(names[k][0], sizeof names[k][0], "%s", t->spec.owner);
+        snprintf(names[k][1], sizeof names[k][1], "%s", t->spec.task.id);
+        s[k] = (at_task_status){
+            { names[k][0], names[k][1] },
+            rnd(4) ? AT_TASK_RUNNING : AT_TASK_EXITED,
+            0,
+            "",
+            AT_HEALTH_UNCHECKED
+        };
+        k++;
+    }
+    at_node_report r = {
+        "linux", "amd64", { 1000000, 1024 * GB },
+          s, k, NULL, 0, "10.0.0.9"
+    };
+    at_cluster_node_up(c, node, &r);
+    free(s);
+    free(names);
+}
+
+static void random_node(void) {
+    const char *id = rnodes[rnd(5)];
+    switch (rnd(6)) {
+    case 0:
+        at_cluster_node_down(c, id);
+        break;
+    case 1:
+        at_cluster_node_lost(c, id);
+        break;
+    case 2:
+        at_cluster_remove_node(c, id);
+        break;
+    default:
+        random_up(id);
+    }
+}
+
+/* A manager is removed, or another instance of it takes over. */
+static void random_manager(void) {
+    int o = (int)rnd(2);
+    if (rnd(2)) {
+        at_cluster_remove_manager(c, owners[o]);
+    }
+    CHECK(at_fence_admit(c->fence, AT_ROLE_MANAGER, owners[o], 0, &epochs[o]) == AT_OK);
+}
+
+/* The cluster is recovered, and nodes that have not joined yet have tasks
+ * that are taken over. */
+static void random_recover(uint32_t generation) {
+    at_recovery r[2] = {
+        { "prod", 1, 2, 1, { 0 }, 0, NULL, 0 },
+        { "prod", 2, 3, 2, { 0 }, 0, NULL, 0 }
+    };
+    at_chain chain = { r, generation };
+    at_buf   b     = { 0 };
+    CHECK(at_encode_chain(&b, &chain) == AT_OK && at_cluster_recover(c, b.data, b.len));
+    at_buf_free(&b);
+    for (int i = 0; i < 8; i++) {
+        char id[24];
+        snprintf(id, sizeof id, "a%llu", (unsigned long long)next_id++);
+        at_placement p = place(rnodes[rnd(5)], id, 1, 1);
+        at_adopt     a = {
+            { owners[rnd(3)], p.task },
+            "m1",
+            7
+        };
+        at_cluster_adopt(c, p.node, &a);
+    }
+    c->recovering = 0;
+}
+
+static void add_part(int kind, const char *id, uint64_t num, const uint8_t *data, size_t len, void *ctx) {
+    uint64_t head[3] = { (uint64_t)kind, num, len };
+    at_buf_add(ctx, head, sizeof head);
+    at_buf_add(ctx, id, strlen(id) + 1);
+    if (len) {
+        at_buf_add(ctx, data, len);
+    }
+}
+
+/* A copy loaded from what was saved has the same indexes, and saves the same. */
+static void check_reload(void) {
+    at_cluster_events e    = { on_node, on_task, NULL };
+    at_cluster       *copy = at_cluster_create(&e);
+    at_buf            a = { 0 }, b = { 0 };
+    at_cluster_save(c, copy_to, copy);
+    at_cluster_save(c, add_part, &a);
+    at_cluster_save(copy, add_part, &b);
+    CHECK(a.len == b.len && memcmp(a.data, b.data, a.len) == 0);
+    at_buf_free(&a);
+    at_buf_free(&b);
+    at_cluster_free(copy);
+}
+
+/* Runs changes of every kind, checking the indexes after each, and saves
+ * what it ends with.
+ * @return  the most tasks that might be forgotten at once */
+static size_t run_random(uint64_t seed, int steps, at_buf *out) {
+    size_t most = 0;
+    setup();
+    random_state = seed;
+    next_id      = 0;
+    next_seq     = 1;
+    epochs[0]    = 1;
+    CHECK(at_fence_admit(c->fence, AT_ROLE_MANAGER, "batch", 0, &epochs[1]) == AT_OK);
+    epochs[2] = 0;
+    for (int i = 0; i < 5; i++) {
+        random_up(rnodes[i]);
+    }
+
+    for (int step = 1; step <= steps; step++) {
+        uint32_t r = rnd(100);
+        if (step == steps / 3 || step == 2 * steps / 3) {
+            random_recover(step == steps / 3 ? 1 : 2);
+        } else if (r < 35) {
+            random_claim();
+        } else if (r < 65) {
+            random_status();
+        } else if (r < 80) {
+            random_stop_or_seen();
+        } else if (r < 98) {
+            random_node();
+        } else {
+            random_manager();
+        }
+        verify(c);
+        CHECK(c->forgettable_all.n <= AT_KEEP_ENDED);
+        most = c->forgettable_all.n > most ? c->forgettable_all.n : most;
+        if (step % 500 == 0) {
+            check_reload();
+        }
+    }
+    at_cluster_save(c, add_part, out);
+    return most;
+}
+
+/* The same changes in the same order give the same state; and a long run
+ * reaches the limit of all ended tasks that are kept. */
+static void test_random(void) {
+    at_buf a = { 0 }, b = { 0 };
+    run_random(0x9e3779b97f4a7c15ull, 3000, &a);
+    run_random(0x9e3779b97f4a7c15ull, 3000, &b);
+    CHECK(a.len == b.len && memcmp(a.data, b.data, a.len) == 0);
+    at_buf_free(&a);
+    at_buf_free(&b);
+    CHECK(run_random(42, 14000, &a) == AT_KEEP_ENDED);
+    at_buf_free(&a);
+}
+
 int main(void) {
     test_resources();
     test_all_or_nothing();
@@ -987,6 +1303,8 @@ int main(void) {
     test_lookup();
     test_lookup_ports();
     test_lookup_two_managers();
+    test_order();
+    test_random();
     at_cluster_free(c);
     puts("test_cluster ok");
     return 0;

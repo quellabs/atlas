@@ -126,25 +126,33 @@ static void add_owner(at_lookup *l, const char *owner) {
  * @param out      set to what was found; to be freed
  */
 void at_lookup_find(const at_cluster *c, const char *name, const char *manager, at_lookup *out) {
+    const at_task_list *group = at_cluster_named(c, name);
     memset(out, 0, sizeof *out);
-    for (size_t i = 0; i < c->ntasks; i++) {
-        if (!asked_for(c->tasks[i], name, manager)) {
+    if (!group) {
+        out->result = AT_LOOKUP_UNKNOWN;
+        return;
+    }
+
+    for (const at_cluster_task *t = group->first; t; t = t->link[AT_LINK_NAMED].next) {
+        if (!asked_for(t, name, manager)) {
             continue;
         }
-        add_owner(out, c->tasks[i]->spec.owner);
+        add_owner(out, t->spec.owner);
     }
+
+    /* A name is only clear if one manager has it. */
     if (out->nowners != 1) {
         out->result = out->nowners ? AT_LOOKUP_AMBIGUOUS : AT_LOOKUP_UNKNOWN;
         return;
     }
 
     /* Of that manager's group, the copies that can be reached. */
-    out->copies = at_xcalloc(c->ntasks + 1, sizeof *out->copies);
-    for (size_t i = 0; i < c->ntasks; i++) {
-        const at_cluster_task *t = c->tasks[i];
-        if (asked_for(t, name, out->owners[0]) && reachable(t)) {
-            out->copies[out->ncopies++] = t;
+    out->copies = at_xcalloc(group->n + 1, sizeof *out->copies);
+    for (const at_cluster_task *t = group->first; t; t = t->link[AT_LINK_NAMED].next) {
+        if (!asked_for(t, name, out->owners[0]) || !reachable(t)) {
+            continue;
         }
+        out->copies[out->ncopies++] = t;
     }
     out->result = AT_LOOKUP_FOUND;
 }

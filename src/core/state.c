@@ -1,5 +1,8 @@
 #include "atlas/state.h"
+#include "core/map.h"
 
+#include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -48,6 +51,7 @@ typedef struct {
 struct at_fence {
     fence_entry *entries;
     size_t       len, cap;
+    at_map      *places; /* the place of each entry in entries, plus one, by role and ID */
 };
 
 /**
@@ -55,7 +59,16 @@ struct at_fence {
  * @return  the fence, or NULL if out of memory
  */
 at_fence *at_fence_create(void) {
-    return calloc(1, sizeof(at_fence));
+    at_fence *f = calloc(1, sizeof(at_fence));
+    if (!f) {
+        return NULL;
+    }
+    f->places = at_map_create();
+    if (!f->places) {
+        free(f);
+        return NULL;
+    }
+    return f;
 }
 
 /**
@@ -67,7 +80,17 @@ void at_fence_free(at_fence *f) {
         return;
     }
     free(f->entries);
+    at_map_free(f->places, NULL);
     free(f);
+}
+
+/**
+ * Writes a role as the first part of a key in the fence's map.
+ * @param role  the at_role
+ * @param key   set to it
+ */
+static void role_key(int role, char key[12]) {
+    snprintf(key, 12, "%d", role);
 }
 
 /**
@@ -78,12 +101,10 @@ void at_fence_free(at_fence *f) {
  * @return      its entry, or NULL
  */
 static fence_entry *find(const at_fence *f, int role, const char *id) {
-    for (size_t i = 0; i < f->len; i++) {
-        if (f->entries[i].role == role && strcmp(f->entries[i].id, id) == 0) {
-            return &f->entries[i];
-        }
-    }
-    return NULL;
+    char key[12];
+    role_key(role, key);
+    uintptr_t place = (uintptr_t)at_map_get(f->places, key, id);
+    return place ? &f->entries[place - 1] : NULL;
 }
 
 /**
@@ -102,6 +123,13 @@ static fence_entry *add(at_fence *f, int role, const char *id) {
         }
         f->entries = entries;
         f->cap     = cap;
+    }
+
+    /* It can be found before it is filled in: nothing looks in between. */
+    char key[12];
+    role_key(role, key);
+    if (!at_map_put(f->places, key, id, (void *)(uintptr_t)(f->len + 1))) {
+        return NULL;
     }
 
     fence_entry *e = &f->entries[f->len++];

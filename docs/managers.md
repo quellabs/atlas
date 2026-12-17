@@ -2,7 +2,8 @@
 
 A manager is a program that decides what runs on the cluster, and where. It can be written in any
 language: it talks to a master's API, JSON over HTTPS. Nothing else is needed, no library either. A
-complete example, which runs jobs until all are done, is [examples/batch.py](../examples/batch.py).
+complete example, which runs jobs until all are done, is [examples/batch.py](../examples/batch.py);
+[examples/batch.php](../examples/batch.php) is the same in PHP.
 
 The API follows the scheduler API of Apache Mesos: one long request on which the master tells
 everything (the *stream*), and short requests that ask for something (*calls*). Atlas differs where it
@@ -117,6 +118,7 @@ in once the other is gone.
 | `409` | `fenced` | Its `epoch` is out of date: a newer instance has taken over. This is final |
 | `410` | `removed` | This master was removed from the cluster. Give the manager another master's address (the supervisor: and restart it); until then it may try again, in case a master is at this address again |
 | `503` | `no_leader`, `stopping` | Try again later |
+| `505` | `http_version` | The request is in HTTP/1.0. The stream is sent in chunks, which need HTTP/1.1; calls may be in HTTP/1.0 |
 
 A refusal is `{"error": {"code": "...", "message": "...", "where": "..."}}`; `where` only when there
 is one.

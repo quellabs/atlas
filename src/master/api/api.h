@@ -19,6 +19,7 @@
 int  at_api_start(const char *addr);
 void at_api_stop(void);
 void at_api_error(at_http_request *r, int status, const char *code, const char *message, const char *where);
+int  at_api_refuse_old_http(at_http_request *r);
 
 int  at_api_accept(at_link *l, uint64_t epoch);
 void at_api_reject(at_link *l, int code, const char *where, const char *message);

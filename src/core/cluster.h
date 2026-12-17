@@ -7,6 +7,7 @@
 #define ATLAS_CLUSTER_H
 
 #include "atlas/state.h"
+#include "core/map.h"
 
 /* Tasks that have ended are kept for people to look at: the last ones of each
  * group, and the last ones of all. But one whose node has not confirmed the end
@@ -16,6 +17,34 @@
 #define AT_KEEP_PER_GROUP 20
 #define AT_KEEP_ENDED     1000
 #define AT_KEEP_UNSEEN    1000
+
+/* Indexes: so that a node, a task, or the tasks of a node, a manager or a group
+ * are found without looking through all of them. They follow from the nodes
+ * and tasks, and are never saved; loading a cluster files every task again.
+ * Every list keeps its tasks in the order of the cluster's array of tasks,
+ * except the two of tasks that may be forgotten, whose order does not count.
+ * at_cluster_verify checks them. */
+enum at_task_link {
+    AT_LINK_NODE,            /* the tasks of a node */
+    AT_LINK_OWNER,           /* the tasks of a manager */
+    AT_LINK_NAMED,           /* the tasks of a group, whoever owns them */
+    AT_LINK_FORGETTABLE,     /* the tasks of one manager's group that may be forgotten */
+    AT_LINK_FORGETTABLE_ALL, /* all tasks that may be forgotten */
+    AT_LINKS
+};
+
+typedef struct at_cluster_task at_cluster_task;
+
+typedef struct {
+    at_cluster_task *first, *last;
+    size_t           n;
+} at_task_list;
+
+/* What the indexes know of a manager that has tasks. */
+typedef struct {
+    at_task_list tasks;
+    size_t       unseen; /* of those, that have ended and that it has not seen */
+} at_owner;
 
 typedef struct {
     char         id[AT_ID_MAX + 1];
@@ -29,9 +58,10 @@ typedef struct {
     int          joined;                    /* it has been up since the cluster was last recovered */
     char         trusted_by[AT_ID_MAX + 1]; /* the admin who trusts it while it is unverified; or "" */
     uint64_t     down_since;                /* the master's own clock; not part of the state */
+    at_task_list tasks;                     /* an index: its tasks */
 } at_node;
 
-typedef struct {
+struct at_cluster_task {
     at_arena      arena;
     at_task_start spec; /* owner and task, owned by the arena */
     at_node      *node;
@@ -46,7 +76,17 @@ typedef struct {
     char          by[AT_ID_MAX + 1]; /* taken over with the proof of this master; or "" */
     uint64_t      by_made;           /* when that master's certificate was made */
     int           taken_over;        /* a recovery took it over from a worker */
-} at_cluster_task;
+
+    /* Where the indexes have it. */
+    struct {
+        at_cluster_task *prev, *next;
+    } link[AT_LINKS];
+
+    at_owner     *owner;
+    at_task_list *named;
+    at_task_list *forgettable;  /* while it may be forgotten: its group's list of those; else NULL */
+    int           filed_unseen; /* it is counted in its owner's unseen */
+};
 
 typedef struct {
     char     name[AT_ID_MAX + 1];
@@ -91,14 +131,23 @@ typedef struct {
     int               recovering; /* claims are refused until it is done */
     at_buf            history;    /* the blocks that the last recovery started from, an encoded at_block_set */
     at_cluster_events events;
+
+    /* The indexes. */
+    at_map      *node_ids;    /* at_node, by ID */
+    at_map      *task_ids;    /* at_cluster_task, by owner and ID */
+    at_map      *owners;      /* at_owner, by ID */
+    at_map      *named;       /* at_task_list, by group */
+    at_map      *forgettable; /* at_task_list, by owner and group */
+    at_task_list forgettable_all;
 } at_cluster;
 
 at_cluster *at_cluster_create(const at_cluster_events *events);
 void        at_cluster_free(at_cluster *c);
 
-at_node         *at_cluster_node(const at_cluster *c, const char *id);
-at_cluster_task *at_cluster_find_task(const at_cluster *c, const char *owner, const char *id);
-size_t           at_cluster_taken_ports(const at_cluster *c, const at_node *n, at_taken_port **out);
+at_node            *at_cluster_node(const at_cluster *c, const char *id);
+at_cluster_task    *at_cluster_find_task(const at_cluster *c, const char *owner, const char *id);
+const at_task_list *at_cluster_named(const at_cluster *c, const char *group);
+size_t              at_cluster_taken_ports(const at_node *n, at_taken_port **out);
 
 int  at_cluster_recover(at_cluster *c, const uint8_t *chain, size_t len);
 void at_cluster_adopt(at_cluster *c, const char *id, const at_adopt *m);
@@ -160,10 +209,13 @@ void at_cluster_save(const at_cluster *c, at_save_cb save, void *ctx);
 int  at_cluster_load(at_cluster *c, int kind, const char *id, uint64_t num, const uint8_t *data, size_t len);
 
 /* Only for snapshot.c. */
-at_node         *at_cluster_add_node(at_cluster *c, const char *id, const char *os, const char *arch);
-at_cluster_task *at_cluster_add_task(at_cluster *c, at_node *n, const at_task_start *start);
-void             at_cluster_set_volumes(at_node *n, const char *const *volumes, uint32_t nvolumes);
-void             at_cluster_load_state(at_cluster_task *t, uint8_t state, const char *message);
-int              at_cluster_set_chain(at_cluster *c, const uint8_t *chain, size_t len);
+at_node *at_cluster_add_node(at_cluster *c, const char *id, const char *os, const char *arch);
+int      at_cluster_load_task(at_cluster *c, const at_saved_task *m);
+void     at_cluster_set_volumes(at_node *n, const char *const *volumes, uint32_t nvolumes);
+int      at_cluster_set_chain(at_cluster *c, const uint8_t *chain, size_t len);
+
+/* ---- checking the indexes (verify.c) ---- */
+
+const char *at_cluster_verify(const at_cluster *c);
 
 #endif
