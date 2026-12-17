@@ -531,7 +531,9 @@ check "removing a service stops it" absent 15 T-web containers
 # container itself; this master listens on every address, so the script goes to
 # this machine's address on the network instead. Not Docker's gateway: Docker
 # Desktop runs containers in a machine of its own. It writes what goes wrong too.
-reach=$(ip -4 route get 1.1.1.1 | awk '{ for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1) }')
+# Python, which this script needs anyway, finds it on every system: connecting
+# a UDP socket sends nothing, but picks the address that the route would use.
+reach=$($python -c "import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(('1.1.1.1', 53)); print(s.getsockname()[0])" | tr -d '\r')
 cat >"$dir/data/lookup.py" <<'END'
 import json, os, socket, ssl, sys, time, traceback
 folder, output, loopback = sys.argv[1:4] # loopback: where 127.0.0.1 is reached from here
@@ -1107,7 +1109,7 @@ check "a leader can be removed" within 5 "m$old removed" atlas remove master m$o
 check "another takes its place" within 15 "^m[^$old] .* leader" atlas masters
 check "and it is not in the list" [ -z "$(atlas masters | grep "^m$old ")" ]
 check "the workers say where the new one is" within 15 "^$(api_of $(leader))$" master_file
-$python "$dir/data/lookup.py" "$dir/e2e-1/lookup" fresh.txt 127.0.0.1 /api/v1/masters
+$python data/lookup.py e2e-1/lookup fresh.txt 127.0.0.1 /api/v1/masters # relative: a Windows Python cannot read /tmp/...
 check "a program that starts now finds the masters from it" within 0 "^200 .*$(api_of $(leader))" cat fresh.txt
 check "without the one that was removed" absent 0 "$removed_api" cat fresh.txt
 check "a leader that was removed knows it" within 5 "this master was removed from the cluster" cat "$(log_of $old)"
