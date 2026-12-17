@@ -202,7 +202,7 @@ static const char *example(const job *j) {
 static void read_args(job *j, const char *part, int argc, char **argv) {
     memset(j, 0, sizeof *j);
     j->part = part;
-    snprintf(j->help, sizeof j->help, "atlas %s --help", at_part_command(part));
+    snprintf(j->help, sizeof j->help, "atlas %s --help", part);
 
     /* Options, and the name. */
     for (int i = 1; i < argc; i++) {
@@ -216,7 +216,7 @@ static void read_args(job *j, const char *part, int argc, char **argv) {
     }
 
     if (!j->name || !at_id_valid(j->name)) {
-        at_misuse(j->help, "it needs a name, of small letters, digits, dots and dashes, such as: atlas %s --create-config %s", at_part_command(part), example(j));
+        at_misuse(j->help, "it needs a name, of small letters, digits, dots and dashes, such as: atlas %s --create-config %s", part, example(j));
     }
     int taken = strcmp(j->name, "supervisor") == 0 || strcmp(j->name, "master") == 0 || strcmp(j->name, "worker") == 0;
     if (is(j, "manager") && taken) {
@@ -405,15 +405,14 @@ static void write_settings(const job *j) {
  * @param j  the job
  */
 static void write_unit(const job *j) {
-    char        name[AT_ID_MAX + 32], text[2048];
-    const char *command = at_part_command(j->part);
+    char name[AT_ID_MAX + 32], text[2048];
     if (is(j, "manager")) {
         return;
     }
 
     /* systemd should never give up: a master may be away for long. */
     snprintf(name, sizeof name, "atlas-%s.service", j->part);
-    snprintf(text, sizeof text, UNIT_FILE, command, j->part, j->part, name, j->part, command, j->part);
+    snprintf(text, sizeof text, UNIT_FILE, j->part, j->part, j->part, name, j->part, j->part, j->part);
     write_file(j, name, text, AT_PUBLIC);
 }
 
@@ -438,7 +437,7 @@ static void explain(const job *j) {
         return;
     }
     printf("Copy it to %s, with the atlas program, and start it there:\n", j->host ? j->host : "the server");
-    printf("  atlas %s %s\n", at_part_command(j->part), j->name);
+    printf("  atlas %s %s\n", j->part, j->name);
 
     /* What else to know, which depends on the part. */
     if (is(j, "master") && !j->new_cluster) {

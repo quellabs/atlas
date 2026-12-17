@@ -97,15 +97,15 @@ static void print_usage(FILE *out) {
 
     fprintf(out, "\n"
                  "These keep running, on servers:\n"
-                 "  master FOLDER              keeps the state of the cluster\n"
-                 "  worker FOLDER              runs containers\n"
-                 "  manager supervisor FOLDER  keeps the services running\n");
+                 "  master FOLDER      keeps the state of the cluster\n"
+                 "  worker FOLDER      runs containers\n"
+                 "  supervisor FOLDER  keeps the services running\n");
 
     fprintf(out, "The FOLDER has its settings. These make one of the current cluster, to copy to the\n"
                  "server:\n"
                  "  master --create-config NAME [--new-cluster] [--address ADDR]\n"
                  "  worker --create-config NAME\n"
-                 "  manager supervisor --create-config services\n"
+                 "  supervisor --create-config services\n"
                  "  manager --create-config NAME   a manager of your own, which starts itself; see\n"
                  "                                 atlas manager --help\n");
 
@@ -159,7 +159,7 @@ static int parse_options(int argc, char **argv) {
 static const at_command *parse_command(int argc, char **argv) {
     typedef const at_command *parser(int argc, char **argv);
     static parser *const      parsers[]  = { at_look_parse, at_execute_parse, at_stop_parse, at_deploy_parse, at_tail_parse, at_certs_parse, at_membership_parse, at_upgrade_parse };
-    static const char *const  commands[] = { "nodes", "tasks", "masters", "managers", "remove", "cert", "services", "status", "logs", "execute", "stop", "deploy", "connect", "upgrade", "master", "worker", "manager", "dev" };
+    static const char *const  commands[] = { "nodes", "tasks", "masters", "managers", "remove", "cert", "services", "status", "logs", "execute", "stop", "deploy", "connect", "upgrade", "master", "worker", "supervisor", "manager", "dev" };
     for (size_t i = 0; i < sizeof parsers / sizeof *parsers; i++) {
         const at_command *cmd = parsers[i](argc, argv);
         if (cmd) {

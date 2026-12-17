@@ -1,6 +1,6 @@
 # Services
 
-`atlas manager supervisor` runs the supervisor for services. It is told what should run, as JSON, and keeps
+`atlas supervisor` runs the supervisor for services. It is told what should run, as JSON, and keeps
 it that way.
 
 ```jsonc
@@ -58,7 +58,7 @@ The two checks are separate. A file that only leaves out services needs `--prune
 undoes changes made on the page needs `--replace`, and one that does both, such as a file without a
 service that was added on the page, needs both. What `atlas deploy` prints says which.
 
-For trying things out, `atlas manager supervisor --services FILE` reads a file of its own instead, and looks every
+For trying things out, `atlas supervisor --services FILE` reads a file of its own instead, and looks every
 second whether it has changed. What was deployed then does not count.
 
 ## A spare supervisor
@@ -67,13 +67,13 @@ While the supervisor is away, everything keeps running, but nothing is replaced.
 on two machines:
 
 ```
-atlas manager supervisor services
+atlas supervisor services
 ```
 
-This is the folder from `atlas manager supervisor --create-config services`, whose settings say
-`"standby": true`. They have the same ID, and the same certificate. One does the work; the other waits until that
-one is no longer connected, and takes over. The first, when it returns, becomes the spare one.
-They may also trade places when another master starts to lead. Nothing that runs notices.
+This is the folder from `atlas supervisor --create-config services`, whose settings say
+`"standby": true`. They have the same ID, and the same certificate. One does the work; the other
+waits until that one is no longer connected, and takes over. The first, when it returns, becomes the
+spare one. They may also trade places when another master starts to lead. Nothing that runs notices.
 
 Without `--standby`, a new instance takes over at once and the older one stops.
 

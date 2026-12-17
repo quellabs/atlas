@@ -27,7 +27,7 @@ On a single server, this is everything:
 ```
 atlas master --new-cluster
 atlas worker --volume app-data=/srv/app/storage
-atlas manager supervisor
+atlas supervisor
 ```
 
 Each keeps running, so use three terminals, or let Linux
@@ -86,7 +86,7 @@ usually on different machines:
 |---|---|---|
 | `atlas master` | Knows the state of the cluster and decides on claims | 1, or 3 so that one may fail |
 | `atlas worker` | Starts and stops containers on its machine | One per machine |
-| `atlas manager supervisor` | Keeps your services running | 1, or 2 so that one may fail |
+| `atlas supervisor` | Keeps your services running | 1, or 2 so that one may fail |
 | A [manager of your own](#your-own-managers) | Decides what runs, for other work | As many as you like, or none |
 
 All other commands, such as `atlas execute`, do something and are done. You can use them from anywhere.
@@ -243,14 +243,14 @@ other options; in the file they are written without the dashes.
 ### 4. The supervisor
 
 ```
-atlas manager supervisor --create-config services
+atlas supervisor --create-config services
 ```
 
 Copy the folder to two servers, and start it on both. One works, the other takes over if it
 disappears:
 
 ```
-atlas manager supervisor services
+atlas supervisor services
 ```
 
 ### 5. After a restart of the server
@@ -503,7 +503,7 @@ where `atlas init` made that.
 | Docker does not answer | The worker changes nothing and keeps trying |
 | The leading master | Another takes over within seconds, if most masters are left |
 | Most masters | Nothing can be started or replaced, but all that runs keeps running |
-| `atlas manager supervisor` | What runs keeps running; a spare one takes over |
+| `atlas supervisor` | What runs keeps running; a spare one takes over |
 | A manager of your own | What it started keeps running; when it returns it hears what became of it |
 
 Two things to know:

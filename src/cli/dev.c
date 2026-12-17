@@ -114,7 +114,7 @@ static void start_parts(int argc, char **argv) {
     }
 
     char  *master[]     = { exe, "master", "--new-cluster", NULL };
-    char  *supervisor[] = { exe, "manager", "supervisor", NULL };
+    char  *supervisor[] = { exe, "supervisor", NULL };
     char **worker       = at_xcalloc((size_t)argc + 2, sizeof *worker);
     worker[0]           = exe;
     worker[1]           = "worker";

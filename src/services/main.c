@@ -1,4 +1,4 @@
-/* atlas manager supervisor: keeps services running. It is told what should run, by a
+/* atlas supervisor: keeps services running. It is told what should run, by a
  * file or through the cluster, compares that with what does run, and starts and stops tasks to match. */
 #include "atlas/state.h"
 #include "cli/programs.h"
@@ -639,7 +639,7 @@ static void on_signal(uv_signal_t *s, int sig) {
 
 /* ---- starting up ---- */
 
-#define HELP "atlas manager supervisor --help"
+#define HELP "atlas supervisor --help"
 
 static const char *const options[] = { "--master", "--tls", "--id", "--services", NULL };
 
@@ -647,8 +647,8 @@ static const char *const options[] = { "--master", "--tls", "--id", "--services"
  * Explains the options and exits.
  */
 static void usage(void) {
-    printf("usage: atlas manager supervisor [FOLDER] [options]\n"
-           "       atlas manager supervisor --create-config services [--master ADDR]\n"
+    printf("usage: atlas supervisor [FOLDER] [options]\n"
+           "       atlas supervisor --create-config services [--master ADDR]\n"
            "The first starts a supervisor, with the settings in FOLDER: it keeps the services running\n"
            "that were deployed with atlas deploy. The second makes such a folder, to copy to a server.\n"
            "\n");

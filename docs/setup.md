@@ -43,7 +43,7 @@ atlas connect 10.0.0.1:7400 prod
 atlas master --create-config m1 --new-cluster
 atlas master --create-config m2
 atlas worker --create-config node-1
-atlas manager supervisor --create-config services
+atlas supervisor --create-config services
 ```
 
 `atlas connect` remembers where the masters of `prod` are, and makes it the current cluster: every
@@ -58,7 +58,7 @@ its server, and start it there, in any order:
 atlas master m1
 atlas master m2
 atlas worker node-1
-atlas manager supervisor services
+atlas supervisor services
 ```
 
 `m1` starts the cluster; the others keep trying until it is there.
@@ -215,7 +215,7 @@ The supervisor takes that address as `--master ADDR`, or as `"master"` in its fo
 address only when one is given:
 
 ```
-atlas manager supervisor --create-config services --master 10.0.0.1:7401
+atlas supervisor --create-config services --master 10.0.0.1:7401
 ```
 
 A folder for a manager of your own gets it the same way, with `atlas manager --create-config batch
