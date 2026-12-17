@@ -7,7 +7,8 @@
  * use. */
 #include "cli/commands/admin.h"
 #include "cli/commands/certs.h"
-#include "cli/commands/connect.h"
+#include "cli/commands/cluster.h"
+#include "cli/current.h"
 #include "cli/commands/deploy.h"
 #include "cli/commands/init.h"
 #include "cli/commands/look.h"
@@ -36,16 +37,16 @@ static void print_usage(FILE *out) {
 
     fprintf(out, "\n"
                  "Clusters, on your own computer:\n"
-                 "  init NAME YOU              make the CA of the cluster NAME, and your identity in it;\n"
+                 "  init NAME --admin YOU      make the CA of the cluster NAME, and your identity in it;\n"
                  "                             again with another YOU, an identity for another admin\n"
-                 "  connect ADDR NAME [--tls DIR]\n"
+                 "  cluster NAME --master ADDR [--tls DIR]\n"
                  "                             the masters of NAME are at ADDR: make it the current\n"
                  "                             cluster, which all commands work on. DIR has your\n"
                  "                             certificate, if atlas init made it elsewhere\n");
 
-    fprintf(out, "  connect NAME               make another cluster that you know the current one\n"
-                 "  connect NAME --leave       forget which instance of NAME it is, after a new start\n"
-                 "  connect                    which clusters you know, and which is current\n");
+    fprintf(out, "  cluster NAME               make another cluster that you know the current one\n"
+                 "  cluster NAME --leave       forget which instance of NAME it is, after a new start\n"
+                 "  cluster                    which clusters you know, and which is current\n");
 
     fprintf(out, "\n"
                  "Services, which keep running:\n"
@@ -89,10 +90,13 @@ static void print_usage(FILE *out) {
 
     fprintf(out, "  upgrade FILE               replace Atlas on all servers by the program FILE, one\n"
                  "                             server at a time, signed with the cluster's CA\n"
-                 "  upgrade                    which Atlas every server has\n"
-                 "  recover ADDR [--yes]       the masters are lost: make the one at ADDR lead the\n"
+                 "  upgrade                    which Atlas every server has\n");
+
+    fprintf(out, "  recover --master ADDR [--yes]\n"
+                 "                             the masters are lost: make the one at ADDR lead the\n"
                  "                             cluster again, with the CA's key; see docs/recovery.md\n"
-                 "  recover [ADDR] --done      the recovery is done: accept claims again\n"
+                 "  recover [--master ADDR] --done\n"
+                 "                             the recovery is done: accept claims again\n"
                  "  version                    which Atlas this is\n");
 
     fprintf(out, "\n"
@@ -134,9 +138,9 @@ static int parse_options(int argc, char **argv) {
         if (i + 1 == argc) {
             at_bad_option(AT_HELP, options, argv[i], NULL);
         } else if (strcmp(argv[i], "--master") == 0) {
-            at_connect_add_masters(argv[i + 1]);
+            at_current_add_masters(argv[i + 1]);
         } else if (strcmp(argv[i], "--tls") == 0) {
-            at_connect_set_tls(argv[i + 1]);
+            at_current_set_tls(argv[i + 1]);
         } else {
             at_bad_option(AT_HELP, options, argv[i], argv[i + 1]);
         }
@@ -159,7 +163,7 @@ static int parse_options(int argc, char **argv) {
 static const at_command *parse_command(int argc, char **argv) {
     typedef const at_command *parser(int argc, char **argv);
     static parser *const      parsers[]  = { at_look_parse, at_execute_parse, at_stop_parse, at_deploy_parse, at_tail_parse, at_certs_parse, at_membership_parse, at_upgrade_parse };
-    static const char *const  commands[] = { "nodes", "tasks", "masters", "managers", "remove", "cert", "services", "status", "logs", "execute", "stop", "deploy", "connect", "upgrade", "master", "worker", "supervisor", "manager", "dev" };
+    static const char *const  commands[] = { "nodes", "tasks", "masters", "managers", "remove", "cert", "services", "status", "logs", "execute", "stop", "deploy", "cluster", "upgrade", "master", "worker", "supervisor", "manager", "dev" };
     for (size_t i = 0; i < sizeof parsers / sizeof *parsers; i++) {
         const at_command *cmd = parsers[i](argc, argv);
         if (cmd) {
@@ -190,9 +194,9 @@ static int run_own(int argc, char **argv) {
         return at_init_command(argc, argv);
     }
     if (strcmp(argv[0], "recover") == 0) {
-        at_connect_choose();
-        masters = at_connect_masters(&n);
-        return at_recover_command(argc, argv, masters, n, at_connect_tls_dir());
+        at_current_choose();
+        masters = at_current_masters(&n);
+        return at_recover_command(argc, argv, masters, n, at_current_tls_dir());
     }
 
     if (strcmp(argv[0], "version") == 0) {
@@ -222,19 +226,19 @@ int main(int argc, char **argv) {
         return own;
     }
 
-    /* The other commands: connect only changes the settings on this computer,
+    /* The other commands: cluster only changes the settings on this computer,
      * the rest talk to the masters. */
     if (i + 1 < argc && strcmp(argv[i + 1], "--help") == 0) {
         print_usage(stdout);
         exit(0);
     }
-    if (strcmp(argv[i], "connect") == 0) {
-        return at_connect_command(argc - i - 1, argv + i);
+    if (strcmp(argv[i], "cluster") == 0) {
+        return at_cluster_command(argc - i - 1, argv + i);
     }
 
     const at_command *cmd = parse_command(argc - i - 1, argv + i);
-    at_connect_choose();
+    at_current_choose();
     int status = at_admin_run(cmd);
-    at_connect_free();
+    at_current_free();
     return status;
 }

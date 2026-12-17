@@ -70,7 +70,7 @@ static void usage(void) {
     printf("usage: atlas master [FOLDER] [options]\n"
            "       atlas master --create-config NAME [--new-cluster] [--address ADDR] [--api ADDR] [--api-advertise ADDR]\n"
            "The first starts a master, with the settings in FOLDER. The second makes such a folder\n"
-           "of the current cluster (see atlas connect), to copy to a server.\n"
+           "of the current cluster (see atlas cluster), to copy to a server.\n"
            "\n");
 
     printf("  --new-cluster       start a new cluster, if there is no journal yet; without this\n"

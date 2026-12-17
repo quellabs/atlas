@@ -115,7 +115,7 @@ state, or sends it again.
 
 ## Operating
 
-The first master starts a cluster. On your own computer, after `atlas connect 10.0.0.1:7400 prod`:
+The first master starts a cluster. On your own computer, after `atlas cluster prod --master 10.0.0.1:7400`:
 
 ```
 atlas master --create-config m1 --new-cluster

@@ -1,7 +1,7 @@
 #include "cli/commands/deploy.h"
 
 #include "atlas/state.h"
-#include "cli/commands/connect.h"
+#include "cli/current.h"
 #include "cli/progress.h"
 #include "core/util.h"
 #include "services/edit.h"
@@ -132,7 +132,7 @@ static void deploy_over(const at_frame *f) {
  * in the settings, one by one.
  */
 static void start_deploy(void) {
-    const at_settings *settings = at_connect_settings();
+    const at_settings *settings = at_current_settings();
     if (logins_done == settings->nlogins) {
         at_admin_send_name(AT_MSG_DOCUMENT_GET, document.name); /* to compare: see deploy_over */
         return;
@@ -153,7 +153,7 @@ static void got_login(const at_frame *f) {
     at_arena         arena = { 0 };
     at_master_result r     = at_admin_result(f, &arena);
     if (!r.ok) {
-        fprintf(stderr, "cannot log in to %s: %s\n", at_connect_settings()->logins[logins_done].registry, r.message);
+        fprintf(stderr, "cannot log in to %s: %s\n", at_current_settings()->logins[logins_done].registry, r.message);
         fprintf(stderr, "Nothing has been deployed. The logins are in .atlas/config.json, in your home directory.\n");
         at_admin_finish(1);
         at_arena_free(&arena);

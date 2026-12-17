@@ -1,7 +1,7 @@
 #include "cli/commands/certs.h"
 
 #include "atlas/tls.h"
-#include "cli/commands/connect.h"
+#include "cli/current.h"
 #include "core/util.h"
 #include "net/block.h"
 
@@ -22,7 +22,7 @@ static int      show_all; /* also what was done before */
  */
 static void sign_block(const at_cert *cert, uint8_t signature[AT_MAX_SIGNATURE]) {
     const at_net *net     = at_admin_net();
-    const char   *tls_dir = at_connect_tls_dir();
+    const char   *tls_dir = at_current_tls_dir();
     at_signer     who;
     uint64_t      now = (uint64_t)time(NULL);
     block.cluster     = at_net_cluster(net);
@@ -48,7 +48,7 @@ static void sign_block(const at_cert *cert, uint8_t signature[AT_MAX_SIGNATURE])
  */
 static void send_block(at_client *c) {
     static uint8_t signature[AT_MAX_SIGNATURE];
-    const char    *tls_dir = at_connect_tls_dir();
+    const char    *tls_dir = at_current_tls_dir();
     at_buf         b = { 0 }, own = { 0 };
     if (!at_net_tls(at_admin_net()) || !at_cert_read(tls_dir, &own)) {
         at_die("blocking takes your certificate and key, and %s has none", tls_dir ? tls_dir : "this command");

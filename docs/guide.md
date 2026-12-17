@@ -167,8 +167,8 @@ masters, on port 7400; workers need no open port for Atlas.
 Do this once, on your own computer:
 
 ```
-atlas init prod alice
-atlas connect 10.0.0.1:7400 prod
+atlas init prod --admin alice
+atlas cluster prod --master 10.0.0.1:7400
 ```
 
 The first makes the cluster `prod`: the folder `ca-prod`, with the key that makes all other
@@ -180,7 +180,7 @@ sends nothing, so no master needs to run yet: the commands that need the cluster
 Atlas remembers this in `.atlas`, in your home directory, with a copy of your certificate, so that
 moving `alice-prod` breaks nothing. Each command that reaches a master of the cluster learns from it
 where all of its masters are. For more than one cluster, see [setup.md](setup.md#several-clusters):
-`atlas connect staging` switches to another. Scripts can use `--master` and `--tls`, or
+`atlas cluster staging` switches to another. Scripts can use `--master` and `--tls`, or
 `ATLAS_MASTER` and `ATLAS_TLS`, instead. Naming a master there means that nothing in the file
 counts.
 
@@ -193,7 +193,7 @@ atlas master --create-config m1 --new-cluster
 ```
 
 This starts nothing. It makes the folder `m1`, with everything the server needs, for the address that
-`atlas connect` was given:
+`atlas cluster` was given:
 
 | File | |
 |---|---|
@@ -224,7 +224,7 @@ For every machine that is to run containers:
 atlas worker --create-config node-1
 ```
 
-It knows where the masters are from `atlas connect`. Copy the folder `node-1` to the server, with
+It knows where the masters are from `atlas cluster`. Copy the folder `node-1` to the server, with
 the program, and start it there:
 
 ```

@@ -122,10 +122,10 @@ exit_was() { eval "[ \"\${xcode_$1:-}\" = $2 ]"; } # name, exit status
 docker rm -f $(containers -a) >/dev/null 2>&1
 docker rmi $image >/dev/null 2>&1
 # Set up as docs/setup.md says, before any master runs.
-admin init $cluster me >/dev/null
+admin init $cluster --admin me >/dev/null
 cp -r me-$cluster admin
-check "atlas connect needs no master yet" within 0 "$cluster is now the current cluster" admin connect $ATLAS_MASTER $cluster
-check "atlas connect lists the clusters" within 0 "^\* $cluster +$ATLAS_MASTER" admin connect
+check "atlas cluster needs no master yet" within 0 "$cluster is now the current cluster" admin cluster $cluster --master $ATLAS_MASTER
+check "atlas cluster lists the clusters" within 0 "^\* $cluster +$ATLAS_MASTER" admin cluster
 admin master --create-config m1 --new-cluster >/dev/null
 check "a master's folder says where it is" grep -q "\"address\": \"$ATLAS_MASTER\"" m1/config.json
 check "and that it starts the cluster" grep -q '"new_cluster": true' m1/config.json
@@ -137,13 +137,13 @@ admin worker --create-config e2e-1 >/dev/null
 admin worker --create-config e2e-2 >/dev/null
 check "the others know where the masters are" grep -q "$ATLAS_MASTER" e2e-1/config.json
 admin supervisor --create-config services >/dev/null
-check "atlas init replaces nothing" within 0 "me-$cluster is here already" admin init $cluster me
-check "and makes what is missing" [ "$(admin init $cluster bob | grep -c '^Made')" = 1 ]
+check "atlas init replaces nothing" within 0 "me-$cluster is here already" admin init $cluster --admin me
+check "and makes what is missing" [ "$(admin init $cluster --admin bob | grep -c '^Made')" = 1 ]
 cp -r ca-$cluster ca-third
-check "and refuses the CA of another cluster" within 0 "not the CA of the cluster third" admin init third me
-admin init other me >/dev/null
+check "and refuses the CA of another cluster" within 0 "not the CA of the cluster third" admin init third --admin me
+admin init other --admin me >/dev/null
 cp -r me-other stranger
-check "another cluster does not become the current one" within 0 "^\* $cluster" admin connect
+check "another cluster does not become the current one" within 0 "^\* $cluster" admin cluster
 
 start_master; start_worker 1; start_worker 2
 
@@ -709,17 +709,17 @@ check "so does one that led" within 15 "^m$old .* 127.0.0.1:1772$old +(up|leader
 check "a master that does not lead knows who does" within 1 "e2e-1 +up" atlas --master $third nodes
 check "a certificate of a worker does not make a master" [ -z "$(atlas masters | grep e2e)" ]
 
-check "an address needs the name of its cluster" within 0 "Say its name" person connect $first
-check "certificates of another cluster are refused" within 0 "no certificates of the cluster $cluster" person connect $first $cluster --tls "$host/stranger"
-check "atlas connect sends nothing" within 0 "is now the current cluster" person connect $first $cluster --tls "$host/e2e-1"
+check "an address needs the name of its cluster" within 0 "Say its name" person cluster --master $first
+check "certificates of another cluster are refused" within 0 "no certificates of the cluster $cluster" person cluster $cluster --master $first --tls "$host/stranger"
+check "atlas cluster sends nothing" within 0 "is now the current cluster" person cluster $cluster --master $first --tls "$host/e2e-1"
 check "a wrong certificate shows at the first command" within 12 "refused" person nodes
-check "it is kept for its cluster" within 0 "is now the current cluster" person connect $first $cluster --tls "$host/admin"
+check "it is kept for its cluster" within 0 "is now the current cluster" person cluster $cluster --master $first --tls "$host/admin"
 check "the right one replaces it" [ -f "$dir/home/.atlas/clusters/$cluster/key.pem" ]
 check "nothing else is needed then" within 1 "e2e-1 +up" person nodes
 check "a command learns where all masters are" [ "$(grep -c 127.0.0.1: "$dir/home/.atlas/clusters/$cluster/cluster.json")" = 3 ]
 check "and keeps where to start" [ "$(grep -c 127.0.0.1: "$dir/home/.atlas/config.json")" = 1 ]
 check "without the CA no folders are made" within 1 "does not have the CA of the cluster $cluster" person worker --create-config new
-check "a cluster that is not known cannot be made current" within 0 "does not know the cluster staging" person connect staging
+check "a cluster that is not known cannot be made current" within 0 "does not know the cluster staging" person cluster staging
 check "naming a master means another cluster" within 1 "takes --tls" person --master 192.0.2.1:7700 nodes
 
 # A manager enters the cluster at the one master it was given: here the leader.
@@ -871,7 +871,7 @@ check "deploying again does not log in again" [ "$(person deploy --no-wait "$hos
 check "the journals do not have the password" [ -z "$(grep -l registry-secret *.journal)" ]
 check "nor do the logs" [ -z "$(grep -l registry-secret *.log)" ]
 check "all masters have the key" [ "$(cat *.journal.key | wc -c)" = 96 ]
-check "a person keeps the login" within 1 "logs the cluster in to $registry" person connect $first $cluster --tls "$host/admin"
+check "a person keeps the login" within 1 "logs the cluster in to $registry" person cluster $cluster --master $first --tls "$host/admin"
 check "really" within 1 "registry-secret" cat "$settings"
 atlas deploy --replace page.json >/dev/null
 atlas stop $(owned private1) >/dev/null 2>&1
@@ -949,7 +949,7 @@ restart_master $old
 check "which returns" within 15 "^m$old .* up +yes" atlas masters
 
 # A certificate is blocked: that of a person, while they are connected.
-admin init $cluster eve >/dev/null
+admin init $cluster --admin eve >/dev/null
 cp -r eve-$cluster eve
 (export ATLAS_TLS=eve; exec "$bin/atlas" execute --docker-image=$image --command="sleep 600") >"$dir/eve.log" 2>&1 &
 eve=$!
@@ -1211,14 +1211,14 @@ check "a task ends with no master there" absent 25 T-late containers
 (cd "$dir" && exec "$bin/atlas" master --listen $first --api $api1 --master $second --tls m1 --lost-after $patience --compact 4k 2>>master.log) &
 m1=$!
 start_worker 1
-check "a master that no master leads hears the workers" within 30 "e2e-2 +instance" admin recover $first </dev/null
-check "all of them" within 10 "e2e-1 +instance" admin recover $first </dev/null
-check "and nothing is done without an answer" within 0 "Nothing was done" admin recover $first </dev/null
-admin recover $first </dev/null >recover.out # kept, to see what it was if this fails
+check "a master that no master leads hears the workers" within 30 "e2e-2 +instance" admin recover --master $first </dev/null
+check "all of them" within 10 "e2e-1 +instance" admin recover --master $first </dev/null
+check "and nothing is done without an answer" within 0 "Nothing was done" admin recover --master $first </dev/null
+admin recover --master $first </dev/null >recover.out # kept, to see what it was if this fails
 failed=$failures
 check "the blocks that workers kept are not lost" grep -q "Blocked:.* eve" recover.out
 [ $failures = $failed ] || sed 's/^/      /' recover.out
-check "the CA's key makes it lead a new instance" within 0 "leads instance .* generation 1" admin recover $first --yes </dev/null
+check "the CA's key makes it lead a new instance" within 0 "leads instance .* generation 1" admin recover --master $first --yes </dev/null
 check "a new master finds the nodes" within 30 "e2e-1 +up" atlas nodes
 check "and a person follows it" within 1 "e2e-1 +up" person nodes
 check "both" within 30 "e2e-2 +up" atlas nodes

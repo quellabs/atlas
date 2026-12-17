@@ -92,12 +92,12 @@ trying things out.
 ## Making certificates
 
 ```
-atlas init prod alice     # once; keep ca-prod/ to yourself
+atlas init prod --admin alice     # once; keep ca-prod/ to yourself
 ```
 
 This makes the CA of the cluster `prod`, in `ca-prod`, and a certificate for the admin `alice`, in
 `alice-prod`. The name of the cluster is in the CA's certificate, so every certificate that it makes
-is of that cluster, and every part takes the name from there. `atlas init prod bob` makes one for
+is of that cluster, and every part takes the name from there. `atlas init prod --admin bob` makes one for
 another admin; it never replaces anything. See [setup.md](setup.md).
 
 Masters, workers and managers get theirs from `--create-config`, which makes it with the rest of
@@ -107,7 +107,7 @@ Each directory has `ca.pem`, `cert.pem` and `key.pem`. Copy it to the machine wh
 it is needed and pass it as `--tls DIR`, or set `ATLAS_TLS`.
 `atlas init` keeps a copy of the admin's certificate, with the key, in `.atlas/clusters/NAME` in
 their home directory; an admin whose certificate was made on another computer passes theirs to
-`atlas connect`, which does the same. On Linux only they can read it. The CA's key is never copied:
+`atlas cluster`, which does the same. On Linux only they can read it. The CA's key is never copied:
 the commands that need it, `--create-config` and `atlas upgrade`, look for it where `atlas init`
 made it.
 

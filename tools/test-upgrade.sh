@@ -132,9 +132,9 @@ state=$(grep -ao 'atlas-program release=[^ ]* platform=[^ ]* protocol=[0-9]* old
 # ---- a cluster
 
 leftovers
-"$new" init other alice >/dev/null
-"$new" init $cluster alice >/dev/null
-"$new" connect 127.0.0.1:17801 $cluster >/dev/null # before the masters run
+"$new" init other --admin alice >/dev/null
+"$new" init $cluster --admin alice >/dev/null
+"$new" cluster $cluster --master 127.0.0.1:17801 >/dev/null # before the masters run
 "$new" master --create-config m1 --new-cluster >/dev/null
 for m in m2 m3; do "$new" master --create-config $m >/dev/null; done # they join by themselves
 for w in w1 w2; do "$new" worker --create-config $w >/dev/null; done
@@ -165,9 +165,9 @@ check "something else is not sent" within 1 "is not an Atlas program" atlas upgr
 check "both supervisor processes are known" processes 2
 numbers >numbers-before
 check "a program needs a signature" within 1 "which cluster" env HOME=$dir/elsewhere USERPROFILE=$dir/elsewhere "$cli" upgrade "$next"
-"$new" connect 127.0.0.1:17801 other >/dev/null # its CA signs, which is not this one's
+"$new" cluster other --master 127.0.0.1:17801 >/dev/null # its CA signs, which is not this one's
 check "from the right key" within 2 "not signed by this cluster" atlas upgrade "$next"
-"$new" connect $cluster >/dev/null
+"$new" cluster $cluster >/dev/null
 fake 'exit 1' $((protocol + 1))
 check "nor one that speaks another language" within 1 "cannot work together" atlas upgrade fake
 fake 'exit 1' $protocol $((state + 1))

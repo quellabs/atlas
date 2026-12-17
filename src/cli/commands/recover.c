@@ -512,15 +512,15 @@ static const char *parse(int argc, char **argv) {
             yes = 1;
         } else if (strcmp(argv[i], "--done") == 0) {
             done = 1;
-        } else if (!addr && argv[i][0] != '-' && at_addr_valid(argv[i])) {
-            addr = argv[i];
+        } else if (i < argc && strcmp(argv[i], "--master") == 0 && !addr && at_addr_valid(argv[i + 1])) {
+            addr = argv[++i];
         } else {
-            at_misuse(HELP, "atlas recover takes the address of the master to lead, such as: atlas recover 10.0.0.5:7400");
+            at_misuse(HELP, "atlas recover takes the address of the master to lead as --master, such as: atlas recover --master 10.0.0.5:7400");
         }
     }
 
     if (!addr && !done) {
-        at_misuse(HELP, "which master is to lead? Such as: atlas recover 10.0.0.5:7400");
+        at_misuse(HELP, "which master is to lead? Such as: atlas recover --master 10.0.0.5:7400");
     }
     return addr;
 }

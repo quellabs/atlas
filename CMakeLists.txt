@@ -111,12 +111,13 @@ add_executable(atlas
   src/cli/ask.c
   src/cli/config.c
   src/cli/create.c
+  src/cli/current.c
   src/cli/dev.c
   src/cli/files.c
   src/cli/main.c
   src/cli/commands/admin.c
   src/cli/commands/certs.c
-  src/cli/commands/connect.c
+  src/cli/commands/cluster.c
   src/cli/commands/deploy.c
   src/cli/commands/execute.c
   src/cli/commands/execution.c
