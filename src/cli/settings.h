@@ -1,4 +1,4 @@
-/* The clusters that this person uses, as "atlas init" and "atlas connect"
+/* The clusters that this person uses, as "atlas init" and "atlas cluster"
  * remember them in .atlas/config.json in their home directory:
  *
  *   {

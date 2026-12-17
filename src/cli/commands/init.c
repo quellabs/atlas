@@ -82,12 +82,40 @@ static void remember(const char *cluster, const char *ca, const char *admin) {
 
     printf("\n%s remembers the cluster %s, and %s. Next, say where its first master will\n"
            "be:\n"
-           "  atlas connect ADDRESS %s\n",
+           "  atlas cluster %s --master ADDRESS\n",
            path, cluster, own ? "its CA" : "your identity and its CA", cluster);
     free(path);
     free(own);
     free(ca_path);
     at_settings_free(&s);
+}
+
+/**
+ * Reads the arguments: the name of the cluster, and the admin's as --admin.
+ * Exits if they are not right.
+ * @param argc     number of arguments after "init"
+ * @param argv     "init", and the arguments
+ * @param cluster  set to the name of the cluster
+ * @param admin    set to the admin's name
+ */
+static void parse(int argc, char **argv, const char **cluster, const char **admin) {
+    static const char usage[] = "atlas init takes the name of the cluster, and yours as --admin, such as: atlas init prod --admin alice";
+    *cluster = *admin = NULL;
+
+    for (int i = 1; i <= argc; i++) {
+        if (i < argc && strcmp(argv[i], "--admin") == 0 && !*admin) {
+            *admin = argv[++i];
+            continue;
+        }
+        if (argv[i][0] == '-' || *cluster) {
+            at_misuse(HELP, "%s", usage);
+        }
+        *cluster = argv[i];
+    }
+
+    if (!*cluster || !*admin || !at_id_valid(*cluster) || !at_id_valid(*admin)) {
+        at_misuse(HELP, "%s", usage);
+    }
 }
 
 /**
@@ -97,12 +125,10 @@ static void remember(const char *cluster, const char *ca, const char *admin) {
  * @return      the exit status
  */
 int at_init_command(int argc, char **argv) {
-    if (argc != 2 || !at_id_valid(argv[1]) || !at_id_valid(argv[2])) {
-        at_misuse(HELP, "atlas init takes the name of the cluster and yours, such as: atlas init prod alice");
-    }
-
-    const char *cluster = argv[1], *admin = argv[2];
+    const char *cluster, *admin;
     char        ca[AT_ID_MAX + 8], dir[2 * AT_ID_MAX + 2];
+    parse(argc, argv, &cluster, &admin);
+
     snprintf(ca, sizeof ca, "ca-%s", cluster);
     snprintf(dir, sizeof dir, "%s-%s", admin, cluster);
     make_ca(ca, cluster);

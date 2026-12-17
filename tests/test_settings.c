@@ -24,7 +24,7 @@ static void test_valid(void) {
     CHECK(!at_settings_find(&s, "test"));
     at_settings_free(&s);
 
-    /* Nothing is current before atlas connect. */
+    /* Nothing is current before atlas cluster. */
     CHECK(parse(&s, "{\"clusters\": {\"prod\": {\"ca\": \"/ca-prod\"}}}") && !at_settings_current(&s));
     at_settings_free(&s);
     CHECK(parse(&s, "{}") && !s.nclusters);

@@ -121,7 +121,7 @@ static int read_option(job *j, const char *name, const char *value) {
 
 /**
  * Finds out where a new master can be reached. The one that starts the cluster
- * is where atlas connect was told it would be; one that joins is where it
+ * is where atlas cluster was told it would be; one that joins is where it
  * connects from, unless --address says otherwise. Exits if that is not known.
  * @param j  the job
  */
@@ -169,7 +169,7 @@ static void find_cluster(job *j) {
     j->ca      = at_settings_ca(&j->from, j->help);
     j->cluster = at_settings_current(&j->from);
     if (!j->cluster->nmasters && !j->new_cluster) {
-        at_misuse(j->help, "where are the masters of %s? First: atlas connect ADDRESS %s", j->cluster->name, j->cluster->name);
+        at_misuse(j->help, "where are the masters of %s? First: atlas cluster %s --master ADDRESS", j->cluster->name, j->cluster->name);
     }
 }
 

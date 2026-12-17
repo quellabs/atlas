@@ -8,16 +8,16 @@ machines, masters and managers there are.
 
 | What | Made with | Where it stays |
 |---|---|---|
-| The CA of the cluster | `atlas init prod alice` | The folder `ca-prod`, on the admin's own computer. Never copied to a server |
+| The CA of the cluster | `atlas init prod --admin alice` | The folder `ca-prod`, on the admin's own computer. Never copied to a server |
 | An admin | The same command | The folder `alice-prod`, on that admin's computer |
 | A part | `atlas master --create-config m1`, and so on | A folder that is copied to the server where it runs |
 
 The CA signs every identity. Its key is needed to make identities, to [recover](recovery.md), and to
 [upgrade](upgrade.md), and for nothing else: no part needs it to connect.
 
-`atlas init prod alice` makes what is missing, and never replaces anything. The first time, that is the
+`atlas init prod --admin alice` makes what is missing, and never replaces anything. The first time, that is the
 CA of the cluster `prod` and the identity of the admin `alice`. Later, on the computer that has the CA,
-`atlas init prod bob` makes only an identity for another admin, to give to them. `atlas init` remembers
+`atlas init prod --admin bob` makes only an identity for another admin, to give to them. `atlas init` remembers
 where both are, under the name of the cluster: the commands that need them find them by the
 [current cluster](#several-clusters). `atlas cert` has only what concerns identities in a running cluster: `block`, `unblock` and
 `blocked`.
@@ -38,15 +38,15 @@ read the whole state; but with that key they could already command the workers.
 On the admin's computer:
 
 ```
-atlas init prod alice
-atlas connect 10.0.0.1:7400 prod
+atlas init prod --admin alice
+atlas cluster prod --master 10.0.0.1:7400
 atlas master --create-config m1 --new-cluster
 atlas master --create-config m2
 atlas worker --create-config node-1
 atlas supervisor --create-config services
 ```
 
-`atlas connect` remembers where the masters of `prod` are, and makes it the current cluster: every
+`atlas cluster` remembers where the masters of `prod` are, and makes it the current cluster: every
 `atlas` command on this computer works on it, and every folder made after this is of it. It sends
 nothing, so it works before any master runs. The commands that need the cluster check it when they
 connect: a wrong address or certificate shows there.
@@ -76,8 +76,8 @@ Neither is worked out from the other: each is set on its own, and the list of ma
 
 Nobody has to type a master's address twice:
 
-- **The master that starts the cluster** has the address that `atlas connect` remembers: the admin
-  connects to where it will be. If `atlas connect` remembers none, or several, `--create-config
+- **The master that starts the cluster** has the address that `atlas cluster` remembers: the admin
+  connects to where it will be. If `atlas cluster` remembers none, or several, `--create-config
   --new-cluster` needs `--address`.
 - **A master that joins** has the address from which it reaches the cluster, with the port that it
   listens on, as a worker has. `--address`, when its folder is made, says otherwise, as behind NAT.
@@ -114,7 +114,7 @@ advertised address depends on NAT, firewalls and routing, which Atlas cannot see
 guarantee that. A wrong one shows when managers cannot connect.
 
 `atlas master --create-config` takes `--api` and `--api-advertise` too, and writes only what it was
-given. Neither comes from `--address` or from `atlas connect`: those are about the other address. So a
+given. Neither comes from `--address` or from `atlas cluster`: those are about the other address. So a
 master whose managers run on other machines needs both, such as:
 
 ```
@@ -248,10 +248,10 @@ refused never gets to send a list. The masters' own list is the one that counts:
 remembers it.
 
 The `atlas` command keeps its list in the same way, in `.atlas/clusters/NAME/cluster.json`, with
-the address that `atlas connect` was given as where to start. It too follows a
+the address that `atlas cluster` was given as where to start. It too follows a
 [recovery](recovery.md) by itself, and refuses a master of an instance that does not follow its own.
 
-`atlas connect prod --leave` clears the instance and the list of masters that the `atlas` command
+`atlas cluster prod --leave` clears the instance and the list of masters that the `atlas` command
 remembers for `prod`, just as `--leave` does for a worker. A recovery does not need it. Use it only when
 `prod` is to be another cluster, such as one that was started again with `--new-cluster`: until then,
 every command refuses its masters. It removes nothing else: `prod` stays known, with the address to
@@ -290,7 +290,7 @@ the certificate of one that may come back: blocks last through a recovery.
 ## After a recovery
 
 Start the new master at an address that the parts know, if you can: then no address has to change. At a
-new address, run `atlas connect NEW prod`, and put the new address in the `masters` of each part's folder, or
+new address, run `atlas cluster prod --master NEW`, and put the new address in the `masters` of each part's folder, or
 in the `master` of the supervisor. The
 instance is checked as always: a new address lets no master skip that. The parts and the `atlas`
 command accept the new instance by themselves, as the CA signed that it follows theirs; see
@@ -302,29 +302,27 @@ The other masters join the new instance again after deleting their journals and 
 
 ## Several clusters
 
-One computer can have several clusters. The last `atlas connect` says which one is the current
+One computer can have several clusters. The last `atlas cluster` says which one is the current
 cluster, and every command works on that one: `atlas nodes`, `atlas deploy`, and also
 `--create-config`, which uses the CA and the masters of the current cluster. So a folder can never have
 the CA of one cluster and the masters of another.
 
 ```
-atlas init prod alice
-atlas init staging alice
+atlas init prod --admin alice
+atlas init staging --admin alice
 
-atlas connect 10.0.0.1:7400 prod        # remember where prod is, and make it current
-atlas worker --create-config node-1     # of prod
-atlas nodes                             # of prod
+atlas cluster prod --master 10.0.0.1:7400    # remember where prod is, and make it current
+atlas worker --create-config node-1          # of prod
+atlas nodes                                  # of prod
 
-atlas connect 10.1.0.1:7400 staging     # current: staging
-atlas worker --create-config node-1     # of staging
-atlas connect prod                      # back to prod, known already
-atlas connect                           # which clusters there are, and which is current
+atlas cluster staging --master 10.1.0.1:7400 # current: staging
+atlas worker --create-config node-1          # of staging
+atlas cluster prod                           # back to prod, known already
+atlas cluster                                # which clusters there are, and which is current
 ```
 
-`atlas connect` tells an address by its port; anything else is the name of a cluster that it knows.
-
 An admin whose identity was made on another computer says once where it is:
-`atlas connect 10.0.0.1:7400 prod --tls bob-prod`.
+`atlas cluster prod --master 10.0.0.1:7400 --tls bob-prod`.
 
 The current cluster is the same in every terminal. Scripts that must not depend on it say which
 masters they mean with `--master`, or `ATLAS_MASTER`.

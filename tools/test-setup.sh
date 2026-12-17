@@ -27,8 +27,8 @@ start() { in_box systemctl enable --now /etc/atlas/$1/atlas-$1.service; sleep 3;
 sleep 5
 
 in_box sh -c "cp /b/$2 /usr/local/bin/atlas; mkdir /etc/atlas"
-check "a cluster is made" "Made ca-setup" in_box atlas init setup alice
-check "it is said where it will be" "is now the current cluster" in_box atlas connect 127.0.0.1:7400 setup
+check "a cluster is made" "Made ca-setup" in_box atlas init setup --admin alice
+check "it is said where it will be" "is now the current cluster" in_box atlas cluster setup --master 127.0.0.1:7400
 check "a folder for a master" "Made the folder m1" in_box atlas master --create-config m1 --new-cluster
 check "its key is private" "^600" in_box stat -c '%a' m1/key.pem
 check "systemd accepts its file" "^fine" in_box sh -c 'cp -r m1 /etc/atlas/master; systemd-analyze verify /etc/atlas/master/atlas-master.service && echo fine'

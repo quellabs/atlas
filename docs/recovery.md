@@ -4,8 +4,8 @@ If most masters are lost for good, the cluster cannot decide anything any more. 
 master lead again, as a new **instance** of the same cluster. The containers keep running all the time.
 
 ```
-atlas master m1        # on the server: with an empty journal, or that of a master that survived
-atlas recover 10.0.0.5:7400   # on your computer, where atlas init made the CA; m1's address
+atlas master m1                        # on the server: with an empty journal, or that of a master that survived
+atlas recover --master 10.0.0.5:7400   # on your computer, where atlas init made the CA; m1's address
 ```
 
 ```
@@ -27,7 +27,7 @@ Claims are refused until you press Enter. Machines that report now:
   node-2 up, 2 tasks
 ```
 
-`atlas recover` takes the master's address, as the `atlas` command knows no names of masters. With
+`atlas recover` takes the master's address with `--master`, as the `atlas` command knows no names of masters. With
 `--yes` it does not ask. Closing its input instead of pressing Enter leaves the cluster recovering:
 `atlas recover --done` ends that later, through any master of the current cluster.
 
@@ -106,7 +106,7 @@ uses the masters' API, and keep only `instance` and `generation`: see
 `subscribed`, and should keep it too; nothing forces it. The `atlas` command keeps the same file for each
 cluster in its settings, and does as a worker does: it follows an instance that was recovered from its
 own by itself, and refuses a master of an instance that does not follow it. Only to move it to another
-cluster does it need `atlas connect NAME --leave`: see [setup.md](setup.md).
+cluster does it need `atlas cluster NAME --leave`: see [setup.md](setup.md).
 
 ## Accepting a master
 
@@ -204,7 +204,7 @@ committed later does.
 Workers only reach m1 if it has the address of one of the old masters: that is what their configuration
 lists. A server with a new address works only after the address is added to every worker.
 
-`atlas recover m1` asks m1 for that list, and goes on only if:
+`atlas recover --master` with m1's address asks m1 for that list, and goes on only if:
 
 - At least one worker has an instance, or m1 has a journal.
 - All instances that workers have, and m1's if it has a journal, lie on **one** chain. A worker that

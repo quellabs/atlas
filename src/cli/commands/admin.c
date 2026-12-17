@@ -1,6 +1,6 @@
 #include "cli/commands/admin.h"
 
-#include "cli/commands/connect.h"
+#include "cli/current.h"
 #include "core/util.h"
 
 #include <stdio.h>
@@ -128,12 +128,12 @@ static void on_deadline(uv_timer_t *t) {
     }
 
     size_t             n;
-    const char *const *masters = at_connect_masters(&n);
+    const char *const *masters = at_current_masters(&n);
     fprintf(stderr, "cannot reach a master that leads, at");
     for (size_t i = 0; i < n; i++) {
         fprintf(stderr, "%s %s", i ? "," : "", masters[i]);
     }
-    fprintf(stderr, "\nTo use another cluster: atlas connect NAME\n");
+    fprintf(stderr, "\nTo use another cluster: atlas cluster NAME\n");
     at_admin_finish(1);
 }
 
@@ -294,13 +294,13 @@ static void on_fatal(at_client *c, int code, const char *message, void *ctx) {
 static void start(void) {
     static const at_client_handlers handlers = { on_ready, on_message, on_down, on_fatal, NULL };
     size_t                          n;
-    const char *const              *masters = at_connect_masters(&n);
+    const char *const              *masters = at_current_masters(&n);
     char                            id[32];
-    net = at_open_net(at_connect_tls_dir());
+    net = at_open_net(at_current_tls_dir());
 
     /* A new name every time: commands may run side by side. */
     snprintf(id, sizeof id, "cli-%016llx", (unsigned long long)at_random64());
-    at_client_options o = { .masters = masters, .nmasters = n, .id = id, .role = AT_ROLE_ADMIN, .max_backoff_ms = MAX_BACKOFF_MS, .instance_file = at_connect_instance_file(), .leave = at_connect_leave_how() };
+    at_client_options o = { .masters = masters, .nmasters = n, .id = id, .role = AT_ROLE_ADMIN, .max_backoff_ms = MAX_BACKOFF_MS, .instance_file = at_current_instance_file(), .leave = at_current_leave_how() };
     client              = at_client_start(net, &o, &handlers, NULL);
     if (!client) {
         at_die("a master's address is not valid; or a master is on another machine, which takes --tls");
