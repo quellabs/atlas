@@ -2,7 +2,8 @@
 
 A manager is a program that decides what runs on the cluster, and where. It can be written in any
 language: it talks to a master's API, JSON over HTTPS. Nothing else is needed, no library either. A
-complete example, which runs jobs until all are done, is [examples/batch.py](../examples/batch.py).
+complete example, which runs jobs until all are done, is [examples/batch.py](../examples/batch.py);
+[examples/batch.php](../examples/batch.php) is the same in PHP.
 
 The API follows the scheduler API of Apache Mesos: one long request on which the master tells
 everything (the *stream*), and short requests that ask for something (*calls*). Atlas differs where it
