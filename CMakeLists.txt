@@ -122,6 +122,7 @@ add_executable(atlas
   src/cli/commands/execute.c
   src/cli/commands/execution.c
   src/cli/commands/init.c
+  src/cli/commands/identity.c
   src/cli/commands/look.c
   src/cli/commands/membership.c
   src/cli/commands/recover.c

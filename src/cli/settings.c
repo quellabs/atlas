@@ -493,7 +493,7 @@ at_known_cluster *at_settings_current(at_settings *s) {
 char *at_settings_ca(at_settings *s, const char *help) {
     const at_known_cluster *k = at_settings_current(s);
     if (!k) {
-        at_misuse(help, "which cluster? First: atlas init NAME --admin YOUR-NAME, and atlas cluster NAME --master ADDRESS");
+        at_misuse(help, "which cluster? First: atlas init NAME, and atlas cluster NAME --master ADDRESS");
     }
     if (!k->ca) {
         at_misuse(help, "this computer does not have the CA of the cluster %s: do this where atlas init %s was run", k->name, k->name);
@@ -501,7 +501,7 @@ char *at_settings_ca(at_settings *s, const char *help) {
 
     char *dir = at_settings_path(k->ca), *key = at_path_join(dir, "ca-key.pem");
     if (!at_path_exists(key)) {
-        at_die("there is no %s, the key of the cluster %s: was the folder moved? Then run atlas init %s --admin ... where it is now", key, k->name, k->name);
+        at_die("there is no %s, the key of the cluster %s: was the folder moved? Then run atlas init %s where it is now", key, k->name, k->name);
     }
     free(key);
     return dir;

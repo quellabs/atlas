@@ -167,15 +167,17 @@ masters, on port 7400; workers need no open port for Atlas.
 Do this once, on your own computer:
 
 ```
-atlas init prod --admin alice
+atlas init prod
 atlas cluster prod --master 10.0.0.1:7400
+atlas admin --create alice
 ```
 
 The first makes the cluster `prod`: the folder `ca-prod`, with the key that makes all other
-certificates, and your own certificate, in the folder `alice-prod`. **Keep `ca-prod` to yourself**:
-whoever has it can do anything in the cluster. The second says where its first master will be, and
-makes `prod` the current cluster: every `atlas` command on this page works on it from now on. It
-sends nothing, so no master needs to run yet: the commands that need the cluster check it.
+certificates. **Keep `ca-prod` to yourself**: whoever has it can do anything in the cluster. The
+second says where its first master will be, and makes `prod` the current cluster: every `atlas`
+command on this page works on it from now on. It sends nothing, so no master needs to run yet: the
+commands that need the cluster check it. The third makes your own certificate, in the folder
+`alice-prod`.
 
 Atlas remembers this in `.atlas`, in your home directory, with a copy of your certificate, so that
 moving `alice-prod` breaks nothing. Each command that reaches a master of the cluster learns from it

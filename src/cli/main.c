@@ -16,6 +16,7 @@
 #include "cli/commands/recover.h"
 #include "cli/commands/stop.h"
 #include "cli/commands/execute.h"
+#include "cli/commands/identity.h"
 #include "cli/commands/tail.h"
 #include "cli/commands/upgrade.h"
 #include "cli/files.h"
@@ -37,14 +38,15 @@ static void print_usage(FILE *out) {
 
     fprintf(out, "\n"
                  "Clusters, on your own computer:\n"
-                 "  init NAME --admin YOU      make the CA of the cluster NAME, and your identity in it;\n"
-                 "                             again with another YOU, an identity for another admin\n"
+                 "  init NAME                  make the CA of the cluster NAME\n"
                  "  cluster NAME --master ADDR [--tls DIR]\n"
                  "                             the masters of NAME are at ADDR: make it the current\n"
                  "                             cluster, which all commands work on. DIR has your\n"
-                 "                             certificate, if atlas init made it elsewhere\n");
+                 "                             certificate, if it was made on another computer\n");
 
-    fprintf(out, "  cluster NAME               make another cluster that you know the current one\n"
+    fprintf(out, "  admin --create NAME        make the identity of an admin of the current cluster,\n"
+                 "                             with its CA: the first is yours, others to give away\n"
+                 "  cluster NAME               make another cluster that you know the current one\n"
                  "  cluster NAME --leave       forget which instance of NAME it is, after a new start\n"
                  "  cluster                    which clusters you know, and which is current\n");
 
@@ -180,6 +182,10 @@ static int run_own(int argc, char **argv) {
     if (strcmp(argv[0], "init") == 0) {
         return at_init_command(argc, argv);
     }
+    if (strcmp(argv[0], "admin") == 0) {
+        return at_identity_command(argc, argv);
+    }
+
     if (strcmp(argv[0], "recover") == 0) {
         at_current_choose();
         masters = at_current_masters(&n);

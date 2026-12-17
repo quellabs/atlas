@@ -130,9 +130,10 @@ state=$(grep -ao 'atlas-program release=[^ ]* platform=[^ ]* protocol=[0-9]* old
 # ---- a cluster
 
 leftovers
-"$new" init other --admin alice >/dev/null
-"$new" init $cluster --admin alice >/dev/null
+"$new" init other >/dev/null
+"$new" init $cluster >/dev/null
 "$new" cluster $cluster --master 127.0.0.1:17801 >/dev/null # before the masters run
+"$new" admin --create alice >/dev/null
 "$new" master --create-config m1 --new-cluster >/dev/null
 for m in m2 m3; do "$new" master --create-config $m >/dev/null; done # they join by themselves
 for w in w1 w2; do "$new" worker --create-config $w >/dev/null; done
