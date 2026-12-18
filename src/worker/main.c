@@ -50,9 +50,10 @@ static int is_ip(const char *s) {
  */
 static void usage(void) {
     printf("usage: atlas worker [FOLDER] [options]\n"
-           "       atlas worker --create-config NAME\n"
+           "       atlas worker --create-config NAME [--cpu N] [--memory SIZE]\n"
            "The first starts a worker, with the settings in FOLDER. The second makes such a folder\n"
-           "of the current cluster (see atlas cluster), to copy to a server.\n");
+           "of the current cluster (see atlas cluster), to copy to a server; --cpu and --memory\n"
+           "limit what it offers, which is otherwise the whole machine.\n");
 
     printf("\n"
            "  --master ADDR     may be repeated; default 127.0.0.1:7400\n"

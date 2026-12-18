@@ -93,8 +93,10 @@ at_worker_task *at_tasks_add(const char *owner, const char *id) {
     snprintf(t->owner, sizeof t->owner, "%s", owner);
     snprintf(t->id, sizeof t->id, "%s", id);
 
-    /* IDs have no capitals, so this cannot clash with another owner and ID. */
-    snprintf(t->name, sizeof t->name, "atlas-%s-T-%s", owner, id);
+    /* IDs have no capitals, so this cannot clash with another owner and ID;
+     * the cluster keeps it apart from those of another cluster's worker on
+     * this machine. */
+    snprintf(t->name, sizeof t->name, "atlas-%s-%s-T-%s", at_worker_cluster(), owner, id);
     t->next = tasks;
     tasks   = t;
     return t;

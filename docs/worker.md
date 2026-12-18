@@ -5,7 +5,7 @@ Windows), and to the master.
 
 ## Containers
 
-Each task is one container, called `atlas-OWNER-T-ID`. It has the task's CPU and memory
+Each task is one container, called `atlas-CLUSTER-OWNER-T-ID`. It has the task's CPU and memory
 limits, its environment and its ports, and these labels:
 
 | Label | |

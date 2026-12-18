@@ -131,7 +131,9 @@ Next to the program, here `/usr/local/bin/atlas`, there can be:
 | `atlas.refused` | The same of a program that did not work here |
 | `atlas.linux-amd64` | On a master: a program that was sent to it |
 
-Atlas has to be allowed to write in that directory. Several parts on one machine can share it.
+Atlas has to be allowed to write in that directory. Several parts of one cluster on one machine can
+share it. Parts of different clusters must run different program files, or the upgrade of one
+cluster replaces the other's program: see [setup.md](setup.md#a-second-cluster-on-the-same-machines).
 
 ## Versions
 
