@@ -53,7 +53,9 @@ atlas supervisor --create-config services
 nothing, so it works before any master runs. The commands that need the cluster check it when they
 connect: a wrong address or certificate shows there.
 
-`--new-cluster` makes `m1` the master that starts the cluster. Copy each folder and the `atlas` program to
+`--new-cluster` makes `m1` the master that starts the cluster. A part's settings are in its folder's
+`config.json`, the only place for them: the parts take no options for them. The file lists every
+setting; those that keep their default are commented out, with what they are for. Copy each folder and the `atlas` program to
 its server, and start it there, in any order:
 
 ```
@@ -69,10 +71,10 @@ atlas supervisor services
 
 A master has two addresses, each with a port of its own:
 
-| Address | Option | Who uses it | How |
+| Address | Settings | Who uses it | How |
 |---|---|---|---|
-| Its address | `--listen`, `--address` | The other masters, the workers and the `atlas` command | Atlas's own binary protocol, also for Raft |
-| Its API address | `--api`, `--api-advertise` | Managers | The [manager API](managers.md): HTTP |
+| Its address | `listen`, `address` | The other masters, the workers and the `atlas` command | Atlas's own binary protocol, also for Raft |
+| Its API address | `api`, `api_advertise` | Managers | The [manager API](managers.md): HTTP |
 
 Neither is worked out from the other: each is set on its own, and the list of masters has both.
 
@@ -80,9 +82,9 @@ Nobody has to type a master's address twice:
 
 - **The master that starts the cluster** has the address that `atlas cluster` remembers: the admin
   connects to where it will be. If `atlas cluster` remembers none, or several, `--create-config
-  --new-cluster` needs `--address`.
+  --new-cluster` leaves `"address"` to be filled in, and says so.
 - **A master that joins** has the address from which it reaches the cluster, with the port that it
-  listens on, as a worker has. `--address`, when its folder is made, says otherwise, as behind NAT.
+  listens on, as a worker has. `"address"` in its `config.json` says otherwise, as behind NAT.
 
 A wrong address does no harm to the others. A new master gets a vote only once the leader has reached
 it at that address, and it has caught up; until then it does not count for a majority.
@@ -90,24 +92,24 @@ it at that address, and it has caught up; until then it does not count for a maj
 
 ### A master's API address
 
-- `--api` is where the master listens for managers: by default `127.0.0.1:7401`, on this machine only.
-- `--api-advertise` is where managers reach it, which the master tells the others. Without it, that is
-  the address in `--api`.
+- `api` is where the master listens for managers: by default `127.0.0.1:7401`, on this machine only.
+- `api_advertise` is where managers reach it, which the master tells the others. Without it, that is
+  the address in `api`.
 
 The two differ when managers cannot reach the master where it listens: behind NAT, or on a machine with
 several interfaces that listens on all of them. An address that stands for every interface, such as
 `0.0.0.0:7401` or `[::]:7401`, is a valid address to listen on, but not one to connect to: managers
-cannot be sent there. So with such an `--api` a master does not start without `--api-advertise`, and
-`--api-advertise` itself can never be one. A concrete address, such as `10.0.0.1:7401`, is advertised
-as it is. In a settings file these are `api` and `api_advertise`.
+cannot be sent there. So with such an `api` a master does not start without `api_advertise`, and
+`api_advertise` itself can never be one. A concrete address, such as `10.0.0.1:7401`, is advertised
+as it is.
 
 Programs in containers that [look up a service](lookup.md) reach the masters here too, so for them a
-master needs an `--api` on an address of the network, and a firewall that lets the nodes reach it.
+master needs an `api` on an address of the network, and a firewall that lets the nodes reach it.
 
-Giving `--api-advertise` never changes where the master listens. Atlas checks only what it can see on
-the machine itself, when a master starts and when `--create-config` makes its folder:
+Setting `api_advertise` never changes where the master listens. Atlas checks only what it can see on
+the machine itself, when a master starts:
 
-- `--api-advertise` is an address that can be connected to: not one for every interface.
+- `api_advertise` is an address that can be connected to: not one for every interface.
 - A master that listens on this machine only, as it does by default, does not advertise an address
   of another machine: nobody there could reach it.
 
@@ -115,12 +117,13 @@ Anything else is accepted, another address or port included. Whether managers ca
 advertised address depends on NAT, firewalls and routing, which Atlas cannot see, so it does not
 guarantee that. A wrong one shows when managers cannot connect.
 
-`atlas master --create-config` takes `--api` and `--api-advertise` too, and writes only what it was
-given. Neither comes from `--address` or from `atlas cluster`: those are about the other address. So a
-master whose managers run on other machines needs both, such as:
+`atlas master --create-config` sets neither: they are commented out in its `config.json`. Neither
+comes from `address` or from `atlas cluster`: those are about the other address. So a master whose
+managers run on other machines needs both filled in, such as:
 
-```
-atlas master --create-config m2 --api 0.0.0.0:7401 --api-advertise 10.0.0.2:7401
+```jsonc
+"api": "0.0.0.0:7401",
+"api_advertise": "10.0.0.2:7401",
 ```
 
 Without them the master listens for managers on its own machine only.
@@ -149,7 +152,7 @@ cluster: it knows that it belongs to one.
 
 Asking means: the master connects to the masters in its folder and in its `cluster.json`, is sent on
 to the leader, and sends `JOIN` with the instance in its `cluster.json`, if any, where the other
-masters reach it, and its API address. Where the others reach it is its `--address`, or else the
+masters reach it, and its API address. Where the others reach it is its `address`, or else the
 address that it connects from, with the port that it listens on. Its API address is always the one it
 advertises: the leader refuses one that is not valid. It asks again every two seconds, until the leader
 has taken it in. The leader decides:
@@ -213,16 +216,17 @@ machine with only a worker, or outside the cluster.
 So a manager keeps working while the master in its settings is down, removed or moved, as long as
 one of the masters it knows of answers. See [managers](managers.md#finding-the-leader).
 
-The supervisor takes that address as `--master ADDR`, or as `"master"` in its folder's
-`config.json`. Without it it uses `127.0.0.1:7401`: a master on the same machine. Its folder gets an
-address only when one is given:
+The supervisor takes that address as `"master"` in its folder's `config.json`. Without it it uses
+`127.0.0.1:7401`: a master on the same machine. `atlas supervisor --create-config` leaves it commented
+out, to be filled in:
 
-```
-atlas supervisor --create-config services --master 10.0.0.1:7401
+```jsonc
+"master": "10.0.0.1:7401",
 ```
 
-A folder for a manager of your own gets it the same way, with `atlas manager --create-config batch
---master 10.0.0.1:7401`. That manager reads `config.json` itself: see [managers](managers.md#its-folder).
+A folder for a manager of your own, from `atlas manager --create-config batch`, has
+`"master": "127.0.0.1:7401"`, to be changed the same way. That manager reads `config.json` itself, as
+plain JSON without comments: see [managers](managers.md#its-folder).
 
 Only the first start needs that master. A manager that starts for the first time while it is down
 waits for it, as it knows no other.
@@ -346,20 +350,22 @@ prod. Its parts are set up by hand, next to those of the first:
 
    ```
    atlas cluster staging --master 10.0.0.1:7410
-   atlas master --create-config m1 --new-cluster --api 10.0.0.1:7411
+   atlas master --create-config m1 --new-cluster
    ```
 
-   A master that joins, or one behind NAT, takes `--address HOST:PORT` instead.
+   and in `m1/config.json`, `"api": "10.0.0.1:7411"`. A master that joins, or one behind NAT, gets
+   `"address": "HOST:PORT"` there instead.
 
 2. **The machine split between both clusters' workers**, the first cluster's too: a worker offers
    the whole machine unless it is limited. On a machine with 8 CPUs and 16 GiB:
 
    ```
-   atlas worker --create-config node-1 --cpu 4 --memory 8g     # of prod
-   atlas worker --create-config node-1 --cpu 4 --memory 8g     # of staging, in another directory
+   atlas worker --create-config node-1     # of prod
+   atlas worker --create-config node-1     # of staging, in another directory
    ```
 
-   An existing worker gets `"cpu"` and `"memory"` in its `config.json`, and is restarted.
+   and in both `config.json` files, `"cpu": 4` and `"memory": "8g"`. An existing worker gets them
+   the same way, and is restarted.
 
 3. **Its folders and units under other names, and its own copy of the program.** On the server:
 

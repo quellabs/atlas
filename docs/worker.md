@@ -33,10 +33,11 @@ that is stopped while it starts is given up at the next step.
 
 ## Volumes
 
-A volume is a file or directory of the node that tasks may use, under a name:
+A volume is a file or directory of the node that tasks may use, under a name. They are in the
+worker's `config.json`:
 
-```
-atlas worker --volume quelize-data=/srv/quelize/storage --volume quelize-config=/srv/quelize/config
+```jsonc
+"volumes": { "quelize-data": "/srv/quelize/storage", "quelize-config": "/srv/quelize/config" },
 ```
 
 The worker reports the names, so every manager can see which node has what (`atlas nodes`
@@ -49,12 +50,12 @@ the worker: nobody else has to know them, and a task can get at nothing that was
 - **Atlas copies nothing.** Two nodes should only offer the same name if they really have the
   same files, because a service may be moved from one to the other.
 
-Names that start with `atlas.` are Atlas's own: the worker refuses such a `--volume`. It offers one
+Names that start with `atlas.` are Atlas's own: the worker refuses such a volume. It offers one
 itself, `atlas.lookup`, with the certificate that containers use to [look up a service](lookup.md),
 if its folder has one, as `atlas worker --create-config` makes it. In it the worker keeps the file
 `master`, with the API address of the master that it is connected to, where those programs start.
 
-The options are read when the worker starts. Restarting it stops no tasks.
+The settings are read when the worker starts. Restarting it stops no tasks.
 
 ## Its address
 
@@ -90,7 +91,7 @@ A task that is asked to stop gets the time that its description says, 10 seconds
 Docker kills it when that is over. The time is part of the container, so a restarted worker
 keeps to it as well.
 
-A task that ends is reported to the master. The container stays for 10 minutes (`--keep`),
+A task that ends is reported to the master. The container stays for 10 minutes (`"keep"`, in seconds),
 so that people can look at its logs.
 
 Until the master has answered `TASK_FORGET`, which means that the end is on record, the

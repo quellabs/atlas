@@ -164,7 +164,8 @@ does not learn it.
 
 A first master that has lost its journal does not start a cluster of its own: its `cluster.json` says
 that it belonged to one, so it asks to take part again. A master without a folder keeps no
-`cluster.json`: give it `--new-cluster` only the first time.
+`cluster.json`, and always starts a new cluster when it has no journal: it is for trying Atlas on one
+machine.
 
 **If most masters are lost for good**, the cluster cannot make changes any more. `atlas recover`
 makes a new master lead what is left: see [recovery.md](recovery.md). The containers go on.

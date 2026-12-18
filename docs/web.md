@@ -39,7 +39,7 @@ It has four parts, from the big picture to who decides:
 
 ## Opening it
 
-Open the address of any master's API, the one that managers use (its `--api`), in a browser:
+Open the address of any master's API, the one that managers use (its `api` setting), in a browser:
 `https://10.0.0.2:7401`. With `atlas dev` it is `http://127.0.0.1:7401`, and that is all.
 
 With certificates the browser connects with your admin certificate, the one that `atlas` uses,
@@ -99,7 +99,7 @@ A change is stored only over the document that the page has seen. If someone els
 the meantime, with the page or with `atlas deploy`, the change is refused, and the page asks to
 look again: nobody's change is lost.
 
-A supervisor that reads its services from a file (`--services FILE`) says so in its status, and
+A supervisor that reads its services from a file (`"services"` in its `config.json`) says so in its status, and
 then they can only be changed in that file.
 
 ### The page and services.json

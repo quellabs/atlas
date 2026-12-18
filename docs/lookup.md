@@ -101,8 +101,8 @@ every request. Keep the last answer: while no master can answer, it is the best 
 
 ## What it takes
 
-- **Masters that containers can reach.** A master's API listens on `127.0.0.1:7401` unless it is
-  started with [`--api`](setup.md#a-masters-api-address) on an address of the network. Inside a
+- **Masters that containers can reach.** A master's API listens on `127.0.0.1:7401` unless its
+  [`api`](setup.md#a-masters-api-address) setting is an address of the network. Inside a
   container, `127.0.0.1` is the container itself.
 - **A firewall that lets them through.** Containers reach a master from their node, through
   Docker. Firewalls such as ufw and firewalld often block that: allow the nodes, or Docker's

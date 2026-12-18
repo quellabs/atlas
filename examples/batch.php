@@ -2,11 +2,11 @@
 /*
  * A manager for Atlas that runs jobs, each of them once: examples/batch.py, in PHP.
  *
- *     atlas manager --create-config batch [--master ADDR]
+ *     atlas manager --create-config batch
  *     php batch.php batch jobs.json results.txt
  *
  * The first makes the folder batch: the manager's certificate, and its config.json with its ID and the
- * master it reaches. The second runs the manager with that folder. It talks to the master's API
+ * master it reaches, 127.0.0.1:7401 until you change it. The second runs the manager with that folder. It talks to the master's API
  * (docs/managers.md) over HTTPS, and is started and stopped however you like: Atlas does not. With
  * atlas dev, which has no certificates, a folder with only {"id": "batch"} in its config.json will do.
  *

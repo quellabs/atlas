@@ -30,7 +30,7 @@ A task never starts again by itself. What to do when one ends, is up to the mana
 
 ## Its folder
 
-`atlas manager --create-config NAME [--master ADDR]` makes a folder `NAME` for a manager. Like the
+`atlas manager --create-config NAME` makes a folder `NAME` for a manager. Like the
 folders of the other parts it takes the CA's key, so the admin makes it (see [setup](setup.md)):
 
 | File | |
@@ -44,9 +44,12 @@ folders of the other parts it takes the CA's key, so the admin makes it (see [se
 {
   "id": "batch",
   "tls": ".",
-  "master": "10.0.0.1:7401"
+  "master": "127.0.0.1:7401"
 }
 ```
+
+The file is plain JSON, without comments, so that any language reads it. Change `master` to the API
+address of one of your masters, unless the manager runs on the same machine as one.
 
 | Key | |
 |---|---|

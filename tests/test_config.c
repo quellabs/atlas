@@ -3,38 +3,37 @@
 
 #include <string.h>
 
-static at_config c;
-
 static int parse(const char *part, const char *text) {
     char error[256] = "";
-    at_config_free(&c);
-    int ok = at_config_parse(&c, part, "/etc", text, strlen(text), error, sizeof error);
+    int  ok         = at_config_parse(part, "/etc", text, strlen(text), error, sizeof error);
     CHECK(ok == !*error);
     return ok;
 }
 
-/* Checks the options, separated by spaces. */
-static int are(const char *options) {
-    char all[1024] = "";
-    for (int i = 0; i < c.n; i++) {
-        strcat(strcat(all, i ? " " : ""), c.args[i]);
-    }
-    return strcmp(all, options) == 0 && (!c.n || !c.args[c.n]);
+/* Checks a setting that is text. */
+static int text_is(const char *key, const char *text) {
+    const char *v = at_config_text(key);
+    return text ? v && strcmp(v, text) == 0 : !v;
 }
 
 static void test_valid(void) {
-    CHECK(parse("worker", "{ // comment\n\"name\": \"n\", \"masters\": [\"a:1\", \"b:2\"], \"cpu\": 0.5, \"keep\": 600, \"volumes\": {\"x\": \"/y\"},}"));
-    CHECK(are("--name n --master a:1 --master b:2 --cpu 0.5 --keep 600 --volume x=/y"));
-    CHECK(parse("supervisor", "{\"standby\": true, \"id\": \"s\"}") && are("--standby --id s"));
-    CHECK(parse("supervisor", "{\"standby\": false}") && are(""));
-    CHECK(parse("worker", "{\"address\": \"a\", \"dns\": [\"b\"]}") && are("--address a --dns b"));
-    CHECK(parse("master", "{}") && are(""));
-    CHECK(parse("supervisor", "{\"master\": \"a:1\", \"id\": \"s\"}") && are("--master a:1 --id s"));
+    const char *name = NULL;
+    CHECK(parse("worker", "{ // comment\n\"name\": \"n\", \"masters\": [\"a:1\", \"b:2\"], \"cpu\": 0.5, \"keep\": 600, \"volumes\": {\"x\": \"/y\", \"z\": \"/w\"},}"));
+    CHECK(text_is("name", "n") && text_is("cpu", "0.5") && text_is("keep", "600") && text_is("memory", NULL));
+    CHECK(at_config_count("masters") == 2 && strcmp(at_config_item("masters", 1, NULL), "b:2") == 0);
+    CHECK(at_config_count("volumes") == 2 && strcmp(at_config_item("volumes", 1, &name), "/w") == 0 && strcmp(name, "z") == 0);
+    CHECK(at_config_count("dns") == 0);
 
-    /* Certificates and the journal are next to the file. */
-    CHECK(parse("master", "{\"tls\": \".\", \"journal\": \"j\"}") && are("--tls /etc/. --journal /etc/j"));
-    CHECK(parse("master", "{\"tls\": \"m1\"}") && are("--tls /etc/m1"));
-    CHECK(parse("master", "{\"tls\": \"/m1\"}") && are("--tls /m1"));
+    CHECK(parse("supervisor", "{\"standby\": true, \"id\": \"s\"}") && at_config_switch("standby") && text_is("id", "s"));
+    CHECK(parse("supervisor", "{\"standby\": false}") && !at_config_switch("standby") && text_is("id", NULL));
+    CHECK(parse("worker", "{\"address\": \"a\", \"dns\": [\"b\"]}") && text_is("address", "a") && at_config_count("dns") == 1);
+    CHECK(parse("master", "{}") && text_is("listen", NULL) && !at_config_switch("new_cluster"));
+    CHECK(parse("master", "{\"compact\": \"4m\", \"new_cluster\": true}") && text_is("compact", "4m") && at_config_switch("new_cluster"));
+
+    /* Certificates, the journal and the services are next to the file. */
+    CHECK(parse("master", "{\"tls\": \".\", \"journal\": \"j\"}") && strcmp(at_config_path("tls"), "/etc/.") == 0 && strcmp(at_config_path("journal"), "/etc/j") == 0);
+    CHECK(parse("master", "{\"tls\": \"/m1\"}") && strcmp(at_config_path("tls"), "/m1") == 0);
+    CHECK(parse("supervisor", "{\"services\": \"s.json\"}") && strcmp(at_config_path("services"), "/etc/s.json") == 0);
 }
 
 static void test_invalid(void) {
@@ -54,15 +53,17 @@ static void test_invalid(void) {
     };
     for (size_t i = 0; i < sizeof files / sizeof *files; i++) {
         CHECK(!parse("worker", files[i]));
+        CHECK(text_is("name", NULL)); /* nothing is kept of it */
     }
     CHECK(!parse("supervisor", "{\"standby\": 1}"));
     CHECK(!parse("supervisor", "{\"web\": false}")); /* there is no such setting */
+    CHECK(!parse("master", "{\"compact\": true}"));
 }
 
 int main(void) {
     test_valid();
     test_invalid();
-    at_config_free(&c);
+    at_config_clear();
     printf("test_config ok\n");
     return 0;
 }

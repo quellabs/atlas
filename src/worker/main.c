@@ -5,6 +5,7 @@
  * containers that a previous run left behind; masters.c is the session with
  * the masters; tasks/ starts, watches and stops the containers; docker/ talks
  * to Docker. */
+#include "cli/config.h"
 #include "cli/files.h"
 #include "cli/programs.h"
 #include "core/util.h"
@@ -31,10 +32,6 @@ static void on_signal(uv_signal_t *s, int sig) {
     at_worker_stop();
 }
 
-#define HELP "atlas worker --help"
-
-static const char *const options[] = { "--master", "--name", "--tls", "--docker", "--cpu", "--memory", "--volume", "--keep", "--address", "--dns", NULL };
-
 /**
  * Checks whether something is an IP address.
  * @param s  the text
@@ -46,136 +43,93 @@ static int is_ip(const char *s) {
 }
 
 /**
- * Adds a volume that this node offers.
- * @param arg  the volume, as NAME=PATH
- * @return     nonzero if it is valid
+ * Adds a volume that this node offers. Exits if it is not valid.
+ * @param name  its name
+ * @param path  the file or directory
  */
-static int add_volume(const char *arg) {
-    at_worker_settings *s    = at_worker_settings_get();
-    const char         *path = strchr(arg, '=');
-    if (!path || !path[1] || s->nvolumes == AT_MAX_VOLUMES) {
-        return 0;
+static void add_volume(const char *name, const char *path) {
+    at_worker_settings *s = at_worker_settings_get();
+    if (strncmp(name, AT_RESERVED, strlen(AT_RESERVED)) == 0) {
+        at_config_invalid("volumes", "has a name that starts with " AT_RESERVED ": those are Atlas's own");
+    }
+    if (!at_id_valid(name) || at_worker_volume(name) || !*path || s->nvolumes == AT_MAX_VOLUMES) {
+        at_config_invalid("volumes", "has a name that is not an ID or is there twice, an empty path, or too many");
     }
 
-    size_t len  = (size_t)(path - arg);
-    char  *name = at_xcalloc(1, len + 1); /* stays for good */
-    memcpy(name, arg, len);
-    if (!at_id_valid(name) || at_worker_volume(name)) {
-        free(name);
-        return 0;
-    }
-
-    s->volume_paths[s->nvolumes] = path + 1;
+    s->volume_paths[s->nvolumes] = path;
     s->volumes[s->nvolumes++]    = name;
-    return 1;
 }
 
 /**
- * Reads an option about what this node offers.
- * @param a  the option
- * @param v  its value
- * @return   nonzero if it was one
+ * Reads the settings about what this node offers.
  */
-static int read_offer(const char *a, const char *v) {
-    at_worker_settings *s = at_worker_settings_get();
-    if (strcmp(a, "--cpu") == 0 && at_parse_cpu(v)) {
-        s->total.cpu_milli = at_parse_cpu(v);
-        return 1;
+static void read_offer(void) {
+    at_worker_settings *s      = at_worker_settings_get();
+    const char         *cpu    = at_config_text("cpu");
+    const char         *memory = at_config_text("memory");
+    if (cpu && !at_parse_cpu(cpu)) {
+        at_config_invalid("cpu", "is not a number of CPUs, such as 2 or 0.5");
     }
-    if (strcmp(a, "--memory") == 0 && at_parse_memory(v)) {
-        s->total.memory = at_parse_memory(v);
-        return 1;
+    if (memory && !at_parse_memory(memory)) {
+        at_config_invalid("memory", "is not a size, such as 4g");
     }
 
-    if (strcmp(a, "--volume") == 0) {
-        if (strncmp(v, AT_RESERVED, strlen(AT_RESERVED)) == 0) {
-            at_misuse(HELP, "\"%s\" is not a volume of yours: names that start with " AT_RESERVED " are Atlas's own", v);
+    s->total.cpu_milli = cpu ? at_parse_cpu(cpu) : s->total.cpu_milli;
+    s->total.memory    = memory ? at_parse_memory(memory) : s->total.memory;
+
+    for (size_t i = 0; i < at_config_count("volumes"); i++) {
+        const char *name = NULL;
+        const char *path = at_config_item("volumes", i, &name);
+        add_volume(name, path);
+    }
+}
+
+/**
+ * Reads the settings about addresses, and how long containers are kept.
+ */
+static void read_network(void) {
+    at_worker_settings *s       = at_worker_settings_get();
+    const char         *address = at_config_text("address");
+    const char         *keep    = at_config_text("keep");
+    if (address && !is_ip(address)) {
+        at_config_invalid("address", "is not an IP address");
+    }
+    s->address = address ? address : s->address;
+    s->keep_ms = keep ? strtoull(keep, NULL, 10) * 1000 : s->keep_ms;
+
+    for (size_t i = 0; i < at_config_count("dns"); i++) {
+        const char *dns = at_config_item("dns", i, NULL);
+        if (!is_ip(dns) || s->ndns == AT_DNS_MAX) {
+            at_config_invalid("dns", "has something that is not an IP address, or too many");
         }
-        if (!add_volume(v)) {
-            at_misuse(HELP, "\"%s\" is not a volume: it must be NAME=PATH, with each name once", v);
-        }
-        return 1;
-    }
-    return 0;
-}
-
-/**
- * Reads an option about names and addresses, or how long containers are kept.
- * @param a  the option
- * @param v  its value
- * @return   nonzero if it was one
- */
-static int read_network(const char *a, const char *v) {
-    at_worker_settings *s = at_worker_settings_get();
-    if (strcmp(a, "--address") == 0 && is_ip(v)) {
-        s->address = v;
-        return 1;
-    }
-    if (strcmp(a, "--dns") == 0 && is_ip(v) && s->ndns < AT_DNS_MAX) {
-        s->dns[s->ndns++] = v;
-        return 1;
-    }
-
-    if (strcmp(a, "--keep") == 0) {
-        s->keep_ms = strtoull(v, NULL, 10) * 1000;
-        return 1;
-    }
-    return 0;
-}
-
-/**
- * Reads an option, and exits if it is not valid.
- * @param a            the option
- * @param v            its value
- * @param docker_path  set by --docker
- * @param tls_dir      set by --tls
- */
-static void read_option(const char *a, const char *v, const char **docker_path, const char **tls_dir) {
-    at_worker_settings *s = at_worker_settings_get();
-
-    /* The cluster, and this node in it. */
-    if (strcmp(a, "--master") == 0 && s->nmasters < sizeof s->masters / sizeof *s->masters) {
-        s->masters[s->nmasters++] = v;
-        return;
-    }
-    if (strcmp(a, "--name") == 0 && at_id_valid(v)) {
-        snprintf(s->node, sizeof s->node, "%s", v);
-        return;
-    }
-
-    if (strcmp(a, "--tls") == 0) {
-        *tls_dir = v;
-        return;
-    }
-    if (strcmp(a, "--docker") == 0) {
-        *docker_path = v;
-        return;
-    }
-
-    if (!read_offer(a, v) && !read_network(a, v)) {
-        at_bad_option(HELP, options, a, v);
+        s->dns[s->ndns++] = dns;
     }
 }
 
 /**
- * Reads the arguments, and exits if they are not valid.
- * @param argc         number of arguments
- * @param argv         the arguments
- * @param docker_path  set by --docker
- * @param tls_dir      set by --tls
+ * Reads the settings: those in the folder's config.json, or the defaults.
+ * Exits if they are not valid.
  */
-static void parse_args(int argc, char **argv, const char **docker_path, const char **tls_dir) {
-    at_worker_settings *s = at_worker_settings_get();
-    for (int i = 1; i < argc; i += 2) {
-        if (i + 1 >= argc) {
-            at_bad_option(HELP, options, argv[i], NULL);
-        }
-        read_option(argv[i], argv[i + 1], docker_path, tls_dir);
+static void read_settings(void) {
+    at_worker_settings *s    = at_worker_settings_get();
+    const char         *name = at_config_text("name");
+    if (name && !at_id_valid(name)) {
+        at_config_invalid("name", "is not an ID: small letters, digits, dots and dashes");
+    }
+    if (name) {
+        snprintf(s->node, sizeof s->node, "%s", name);
     }
 
+    /* The masters, or the one on this machine. */
+    for (size_t i = 0; i < at_config_count("masters") && s->nmasters < sizeof s->masters / sizeof *s->masters; i++) {
+        s->masters[s->nmasters++] = at_config_item("masters", i, NULL);
+    }
     if (!s->nmasters) {
         s->masters[s->nmasters++] = "127.0.0.1:7400";
     }
+
+    read_offer();
+    read_network();
 }
 
 /**
@@ -199,18 +153,16 @@ static void offer_lookup(const char *tls_dir) {
 
 /**
  * Runs the worker.
- * @param argc  number of arguments
- * @param argv  the arguments
  * @return      the exit status
  */
-int at_worker_main(int argc, char **argv) {
-    /* The node is named after the machine, unless --name says otherwise. */
-    const char *docker_path = NULL, *tls_dir = NULL;
+int at_worker_main(void) {
+    /* The node is named after the machine, unless its settings say otherwise. */
+    const char *docker_path = at_config_text("docker"), *tls_dir = at_config_path("tls");
     char        host[256] = "";
     size_t      host_len  = sizeof host;
     uv_os_gethostname(host, &host_len);
     at_worker_copy_id(at_worker_settings_get()->node, host);
-    parse_args(argc, argv, &docker_path, &tls_dir);
+    read_settings();
     offer_lookup(tls_dir);
 
     at_worker_open(tls_dir, docker_path);

@@ -13,7 +13,7 @@ It is one program, written in C. Nothing runs next to it: no database, no etcd o
 agent other than its own. Containers keep running when any part of Atlas stops.
 
 ```
-atlas master --new-cluster        # keeps the state of the cluster
+atlas master                      # keeps the state of the cluster
 atlas worker                      # one on every server: runs the containers
 atlas supervisor                  # keeps your services running
 atlas deploy services.json        # what should run
@@ -116,7 +116,8 @@ atlas supervisor --create-config services
 ```
 
 Each `--create-config` makes a folder to copy to its server, where `atlas master m1`,
-`atlas worker node-1` or `atlas supervisor services` starts it. Another admin gets an identity from `atlas admin --create bob`, and
+`atlas worker node-1` or `atlas supervisor services` starts it. A part's settings are in its folder's
+`config.json`, which lists them all. Another admin gets an identity from `atlas admin --create bob`, and
 takes it on their own computer with `atlas admin --use bob-prod`.
 
 [The guide](docs/guide.md) goes on from there: services, the web page and daily operation, and

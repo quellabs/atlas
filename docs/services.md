@@ -58,8 +58,8 @@ The two checks are separate. A file that only leaves out services needs `--prune
 undoes changes made on the page needs `--replace`, and one that does both, such as a file without a
 service that was added on the page, needs both. What `atlas deploy` prints says which.
 
-For trying things out, `atlas supervisor --services FILE` reads a file of its own instead, and looks every
-second whether it has changed. What was deployed then does not count.
+For trying things out, a supervisor with `"services": "FILE"` in its `config.json` reads a file of
+its own instead, and looks every second whether it has changed. What was deployed then does not count.
 
 ## A spare supervisor
 
@@ -75,7 +75,7 @@ This is the folder from `atlas supervisor --create-config services`, whose setti
 waits until that one is no longer connected, and takes over. The first, when it returns, becomes the
 spare one. They may also trade places when another master starts to lead. Nothing that runs notices.
 
-Without `--standby`, a new instance takes over at once and the older one stops.
+Without `"standby": true`, a new instance takes over at once and the older one stops.
 
 - A port with `/local` can only be reached from the machine the copy runs on, for instance by
   a reverse proxy there. Without it, Docker publishes the port to the whole network.

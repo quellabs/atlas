@@ -28,27 +28,32 @@ home=$(cygpath -w "$dir/home" 2>/dev/null || echo "$dir/home")
 admin() { (HOME=$admin_home USERPROFILE=$admin_home "$bin/atlas" "$@" 2>&1 | tr -d '\r'); }
 person() { (cd /; HOME=$home USERPROFILE=$home "$bin/atlas" "$@" 2>&1 | tr -d '\r'); }
 
+# Writes the settings in a part's folder, in place of those that --create-config
+# wrote. Paths in them are as seen from the folder.
+settings() { # folder, the members of the JSON object
+    mkdir -p "$dir/$1"
+    printf '{ %s }\n' "$2" >"$dir/$1/config.json"
+}
 start_master() {
-    (cd "$dir" && exec "$bin/atlas" master --new-cluster --listen 127.0.0.1:$port --api 0.0.0.0:${api1#*:} --api-advertise $api1 --tls m1 --lost-after $patience --compact 4k 2>>master.log) &
+    settings m1 "\"tls\": \".\", \"new_cluster\": true, \"listen\": \"127.0.0.1:$port\", \"api\": \"0.0.0.0:${api1#*:}\", \"api_advertise\": \"$api1\",
+        \"journal\": \"../atlas.journal\", \"lost_after\": $patience, \"compact\": \"4k\""
+    "$bin/atlas" master "$host/m1" 2>>"$dir/master.log" &
     master=$!
 }
 # The second node has volumes. Docker for Windows wants Windows paths.
 host=$(cygpath -m "$dir" 2>/dev/null || echo "$dir")
 mkdir "$dir/data"
-volumes() { [ $1 = 1 ] || echo "--volume e2e-data=$host/data --volume e2e-gone=$host/gone"; }
-start_worker() { # number
-    cat >"$dir/e2e-$1/config.json" <<END
-{
-  "name": "e2e-$1", "tls": ".", "masters": ["$masters"],
-  "cpu": 1, "memory": "512m", "keep": 4, "address": "10.9.0.$1",
-  "volumes": { $([ $1 = 1 ] || echo "\"e2e-data\": \"$host/data\", \"e2e-gone\": \"$host/gone\"") }
-}
-END
+worker_masters="\"$masters\"" # those that the workers know, as JSON
+start_worker() { # number, and how many seconds it keeps an ended container: 4 if not given
+    settings e2e-$1 "\"name\": \"e2e-$1\", \"tls\": \".\", \"masters\": [$worker_masters],
+        \"cpu\": 1, \"memory\": \"512m\", \"keep\": ${2:-4}, \"address\": \"10.9.0.$1\",
+        \"volumes\": { $([ $1 = 1 ] || echo "\"e2e-data\": \"$host/data\", \"e2e-gone\": \"$host/gone\"") }"
     "$bin/atlas" worker e2e-$1 2>>"$dir/worker$1.log" &
     eval "worker$1=$!"
 }
-start_services() {
-    (cd "$dir" && exec "$bin/atlas" supervisor --master $api1 --tls services --services services.json 2>>services.log) &
+start_services() { # the API of the master it enters at; m1's if not given
+    settings supervisor "\"tls\": \"../services\", \"master\": \"${1:-$api1}\", \"services\": \"../services.json\""
+    "$bin/atlas" supervisor "$host/supervisor" 2>>"$dir/services.log" &
     services=$!
 }
 # Describes a service that stops quickly when asked to.
@@ -205,8 +210,9 @@ check "a new instance fences the old one" grep -q "^newer: 200 fenced$" api.out
 # A manager of one's own: the example, which runs jobs. It reads its folder's
 # config.json, and uses the API as any manager does; Atlas does not start it.
 examples=${script%/*}/../examples
-admin manager --create-config batch --master $api1 >/dev/null
-check "its folder says who it is and where the master is" grep -q '"master": "'$api1'"' batch/config.json
+admin manager --create-config batch >/dev/null
+check "its folder says who it is and where the master is" grep -q '"master": "127.0.0.1:7401"' batch/config.json
+sed -i "s/127.0.0.1:7401/$api1/" batch/config.json
 cp "$examples/batch.py" batch/
 job() { echo "{ \"id\": \"$1\", \"image\": \"$image\", \"cpu\": 0.5, \"memory\": 16777216, \"args\": [\"sh\", \"-c\", \"sleep $2; exit $3\"] }"; }
 echo "[$(job j1 1 0), $(job j2 1 0), $(job j3 1 0), $(job j4 1 0), $(job j5 1 0), $(job j6 1 3)]" >batch/jobs.json
@@ -419,29 +425,23 @@ wait $xpid_talk
 check "a mistake in an option is named" within 1 "there is no option --prot" atlas execute --prot=1 --docker-image=x
 check "and a missing one" within 1 "needs --docker-image" atlas execute --command=true
 check "and in a command" within 1 "there is no command frob" atlas frob
-check "also for the other parts" within 1 '"x" is not valid for --cpu' "$bin/atlas" worker --cpu x
+check "the parts take no options for settings" within 1 "there is no option --cpu" "$bin/atlas" worker --cpu x
 echo '{ "nmae": "x" }' >"$dir/data/config.json"
 check "and in a file with settings" within 1 'data/config.json: there is no setting "nmae"' "$bin/atlas" worker data
 check "a folder without settings is of no use" within 1 "there is no ca/config.json" "$bin/atlas" worker ca
 check "a new one needs a cluster" within 1 "which cluster" person worker --create-config new
 check "and a name" within 1 "needs a name" admin worker --create-config
 check "it is never replaced" within 1 "e2e-1 here already" admin worker --create-config e2e-1
-check "what a worker offers is checked as the worker checks it" within 1 "is how many CPUs" admin worker --create-config lim --cpu x
-check "its memory too" within 1 "is how much memory" admin worker --create-config lim --memory 4q
-admin worker --create-config lim --cpu 2 --memory 4g >/dev/null
-check "and written as given" grep -q '"cpu": "2"' lim/config.json
-check "both of them" grep -q '"memory": "4g"' lim/config.json
+check "nor does making a folder" within 1 "there is no option --cpu" admin worker --create-config lim --cpu 2
 admin worker --create-config plain >/dev/null
-check "without them it offers the whole machine" [ -z "$(grep -E '"(cpu|memory)":' plain/config.json)" ]
+check "a worker's folder offers the whole machine" [ -z "$(grep -E '^ *"(cpu|memory)":' plain/config.json)" ]
+check "and shows how to offer less" grep -q '^ *// "cpu": ' plain/config.json
 # A master's addresses for managers are only what is given, and have to go together.
-check "a master's folder has no API address unless one is given" within 1 "Made the folder api-1" admin master --create-config api-1 --address 10.0.0.5
-check "none comes from its other address" [ -z "$(grep -E '"api(_advertise)?":' api-1/config.json)" ]
-check "one that listens everywhere has to say where it is reached" within 1 "has to say which one others reach it at" admin master --create-config api-2 --api 0.0.0.0:7401
-check "advertising does not make it listen elsewhere" within 1 "it listens on this machine only" admin master --create-config api-3 --api-advertise 10.0.0.5:7401
-check "both together are fine" within 1 "Made the folder api-4" admin master --create-config api-4 --api 0.0.0.0:7401 --api-advertise 10.0.0.5:7401
-check "and are written as they are" [ "$(grep -c '"api": "0.0.0.0:7401"\|"api_advertise": "10.0.0.5:7401"' api-4/config.json)" = 2 ]
-check "a master checks them too" within 0 "it listens on this machine only" timeout 3 "$bin/atlas" master --listen 127.0.0.1:17719 --api-advertise 10.0.0.5:7401 --tls m3 --journal none.journal
-rm -rf api-1 api-2 api-3 api-4
+admin master --create-config api-1 >/dev/null
+check "a master's folder has no API address unless one is given" [ -z "$(grep -E '^ *"api(_advertise)?":' api-1/config.json)" ]
+settings api-2 "\"tls\": \"../m3\", \"listen\": \"127.0.0.1:17719\", \"api_advertise\": \"10.0.0.5:7401\", \"journal\": \"../none.journal\""
+check "advertising does not make it listen elsewhere" within 0 "it listens on this machine only" timeout 3 "$bin/atlas" master api-2
+rm -rf api-1 api-2
 # Every command explains itself, in the same layout, before it checks anything.
 helped() { # command: its help is there, and the command exits 0
     _out=$("$bin/atlas" "$@" 2>&1) || return 1
@@ -649,7 +649,8 @@ kill $worker2; wait $worker2 2>/dev/null
 start_worker 2
 check "until its worker has written where one is" within 20 "^200 .*$api1" cat "$dir/data/lookup.out"
 wait $xpid_look3 2>/dev/null
-check "a person cannot use the name lookup" within 1 "names that start with atlas. are Atlas's own" timeout 5 "$bin/atlas" worker e2e-1 --volume atlas.lookup=/tmp
+settings reserved "\"volumes\": { \"atlas.lookup\": \"/tmp\" }"
+check "a person cannot use the name lookup" within 1 "starts with atlas.: those are Atlas's own" timeout 5 "$bin/atlas" worker reserved
 echo '{ "services": {} }' >"$dir/services.json"
 check "and it stops" absent 15 T-db containers
 
@@ -681,7 +682,8 @@ check "never two at once, even if the supervisor restarts" [ $most = 1 ]
 echo '{ "services": {} }' >"$dir/services.json"
 check "and it can be removed" absent 15 T-slow containers
 
-"$bin/atlas" worker --master $masters --tls e2e-2 --name e2e-2 2>>"$dir/twin.log" &
+settings twin "\"name\": \"e2e-2\", \"tls\": \"../e2e-2\", \"masters\": [\"$masters\"]"
+"$bin/atlas" worker twin 2>>"$dir/twin.log" &
 twin=$!
 check "a worker whose name is taken over exits" within 10 "newer instance has taken over" cat "$dir/worker2.log"
 kill -9 $twin 2>/dev/null
@@ -693,8 +695,9 @@ all=$first,$second,$third
 m1=$master m2= m3=
 start_m1() { start_master; m1=$master; }
 start_m() { # number: 2 or 3
-    "$bin/atlas" master --name m$1 --listen 127.0.0.1:$((port + $1 - 1)) --api "$(eval echo \$api$1)" --master $first --tls m$1 \
-        --journal m$1.journal --lost-after $patience --compact 4k 2>>"$dir/m$1.log" &
+    settings m$1 "\"name\": \"m$1\", \"tls\": \".\", \"listen\": \"127.0.0.1:$((port + $1 - 1))\", \"api\": \"$(eval echo \$api$1)\",
+        \"masters\": [\"$first\"], \"journal\": \"../m$1.journal\", \"lost_after\": $patience, \"compact\": \"4k\""
+    "$bin/atlas" master "$host/m$1" 2>>"$dir/m$1.log" &
     eval "m$1=$!"
 }
 leader() { atlas masters | sed -n 's/^m\([123]\) .* leader .*/\1/p'; }
@@ -704,13 +707,16 @@ log_of() { if [ $1 = 1 ]; then echo "$dir/master.log"; else echo "$dir/m$1.log";
 api_of() { atlas masters | awk -v m=m$1 '$1 == m { print $3 }'; } # number
 master_file() { cat "$dir/e2e-1/lookup/master"; } # where the worker says that programs start
 
-(cd "$dir" && timeout 3 "$bin/atlas" master --listen $third --tls m3 --journal none.journal 2>blank.log)
+settings blank "\"name\": \"m3\", \"tls\": \"../m3\", \"listen\": \"$third\", \"journal\": \"../none.journal\""
+timeout 3 "$bin/atlas" master "$host/blank" 2>"$dir/blank.log"
 check "a master does not start a new cluster by accident" grep -q "no master to ask to join" "$dir/blank.log"
-(cd "$dir" && timeout 3 "$bin/atlas" master --listen $third --api 0.0.0.0:17719 --tls m3 --journal none.journal 2>blank.log)
-check "a master says where managers reach it" grep -q "managers could not reach this master (--api 0.0.0.0:17719, --api-advertise not given): it listens on every address" "$dir/blank.log"
+settings blank "\"name\": \"m3\", \"tls\": \"../m3\", \"listen\": \"$third\", \"api\": \"0.0.0.0:17719\", \"journal\": \"../none.journal\""
+timeout 3 "$bin/atlas" master "$host/blank" 2>"$dir/blank.log"
+check "a master says where managers reach it" grep -q 'managers could not reach this master ("api" 0.0.0.0:17719, "api_advertise" not given): it listens on every address' "$dir/blank.log"
 # One whose bootstrap address does not answer has not joined: it knows neither
 # the masters nor which one leads.
-(cd "$dir" && exec "$bin/atlas" master --listen $third --api 127.0.0.1:17719 --master 127.0.0.1:17798 --tls m3 --journal joining.journal 2>joining.log) &
+settings joining "\"name\": \"m3\", \"tls\": \"../m3\", \"listen\": \"$third\", \"api\": \"127.0.0.1:17719\", \"masters\": [\"127.0.0.1:17798\"], \"journal\": \"../joining.journal\""
+"$bin/atlas" master "$host/joining" 2>"$dir/joining.log" &
 joining=$!
 check "a master that has not joined does not list the masters" within 5 '^503 .*joining' api_call get 127.0.0.1:17719 apitest /api/v1/masters
 kill $joining; wait $joining 2>/dev/null
@@ -720,14 +726,7 @@ kill $joining; wait $joining 2>/dev/null
 patience=15
 kill_master 1; start_m1
 kill $worker1 $services; wait $worker1 $services 2>/dev/null
-start_worker() { # number, and how many seconds it keeps an ended container: 4 if not given
-    "$bin/atlas" worker --master $first --master $second --master $third --tls e2e-$1 --name e2e-$1 --cpu 1 --memory 512m --keep ${2:-4} --address 10.9.0.$1 $(volumes $1) 2>>"$dir/worker$1.log" &
-    eval "worker$1=$!"
-}
-start_services() { # the API of the master it enters at; m1's if not given
-    (cd "$dir" && exec "$bin/atlas" supervisor --master ${1:-$api1} --tls services --services services.json 2>>services.log) &
-    services=$!
-}
+worker_masters="\"$first\", \"$second\", \"$third\""
 service 2 $image one
 start_worker 1; start_worker 2; start_services
 check "a service runs" within 20 "copies: 2" copies
@@ -831,7 +830,8 @@ check "three again" within 15 "^m$old .* up +yes" atlas masters
 # The services move into the cluster.
 kill -9 $services
 standby() { # number, the master's API: m1's if not given
-    "$bin/atlas" supervisor --master ${2:-$api1} --tls services --standby 2>>"$dir/standby$1.log" &
+    settings standby$1 "\"tls\": \"../services\", \"master\": \"${2:-$api1}\", \"standby\": true"
+    "$bin/atlas" supervisor "$host/standby$1" 2>>"$dir/standby$1.log" &
     eval "s$1=$!"
     services="${s1:-} ${s2:-}" # for cleanup, and the end
 }
@@ -1139,13 +1139,13 @@ check "that master takes no part any more" within 10 "^m$other .* down" atlas ma
 check "the others do not talk to it" grep -q "the certificate of master m$other has been blocked" "$(log_of $lead)" "$(log_of $third_one)"
 check "nor it to them" within 10 "refused us: this certificate has been blocked" cat "$(log_of $other)"
 kill_master $other
-(cd again && admin master --create-config m$other --address 127.0.0.1:$((port + other - 1)) >/dev/null)
+(cd again && admin master --create-config m$other >/dev/null)
 cp again/m$other/*.pem m$other/
 restart_master $other
 check "with a new certificate it does" within 20 "^m$other .* up +yes" atlas masters
 atlas stop $(owned v) >/dev/null
 
-# One loses its disk. Not the first: that has --new-cluster.
+# One loses its disk. Not the first: that one starts the cluster.
 lost=2; [ "$(leader)" = 2 ] && lost=3
 kill_master $lost
 rm "$dir/m$lost.journal"
@@ -1184,9 +1184,10 @@ check "it ends the supervisor's stream, saying why" within 10 "the master ended 
 check "the supervisors carry on through m1" within 15 "^services +connected" atlas managers
 check "the service has not noticed" within 15 "copies: 2" copies
 
-# Without its journal, a master that was removed can join again.
+# Without its journal and its cluster.json, a master that was removed can join
+# again, as docs/raft.md says.
 kill_master $old
-rm "$dir/m$old.journal"
+rm "$dir/m$old.journal" "$dir/m$old/cluster.json"
 start_m $old
 check "a master that was removed joins again without its journal" within 30 "^m$old .* up +yes" atlas masters
 
@@ -1200,7 +1201,8 @@ api_gone=$(eval echo \$api$gone)
 told() { echo "told: $(grep -c "master m$gone was removed from the cluster, and is told so" "$(log_of $lead)")"; }
 kill -9 $s1 $s2; wait $s1 $s2 2>/dev/null
 kept() { # number, the master's API: a supervisor that runs from its folder
-    "$bin/atlas" supervisor services --master $2 --standby 2>>"$dir/standby$1.log" &
+    settings services "\"tls\": \".\", \"master\": \"$2\", \"standby\": true"
+    "$bin/atlas" supervisor "$host/services" 2>>"$dir/standby$1.log" &
     eval "s$1=$!"
     services="${s1:-} ${s2:-}"
 }
@@ -1270,7 +1272,9 @@ kill -9 $worker1; wait $worker1 2>/dev/null # this one has to learn it from the 
 rm -f "$dir"/*.journal "$dir"/*.journal.key
 check "a task ends with no master there" absent 25 T-late containers
 # m1 starts again with an empty journal, and asks the others to let it join: none answers.
-(cd "$dir" && exec "$bin/atlas" master --listen $first --api $api1 --master $second --tls m1 --lost-after $patience --compact 4k 2>>master.log) &
+settings m1 "\"tls\": \".\", \"listen\": \"$first\", \"api\": \"$api1\", \"masters\": [\"$second\"], \"journal\": \"../atlas.journal\",
+    \"lost_after\": $patience, \"compact\": \"4k\""
+"$bin/atlas" master "$host/m1" 2>>"$dir/master.log" &
 m1=$!
 start_worker 1
 check "a master that no master leads hears the workers" within 30 "e2e-2 +instance" admin recover --master $first </dev/null
@@ -1311,7 +1315,8 @@ newcomer() { # number, and how to run its container: as a task whose record it h
     n=$1; shift
     admin worker --create-config e2e-$n >/dev/null
     docker run --name e2e-proof$n --label "$label_value" --label atlas.node=e2e-$n --label atlas.owner=tester --label atlas.task=proof --label "atlas.record=$record" "$@" >/dev/null
-    (cd e2e-$n && exec "$bin/atlas" worker --master $first --tls . --name e2e-$n --cpu 1 --memory 512m 2>>"$dir/worker$n.log") &
+    settings e2e-$n "\"name\": \"e2e-$n\", \"tls\": \".\", \"masters\": [\"$first\"], \"cpu\": 1, \"memory\": \"512m\""
+    "$bin/atlas" worker "$host/e2e-$n" 2>>"$dir/worker$n.log" &
     eval "worker$n=$!"
 }
 label_value=${label#label=}
@@ -1328,7 +1333,8 @@ docker rm -f e2e-proof5 >/dev/null
 # A new machine whose container nothing shows to come from this cluster waits for an admin.
 admin worker --create-config e2e-3 >/dev/null
 docker run -d --name e2e-stray --label "atlas.cluster=$cluster" --label atlas.node=e2e-3 --label atlas.owner=cli --label atlas.task=stray $image sleep 900 >/dev/null
-(cd e2e-3 && exec "$bin/atlas" worker --master $first --tls . --name e2e-3 --cpu 1 --memory 512m 2>>"$dir/worker3.log") &
+settings e2e-3 "\"name\": \"e2e-3\", \"tls\": \".\", \"masters\": [\"$first\"], \"cpu\": 1, \"memory\": \"512m\""
+"$bin/atlas" worker "$host/e2e-3" 2>>"$dir/worker3.log" &
 worker3=$!
 check "a machine with containers that nothing proves is unverified" within 20 "e2e-3 +unverified" atlas nodes
 check "an admin sees what it has" within 0 "1 that do not say which task" atlas nodes trust e2e-3 </dev/null

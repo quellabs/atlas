@@ -1,14 +1,21 @@
 /* atlas dev: a whole cluster on this machine, for trying things out. It starts
- * a master, a worker and a supervisor, and stops them again. */
+ * a master, a worker and a supervisor, and stops them again. The master and
+ * the supervisor run without a folder. The worker gets one, WORKER_FOLDER in
+ * the current directory, with the volumes that atlas dev was given. */
+#include "cli/files.h"
 #include "cli/programs.h"
 #include "core/util.h"
 
 #include <signal.h>
 #include <stdlib.h>
+#include <string.h>
 #include <uv.h>
+#include <yyjson.h>
 
-#define PARTS   3
-#define STOP_MS 3000
+#define PARTS         3
+#define STOP_MS       3000
+#define WORKER_FOLDER "atlas-dev-worker"
+#define HELP          "atlas dev --help"
 
 static uv_loop_t    loop;
 static uv_timer_t   stop_timer;
@@ -102,43 +109,86 @@ static void start_part(int i, const char *exe, char **args) {
 }
 
 /**
- * Starts all parts.
- * @param argc  number of arguments for the worker, plus one
- * @param argv  a name, and those arguments
+ * Adds a volume, given as NAME=PATH, to the worker's settings. Exits if it is
+ * not valid.
+ * @param doc      the settings
+ * @param volumes  their object of volumes
+ * @param arg      the volume
  */
-static void start_parts(int argc, char **argv) {
+static void add_volume(yyjson_mut_doc *doc, yyjson_mut_val *volumes, const char *arg) {
+    const char *path = strchr(arg, '=');
+    if (!path || path == arg || !path[1]) {
+        at_misuse(HELP, "\"%s\" is not a volume: it must be NAME=PATH", arg);
+    }
+
+    yyjson_mut_val *name = yyjson_mut_strncpy(doc, arg, (size_t)(path - arg));
+    yyjson_mut_obj_add(volumes, name, yyjson_mut_strcpy(doc, path + 1));
+}
+
+/**
+ * Writes the settings of the worker: the volumes that were given. Exits if
+ * the arguments are not valid.
+ * @param argc  number of arguments
+ * @param argv  a name, and the arguments
+ */
+static void write_worker(int argc, char **argv) {
+    yyjson_mut_doc *doc     = yyjson_mut_doc_new(NULL);
+    yyjson_mut_val *root    = yyjson_mut_obj(doc);
+    yyjson_mut_val *volumes = yyjson_mut_obj_add_obj(doc, root, "volumes");
+    yyjson_mut_doc_set_root(doc, root);
+
+    /* Only volumes may be given. */
+    for (int i = 1; i < argc; i += 2) {
+        if (strcmp(argv[i], "--volume") != 0 || i + 1 >= argc) {
+            static const char *const known[] = { "--volume", NULL };
+            at_bad_option(HELP, known, argv[i], NULL);
+        }
+        add_volume(doc, volumes, argv[i + 1]);
+    }
+
+    size_t len;
+    char  *text = yyjson_mut_write(doc, YYJSON_WRITE_PRETTY_TWO_SPACES | YYJSON_WRITE_NEWLINE_AT_END, &len);
+    char  *path = at_path_join(WORKER_FOLDER, "config.json");
+    at_make_folder(WORKER_FOLDER, 0700);
+    if (!text || !at_replace_file(path, text, len, AT_PRIVATE)) {
+        at_die("cannot write %s", path);
+    }
+
+    free(path);
+    free(text);
+    yyjson_mut_doc_free(doc);
+}
+
+/**
+ * Starts all parts.
+ */
+static void start_parts(void) {
     char   exe[4096];
     size_t size = sizeof exe;
     if (uv_exepath(exe, &size) != 0) {
         at_die("cannot find this program");
     }
 
-    char  *master[]     = { exe, "master", "--new-cluster", NULL };
-    char  *supervisor[] = { exe, "supervisor", NULL };
-    char **worker       = at_xcalloc((size_t)argc + 2, sizeof *worker);
-    worker[0]           = exe;
-    worker[1]           = "worker";
-    for (int i = 1; i < argc; i++) {
-        worker[i + 1] = argv[i];
-    }
-
+    char *master[]     = { exe, "master", NULL };
+    char *worker[]     = { exe, "worker", WORKER_FOLDER, NULL };
+    char *supervisor[] = { exe, "supervisor", NULL };
     start_part(0, exe, master);
     start_part(1, exe, worker);
     start_part(2, exe, supervisor);
     if (stopping) {
         stop_parts();
     }
-    free(worker);
 }
 
 /**
  * Runs a cluster on this machine until told to stop.
  * @param argc  number of arguments
- * @param argv  the arguments, which are for the worker
+ * @param argv  a name, and the arguments: the worker's volumes
  * @return      the exit status
  */
 int at_dev_main(int argc, char **argv) {
     uv_signal_t signals[2];
+    write_worker(argc, argv);
     uv_loop_init(&loop);
     uv_timer_init(&loop, &stop_timer);
     for (int i = 0; i < 2; i++) {
@@ -147,7 +197,7 @@ int at_dev_main(int argc, char **argv) {
         uv_unref((uv_handle_t *)&signals[i]);
     }
 
-    start_parts(argc, argv);
+    start_parts();
     uv_run(&loop, UV_RUN_DEFAULT);
 
     uv_close((uv_handle_t *)&stop_timer, NULL);

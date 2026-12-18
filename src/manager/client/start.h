@@ -9,8 +9,7 @@
 
 #include <uv.h>
 
-int          at_start_option(const char *name, const char *value, at_upstream_options *o, const char **tls_dir);
-void         at_start_options(const char *help, at_upstream_options *o);
+void         at_start_options(at_upstream_options *o);
 at_upstream *at_start_connect(at_net *net, const at_upstream_options *o, const at_upstream_handlers *h);
 void         at_start_fatal(at_upstream *u, const char *why, void *ctx);
 void         at_start_ready(void);
