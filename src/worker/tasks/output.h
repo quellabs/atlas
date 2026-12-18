@@ -1,5 +1,6 @@
-/* The output of tasks, which the master asks for on behalf of someone: Docker
- * keeps it with the container, also for a while after the task has ended. */
+/* The output of tasks, which the master asks for on behalf of someone: the
+ * container system keeps it with the container, also for a while after the
+ * task has ended. */
 #ifndef ATLAS_OUTPUT_H
 #define ATLAS_OUTPUT_H
 

@@ -208,11 +208,11 @@ static const char execute_help[] =
     "   ends: what has to stay up is a service.\n"
     "\n"
     "USAGE:\n"
-    "   atlas execute --docker-image=IMAGE [--command=COMMAND]\n"
+    "   atlas execute --image=IMAGE [--command=COMMAND]\n"
     "                 [--mount=VOLUME:PATH[:ro]]...\n"
     "\n"
     "OPTIONS:\n"
-    "   --docker-image=IMAGE       The Docker image to run.\n"
+    "   --image=IMAGE              The image to run, such as nginx:1.29.\n"
     "   --command=COMMAND          What to run in it, by /bin/sh -c; default the\n"
     "                              image's own command.\n"
     "   --mount=VOLUME:PATH[:ro]   Mount a volume that a node offers at PATH;\n"
@@ -222,8 +222,8 @@ static const char execute_help[] =
     "   Each option can also be given as --NAME VALUE.\n"
     "\n"
     "EXAMPLES:\n"
-    "   atlas execute --docker-image=ubuntu:latest --command=\"echo hello\"\n"
-    "   atlas execute --docker-image=my-app --mount=data:/app/data\n";
+    "   atlas execute --image=ubuntu:latest --command=\"echo hello\"\n"
+    "   atlas execute --image=my-app --mount=data:/app/data\n";
 
 static const char stop_help[] =
     "DESCRIPTION:\n"

@@ -131,7 +131,7 @@ This runs a master, a worker and a supervisor until you press Ctrl+C. In another
 
 ```
 atlas execute \
-  --docker-image=ubuntu:latest \
+  --image=ubuntu:latest \
   --command="sleep 3600"
 ```
 
@@ -140,7 +140,7 @@ This starts one container:
 | Part | Meaning |
 |---|---|
 | `atlas execute` | Run one container now, once |
-| `--docker-image=ubuntu:latest` | The Docker image to run. Docker downloads it if it is not there yet |
+| `--image=ubuntu:latest` | The image to run. It is downloaded if the machine does not have it yet |
 | `--command="sleep 3600"` | What to run in it, by `/bin/sh -c`, so the shell's quoting and `;` work. Without it, the image's own command runs |
 
 It says what becomes of the task, such as `cli/x-4f0c2a9b1d3e5f67 on node-1: running`. Atlas named it:
@@ -400,7 +400,7 @@ For instance a database migration, before a deploy, with the [volumes](worker.md
 application uses:
 
 ```
-atlas execute --docker-image=my-app:1.2 --command="./migrate.sh" \
+atlas execute --image=my-app:1.2 --command="./migrate.sh" \
     --mount=app-data:/app/storage --mount=app-config:/app/config/database.php:ro
 ```
 

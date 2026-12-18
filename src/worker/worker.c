@@ -6,14 +6,13 @@
 #include <uv.h>
 
 static at_net            *net;
-static at_docker         *docker;
-static at_client         *client; /* NULL until Docker has been asked about this machine */
+static at_client         *client; /* NULL until the container system has been asked about this machine */
 static int                exit_status;
 static at_worker_settings settings = { .keep_ms = 600000 };
 
 /**
- * Tells what this node is and offers. The options fill it in, and Docker what
- * they leave out.
+ * Tells what this node is and offers. The options fill it in, and the
+ * container system what they leave out.
  * @return  the settings
  */
 at_worker_settings *at_worker_settings_get(void) {
@@ -56,13 +55,17 @@ void at_worker_copy_id(char out[AT_ID_MAX + 1], const char *s) {
 }
 
 /**
- * Opens the network, with our certificates if there are any, and Docker.
- * @param tls_dir      the folder with the certificates, or NULL
- * @param docker_path  Docker's socket or named pipe, or NULL for the usual one
+ * Opens the network, with our certificates if there are any, and the
+ * container system.
+ * @param tls_dir  the certificates, or NULL
+ * @param runtime  the container system
  */
-void at_worker_open(const char *tls_dir, const char *docker_path) {
-    net    = at_open_net(tls_dir);
-    docker = at_docker_create(at_net_loop(net), docker_path);
+void at_worker_open(const char *tls_dir, const at_runtime *runtime) {
+    char error[256];
+    net = at_open_net(tls_dir);
+    if (!at_runtime_open(runtime, at_net_loop(net), error, sizeof error)) {
+        at_die("%s", error);
+    }
 }
 
 /**
@@ -71,7 +74,7 @@ void at_worker_open(const char *tls_dir, const char *docker_path) {
 void at_worker_close(void) {
     at_net_destroy(net);
     at_client_free(client);
-    at_docker_free(docker);
+    at_runtime_free();
 }
 
 /**
@@ -88,14 +91,6 @@ at_net *at_worker_net(void) {
  */
 struct uv_loop_s *at_worker_loop(void) {
     return at_net_loop(net);
-}
-
-/**
- * Tells how to reach Docker.
- * @return  Docker
- */
-at_docker *at_worker_docker(void) {
-    return docker;
 }
 
 /**

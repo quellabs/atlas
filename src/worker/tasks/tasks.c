@@ -32,19 +32,19 @@ size_t at_tasks_count(void) {
 }
 
 /**
- * Notes the ID of a task's container, as Docker's list gives it. From then on
- * Docker is asked about the container by its ID, whatever its name.
+ * Notes the ID of a task's container, as the list of the container system gives it. From then on
+ * the system is asked about the container by its ID, whatever its name.
  * @param t   the task
- * @param id  the ID; one that is not valid is ignored
+ * @param id  the ID; NULL, or one that is too long, is ignored
  */
 void at_tasks_set_container(at_worker_task *t, const char *id) {
-    if (at_container_id_valid(id)) {
+    if (id && strlen(id) < sizeof t->container) {
         snprintf(t->container, sizeof t->container, "%s", id);
     }
 }
 
 /**
- * Tells how to name a task's container to Docker: by its ID once that is
+ * Tells how to name a task's container to the container system: by its ID once that is
  * known, and until then by the name that Atlas gave it.
  * @param t  the task
  * @return   the ID or the name
@@ -54,7 +54,7 @@ const char *at_tasks_container(const at_worker_task *t) {
 }
 
 /**
- * Checks whether Docker has yet to tell whether a container that was taken
+ * Checks whether the container system has yet to tell whether a container that was taken
  * over at startup still runs.
  * @return  nonzero if it has, for one or more
  */
@@ -128,7 +128,7 @@ void at_tasks_remove_all(void) {
 
 /**
  * Describes a task's state for the master. A task with a health check that
- * Docker has not told about yet is of unknown health.
+ * the container system has not told about yet is of unknown health.
  * @param t  the task
  * @return   the status, which points into the task
  */
@@ -201,7 +201,8 @@ void at_tasks_set_health(at_worker_task *t, uint8_t health) {
 }
 
 /**
- * Notes that no Docker request is in progress for a task any more.
+ * Notes that no call to the container system is under way for a task any
+ * more.
  * @param t  the task
  */
 void at_tasks_idle(at_worker_task *t) {
@@ -210,39 +211,23 @@ void at_tasks_idle(at_worker_task *t) {
 }
 
 /**
- * Sends a request about a task's container, and marks the task busy.
- * @param t        the task
- * @param method   the HTTP method
- * @param suffix   what follows the container's ID or name in the path
- * @param timeout  in milliseconds
- * @param cb       called with the result and the task
- */
-void at_tasks_request(at_worker_task *t, const char *method, const char *suffix, uint32_t timeout, at_docker_cb cb) {
-    char path[AT_TASK_NAME_MAX + 64];
-    snprintf(path, sizeof path, "/containers/%s%s", at_tasks_container(t), suffix);
-    t->busy = 1;
-    at_docker_request(at_worker_docker(), method, path, NULL, timeout, 0, cb, t);
-}
-
-/**
  * Called when a container has been removed. If that failed, the poll tries
  * again.
- * @param status  the HTTP status, or 0 if Docker could not be reached
- * @param body    Docker's response
- * @param len     its length
- * @param ctx     the task
+ * @param outcome  an at_runtime_outcome
+ * @param error    what went wrong, or ""
+ * @param ctx      the task
  */
-static void on_discarded(int status, const char *body, size_t len, void *ctx) {
-    (void)status;
-    (void)body;
-    (void)len;
+static void on_discarded(int outcome, const char *error, void *ctx) {
+    (void)outcome;
+    (void)error;
     at_tasks_idle(ctx);
 }
 
 /**
- * Removes a task's container, also if it runs, with its anonymous volumes.
+ * Removes a task's container, also if it runs.
  * @param t  the task
  */
 void at_tasks_discard(at_worker_task *t) {
-    at_tasks_request(t, "DELETE", "?force=1&v=1", AT_DOCKER_MS, on_discarded);
+    t->busy = 1;
+    at_runtime_get()->remove(at_tasks_container(t), 1, on_discarded, t);
 }

@@ -27,6 +27,7 @@ static void test_valid(void) {
     CHECK(parse("supervisor", "{\"standby\": true, \"id\": \"s\"}") && at_config_switch("standby") && text_is("id", "s"));
     CHECK(parse("supervisor", "{\"standby\": false}") && !at_config_switch("standby") && text_is("id", NULL));
     CHECK(parse("worker", "{\"address\": \"a\", \"dns\": [\"b\"]}") && text_is("address", "a") && at_config_count("dns") == 1);
+    CHECK(parse("worker", "{\"runtime\": \"docker\"}") && text_is("runtime", "docker"));
     CHECK(parse("master", "{}") && text_is("listen", NULL) && !at_config_switch("new_cluster"));
     CHECK(parse("master", "{\"compact\": \"4m\", \"new_cluster\": true}") && text_is("compact", "4m") && at_config_switch("new_cluster"));
     CHECK(parse("master", "{\"master\": \"10.0.0.1:7400\"}") && text_is("master", "10.0.0.1:7400")); /* the first master */

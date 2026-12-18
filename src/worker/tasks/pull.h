@@ -1,4 +1,4 @@
-/* Pulling the image of a task that Docker does not have. The master gives the
+/* Pulling the image of a task that this machine does not have. The master gives the
  * login for its registry, if there is one; the master also asks whether a
  * login that an admin wants stored works. See "Logins for registries" in
  * docs/security.md. */

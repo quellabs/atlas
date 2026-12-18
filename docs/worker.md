@@ -1,7 +1,22 @@
 # The worker
 
-`atlas worker` runs on every node. It talks to Docker through its socket (a named pipe on
-Windows), and to the master.
+`atlas worker` runs on every node. It runs the node's tasks as containers, and talks to the
+master.
+
+## The container system
+
+The worker runs containers with a container system, which its `"runtime"` setting names. For now
+there is one, and it is the default: `"docker"`. The worker talks to Docker through its socket (a
+named pipe on Windows), which `"docker"` can name if it is not the usual one.
+
+The rest of the worker asks the container system for the same few things, whichever it is
+(`src/worker/runtime.h`): what the machine has, its containers, and to create, start, stop and
+remove one, pull an image, show a container's output, and try a login. Another system can be added
+behind those, without a change to the masters, managers or the protocol. It must be able to keep
+labels with a container, carry out a health check itself, keep a container that has ended with its
+output until it is removed, and pull images with a login.
+
+What follows describes the worker with Docker.
 
 ## Containers
 

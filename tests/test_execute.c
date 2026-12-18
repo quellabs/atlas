@@ -27,19 +27,19 @@ static void test_options(void) {
     char                 why[256];
 
     /* Both ways of giving a value. */
-    const char *equals[] = { "execute", "--docker-image=ubuntu:latest", "--command=sleep 3600" };
+    const char *equals[] = { "execute", "--image=ubuntu:latest", "--command=sleep 3600" };
     CHECK(parse(&o, why, 3, equals) && !strcmp(o.image, "ubuntu:latest") && !strcmp(o.command, "sleep 3600"));
-    const char *spaces[] = { "execute", "--command", "echo 'a b'; exit 3", "--docker-image", "busybox" };
+    const char *spaces[] = { "execute", "--command", "echo 'a b'; exit 3", "--image", "busybox" };
     CHECK(parse(&o, why, 5, spaces) && !strcmp(o.image, "busybox") && !strcmp(o.command, "echo 'a b'; exit 3"));
-    const char *image[] = { "execute", "--docker-image=nginx" };
+    const char *image[] = { "execute", "--image=nginx" };
     CHECK(parse(&o, why, 2, image) && !o.command);
 
     /* Without an image there is nothing to run. */
     const char *none[] = { "execute", "--command=true" };
-    CHECK(!parse(&o, why, 2, none) && strstr(why, "needs --docker-image"));
-    const char *empty[] = { "execute", "--docker-image=" };
-    CHECK(!parse(&o, why, 2, empty) && strstr(why, "needs --docker-image"));
-    const char *no_command[] = { "execute", "--docker-image=x", "--command=" };
+    CHECK(!parse(&o, why, 2, none) && strstr(why, "needs --image"));
+    const char *empty[] = { "execute", "--image=" };
+    CHECK(!parse(&o, why, 2, empty) && strstr(why, "needs --image"));
+    const char *no_command[] = { "execute", "--image=x", "--command=" };
     CHECK(!parse(&o, why, 3, no_command) && strstr(why, "--command is empty"));
 }
 
@@ -48,18 +48,18 @@ static void test_mistakes(void) {
     char                 why[256];
 
     /* There is no --master of its own, nor a name: Atlas names the task. */
-    const char *master[] = { "execute", "--master=127.0.0.1:7401", "--docker-image=x" };
+    const char *master[] = { "execute", "--master=127.0.0.1:7401", "--image=x" };
     CHECK(!parse(&o, why, 3, master) && strstr(why, "no option --master=127.0.0.1:7401"));
-    const char *name[] = { "execute", "--name", "a", "--docker-image=x" };
+    const char *name[] = { "execute", "--name", "a", "--image=x" };
     CHECK(!parse(&o, why, 4, name) && strstr(why, "no option --name"));
 
     /* An option that is only like one, a value that is missing, and the
      * arguments of the old atlas run. */
-    const char *like[] = { "execute", "--docker-images=x" };
-    CHECK(!parse(&o, why, 2, like) && strstr(why, "no option --docker-images=x"));
-    const char *missing[] = { "execute", "--docker-image" };
-    CHECK(!parse(&o, why, 2, missing) && strstr(why, "--docker-image needs a value"));
-    const char *words[] = { "execute", "--docker-image=x", "sleep", "1" };
+    const char *like[] = { "execute", "--images=x" };
+    CHECK(!parse(&o, why, 2, like) && strstr(why, "no option --images=x"));
+    const char *missing[] = { "execute", "--image" };
+    CHECK(!parse(&o, why, 2, missing) && strstr(why, "--image needs a value"));
+    const char *words[] = { "execute", "--image=x", "sleep", "1" };
     CHECK(!parse(&o, why, 4, words) && strstr(why, "\"sleep\" does not belong here"));
 }
 
@@ -70,7 +70,7 @@ static void test_mounts(void) {
     at_task              t;
 
     /* Any number, both ways, and only to read. */
-    const char *two[] = { "execute", "--docker-image=x", "--mount=data:/app/storage", "--mount", "config:/etc/app.php:ro" };
+    const char *two[] = { "execute", "--image=x", "--mount=data:/app/storage", "--mount", "config:/etc/app.php:ro" };
     CHECK(parse(&o, why, 5, two) && o.nmounts == 2);
     CHECK(!strcmp(o.mounts[0].volume, "data") && !strcmp(o.mounts[0].path, "/app/storage") && !o.mounts[0].read_only);
     CHECK(!strcmp(o.mounts[1].volume, "config") && !strcmp(o.mounts[1].path, "/etc/app.php") && o.mounts[1].read_only);
@@ -81,13 +81,13 @@ static void test_mounts(void) {
     at_execution_free(&o);
 
     /* What is not a mount says how to write one. */
-    const char *bad[] = { "execute", "--docker-image=x", "--mount=data" };
+    const char *bad[] = { "execute", "--image=x", "--mount=data" };
     CHECK(!parse(&o, why, 3, bad) && strstr(why, "\"data\" is not a mount: write VOLUME:PATH"));
-    const char *relative[] = { "execute", "--docker-image=x", "--mount=data:app" };
+    const char *relative[] = { "execute", "--image=x", "--mount=data:app" };
     CHECK(!parse(&o, why, 3, relative) && strstr(why, "is not a mount"));
-    const char *rw[] = { "execute", "--docker-image=x", "--mount=data:/app:rw" };
+    const char *rw[] = { "execute", "--image=x", "--mount=data:/app:rw" };
     CHECK(!parse(&o, why, 3, rw) && strstr(why, "is not a mount"));
-    const char *missing[] = { "execute", "--docker-image=x", "--mount" };
+    const char *missing[] = { "execute", "--image=x", "--mount" };
     CHECK(!parse(&o, why, 3, missing) && strstr(why, "--mount needs a value"));
     at_execution_free(&o);
 }

@@ -17,10 +17,13 @@ int at_container_state(const char *status) {
     if (strcmp(status, "removing") == 0) {
         return AT_CONTAINER_REMOVING;
     }
+    if (strcmp(status, "created") == 0) {
+        return AT_CONTAINER_CREATED;
+    }
 
-    /* Docker's other statuses: created, running, paused, restarting, exited
-     * and dead (the Engine API's ContainerState). */
-    if (strcmp(status, "exited") == 0 || strcmp(status, "dead") == 0 || strcmp(status, "created") == 0) {
+    /* Docker's other statuses: running, paused, restarting, exited and dead
+     * (the Engine API's ContainerState). */
+    if (strcmp(status, "exited") == 0 || strcmp(status, "dead") == 0) {
         return AT_CONTAINER_STOPPED;
     }
     return AT_CONTAINER_RUNNING;

@@ -7,17 +7,15 @@
 #include <uv.h>
 
 /**
- * Called when Docker has tried to stop a container. The poll sees it exit, or
- * tries again.
- * @param status  the HTTP status, or 0 if Docker could not be reached
- * @param body    Docker's response
- * @param len     its length
- * @param ctx     the task
+ * Called when the container system has tried to stop a container. The poll
+ * sees it exit, or tries again.
+ * @param outcome  an at_runtime_outcome
+ * @param error    what went wrong, or ""
+ * @param ctx      the task
  */
-static void on_stopped(int status, const char *body, size_t len, void *ctx) {
-    (void)status;
-    (void)body;
-    (void)len;
+static void on_stopped(int outcome, const char *error, void *ctx) {
+    (void)outcome;
+    (void)error;
     at_tasks_idle(ctx);
 }
 
@@ -35,8 +33,8 @@ void at_stop_task(at_worker_task *t) {
         return;
     }
 
-    /* We may not know how long Docker will wait before it kills it. */
-    at_tasks_request(t, "POST", "/stop", AT_MAX_STOP_MS + 30000, on_stopped);
+    t->busy = 1;
+    at_runtime_get()->stop(at_tasks_container(t), on_stopped, t);
 }
 
 /**

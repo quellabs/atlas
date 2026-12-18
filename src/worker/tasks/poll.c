@@ -15,88 +15,49 @@
 static uv_timer_t poll_timer;
 static int        polling;
 static uint64_t   poll_started;
-static int        docker_down; /* the last time we asked, Docker did not answer */
+static int        runtime_down; /* the last time we asked, the container system did not answer */
 
 /**
- * Called with the details of a container that is no longer running: records
- * how it ended.
- * @param status  the HTTP status, or 0 if Docker could not be reached
- * @param body    Docker's response
- * @param len     its length
- * @param ctx     the task
+ * Called with how a container that is no longer running ended: records it.
+ * @param end  how it ended, or NULL if that cannot be known now
+ * @param ctx  the task
  */
-static void on_inspected(int status, const char *body, size_t len, void *ctx) {
+static void on_inspected(const at_runtime_end *end, void *ctx) {
     at_worker_task *t = ctx;
     at_tasks_idle(t);
-    if (status != 200) {
+    if (!end) {
         return; /* the poll tries again */
     }
 
     /* One that is being removed is no end of its task: the next poll finds it
      * gone. */
-    yyjson_doc *doc   = yyjson_read(body, len, 0);
-    yyjson_val *state = yyjson_obj_get(yyjson_doc_get_root(doc), "State");
-    if (at_container_state(yyjson_get_str(yyjson_obj_get(state, "Status"))) == AT_CONTAINER_REMOVING) {
-        yyjson_doc_free(doc);
+    if (end->state == AT_CONTAINER_REMOVING) {
         return;
     }
-
-    if (state && !yyjson_get_bool(yyjson_obj_get(state, "Running"))) {
-        int oom = yyjson_get_bool(yyjson_obj_get(state, "OOMKilled"));
-        at_tasks_set_state(t, AT_TASK_EXITED, yyjson_get_int(yyjson_obj_get(state, "ExitCode")), oom ? "out of memory" : "");
+    if (end->state != AT_CONTAINER_RUNNING) {
+        at_tasks_set_state(t, AT_TASK_EXITED, end->exit_code, end->out_of_memory ? "out of memory" : "");
     }
-    yyjson_doc_free(doc);
 
-    /* Docker has told how it is now. */
+    /* The container system has told how it is now. */
     t->unchecked = 0;
     at_masters_checked();
 }
 
 /**
- * Called when Docker has removed the container of a task that has ended: the
- * task is forgotten. If that failed, the poll tries again.
- * @param status  the HTTP status, or 0 if Docker could not be reached
- * @param body    Docker's response
- * @param len     its length
- * @param ctx     the task
+ * Called when the container system has removed the container of a task that
+ * has ended: the task is forgotten. If that failed, the poll tries again.
+ * @param outcome  an at_runtime_outcome
+ * @param error    what went wrong, or ""
+ * @param ctx      the task
  */
-static void on_removed(int status, const char *body, size_t len, void *ctx) {
-    (void)body;
-    (void)len;
+static void on_removed(int outcome, const char *error, void *ctx) {
     at_worker_task *t = ctx;
-    if (status == 204 || status == 404) {
+    (void)error;
+    if (outcome == AT_RUNTIME_OK) {
         at_tasks_remove(t);
         return;
     }
     at_tasks_idle(t);
-}
-
-/**
- * Looks up a label of a container.
- * @param container  an entry of Docker's list
- * @param key        the label's name
- * @return           the value, or NULL
- */
-const char *at_poll_label(yyjson_val *container, const char *key) {
-    return yyjson_get_str(yyjson_obj_get(yyjson_obj_get(container, "Labels"), key));
-}
-
-/**
- * Tells how a container's health check went.
- * @param container  an entry of Docker's list
- * @return           an at_health
- */
-uint8_t at_poll_health(yyjson_val *container) {
-    if (!at_poll_label(container, "atlas.check")) {
-        return AT_HEALTH_UNCHECKED;
-    }
-
-    /* For instance "Up 2 hours (healthy)". */
-    const char *text = yyjson_get_str(yyjson_obj_get(container, "Status"));
-    if (text && strstr(text, "(healthy)")) {
-        return AT_HEALTH_GOOD;
-    }
-    return text && strstr(text, "(unhealthy)") ? AT_HEALTH_BAD : AT_HEALTH_UNKNOWN;
 }
 
 /**
@@ -116,29 +77,30 @@ static void check_ended(at_worker_task *t, int gone, int running) {
         at_tasks_remove(t);
         return;
     }
+
+    /* Kept for long enough, with its output. */
     if (t->forgotten && uv_now(at_worker_loop()) >= t->forget_at) {
-        at_tasks_request(t, "DELETE", "?v=1", AT_DOCKER_MS, on_removed);
+        t->busy = 1;
+        at_runtime_get()->remove(at_tasks_container(t), 0, on_removed, t);
     }
 }
 
 /**
  * Compares a task with its container, and does what is needed. May free the
  * task.
- * @param t      the task
- * @param state  the container's state according to Docker, or NULL if there
- *               is none
+ * @param t          the task
+ * @param container  the container's state, an at_container_state
  */
-static void check_task(at_worker_task *t, const char *state) {
-    int container = at_container_state(state);
-    int gone      = container == AT_CONTAINER_GONE;
-    int running   = container == AT_CONTAINER_RUNNING;
+static void check_task(at_worker_task *t, int container) {
+    int gone    = container == AT_CONTAINER_GONE;
+    int running = container == AT_CONTAINER_RUNNING;
     if (at_task_final(t->state)) {
         check_ended(t, gone, running);
         return;
     }
 
     /* A running task without a container is lost; if the container has
-     * stopped, Docker is asked how; and one that is to stop is stopped. One
+     * stopped, the system is asked how; and one that is to stop is stopped. One
      * that is being removed is soon gone: the next poll sees that. */
     if (t->state != AT_TASK_RUNNING || container == AT_CONTAINER_REMOVING) {
         return;
@@ -150,11 +112,12 @@ static void check_task(at_worker_task *t, const char *state) {
         return;
     }
     if (!running) {
-        at_tasks_request(t, "GET", "/json", AT_DOCKER_MS, on_inspected);
+        t->busy = 1;
+        at_runtime_get()->inspect(at_tasks_container(t), on_inspected, t);
         return;
     }
 
-    /* It runs, as Docker says. */
+    /* It runs, as the container system says. */
     t->unchecked = 0;
     if (t->stop) {
         at_stop_task(t);
@@ -162,38 +125,27 @@ static void check_task(at_worker_task *t, const char *state) {
 }
 
 /**
- * Notes that Docker did not answer, and says so the first time.
+ * Notes that the container system did not answer, and says so the first time.
  */
-void at_poll_docker_away(void) {
-    if (!docker_down) {
-        at_log("cannot reach Docker; retrying");
+void at_poll_runtime_away(void) {
+    if (!runtime_down) {
+        at_log("cannot reach %s; retrying", at_runtime_get()->name);
     }
-    docker_down = 1;
+    runtime_down = 1;
 }
 
 /**
- * Reads Docker's list of containers. Logs when Docker goes away and comes
- * back.
- * @param status  the HTTP status, or 0 if Docker could not be reached
- * @param body    Docker's response
- * @param len     its length
- * @return        the list, to be freed, or NULL if Docker did not give one
+ * Notes whether the container system gave its list of containers: says so
+ * when it goes away, and when it comes back.
+ * @param ok  nonzero if it did
  */
-yyjson_doc *at_poll_read_list(int status, const char *body, size_t len) {
-    yyjson_doc *doc = status == 200 ? yyjson_read(body, len, 0) : NULL;
-    if (!yyjson_is_arr(yyjson_doc_get_root(doc))) {
-        yyjson_doc_free(doc);
-        doc = NULL;
+void at_poll_listed(int ok) {
+    if (!ok && !runtime_down) {
+        at_log("cannot list containers; is %s running?", at_runtime_get()->name);
+    } else if (ok && runtime_down) {
+        at_log("%s is back", at_runtime_get()->name);
     }
-
-    /* Say so when Docker goes away, and when it comes back. */
-    if (!doc && !docker_down) {
-        at_log("cannot list containers; is Docker running?");
-    } else if (doc && docker_down) {
-        at_log("Docker is back");
-    }
-    docker_down = !doc;
-    return doc;
+    runtime_down = !ok;
 }
 
 /**
@@ -205,44 +157,42 @@ void at_poll_count(void) {
 }
 
 /**
- * Finds a task's container in Docker's list, by its labels, and notes its ID
- * and, if it runs, how its health check went.
- * @param list  Docker's list of containers
+ * Finds a task's container in the list, and notes its ID and, if it runs,
+ * how its health check went.
+ * @param list  the containers
+ * @param n     how many
  * @param t     the task
- * @return      the container's state according to Docker, or NULL if there is
- *              none
+ * @return      the container's state, an at_container_state
  */
-static const char *container_state(yyjson_val *list, at_worker_task *t) {
-    const char *state = NULL;
-    size_t      i, n;
-    yyjson_val *c;
-    yyjson_arr_foreach(list, i, n, c) {
-        const char *owner = at_poll_label(c, "atlas.owner"), *id = at_poll_label(c, "atlas.task");
-        if (!owner || !id || strcmp(owner, t->owner) != 0 || strcmp(id, t->id) != 0) {
+static int container_state(const at_runtime_container *list, size_t n, at_worker_task *t) {
+    int state = AT_CONTAINER_GONE;
+    for (size_t i = 0; i < n; i++) {
+        const at_runtime_container *c = &list[i];
+        if (!c->owner || !c->task || strcmp(c->owner, t->owner) != 0 || strcmp(c->task, t->id) != 0) {
             continue;
         }
 
-        at_tasks_set_container(t, yyjson_get_str(yyjson_obj_get(c, "Id")));
-        state = yyjson_get_str(yyjson_obj_get(c, "State"));
-        if (state && strcmp(state, "running") == 0) {
-            at_tasks_set_health(t, at_poll_health(c));
+        at_tasks_set_container(t, c->id);
+        state = c->state;
+        if (state == AT_CONTAINER_RUNNING) {
+            at_tasks_set_health(t, c->health);
         }
     }
     return state;
 }
 
 /**
- * Called with the containers Docker has: checks every task against them.
- * @param status  the HTTP status, or 0 if Docker could not be reached
- * @param body    Docker's response
- * @param len     its length
- * @param ctx     not used
+ * Called with the containers of this node: checks every task against them.
+ * @param list  the containers
+ * @param n     how many
+ * @param ok    nonzero if the container system gave them
+ * @param ctx   not used
  */
-static void on_list(int status, const char *body, size_t len, void *ctx) {
+static void on_list(const at_runtime_container *list, size_t n, int ok, void *ctx) {
     (void)ctx;
-    polling         = 0;
-    yyjson_doc *doc = at_poll_read_list(status, body, len);
-    if (!doc) {
+    polling = 0;
+    at_poll_listed(ok);
+    if (!ok) {
         return;
     }
 
@@ -253,25 +203,18 @@ static void on_list(int status, const char *body, size_t len, void *ctx) {
         if (t->busy || t->settled_at >= poll_started) {
             continue;
         }
-        check_task(t, container_state(yyjson_doc_get_root(doc), t));
+        check_task(t, container_state(list, n, t));
     }
-    yyjson_doc_free(doc);
     at_poll_count();
     at_masters_checked();
 }
 
 /**
- * Asks Docker for this node's containers.
+ * Asks the container system for this node's containers.
  * @param cb  called with the list
  */
-void at_poll_list(at_docker_cb cb) {
-    char filter[256];
-    snprintf(filter, sizeof filter, "{\"label\":[\"atlas.cluster=%s\",\"atlas.node=%s\"]}", at_worker_cluster(), at_worker_settings_get()->node);
-    char *encoded = at_docker_encode(filter);
-    char  path[1024];
-    snprintf(path, sizeof path, "/containers/json?all=1&filters=%s", encoded);
-    free(encoded);
-    at_docker_request(at_worker_docker(), "GET", path, NULL, AT_DOCKER_MS, 0, cb, NULL);
+void at_poll_list(at_runtime_list_cb cb) {
+    at_runtime_get()->list(at_worker_cluster(), at_worker_settings_get()->node, cb, NULL);
 }
 
 /**

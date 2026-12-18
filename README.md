@@ -99,7 +99,7 @@ atlas dev                        # a master, a worker and a supervisor on this m
 In another terminal, with the `services.json` from above:
 
 ```
-atlas execute --docker-image=ubuntu:latest --command="echo hello"
+atlas execute --image=ubuntu:latest --command="echo hello"
 atlas deploy services.json
 atlas status
 ```

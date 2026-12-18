@@ -80,8 +80,8 @@ check "its node is there, with its part of the machine" "node-1 +up .* / 1.00 +[
 check "the first cluster's node still is" "node-1 +up .* / 1.00 +[0-9]+ / 1024 " in_box atlas nodes
 
 # Each cluster's containers carry its name, so the same task in both does not clash.
-in_box atlas execute --docker-image=busybox:latest --command=true >/dev/null
-in_staging atlas execute --docker-image=busybox:latest --command=true >/dev/null
+in_box atlas execute --image=busybox:latest --command=true >/dev/null
+in_staging atlas execute --image=busybox:latest --command=true >/dev/null
 check "a container has its cluster in its name" "^atlas-setup-cli-T-" docker ps -a --filter label=atlas.cluster=setup --format '{{.Names}}'
 check "so has the other cluster's" "^atlas-staging-cli-T-" docker ps -a --filter label=atlas.cluster=staging --format '{{.Names}}'
 

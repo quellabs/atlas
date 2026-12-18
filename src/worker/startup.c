@@ -8,37 +8,34 @@
 
 #include <string.h>
 #include <uv.h>
-#include <yyjson.h>
 
 static uv_timer_t start_timer;
 
 static void retry_start(void);
 
 /**
- * Takes over a container that a previous run left behind, unless Docker's list
- * lacks a valid task or a state for it, or that task is known already.
- * @param c  an entry of Docker's list
+ * Takes over a container that a previous run left behind, unless the list
+ * lacks a valid task for it, or that task is known already.
+ * @param c  the container
  * @return   nonzero if it was taken over
  */
-static int adopt(yyjson_val *c) {
-    const char *owner = at_poll_label(c, "atlas.owner"), *id = at_poll_label(c, "atlas.task");
-    const char *state = yyjson_get_str(yyjson_obj_get(c, "State"));
-    if (!at_id_valid(owner) || !at_id_valid(id) || !state || at_tasks_find(owner, id)) {
+static int adopt(const at_runtime_container *c) {
+    if (!at_id_valid(c->owner) || !at_id_valid(c->task) || c->state == AT_CONTAINER_GONE || at_tasks_find(c->owner, c->task)) {
         return 0;
     }
 
     /* If it has exited, the first poll finds out how. Until then a master
      * that asks for our tasks waits: see at_masters_checked. */
-    at_worker_task *t = at_tasks_add(owner, id);
-    t->state          = strcmp(state, "created") == 0 ? AT_TASK_STARTING : AT_TASK_RUNNING;
+    at_worker_task *t = at_tasks_add(c->owner, c->task);
+    t->state          = c->state == AT_CONTAINER_CREATED ? AT_TASK_STARTING : AT_TASK_RUNNING;
     t->unchecked      = t->state == AT_TASK_RUNNING;
-    t->health         = at_poll_health(c);
-    at_tasks_set_container(t, yyjson_get_str(yyjson_obj_get(c, "Id")));
+    t->health         = c->health;
+    at_tasks_set_container(t, c->id);
 
-    const char *record = at_poll_label(c, "atlas.record");
-    if (record) {
-        size_t size = strlen(record) + 1;
-        t->record   = memcpy(at_xcalloc(1, size), record, size);
+    /* What the task is, which a master that has lost it can take over. */
+    if (c->record) {
+        size_t size = strlen(c->record) + 1;
+        t->record   = memcpy(at_xcalloc(1, size), c->record, size);
     }
     return 1;
 }
@@ -46,26 +43,24 @@ static int adopt(yyjson_val *c) {
 /**
  * Called with the containers a previous run left behind: takes them over,
  * then connects to the master and starts the poll.
- * @param status  the HTTP status, or 0 if Docker could not be reached
- * @param body    Docker's response
- * @param len     its length
- * @param ctx     not used
+ * @param list  the containers
+ * @param n     how many
+ * @param ok    nonzero if the container system gave them
+ * @param ctx   not used
  */
-static void on_adopt(int status, const char *body, size_t len, void *ctx) {
+static void on_adopt(const at_runtime_container *list, size_t n, int ok, void *ctx) {
     (void)ctx;
-    const at_worker_settings *s   = at_worker_settings_get();
-    yyjson_doc               *doc = at_poll_read_list(status, body, len);
-    if (!doc) {
+    const at_worker_settings *s = at_worker_settings_get();
+    at_poll_listed(ok);
+    if (!ok) {
         retry_start();
         return;
     }
 
-    size_t      i, n, adopted = 0;
-    yyjson_val *c;
-    yyjson_arr_foreach(yyjson_doc_get_root(doc), i, n, c) {
-        adopted += (size_t)adopt(c);
+    size_t adopted = 0;
+    for (size_t i = 0; i < n; i++) {
+        adopted += (size_t)adopt(&list[i]);
     }
-    yyjson_doc_free(doc);
     at_log("node %s: %u.%03u CPUs, %llu MiB, %zu existing containers", s->node, (unsigned)(s->total.cpu_milli / 1000),
            (unsigned)(s->total.cpu_milli % 1000), (unsigned long long)(s->total.memory >> 20), adopted);
 
@@ -75,71 +70,51 @@ static void on_adopt(int status, const char *body, size_t len, void *ctx) {
 }
 
 /**
- * Notes what this machine has, where --cpu and --memory did not say, and goes
- * on to take over the containers that a previous run left behind.
- * @param root    what Docker knows about this machine
- * @param cpus    how many CPUs it has
- * @param memory  how much memory, in bytes
+ * Called with what the container system knows about this machine: notes what
+ * it has, where the settings did not say, and goes on to take over the
+ * containers that a previous run left behind.
+ * @param info  what it has, or NULL if the system cannot be reached
+ * @param ctx   not used
  */
-static void use_info(yyjson_val *root, uint64_t cpus, uint64_t memory) {
+static void on_info(const at_runtime_info *info, void *ctx) {
     at_worker_settings *s = at_worker_settings_get();
+    (void)ctx;
+    if (!info) {
+        at_poll_runtime_away();
+        retry_start();
+        return;
+    }
+
     if (!s->total.cpu_milli) {
-        s->total.cpu_milli = (uint32_t)cpus * 1000;
+        s->total.cpu_milli = info->cpu_milli;
     }
     if (!s->total.memory) {
-        s->total.memory = memory;
+        s->total.memory = info->memory;
     }
-
-    at_worker_copy_id(s->os, yyjson_get_str(yyjson_obj_get(root, "OSType")));
-    at_worker_copy_id(s->arch, yyjson_get_str(yyjson_obj_get(root, "Architecture")));
-
-    /* Docker's /info says so, on every operating system that it runs on. */
-    const char *system = yyjson_get_str(yyjson_obj_get(root, "OperatingSystem"));
-    s->desktop         = system && strcmp(system, "Docker Desktop") == 0;
+    at_worker_copy_id(s->os, info->os);
+    at_worker_copy_id(s->arch, info->arch);
+    s->makes_paths = info->makes_paths;
     at_poll_list(on_adopt);
 }
 
 /**
- * Called with what Docker knows about this machine.
- * @param status  the HTTP status, or 0 if Docker could not be reached
- * @param body    Docker's response
- * @param len     its length
- * @param ctx     not used
- */
-static void on_info(int status, const char *body, size_t len, void *ctx) {
-    (void)ctx;
-    yyjson_doc *doc    = status == 200 ? yyjson_read(body, len, 0) : NULL;
-    yyjson_val *root   = yyjson_doc_get_root(doc);
-    uint64_t    cpus   = yyjson_get_uint(yyjson_obj_get(root, "NCPU"));
-    uint64_t    memory = yyjson_get_uint(yyjson_obj_get(root, "MemTotal"));
-
-    if (!cpus || !memory) {
-        at_poll_docker_away();
-        retry_start();
-    } else {
-        use_info(root, cpus, memory);
-    }
-    yyjson_doc_free(doc);
-}
-
-/**
- * Starts learning about this machine from Docker.
+ * Starts learning about this machine from the container system.
  * @param timer  the timer
  */
 static void on_start(uv_timer_t *timer) {
     (void)timer;
-    at_docker_request(at_worker_docker(), "GET", "/info", NULL, AT_DOCKER_MS, 0, on_info, NULL);
+    at_runtime_get()->info(on_info, NULL);
 }
 
 /**
- * Tries again later, because Docker is not available yet.
+ * Tries again later, because the container system is not available yet.
  */
 static void retry_start(void) {
     uv_timer_start(&start_timer, on_start, AT_POLL_MS, 0);
 }
 
 /**
- * Begins by asking Docker about this machine, once the loop runs.
+ * Begins by asking the container system about this machine, once the loop runs.
  */
 void at_startup_begin(void) {
     uv_timer_init(at_worker_loop(), &start_timer);

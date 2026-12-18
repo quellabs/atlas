@@ -112,7 +112,7 @@ all_have() { # version, state
 }
 # A task that a person runs, which keeps running; its ID is in run-NAME.log.
 runs() { # name
-    "$cli" execute --docker-image=$image --command="sleep 900" >run-$1.log 2>&1 &
+    "$cli" execute --image=$image --command="sleep 900" >run-$1.log 2>&1 &
     note $! "$cli"
     within 10 "cli/x-[0-9a-f]+ on .*: running" run_said $1
 }

@@ -302,6 +302,7 @@ static void add_worker(job *j) {
     add_line(j, "address", "\"10.0.0.5\"", "where other machines reach it; default where it reaches the master from");
     add_line(j, "dns", "[\"10.0.0.1\"]", "the DNS servers that containers ask; default Docker's");
     add_line(j, "keep", "600", "seconds to keep containers that ended, and their logs");
+    add_line(j, "runtime", "\"docker\"", "the container system that runs the tasks; for now only Docker");
     add_line(j, "docker", "\"/var/run/docker.sock\"", "Docker's socket or named pipe");
 }
 

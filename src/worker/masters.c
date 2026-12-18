@@ -4,7 +4,7 @@
 #include "core/util.h"
 #include "upgrade/keeper.h"
 #include "upgrade/updater.h"
-#include "worker/docker/label.h"
+#include "worker/label.h"
 #include "worker/tasks/launch.h"
 #include "worker/tasks/output.h"
 #include "worker/tasks/poll.h"
@@ -19,7 +19,7 @@
 
 #define MAX_BACKOFF_MS 5000 /* when a master fails, the others must not declare us lost */
 
-static int records_asked; /* a master asked for our tasks, which wait until Docker has told how they are */
+static int records_asked; /* a master asked for our tasks, which wait until the container system has told how they are */
 
 /**
  * Finds out where other machines reach this one: at the address that it uses
@@ -83,7 +83,7 @@ static void send_records(at_client *c) {
             continue;
         }
 
-        /* What the task is, as its container tells: see docker/label.h. */
+        /* What the task is, as its container tells: see worker/label.h. */
         at_buf b = { 0 };
         if (at_label_read(t->record, t->owner, t->id, &b)) {
             at_client_send(c, AT_MSG_TASK_RECORD, 0, &b);
@@ -96,7 +96,7 @@ static void send_records(at_client *c) {
 }
 
 /**
- * Sends the master our tasks, once it has asked for them, and Docker has told
+ * Sends the master our tasks, once it has asked for them, and the container system has told
  * whether each container that was taken over at startup still runs: the
  * report after them must say so (docs/recovery.md).
  */
