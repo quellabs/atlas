@@ -110,7 +110,7 @@ static void print_usage(FILE *out) {
     fprintf(out, "The FOLDER has its settings. These make one of the current cluster, to copy to the\n"
                  "server:\n"
                  "  master --create-config NAME [--new-cluster] [--address ADDR]\n"
-                 "  worker --create-config NAME\n"
+                 "  worker --create-config NAME [--cpu N] [--memory SIZE]\n"
                  "  supervisor --create-config services\n"
                  "  manager --create-config NAME   a manager of your own, which starts itself; see\n"
                  "                                 atlas manager --help\n");
