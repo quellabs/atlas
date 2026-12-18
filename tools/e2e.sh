@@ -70,7 +70,8 @@ home_of() { # certificates, and optionally another master to enter at: prints th
     if [ ! -d "$_h" ]; then
         mkdir "$_h"
         case $1 in stranger) _c=other ;; *) _c=$cluster ;; esac # whose CA made them
-        HOME=$(winpath "$_h") USERPROFILE=$(winpath "$_h") "$bin/atlas" cluster $_c --master ${2:-$entry} ${1:+--tls "$host/$1"} >/dev/null
+        HOME=$(winpath "$_h") USERPROFILE=$(winpath "$_h") "$bin/atlas" cluster $_c --master ${2:-$entry} >/dev/null
+        [ -z "$1" ] || HOME=$(winpath "$_h") USERPROFILE=$(winpath "$_h") "$bin/atlas" admin --use "$host/$1" >/dev/null
     fi
     winpath "$_h"
 }
@@ -747,10 +748,12 @@ check "a master that does not lead knows who does" within 1 "e2e-1 +up" enters_a
 check "a certificate of a worker does not make a master" [ -z "$(atlas masters | grep e2e)" ]
 
 check "an address needs the name of its cluster" within 0 "Say its name" person cluster --master $first
-check "certificates of another cluster are refused" within 0 "no certificates of the cluster $cluster" person cluster $cluster --master $first --tls "$host/stranger"
-check "atlas cluster sends nothing" within 0 "is now the current cluster" person cluster $cluster --master $first --tls "$host/e2e-1"
+check "atlas cluster sends nothing" within 0 "is now the current cluster" person cluster $cluster --master $first
+check "without a certificate it says how to take one" within 0 "atlas admin --use DIR" person cluster $cluster --master $first
+check "certificates of another cluster are refused" within 0 "no certificates of the cluster $cluster" person admin --use "$host/stranger"
+check "any of its own cluster is taken" within 0 "from now on" person admin --use "$host/e2e-1"
 check "a wrong certificate shows at the first command" within 12 "refused" person nodes
-check "it is kept for its cluster" within 0 "is now the current cluster" person cluster $cluster --master $first --tls "$host/admin"
+check "it is kept for its cluster" within 0 "from now on" person admin --use "$host/admin"
 check "the right one replaces it" [ -f "$dir/home/.atlas/clusters/$cluster/key.pem" ]
 check "nothing else is needed then" within 1 "e2e-1 +up" person nodes
 check "a command learns where all masters are" [ "$(grep -c 127.0.0.1: "$dir/home/.atlas/clusters/$cluster/cluster.json")" = 3 ]
@@ -909,7 +912,7 @@ check "deploying again does not log in again" [ "$(person deploy --no-wait "$hos
 check "the journals do not have the password" [ -z "$(grep -l registry-secret *.journal)" ]
 check "nor do the logs" [ -z "$(grep -l registry-secret *.log)" ]
 check "all masters have the key" [ "$(cat *.journal.key | wc -c)" = 96 ]
-check "a person keeps the login" within 1 "logs the cluster in to $registry" person cluster $cluster --master $first --tls "$host/admin"
+check "a person keeps the login" within 1 "logs the cluster in to $registry" person cluster $cluster --master $first
 check "really" within 1 "registry-secret" cat "$settings"
 atlas deploy --replace page.json >/dev/null
 atlas stop $(owned private1) >/dev/null 2>&1

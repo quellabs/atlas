@@ -303,7 +303,7 @@ static void start(void) {
     at_client_options o = { .masters = masters, .nmasters = n, .id = id, .role = AT_ROLE_ADMIN, .max_backoff_ms = MAX_BACKOFF_MS, .instance_file = at_current_instance_file(), .leave = at_current_leave_how() };
     client              = at_client_start(net, &o, &handlers, NULL);
     if (!client) {
-        at_die("a master's address is not valid; or a master is on another machine, which takes your certificate: atlas cluster NAME --master ADDRESS --tls DIR");
+        at_die("a master's address is not valid; or a master is on another machine, which takes your certificate: atlas admin --use DIR");
     }
 }
 

@@ -39,13 +39,13 @@ static void print_usage(FILE *out) {
     fprintf(out, "\n"
                  "Clusters, on your own computer:\n"
                  "  init NAME                  make the CA of the cluster NAME\n"
-                 "  cluster NAME --master ADDR [--tls DIR]\n"
-                 "                             the masters of NAME are at ADDR: make it the current\n"
-                 "                             cluster, which all commands work on. DIR has your\n"
-                 "                             certificate, if it was made on another computer\n");
+                 "  cluster NAME --master ADDR the masters of NAME are at ADDR: make it the current\n"
+                 "                             cluster, which all commands work on\n"
+                 "  admin --create NAME        make the identity of an admin of the current cluster,\n"
+                 "                             with its CA: the first is yours, others to give away\n");
 
-    fprintf(out, "  admin --create NAME        make the identity of an admin of the current cluster,\n"
-                 "                             with its CA: the first is yours, others to give away\n"
+    fprintf(out, "  admin --use DIR            your identity in the current cluster is in DIR, made\n"
+                 "                             on another computer\n"
                  "  cluster NAME               make another cluster that you know the current one\n"
                  "  cluster NAME --leave       forget which instance of NAME it is, after a new start\n"
                  "  cluster                    which clusters you know, and which is current\n");

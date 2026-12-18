@@ -19,7 +19,8 @@ The CA signs every identity. Its key is needed to make identities, to [recover](
 under the name of the cluster: the commands that need it find it by the
 [current cluster](#several-clusters). `atlas admin --create alice` makes the identity of the admin `alice`
 with the CA of the current cluster, and never replaces one. The first one in a cluster is yours: the
-commands on this computer use it. Others are for other admins, to give to them. `atlas cert` has only
+commands on this computer use it. Others are for other admins, to give to them, who take theirs with
+`atlas admin --use bob-prod`. `atlas cert` has only
 what concerns identities in a running cluster: `block`, `unblock` and `blocked`.
 
 The name of the cluster is in the CA's certificate, so every identity that the CA makes is of that
@@ -324,8 +325,8 @@ atlas cluster prod                           # back to prod, known already
 atlas cluster                                # which clusters there are, and which is current
 ```
 
-An admin whose identity was made on another computer says once where it is:
-`atlas cluster prod --master 10.0.0.1:7400 --tls bob-prod`.
+An admin whose identity was made on another computer says where the cluster is, and then where the
+identity is: `atlas cluster prod --master 10.0.0.1:7400`, and `atlas admin --use bob-prod`.
 
 The current cluster is the same in every terminal. A script that must not depend on it runs with a
 home directory of its own, in which `atlas cluster` was run once.
