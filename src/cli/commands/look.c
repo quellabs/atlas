@@ -182,6 +182,94 @@ static int print_managers(const at_frame *f) {
     return 1;
 }
 
+/**
+ * Adds up what the nodes that are up have and use: only they can run tasks.
+ * @param view   the cluster
+ * @param total  what they have is added to it
+ * @param used   what they use is added to it
+ */
+static void add_up(const at_view *view, at_resources *total, at_resources *used) {
+    for (size_t i = 0; i < view->nnodes; i++) {
+        const at_node_info *n = &view->nodes[i]->info;
+        if (n->status != AT_NODE_UP) {
+            continue;
+        }
+        total->cpu_milli += n->total.cpu_milli;
+        total->memory += n->total.memory;
+        used->cpu_milli += n->used.cpu_milli;
+        used->memory += n->used.memory;
+    }
+}
+
+/**
+ * Prints how many nodes there are, and how many are in each state other than
+ * up, as the web page does. Removed nodes are left out, as by atlas nodes.
+ * @param view  the cluster
+ */
+static void print_node_count(const at_view *view) {
+    size_t count[AT_NODE_UNVERIFIED + 1] = { 0 }, all = 0;
+    for (size_t i = 0; i < view->nnodes; i++) {
+        uint8_t status = view->nodes[i]->info.status;
+        if (status == AT_NODE_REMOVED || status < AT_NODE_UP || status > AT_NODE_UNVERIFIED) {
+            continue;
+        }
+        count[status]++;
+        all++;
+    }
+
+    printf("%zu node%s", all, all == 1 ? "" : "s");
+    if (all == 0 || count[AT_NODE_UP] == all) {
+        printf("%s\n", all == 0 ? "" : all == 1 ? ", up"
+                                                : ", all up");
+        return;
+    }
+
+    printf(": %zu up", count[AT_NODE_UP]);
+    for (int s = AT_NODE_DOWN; s <= AT_NODE_UNVERIFIED; s++) {
+        if (!count[s]) {
+            continue;
+        }
+        printf(", %zu %s", count[s], at_node_status_word(s));
+    }
+    printf("\n");
+}
+
+/**
+ * Takes one amount from another.
+ * @param all   what there is
+ * @param used  what is used of it
+ * @return      what is left, never less than nothing
+ */
+static uint64_t left(uint64_t all, uint64_t used) {
+    return all > used ? all - used : 0;
+}
+
+/**
+ * Prints the cluster as one computer: the CPUs and memory of the nodes that
+ * are up, added up, with what is used and free; how many tasks run; and how
+ * many nodes there are.
+ */
+static void print_pool(void) {
+    const at_view *view  = at_admin_view();
+    at_resources   total = { 0 }, used = { 0 };
+    size_t         running = 0;
+    add_up(view, &total, &used);
+    for (size_t i = 0; i < view->ntasks; i++) {
+        running += !at_task_final(view->tasks[i]->info.status.state);
+    }
+
+    /* CPU in cores and memory in MiB, as atlas nodes shows them. */
+    printf("%-14s %10s %10s %10s\n", "", "USED", "TOTAL", "FREE");
+    printf("%-14s %10.2f %10.2f %10.2f\n", "CPU", used.cpu_milli / 1000.0, total.cpu_milli / 1000.0, left(total.cpu_milli, used.cpu_milli) / 1000.0);
+    printf("%-14s %10llu %10llu %10llu\n", "MEMORY (MiB)", (unsigned long long)(used.memory >> 20), (unsigned long long)(total.memory >> 20),
+           (unsigned long long)(left(total.memory, used.memory) >> 20));
+
+    printf("\n%zu running task%s\n", running, running == 1 ? "" : "s");
+    print_node_count(view);
+    at_admin_finish(0);
+}
+
+static const at_command pool     = { .ready = at_admin_watch, .synced = print_pool };
 static const at_command nodes    = { .ready = at_admin_watch, .synced = print_nodes };
 static const at_command tasks    = { .ready = at_admin_watch, .synced = print_tasks };
 static const at_command masters  = { .ready = ask_masters, .message = print_masters };
@@ -198,6 +286,9 @@ const at_command *at_look_parse(int argc, char **argv) {
     const char *name = argv[0];
     if (strcmp(name, "nodes") == 0 && argc == 0) {
         return &nodes;
+    }
+    if (strcmp(name, "pool") == 0 && argc == 0) {
+        return &pool;
     }
     if (strcmp(name, "tasks") == 0 && (argc == 0 || (argc == 1 && strcmp(argv[1], "--all") == 0))) {
         show_all = argc;

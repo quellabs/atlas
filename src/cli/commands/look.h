@@ -1,4 +1,4 @@
-/* The commands that print what the cluster has: atlas nodes, tasks, masters
+/* The commands that print what the cluster has: atlas pool, nodes, tasks, masters
  * and managers. They change nothing. */
 #ifndef ATLAS_LOOK_H
 #define ATLAS_LOOK_H

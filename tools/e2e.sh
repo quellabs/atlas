@@ -300,6 +300,10 @@ check "which Atlas named" [ "$(xid first | wc -c)" = 19 ]
 check "in a labelled container, with its limits and the command for the shell" within 1 "^100000000 67108864 \[/bin/sh -c sleep 600\] cli$" \
     docker inspect -f '{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}} {{.Config.Cmd}} {{index .Config.Labels "atlas.owner"}}' atlas-$cluster-cli-T-$(xid first)
 check "its node shows the usage" within 1 "e2e-[12] .* 0.10 / 1.00 +64 / 512" atlas nodes
+check "the pool adds up the CPUs of both nodes" within 1 "^CPU +[0-9.]+ +2\.00 +[0-9.]+$" atlas pool
+check "and their memory" within 1 "^MEMORY \(MiB\) +[0-9]+ +1024 +[0-9]+$" atlas pool
+check "and counts the running tasks" within 1 "^[1-9][0-9]* running tasks?$" atlas pool
+check "and the nodes" within 1 "^2 nodes, all up$" atlas pool
 check "the command waits while it runs" kill -0 $xpid_first
 kill -9 $xpid_first; wait $xpid_first 2>/dev/null
 sleep 2
@@ -443,7 +447,7 @@ helped() { # command: its help is there, and the command exits 0
     _out=$("$bin/atlas" "$@" 2>&1) || return 1
     echo "$_out" | grep -q "^USAGE:" && echo "$_out" | grep -q "^   --help, -h"
 }
-for c in init cluster admin deploy status services logs execute stop tasks nodes masters managers remove cert upgrade recover version master worker supervisor manager dev; do
+for c in init cluster admin deploy status services logs execute stop tasks pool nodes masters managers remove cert upgrade recover version master worker supervisor manager dev; do
     check "atlas $c --help explains it" helped $c --help
 done
 check "so does -h, anywhere after the command" helped deploy services.json -h
