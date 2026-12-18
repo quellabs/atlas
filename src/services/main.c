@@ -1,6 +1,7 @@
 /* atlas supervisor: keeps services running. It is told what should run, by a
  * file or through the cluster, compares that with what does run, and starts and stops tasks to match. */
 #include "atlas/state.h"
+#include "cli/config.h"
 #include "cli/programs.h"
 #include "core/util.h"
 #include "manager/client/start.h"
@@ -639,36 +640,18 @@ static void on_signal(uv_signal_t *s, int sig) {
 
 /* ---- starting up ---- */
 
-#define HELP "atlas supervisor --help"
-
-static const char *const options[] = { "--master", "--tls", "--id", "--services", NULL };
-
 /**
- * Reads the arguments.
- * @param argc  number of arguments
- * @param argv  the arguments
- * @param o     set to the options of the connection
+ * Reads the settings: those in the folder's config.json, or the defaults.
+ * @param o  set to the options of the connection
  */
-static void parse_args(int argc, char **argv, at_upstream_options *o) {
-    for (int i = 1; i < argc; i += 2) {
-        /* This takes no value, so the next argument is another option. */
-        if (strcmp(argv[i], "--standby") == 0) {
-            standby = 1;
-            i--;
-            continue;
-        }
-
-        if (i + 1 < argc && strcmp(argv[i], "--services") == 0) {
-            path = argv[i + 1];
-        } else if (!at_start_option(argv[i], argv[i + 1], o, &tls_dir)) {
-            at_bad_option(HELP, options, argv[i], argv[i + 1]);
-        }
-    }
-
-    o->standby = standby;
-    o->id      = o->id ? o->id : id;
-    id         = o->id;
-    at_start_options(HELP, o);
+static void read_settings(at_upstream_options *o) {
+    o->master  = at_config_text("master");
+    o->id      = at_config_text("id") ? at_config_text("id") : id;
+    o->standby = standby = at_config_switch("standby");
+    id                   = o->id;
+    tls_dir              = at_config_path("tls");
+    path                 = at_config_path("services");
+    at_start_options(o);
 }
 
 /**
@@ -688,13 +671,11 @@ static void run(const at_upstream_options *o) {
 
 /**
  * Runs the supervisor.
- * @param argc  number of arguments
- * @param argv  the arguments
  * @return      the exit status
  */
-int at_supervisor_main(int argc, char **argv) {
+int at_supervisor_main(void) {
     at_upstream_options o = { 0 };
-    parse_args(argc, argv, &o);
+    read_settings(&o);
     if (!load()) {
         at_die("cannot read the services from %s", path);
     }

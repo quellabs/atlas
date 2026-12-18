@@ -85,15 +85,16 @@ within() { # seconds, pattern, command...
 }
 start() { # m1, m2, m3, w1, w2, services or standby: each is a server of its own, with its own program
     case $1 in
-    m1) args="master --new-cluster --name m1 --listen 127.0.0.1:17801 --api $api" ;;
-    m?) args="master --name $1 --listen 127.0.0.1:1780${1#m} --api 127.0.0.1:1781${1#m}" ;;
-    w?) args="worker --name $1 --keep 600" ;;
+    m1) part=master settings="\"name\": \"m1\", \"new_cluster\": true, \"listen\": \"127.0.0.1:17801\", \"api\": \"$api\"" ;;
+    m?) part=master settings="\"name\": \"$1\", \"listen\": \"127.0.0.1:1780${1#m}\", \"api\": \"127.0.0.1:1781${1#m}\"" ;;
+    w?) part=worker settings="\"name\": \"$1\", \"keep\": 600" ;;
+    services | standby) part=supervisor settings="\"master\": \"$api\", \"standby\": true" ;;
     esac
     case $1 in
-    services | standby) args="supervisor --master $api --standby" ;;
-    *) args="$args --master 127.0.0.1:17801 --master 127.0.0.1:17802 --master 127.0.0.1:17803" ;;
+    m? | w?) settings="$settings, \"masters\": [\"127.0.0.1:17801\", \"127.0.0.1:17802\", \"127.0.0.1:17803\"]" ;;
     esac
-    (cd $1 && exec ./atlas$exe $args --tls . 2>>log) &
+    printf '{ "tls": ".", %s }\n' "$settings" >$1/config.json # in place of what --create-config wrote
+    (cd $1 && exec ./atlas$exe $part . 2>>log) &
     eval "pid_$1=$!"
     note $! "$dir/$1/atlas$exe"
 }

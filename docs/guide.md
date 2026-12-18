@@ -25,14 +25,20 @@ next to it, for other kinds of work: see [your own managers](#your-own-managers)
 On a single server, this is everything:
 
 ```
-atlas master --new-cluster
-atlas worker --volume app-data=/srv/app/storage
+atlas master
+atlas worker app
 atlas supervisor
 ```
 
 Each keeps running, so use three terminals, or let Linux
-[start them at boot](#5-after-a-restart-of-the-server). `--new-cluster` is only for the first time: it
-creates a new, empty cluster. `--volume` offers a directory of this server to containers.
+[start them at boot](#5-after-a-restart-of-the-server). Without a folder, a part runs on this server
+only, with its defaults; the master creates a new, empty cluster the first time. The worker's
+settings are in the folder `app`, in `config.json`. Here they offer a directory of this server to
+containers:
+
+```json
+{ "volumes": { "app-data": "/srv/app/storage" } }
+```
 
 For a second server you only start another worker there, pointing to the master. Once there is more
 than one machine, each part also needs a certificate: see [setting up a
@@ -154,8 +160,9 @@ atlas stop cli/x-4f0c2a9b1d3e5f67
 **Atlas does not start it again** when it ends: `atlas execute` is for one-off things. What has to
 stay up, or needs ports or more memory, is a [service](#running-services).
 
-Options of `atlas dev` go to the worker, for instance `atlas dev --volume data=/srv/data`. The state is kept in
-`atlas.journal`, in the directory where you started it.
+`atlas dev --volume data=/srv/data` offers a directory to containers. The state is kept in
+`atlas.journal`, in the directory where you started it, and the worker's settings in the folder
+`atlas-dev-worker` there.
 
 ## Setting up a cluster
 
@@ -207,14 +214,15 @@ Copy that folder and the `atlas` program to the server 10.0.0.1, and start it th
 atlas master m1
 ```
 
-`--new-cluster` makes `m1` start the cluster. That counts only the first time: `m1` keeps in its
-`cluster.json` which cluster it belongs to, and never starts another one, not even when it loses its
-journal.
+`--new-cluster` makes `m1` start the cluster: its `config.json` says `"new_cluster": true`. That
+counts only the first time: `m1` keeps in its `cluster.json` which cluster it belongs to, and never
+starts another one, not even when it loses its journal. If `atlas cluster` was given more than one
+master, or none, fill in `"address"` in `m1/config.json` first: where the others reach it.
 
 Make the other masters the same way, without `--new-cluster`: `atlas master --create-config m2`.
 Copy the folder, and start it with `atlas master m2`. It asks the masters to let it join, and the
-others reach it at the address it connects from; give `--address` when that is not where they reach
-it, as behind NAT. Each gets a vote once it has caught up; `atlas masters` shows it.
+others reach it at the address it connects from; set `"address"` in its `config.json` when that is
+not where they reach it, as behind NAT. Each gets a vote once it has caught up; `atlas masters` shows it.
 
 ### 3. The workers
 
@@ -224,22 +232,22 @@ For every machine that is to run containers:
 atlas worker --create-config node-1
 ```
 
-It knows where the masters are from `atlas cluster`. It offers the whole machine; `--cpu 4
---memory 8g` would limit it to that. Copy the folder `node-1` to the server, with the program, and
-start it there:
+It knows where the masters are from `atlas cluster`. It offers the whole machine. Copy the folder
+`node-1` to the server, with the program, and start it there:
 
 ```
 atlas worker node-1
 ```
 
-To offer a file or directory of that server to services, put it in `config.json`, under a name:
+Its settings are in `node-1/config.json`. Those that keep their default are there too, commented out,
+with what they are for. To offer a file or directory of that server to services, put it in under a
+name:
 
-```json
-"volumes": { "app-data": "/srv/app/storage" }
+```jsonc
+"volumes": { "app-data": "/srv/app/storage" },
 ```
 
-`"cpu": 2` or `"memory": "4g"` offer less than the whole machine. `atlas worker --help` lists the
-other options; in the file they are written without the dashes.
+`"cpu": 2` or `"memory": "4g"` offer less than the whole machine.
 
 ### 4. The supervisor
 
@@ -433,8 +441,8 @@ It finds a machine for each job, and ends when all are done. How they ended is i
   It finds the master that leads, and connects again when the connection is lost, by itself.
 - **If it stops, its tasks keep running.** When it starts again it hears what became of them.
 
-For a real cluster, `atlas manager --create-config batch --master ADDR` makes its folder: a
-certificate, and a `config.json` with its ID and the master it reaches. You start the manager
+For a real cluster, `atlas manager --create-config batch` makes its folder: a certificate, and a
+`config.json` with its ID and the master it reaches, which you change to the API of one of yours. You start the manager
 yourself, however you like. `atlas managers` shows the managers. When one is gone for good,
 `atlas remove manager batch` stops its tasks and forgets it.
 

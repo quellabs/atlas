@@ -39,7 +39,7 @@ check "the first master starts the cluster" "^active" start master
 check "one can reach it" "^m1 .* leader" in_box atlas masters
 check "the master keeps which cluster it is of" '"instance"' in_box cat /etc/atlas/master/cluster.json
 
-in_box sh -c 'atlas worker --create-config node-1 --cpu 2 --memory 1g; sed "s/{/{ \"docker\": \"\/docker.sock\",/" -i node-1/config.json; sed -i "s/\"volumes\": {.*}/\"volumes\": {}/" node-1/config.json; cp -r node-1 /etc/atlas/worker'
+in_box sh -c 'atlas worker --create-config node-1; sed -i -e "s|// \"cpu\": 2,|\"cpu\": 2,|" -e "s|// \"memory\": \"4g\",|\"memory\": \"1g\",|" -e "s|// \"docker\": \"/var/run/docker.sock\",|\"docker\": \"/docker.sock\",|" node-1/config.json; cp -r node-1 /etc/atlas/worker'
 in_box sh -c 'atlas supervisor --create-config services; cp -r services /etc/atlas/supervisor'
 check "a worker knows the masters" "127.0.0.1:7400" in_box cat node-1/config.json
 check "and what it offers" '"memory": "1g"' in_box cat node-1/config.json
@@ -50,7 +50,7 @@ check "with what it was made with" "node-1 +up .* / 2.00 +[0-9]+ / 1024 " in_box
 check "so is the supervisor" "nothing has been deployed" in_box atlas status
 check "a part that died comes back" "^active" in_box sh -c 'systemctl kill -s KILL atlas-worker; sleep 4; systemctl is-active atlas-worker'
 
-in_box sh -c 'sed -i "s/\"cpu\": \"2\"/\"cpu\": \"1\"/" /etc/atlas/worker/config.json; systemctl restart atlas-worker; sleep 3'
+in_box sh -c 'sed -i "s/\"cpu\": 2,/\"cpu\": 1,/" /etc/atlas/worker/config.json; systemctl restart atlas-worker; sleep 3'
 check "settings can be changed" "/ 1.00" in_box atlas nodes
 
 # A second cluster on the same machine, by hand: its folders and units under
@@ -63,9 +63,11 @@ in_staging() { docker exec -e HOME=/root/staging -w /root/staging $box "$@" 2>&1
 check "another cluster is made" "Made ca-staging" in_staging atlas init staging
 check "its first master is elsewhere" "is now the current cluster" in_staging atlas cluster staging --master 127.0.0.1:7410
 check "and an admin for it" "It is yours" in_staging atlas admin --create alice
-check "its master takes the port it was told" "Made the folder m1" in_staging atlas master --create-config m1 --new-cluster --api 127.0.0.1:7411
-check "and listens there" '"listen": "0.0.0.0:7410"' in_staging cat m1/config.json
-in_staging sh -c 'atlas worker --create-config node-1 --cpu 1 --memory 512m; sed "s/{/{ \"docker\": \"\/docker.sock\",/" -i node-1/config.json' >/dev/null
+check "a folder for its master" "Made the folder m1" in_staging atlas master --create-config m1 --new-cluster
+check "which listens at the port it was told" '"listen": "0.0.0.0:7410"' in_staging cat m1/config.json
+in_staging sed -i 's|// "api": "0.0.0.0:7401",|"api": "127.0.0.1:7411",|' m1/config.json
+check "and for managers at another one" '^  "api": "127.0.0.1:7411"' in_staging cat m1/config.json
+in_staging sh -c 'atlas worker --create-config node-1; sed -i -e "s|// \"cpu\": 2,|\"cpu\": 1,|" -e "s|// \"memory\": \"4g\",|\"memory\": \"512m\",|" -e "s|// \"docker\": \"/var/run/docker.sock\",|\"docker\": \"/docker.sock\",|" node-1/config.json' >/dev/null
 for part in master worker; do # what docs/setup.md says to do by hand
     folder=$([ $part = master ] && echo m1 || echo node-1)
     in_staging sh -c "cp -r $folder /etc/atlas/staging-$part && cd /etc/atlas/staging-$part && mv atlas-$part.service atlas-staging-$part.service && sed -i 's|/usr/local/bin/atlas $part /etc/atlas/$part|/usr/local/lib/atlas-staging/atlas $part /etc/atlas/staging-$part|' atlas-staging-$part.service"

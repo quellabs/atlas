@@ -18,16 +18,13 @@
 typedef struct {
     const char       *part, *name;
     char              help[64];
-    const char       *host;                     /* a master: where others reach it */
+    const char       *host;                     /* a master: where others reach it, if that is known */
     char              address[AT_ADDR_MAX + 1]; /* a master: the same, with a port */
     int               new_cluster;              /* a master that starts the cluster */
-    const char       *api, *api_advertise;      /* a master: for managers, if they were given */
     char             *ca;                       /* the CA's folder */
-    const char       *dns;                      /* addresses, separated by commas; or NULL */
-    const char       *cpu, *memory;             /* a worker: what it offers, as given; or NULL */
-    const char       *master;                   /* a manager: a master's API, or NULL */
     at_settings       from;                     /* what this computer remembers */
     at_known_cluster *cluster;                  /* the current one, of which it is */
+    at_buf            text;                     /* of config.json, as it is written */
 } job;
 
 /**
@@ -52,103 +49,17 @@ static int is_manager(const job *j) {
 /* ---- what is asked ---- */
 
 /**
- * Reads an option that only a master has.
- * @param j      the job
- * @param name   the option
- * @param value  what follows it
- * @return       nonzero if it was one
+ * Reads an option. Only a master has one, --new-cluster: it changes how the
+ * folder is made. Exits if it is another.
+ * @param j     the job
+ * @param name  the option
  */
-static int read_master_option(job *j, const char *name, const char *value) {
-    if (strcmp(name, "--address") == 0) {
-        j->host = value;
-        return 1;
-    }
-
-    /* Where it listens for managers, and where they reach it. */
-    if (strcmp(name, "--api") == 0) {
-        j->api = value;
-        return 1;
-    }
-    if (strcmp(name, "--api-advertise") == 0) {
-        j->api_advertise = value;
-        return 1;
-    }
-    return 0;
-}
-
-/**
- * Reads an option that only a worker has. What it offers is checked as the
- * worker checks it, so that the folder never has what the worker refuses.
- * Exits if a value is not valid.
- * @param j      the job
- * @param name   the option
- * @param value  what follows it
- * @return       nonzero if it was one
- */
-static int read_worker_option(job *j, const char *name, const char *value) {
-    if (strcmp(name, "--dns") == 0) {
-        j->dns = value;
-        return 1;
-    }
-
-    if (strcmp(name, "--cpu") == 0) {
-        if (!at_parse_cpu(value)) {
-            at_misuse(j->help, "--cpu is how many CPUs the worker offers, such as --cpu 2 or --cpu 0.5");
-        }
-        j->cpu = value;
-        return 1;
-    }
-
-    if (strcmp(name, "--memory") == 0) {
-        if (!at_parse_memory(value)) {
-            at_misuse(j->help, "--memory is how much memory the worker offers, with k, m or g, such as --memory 4g");
-        }
-        j->memory = value;
-        return 1;
-    }
-    return 0;
-}
-
-/**
- * Reads where a manager reaches a master's API. Exits if that is not an
- * address.
- * @param j      the job
- * @param value  the address
- */
-static void read_api(job *j, const char *value) {
-    struct sockaddr_storage sa;
-    if (at_addr_parse(value, &sa) != AT_OK) {
-        at_misuse(j->help, "--master is the address of a master's API, such as 10.0.0.1:7401");
-    }
-    j->master = value;
-}
-
-/**
- * Reads an option. Exits if it is not valid.
- * @param j      the job
- * @param name   the option
- * @param value  what follows it, or NULL
- * @return       1 if it took that as its value, else 0
- */
-static int read_option(job *j, const char *name, const char *value) {
-    static const char *const known[] = { "--new-cluster", "--address", "--api", "--api-advertise", "--dns", "--cpu", "--memory", "--master", NULL };
+static void read_option(job *j, const char *name) {
     if (is(j, "master") && strcmp(name, "--new-cluster") == 0) {
         j->new_cluster = 1;
-        return 0;
+        return;
     }
-
-    if (value && is(j, "master") && read_master_option(j, name, value)) {
-        return 1;
-    }
-    if (value && strcmp(name, "--master") == 0 && is_manager(j)) {
-        read_api(j, value);
-        return 1;
-    }
-
-    if (!value || !is(j, "worker") || !read_worker_option(j, name, value)) {
-        at_bad_option(j->help, known, name, value);
-    }
-    return 1;
+    at_misuse(j->help, "there is no option %s: the settings are in the folder's config.json, to be changed there", name);
 }
 
 /**
@@ -173,21 +84,6 @@ static void find_address(job *j) {
     int         has  = port && !strchr(port, ']');
     if (snprintf(j->address, sizeof j->address, "%s%s", j->host, has ? "" : ":7400") >= (int)sizeof j->address) {
         at_misuse(j->help, "\"%s\" is too long for an address", j->host);
-    }
-}
-
-/**
- * Checks where a new master listens for managers, and where it tells them to
- * reach it. Each is only what was given: neither comes from the other address,
- * and giving the second does not change the first. Exits if they do not go
- * together.
- * @param j  the job
- */
-static void check_api(const job *j) {
-    const char *listen = j->api ? j->api : AT_API_LISTEN;
-    const char *why    = at_addr_advertised(listen, j->api_advertise);
-    if (why) {
-        at_misuse(j->help, "managers could not reach this master: %s. Say where it listens with --api, and where they reach it with --api-advertise, such as: --api 0.0.0.0:7401 --api-advertise 10.0.0.1:7401", why);
     }
 }
 
@@ -239,7 +135,7 @@ static void read_args(job *j, const char *part, int argc, char **argv) {
     /* Options, and the name. */
     for (int i = 1; i < argc; i++) {
         if (argv[i][0] == '-') {
-            i += read_option(j, argv[i], argv[i + 1]);
+            read_option(j, argv[i]);
         } else if (!j->name) {
             j->name = argv[i];
         } else {
@@ -258,7 +154,6 @@ static void read_args(job *j, const char *part, int argc, char **argv) {
     find_cluster(j);
     if (is(j, "master")) {
         find_address(j);
-        check_api(j);
     }
 }
 
@@ -313,112 +208,124 @@ static void write_file(const job *j, const char *name, const char *text, int mod
 }
 
 /**
- * Adds what only a master has.
- * @param j     the job
- * @param doc   the JSON document
- * @param root  the settings
+ * Adds a line to config.json: a setting, or one that is commented out, which
+ * shows its form and what it is for. Every line ends with a comma, which
+ * Atlas accepts, so that any of them can be commented in.
+ * @param j        the job
+ * @param key      the setting
+ * @param value    its value, as JSON
+ * @param comment  what it is, for one that is commented out; or NULL
  */
-static void add_master(const job *j, yyjson_mut_doc *doc, yyjson_mut_val *root) {
-    char listen[32];
-    snprintf(listen, sizeof listen, "0.0.0.0%s", strrchr(j->address, ':'));
-    yyjson_mut_obj_add_strcpy(doc, root, "listen", listen);
-    if (j->host) {
-        yyjson_mut_obj_add_str(doc, root, "address", j->address);
+static void add_line(job *j, const char *key, const char *value, const char *comment) {
+    char line[4608], setting[4096];
+    snprintf(setting, sizeof setting, "\"%s\": %s,", key, value);
+    if (comment) {
+        snprintf(line, sizeof line, "  // %-36s // %s\n", setting, comment);
+    } else {
+        snprintf(line, sizeof line, "  %s\n", setting);
     }
-
-    /* Managers reach it only where it was told: see check_api. */
-    if (j->api) {
-        yyjson_mut_obj_add_str(doc, root, "api", j->api);
-    }
-    if (j->api_advertise) {
-        yyjson_mut_obj_add_str(doc, root, "api_advertise", j->api_advertise);
-    }
-    yyjson_mut_obj_add_str(doc, root, "journal", "atlas.journal");
-    if (j->new_cluster) {
-        yyjson_mut_obj_add_bool(doc, root, "new_cluster", 1);
-    }
+    at_buf_add(&j->text, line, strlen(line));
 }
 
 /**
- * Adds a list to the settings.
- * @param doc   the JSON
- * @param root  the settings
- * @param key   its name
- * @param text  what is in it, separated by commas; or NULL for no list
+ * Adds a setting that is text.
+ * @param j      the job
+ * @param key    the setting
+ * @param value  its text, which needs no escaping: an ID, an address or a path
  */
-static void add_list(yyjson_mut_doc *doc, yyjson_mut_val *root, const char *key, const char *text) {
-    if (!text) {
-        return;
-    }
-    yyjson_mut_val *list = yyjson_mut_obj_add_arr(doc, root, key);
-    for (size_t len; *text; text += len + (text[len] == ',')) {
-        len = strcspn(text, ",");
-        yyjson_mut_arr_add_strncpy(doc, list, text, len);
-    }
+static void add_text(job *j, const char *key, const char *value) {
+    char quoted[512];
+    snprintf(quoted, sizeof quoted, "\"%s\"", value);
+    add_line(j, key, quoted, NULL);
 }
 
 /**
- * Writes where the part connects to the masters. A manager uses one master's
- * API, and only one that it was given: without it, the one on its own machine.
- * The others use the masters that this computer knows.
- * @param j     the job
- * @param doc   the settings
- * @param root  their object
- */
-static void add_masters(const job *j, yyjson_mut_doc *doc, yyjson_mut_val *root) {
-    if (is_manager(j)) {
-        if (j->master) {
-            yyjson_mut_obj_add_str(doc, root, "master", j->master);
-        }
-        return;
-    }
-
-    yyjson_mut_val *list = j->cluster->nmasters ? yyjson_mut_obj_add_arr(doc, root, "masters") : NULL;
-    for (size_t i = 0; i < j->cluster->nmasters; i++) {
-        yyjson_mut_arr_add_str(doc, list, j->cluster->masters[i]);
-    }
-}
-
-/**
- * Adds what only a worker has: what it offers, and its DNS servers. Without
- * --cpu or --memory, it offers what the machine has.
- * @param j     the job
- * @param doc   the JSON document
- * @param root  the settings
- */
-static void add_offer(const job *j, yyjson_mut_doc *doc, yyjson_mut_val *root) {
-    if (j->cpu) {
-        yyjson_mut_obj_add_str(doc, root, "cpu", j->cpu);
-    }
-    if (j->memory) {
-        yyjson_mut_obj_add_str(doc, root, "memory", j->memory);
-    }
-    yyjson_mut_obj_add_obj(doc, root, "volumes"); /* to be filled in */
-    add_list(doc, root, "dns", j->dns);
-}
-
-/**
- * Writes the settings.
+ * Adds the masters that this computer knows, which the part asks first.
  * @param j  the job
  */
-static void write_settings(const job *j) {
+static void add_masters(job *j) {
+    char list[2048] = "[";
+    if (!j->cluster->nmasters) {
+        return;
+    }
+    for (size_t i = 0; i < j->cluster->nmasters; i++) {
+        size_t len = strlen(list);
+        snprintf(list + len, sizeof list - len, "%s\"%s\"", i ? ", " : "", j->cluster->masters[i]);
+    }
+    strncat(list, "]", sizeof list - strlen(list) - 1);
+    add_line(j, "masters", list, NULL);
+}
+
+/**
+ * Adds what a master has.
+ * @param j  the job
+ */
+static void add_master(job *j) {
+    char listen[32];
+    snprintf(listen, sizeof listen, "0.0.0.0%s", strrchr(j->address, ':'));
+    add_text(j, "listen", listen);
+    if (j->host) {
+        add_text(j, "address", j->address);
+    }
+
+    add_text(j, "journal", "atlas.journal");
+    if (j->new_cluster) {
+        add_line(j, "new_cluster", "true", NULL);
+    }
+    add_masters(j);
+    at_buf_add(&j->text, "\n", 1);
+
+    /* Without the address, a master that starts the cluster does not start. */
+    if (!j->host && j->new_cluster) {
+        add_line(j, "address", "\"10.0.0.1:7400\"", "needed: where others reach it");
+    }
+    add_line(j, "api", "\"0.0.0.0:7401\"", "where it listens for managers; default 127.0.0.1:7401");
+    add_line(j, "api_advertise", "\"10.0.0.1:7401\"", "where managers reach it, if that is different");
+    add_line(j, "lost_after", "60", "seconds until a node that is away is lost");
+    add_line(j, "compact", "\"4m\"", "compact the journal once it is larger than this");
+}
+
+/**
+ * Adds what a worker has.
+ * @param j  the job
+ */
+static void add_worker(job *j) {
+    add_masters(j);
+
+    at_buf_add(&j->text, "\n", 1);
+    add_line(j, "cpu", "2", "the CPUs it offers; default all");
+    add_line(j, "memory", "\"4g\"", "the memory it offers; default all");
+    add_line(j, "volumes", "{ \"data\": \"/srv/data\" }", "files or directories it offers, by name");
+    add_line(j, "address", "\"10.0.0.5\"", "where other machines reach it; default where it reaches the master from");
+    add_line(j, "dns", "[\"10.0.0.1\"]", "the DNS servers that containers ask; default Docker's");
+    add_line(j, "keep", "600", "seconds to keep containers that ended, and their logs");
+    add_line(j, "docker", "\"/var/run/docker.sock\"", "Docker's socket or named pipe");
+}
+
+/**
+ * Adds what a supervisor has.
+ * @param j  the job
+ */
+static void add_supervisor(job *j) {
+    add_line(j, "standby", "true", NULL);
+
+    at_buf_add(&j->text, "\n", 1);
+    add_line(j, "master", "\"10.0.0.1:7401\"", "the API of a master; default 127.0.0.1:7401");
+    add_line(j, "services", "\"services.json\"", "run the services in this file, instead of those deployed");
+}
+
+/**
+ * Writes the settings of a manager of one's own. The manager reads them
+ * itself, so they are plain JSON, without comments, with every setting.
+ * @param j  the job
+ */
+static void write_own(const job *j) {
     yyjson_mut_doc *doc  = yyjson_mut_doc_new(NULL);
     yyjson_mut_val *root = yyjson_mut_obj(doc);
     yyjson_mut_doc_set_root(doc, root);
-    yyjson_mut_obj_add_str(doc, root, is_manager(j) ? "id" : "name", j->name);
+    yyjson_mut_obj_add_str(doc, root, "id", j->name);
     yyjson_mut_obj_add_str(doc, root, "tls", ".");
-    if (is(j, "master")) {
-        add_master(j, doc, root);
-    }
-
-    add_masters(j, doc, root);
-
-    if (is(j, "worker")) {
-        add_offer(j, doc, root);
-    }
-    if (is(j, "supervisor")) {
-        yyjson_mut_obj_add_bool(doc, root, "standby", 1);
-    }
+    yyjson_mut_obj_add_str(doc, root, "master", AT_API_LISTEN);
 
     char *text = yyjson_mut_write(doc, YYJSON_WRITE_PRETTY_TWO_SPACES | YYJSON_WRITE_NEWLINE_AT_END, NULL);
     if (!text) {
@@ -427,6 +334,34 @@ static void write_settings(const job *j) {
     write_file(j, "config.json", text, AT_PRIVATE);
     free(text);
     yyjson_mut_doc_free(doc);
+}
+
+/**
+ * Writes the settings: those that the folder needs, and the others commented
+ * out, with what they are for. Those keep their defaults, so that a default
+ * that changes in a later version reaches the folder too.
+ * @param j  the job
+ */
+static void write_settings(job *j) {
+    if (is(j, "manager")) {
+        write_own(j);
+        return;
+    }
+
+    at_buf_add(&j->text, "{\n", 2);
+    add_text(j, is(j, "supervisor") ? "id" : "name", j->name);
+    add_text(j, "tls", ".");
+    if (is(j, "master")) {
+        add_master(j);
+    } else if (is(j, "worker")) {
+        add_worker(j);
+    } else {
+        add_supervisor(j);
+    }
+
+    at_buf_add(&j->text, "}\n", 3); /* with the end of the text */
+    write_file(j, "config.json", (const char *)j->text.data, AT_PRIVATE);
+    at_buf_free(&j->text);
 }
 
 /* The file with which systemd starts a part; write_unit fills it in. */
@@ -471,8 +406,9 @@ static void write_unit(const job *j) {
  */
 static void explain_own(const job *j) {
     printf("It is for the manager %s. Its config.json says which ID it has, where its\n", j->name);
-    printf("certificate is, and which master it reaches: %s. The manager reads it\n", j->master ? j->master : AT_API_LISTEN);
-    printf("itself, and is started however its operator likes; see docs/managers.md.\n");
+    printf("certificate is, and which master it reaches: %s, which you may have to\n", AT_API_LISTEN);
+    printf("change. The manager reads it itself, and is started however its operator\n");
+    printf("likes; see docs/managers.md.\n");
 }
 
 /**
@@ -485,6 +421,12 @@ static void explain(const job *j) {
         explain_own(j);
         return;
     }
+    printf("Its settings are in %s/config.json. Those that are commented out have their\n", j->name);
+    printf("defaults; change them there if they need to be different.\n\n");
+    if (is(j, "master") && j->new_cluster && !j->host) {
+        printf("First fill in \"address\" there: where others reach this master.\n\n");
+    }
+
     printf("Copy it to %s, with the atlas program, and start it there:\n", j->host ? j->host : "the server");
     printf("  atlas %s %s\n", j->part, j->name);
 

@@ -14,43 +14,13 @@ static at_net *connected; /* the network of the connection */
 static int     refused;
 
 /**
- * Reads an option that every manager has.
- * @param name     the option
- * @param value    its value, or NULL if it is the last word
- * @param o        the options of the connection
- * @param tls_dir  set to where the certificates are
- * @return         nonzero if it is one of those
- */
-int at_start_option(const char *name, const char *value, at_upstream_options *o, const char **tls_dir) {
-    if (!value) {
-        return 0;
-    }
-
-    if (strcmp(name, "--master") == 0) {
-        o->master = value;
-        return 1;
-    }
-    if (strcmp(name, "--tls") == 0) {
-        *tls_dir = value;
-        return 1;
-    }
-
-    if (strcmp(name, "--id") == 0) {
-        o->id = value;
-        return 1;
-    }
-    return 0;
-}
-
-/**
  * Completes the options of a manager. Exits if the ID is not one for managers.
- * @param help  the command that explains how it is used
- * @param o     the options, with the ID
+ * @param o  the options, with the ID
  */
-void at_start_options(const char *help, at_upstream_options *o) {
+void at_start_options(at_upstream_options *o) {
     /* Tasks that were run by hand are not a manager's. */
     if (strcmp(o->id, AT_ADMIN_OWNER) == 0) {
-        at_misuse(help, "the ID %s is for tasks that people run", o->id);
+        at_config_invalid("id", "is for tasks that people run, not for a manager");
     }
 
     o->master        = o->master ? o->master : AT_API_LISTEN;

@@ -5,6 +5,7 @@
  * masters agree on, members/ is about the masters themselves, recovery/ about
  * a cluster that has lost its masters, and security/ about blocks and logins
  * for registries. */
+#include "cli/config.h"
 #include "cli/programs.h"
 #include "master/api/api.h"
 #include "master/api/processes.h"
@@ -59,87 +60,67 @@ static void on_signal(uv_signal_t *s, int sig) {
     at_master_stop();
 }
 
-#define HELP "atlas master --help"
-
-static const char *const option_names[] = { "--name", "--listen", "--address", "--api", "--api-advertise", "--master", "--tls", "--journal", "--lost-after", "--compact", NULL };
-
 /**
- * Handles an option that has a value.
- * @param name   the option
- * @param value  its value
- * @return       nonzero if it is valid
+ * Gives an address that a setting says, if it says one.
+ * @param key  the setting
+ * @param def  what it is if the setting does not say it
+ * @return     the address
  */
-static int set_option(const char *name, const char *value) {
-    at_replica_options *options = at_master_options();
-
-    /* Who we are, and where. */
-    if (strcmp(name, "--name") == 0 && at_id_valid(value)) {
-        options->id = value;
-        return 1;
+static const char *read_address(const char *key, const char *def) {
+    const char *value = at_config_text(key);
+    if (value && strlen(value) > AT_ADDR_MAX) {
+        at_config_invalid(key, "is too long for an address");
     }
-    if (strcmp(name, "--listen") == 0 && strlen(value) <= AT_ADDR_MAX) {
-        listen_addr = value;
-        return 1;
-    }
-
-    if (strcmp(name, "--address") == 0 && strlen(value) <= AT_ADDR_MAX) {
-        options->address = options->join_address = value;
-        return 1;
-    }
-
-    /* Where managers reach us. */
-    if (strcmp(name, "--api") == 0 && strlen(value) <= AT_ADDR_MAX) {
-        api_listen = value;
-        return 1;
-    }
-    if (strcmp(name, "--api-advertise") == 0 && strlen(value) <= AT_ADDR_MAX) {
-        options->api = value;
-        return 1;
-    }
-
-    if (strcmp(name, "--master") == 0 && at_addr_valid(value)) {
-        return at_members_add_address(value);
-    }
-
-    /* Where we keep things. */
-    if (strcmp(name, "--tls") == 0) {
-        tls_dir = value;
-        return 1;
-    }
-    if (strcmp(name, "--journal") == 0) {
-        options->path = value;
-        return 1;
-    }
-
-    /* How we behave. */
-    if (strcmp(name, "--lost-after") == 0 && atoi(value) > 0) {
-        lost_ms = (uint64_t)atoi(value) * 1000;
-        return 1;
-    }
-    if (strcmp(name, "--compact") == 0 && at_parse_memory(value)) {
-        options->compact_size = (size_t)at_parse_memory(value);
-        return 1;
-    }
-    return 0;
+    return value ? value : def;
 }
 
 /**
- * Reads the arguments.
- * @param argc  number of arguments
- * @param argv  the arguments
+ * Reads the settings about who we are, and where.
  */
-static void parse_args(int argc, char **argv) {
-    for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--new-cluster") == 0) {
-            at_master_options()->new_cluster = 1;
-            continue;
-        }
-        if (i + 1 < argc && set_option(argv[i], argv[i + 1])) {
-            i++;
-            continue;
-        }
-        at_bad_option(HELP, option_names, argv[i], argv[i + 1]);
+static void read_place(void) {
+    at_replica_options *options = at_master_options();
+    const char         *id      = at_config_text("name");
+    if (id && !at_id_valid(id)) {
+        at_config_invalid("name", "is not an ID: small letters, digits, dots and dashes");
     }
+    options->id = id ? id : options->id;
+
+    listen_addr      = read_address("listen", listen_addr);
+    options->address = options->join_address = read_address("address", NULL);
+    api_listen                               = read_address("api", api_listen);
+    options->api                             = read_address("api_advertise", NULL);
+
+    /* The masters to ask. */
+    for (size_t i = 0; i < at_config_count("masters"); i++) {
+        const char *master = at_config_item("masters", i, NULL);
+        if (!at_addr_valid(master) || !at_members_add_address(master)) {
+            at_config_invalid("masters", "has an address that is not valid");
+        }
+    }
+}
+
+/**
+ * Reads the settings: those in the folder's config.json, or the defaults. A
+ * master without a folder starts a new cluster, if it has no journal yet.
+ */
+static void read_settings(void) {
+    at_replica_options *options = at_master_options();
+    read_place();
+    tls_dir              = at_config_path("tls");
+    options->path        = at_config_path("journal") ? at_config_path("journal") : options->path;
+    options->new_cluster = at_config_switch("new_cluster") || !at_config_folder();
+
+    const char *lost = at_config_text("lost_after");
+    if (lost && atoi(lost) <= 0) {
+        at_config_invalid("lost_after", "is not a number of seconds above 0");
+    }
+    lost_ms = lost ? (uint64_t)atoi(lost) * 1000 : lost_ms;
+
+    const char *compact = at_config_text("compact");
+    if (compact && !at_parse_memory(compact)) {
+        at_config_invalid("compact", "is not a size, such as 4m");
+    }
+    options->compact_size = compact ? (size_t)at_parse_memory(compact) : options->compact_size;
 }
 
 /**
@@ -150,13 +131,13 @@ static void check_api(void) {
     const at_net       *net     = at_master_net();
     at_replica_options *options = at_master_options();
     if (!at_addr_allowed(net, api_listen)) {
-        at_die("cannot listen for managers on %s: it is not valid, or it is not on this machine only, which takes --tls", api_listen);
+        at_die("cannot listen for managers on %s: it is not valid, or it is not on this machine only, which takes \"tls\"", api_listen);
     }
 
     /* What it advertises has to go with where it listens. */
     const char *why = at_addr_advertised(api_listen, options->api);
     if (why) {
-        at_die("managers could not reach this master (--api %s, --api-advertise %s): %s", api_listen, options->api ? options->api : "not given", why);
+        at_die("managers could not reach this master (\"api\" %s, \"api_advertise\" %s): %s", api_listen, options->api ? options->api : "not given", why);
     }
     if (!options->api) {
         options->api = api_listen;
@@ -173,7 +154,7 @@ static void check_addresses(void) {
     const at_net       *net     = at_master_net();
     at_replica_options *options = at_master_options();
     if (!at_addr_allowed(net, listen_addr)) {
-        at_die("cannot listen on %s: it is not valid, or it is not on this machine only, which takes --tls", listen_addr);
+        at_die("cannot listen on %s: it is not valid, or it is not on this machine only, which takes \"tls\"", listen_addr);
     }
 
     /* Others reach us where we listen, unless we are told otherwise. */
@@ -187,7 +168,7 @@ static void check_addresses(void) {
 
     /* Everyone would be sent to their own machine. */
     if (options->new_cluster && at_addr_anywhere(options->address)) {
-        at_die("with --new-cluster and --listen %s, give the address where others can reach this master: --address ADDR", listen_addr);
+        at_die("this master starts the cluster and listens on %s: say in \"address\" where others can reach it", listen_addr);
     }
     check_api();
 }
@@ -244,12 +225,10 @@ static void start(void) {
 
 /**
  * Runs the master.
- * @param argc  number of arguments
- * @param argv  the arguments
  * @return      the exit status
  */
-int at_master_main(int argc, char **argv) {
-    parse_args(argc, argv);
+int at_master_main(void) {
+    read_settings();
     at_master_open(tls_dir);
     at_peers_start();
     check_addresses();

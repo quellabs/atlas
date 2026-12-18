@@ -15,8 +15,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* The main function of a part. */
-typedef int part_main(int argc, char **argv);
+/* The main function of a part, which has read its settings. */
+typedef int part_main(void);
 
 /* A part that keeps running, and how to start it. */
 typedef struct {
@@ -24,21 +24,6 @@ typedef struct {
     part_main  *run;
     int         manager; /* it keeps no more than the instance it accepted */
 } part_entry;
-
-/**
- * Checks whether a part is asked to leave its cluster.
- * @param argc  number of arguments
- * @param argv  the arguments
- * @return      nonzero if so
- */
-static int asks_to_leave(int argc, char **argv) {
-    for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--leave") == 0) {
-            return 1;
-        }
-    }
-    return 0;
-}
 
 /**
  * Makes a manager forget which instance of its cluster it accepted last. Its
@@ -93,28 +78,24 @@ static int run_manager(int argc, char **argv) {
 }
 
 /**
- * Starts one of the parts that keep running, or makes a folder with settings
- * for it. Only atlas dev has no such folder.
+ * Starts one of the parts that keep running, with the settings in its folder,
+ * or makes such a folder.
  * @param p     the part
  * @param argc  number of arguments
  * @param argv  the part's name, and its arguments
  * @return      the exit status
  */
 static int start_part(const part_entry *p, int argc, char **argv) {
-    if (p->run == at_dev_main) {
-        return p->run(argc, argv);
-    }
     if (argc > 1 && strcmp(argv[1], "--create-config") == 0) {
         return at_create_command(p->name, argc - 1, argv + 1);
     }
 
-    argv = at_config_args(p->name, &argc, argv);
-    if (asks_to_leave(argc, argv)) {
+    if (at_config_read(p->name, argc, argv)) {
         return leave(p->name, p->manager);
     }
     at_install_start();
     at_keeper_child();
-    return p->run(argc, argv);
+    return p->run();
 }
 
 /**
@@ -128,13 +109,20 @@ int at_parts_run(int argc, char **argv) {
         { "master",     at_master_main,     0 },
         { "worker",     at_worker_main,     0 },
         { "supervisor", at_supervisor_main, 1 },
-        { "dev",        at_dev_main,        0 },
     };
 
     /* Help is asked for before the arguments are checked. */
     const char *name = argc > 1 ? argv[1] : "";
     if (strcmp(name, "manager") == 0) {
         return at_help_asked(argc - 2, argv + 1) ? at_help_print(name) : run_manager(argc - 1, argv + 1);
+    }
+
+    if (strcmp(name, "dev") == 0 && at_help_asked(argc - 2, argv + 1)) {
+        return at_help_print(name);
+    }
+    if (strcmp(name, "dev") == 0) {
+        at_log_as(name);
+        return at_dev_main(argc - 1, argv + 1);
     }
 
     for (size_t i = 0; i < sizeof parts / sizeof *parts; i++) {
