@@ -31,6 +31,7 @@
 #define AT_MAX_PORTS          64
 #define AT_MAX_MOUNTS         64    /* of a task */
 #define AT_MAX_VOLUMES        64    /* of a node */
+#define AT_MAX_ATTRIBUTES     64    /* of a node */
 #define AT_MAX_TAKEN          65535 /* ports of a node */
 #define AT_PATH_MAX           1024
 #define AT_DEFAULT_STOP_MS    10000
@@ -422,7 +423,9 @@ typedef struct {
     uint32_t        ntasks;
     const char    **volumes;
     uint32_t        nvolumes;
-    const char     *address; /* where others reach it, without a port; or "" */
+    const char     *address;    /* where others reach it, without a port; or "" */
+    const char    **attributes; /* "name=value", as its settings say; see at_attribute_valid */
+    uint32_t        nattributes;
 } at_node_report;
 
 typedef struct {
@@ -537,7 +540,9 @@ typedef struct {
     uint32_t       nvolumes;
     at_taken_port *ports; /* that tasks have */
     uint32_t       nports;
-    const char    *address; /* as in the report */
+    const char    *address;    /* as in the report */
+    const char   **attributes; /* as in the report */
+    uint32_t       nattributes;
 } at_node_info;
 
 typedef struct {
@@ -808,6 +813,7 @@ typedef struct {
 void at_arena_free(at_arena *a);
 
 int at_id_valid(const char *id);
+int at_attribute_valid(const char *pair);
 int at_registry_valid(const char *name);
 
 /* Both return AT_OK or an error. A failed decode may leave memory in the arena,

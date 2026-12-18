@@ -574,6 +574,7 @@ function drawNode(n, i) {
       make("div", { class: "about" }, gone ? away[n.status] || n.status
         : n.tasks ? make("button", { class: "plain", "data-node": n.name, "aria-expanded": String(listed), "aria-controls": list, onclick: () => toggle(n.name) }, count) : count),
       n.volumes.length ? make("div", { class: "about" }, "Volumes: " + n.volumes.join(", ")) : null,
+      Object.keys(n.attributes).length ? make("div", { class: "about" }, "Attributes: " + Object.entries(n.attributes).map(([k, v]) => `${k}=${v}`).join(", ")) : null,
       n.ports.length ? make("div", { class: "about" }, "Ports in use: " + n.ports.join(", ")) : null),
     use("CPUs", n.cpu_used, n.cpu, cores),
     use("memory", n.memory_used, n.memory, size),

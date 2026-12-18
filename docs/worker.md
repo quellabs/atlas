@@ -57,6 +57,24 @@ if its folder has one, as `atlas worker --create-config` makes it. In it the wor
 
 The settings are read when the worker starts. Restarting it stops no tasks.
 
+## Attributes
+
+Facts about the node that services can choose nodes by, such as its rack or its kind of disk. They
+are in the worker's `config.json` too:
+
+```jsonc
+"attributes": { "rack": "a", "disk": "ssd" },
+```
+
+Names and values are IDs: small letters, digits, dots, dashes and underscores. `node`, `os` and
+`arch` are not allowed, because every node has those already. The worker reports them, so every
+manager sees them (`atlas nodes` shows them under the node). The masters keep them, and check
+nothing against them: what they mean is up to the managers, such as the supervisor with a service's
+[constraints](services.md#constraints).
+
+Changing them takes a restart of the worker, and moves nothing that runs: constraints count when a
+copy is placed.
+
 ## Its address
 
 The worker tells the masters where other machines reach it: at the address that it uses to reach the

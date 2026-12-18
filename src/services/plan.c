@@ -1,8 +1,10 @@
 #include "services/plan.h"
 
 #include "atlas/state.h"
+#include "core/util.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /**
@@ -151,6 +153,9 @@ static size_t expendable(const at_view *v, const char *owner, const at_service *
  *
  * A copy that fails its health check is replaced, one at a time too: if all of
  * them fail, the cause may be elsewhere.
+ *
+ * A service that is short of copies, because there is no place for more, is
+ * still updated: an old copy is offered for its place, one at a time.
  * @param v      the view
  * @param owner  the supervisor that runs the service
  * @param s      the service
@@ -158,7 +163,7 @@ static size_t expendable(const at_view *v, const char *owner, const at_service *
  * @return       what to do
  */
 at_plan at_plan_service(const at_view *v, const char *owner, const at_service *s, uint64_t now) {
-    at_plan       plan  = { 0, NULL, NULL };
+    at_plan       plan  = { 0, NULL, NULL, NULL };
     at_view_task *worst = NULL, *old = NULL;
     size_t        copies = 0, stopping = 0, held = 0, highest = 0;
     int           all_well = 1;
@@ -203,6 +208,7 @@ at_plan at_plan_service(const at_view *v, const char *owner, const at_service *s
 
     if (copies + stopping + held < s->count) {
         plan.start = 1;
+        plan.old   = !stopping && old && (all_well || is_useless(v, old)) ? old : NULL;
     } else if (copies > s->count) {
         plan.stop = worst;
     } else if (copies == s->count && old && (all_well || is_useless(v, old))) {
@@ -212,15 +218,102 @@ at_plan at_plan_service(const at_view *v, const char *owner, const at_service *s
 }
 
 /**
- * Checks whether a node can have another copy of a service.
- * @param n       the node
- * @param s       the service
- * @param state   what we remember about it
- * @param copies  how many copies the node has
- * @return        nonzero if it can
+ * Counts the copies of a service on each node of a view, also those that are
+ * stopping.
+ * @param v      the view
+ * @param owner  the supervisor that runs the service
+ * @param s      the service
+ * @return       the counts, in the order of v->nodes, to be freed
  */
-static int has_place(const at_view_node *n, const at_service *s, const at_service_state *state, size_t copies) {
-    if (!at_services_allows(s, n->info.id)) {
+static size_t *count_copies(const at_view *v, const char *owner, const at_service *s) {
+    size_t *on = at_xcalloc(v->nnodes + 1, sizeof *on);
+    for (size_t i = 0; i < v->ntasks; i++) {
+        if (!is_copy(v->tasks[i], owner, s)) {
+            continue;
+        }
+
+        /* The node it is on, if the view has it. */
+        for (size_t k = 0; k < v->nnodes; k++) {
+            if (strcmp(v->nodes[k]->info.id, v->tasks[i]->info.node) == 0) {
+                on[k]++;
+                break;
+            }
+        }
+    }
+    return on;
+}
+
+/**
+ * Counts the copies of a service on the nodes that have one value of a field.
+ * @param v      the view
+ * @param on     the copies on each node, from count_copies
+ * @param field  the field
+ * @param value  its value
+ * @return       the number of copies
+ */
+static size_t copies_per_value(const at_view *v, const size_t *on, const char *field, const char *value) {
+    size_t n = 0;
+    for (size_t i = 0; i < v->nnodes; i++) {
+        const char *other = at_constraint_value(&v->nodes[i]->info, field);
+        n += other && strcmp(other, value) == 0 ? on[i] : 0;
+    }
+    return n;
+}
+
+/**
+ * Finds a constraint that counts copies, UNIQUE or MAX_PER, that a node fails:
+ * the value it has of the field has as many copies as the constraint allows.
+ * @param v   the view
+ * @param on  the copies on each node, from count_copies
+ * @param s   the service
+ * @param n   the node, which passes the constraints by its values
+ * @return    the constraint, or NULL if there is none
+ */
+static const at_constraint *full(const at_view *v, const size_t *on, const at_service *s, const at_view_node *n) {
+    for (uint32_t i = 0; i < s->nconstraints; i++) {
+        const at_constraint *c = &s->constraints[i];
+        if (!c->max) {
+            continue;
+        }
+        if (copies_per_value(v, on, c->field, at_constraint_value(&n->info, c->field)) >= c->max) {
+            return c;
+        }
+    }
+    return NULL;
+}
+
+/**
+ * Counts how many copies there are on the values of a node that GROUP_BY
+ * spreads the copies over. The lowest goes first.
+ * @param v   the view
+ * @param on  the copies on each node, from count_copies
+ * @param s   the service
+ * @param n   the node, which passes the constraints by its values
+ * @return    the number of copies
+ */
+static size_t grouped(const at_view *v, const size_t *on, const at_service *s, const at_view_node *n) {
+    size_t copies = 0;
+    for (uint32_t i = 0; i < s->nconstraints; i++) {
+        const at_constraint *c = &s->constraints[i];
+        if (c->op == AT_GROUP_BY) {
+            copies += copies_per_value(v, on, c->field, at_constraint_value(&n->info, c->field));
+        }
+    }
+    return copies;
+}
+
+/**
+ * Checks whether a node can have another copy of a service.
+ * @param v      the view
+ * @param on     the copies on each node, from count_copies
+ * @param k      the node's place in the view
+ * @param s      the service
+ * @param state  what we remember about it
+ * @return       nonzero if it can
+ */
+static int has_place(const at_view *v, const size_t *on, size_t k, const at_service *s, const at_service_state *state) {
+    const at_view_node *n = v->nodes[k];
+    if (!at_services_allows(s, &n->info) || full(v, on, s, n)) {
         return 0;
     }
     for (size_t i = 0; i < state->navoid; i++) {
@@ -230,12 +323,13 @@ static int has_place(const at_view_node *n, const at_service *s, const at_servic
     }
 
     /* Two copies cannot have the same port of the same node. */
-    return at_view_fits(n, &s->task) && (copies == 0 || s->task.nports == 0);
+    return at_view_fits(n, &s->task) && (on[k] == 0 || s->task.nports == 0);
 }
 
 /**
- * Chooses a node for another copy of a service: the one with the fewest copies,
- * and of those the one with the most free memory.
+ * Chooses a node for another copy of a service: of those with a place, one on
+ * the values with the fewest copies, for GROUP_BY; of those, one with the
+ * fewest copies; and of those, the one with the most free memory.
  * @param v      the view
  * @param owner  the supervisor that runs the service
  * @param s      the service
@@ -243,28 +337,32 @@ static int has_place(const at_view_node *n, const at_service *s, const at_servic
  * @return       the node's ID, or NULL if there is no place now
  */
 const char *at_plan_node(const at_view *v, const char *owner, const at_service *s, const at_service_state *state) {
-    const char *best   = NULL;
-    size_t      fewest = 0;
-    uint64_t    most   = 0;
+    size_t     *on    = count_copies(v, owner, s);
+    const char *best  = NULL;
+    size_t      least = 0, fewest = 0;
+    uint64_t    most = 0;
     for (size_t i = 0; i < v->nnodes; i++) {
-        const at_view_node *n      = v->nodes[i];
-        size_t              copies = copies_on(v, owner, s, n->info.id);
-        if (!has_place(n, s, state, copies)) {
+        const at_view_node *n = v->nodes[i];
+        if (!has_place(v, on, i, s, state)) {
             continue;
         }
 
+        size_t   group  = grouped(v, on, s, n);
         uint64_t memory = n->info.total.memory - n->info.used.memory;
-        if (!best || copies < fewest || (copies == fewest && memory > most)) {
+        if (!best || group < least || (group == least && (on[i] < fewest || (on[i] == fewest && memory > most)))) {
             best   = n->info.id;
-            fewest = copies;
+            least  = group;
+            fewest = on[i];
             most   = memory;
         }
     }
+
+    free(on);
     return best;
 }
 
-/* How the reasons to wait are said: of every node, or of the nodes that a
- * service lists, which are named after the reason. */
+/* How the reasons to wait are said: of every node, or of the nodes that pass
+ * a service's constraints. */
 typedef struct {
     const char *none_up, *volume, *volumes, *room, *ports;
 } wording;
@@ -278,22 +376,22 @@ static const wording of_all = {
 };
 
 static const wording of_its_own = {
-    "none of its nodes is connected",
-    "none of its nodes has the volume %s",
-    "none of its nodes has all the volumes it needs",
-    "none of its nodes has room for %.2f CPU and %llu MiB",
-    "its ports are taken on each of its nodes that has room",
+    "no node that passes its constraints is connected",
+    "no node that passes its constraints has the volume %s",
+    "no node that passes its constraints has all the volumes it needs",
+    "no node that passes its constraints has room for %.2f CPU and %llu MiB",
+    "its ports are taken on every node that passes its constraints and has room",
 };
 
 /**
- * Says the first reason that applies why no node of a view has a place for
- * another copy of a service; the order matters.
+ * Says the first reason that applies why the nodes of a view are not up, or
+ * have no room for another copy of a service; the order matters.
  * @param v     the nodes to consider
  * @param s     the service
  * @param w     how to say it
  * @param out   set to the reason
  * @param size  room in out
- * @return      nonzero if the reason is about those nodes
+ * @return      nonzero if there is such a reason
  */
 static int say_why(const at_view *v, const at_service *s, const wording *w, char *out, size_t size) {
     size_t up = 0, with_volumes = 0, with_room = 0;
@@ -325,59 +423,135 @@ static int say_why(const at_view *v, const at_service *s, const wording *w, char
         snprintf(out + strlen(out), size - strlen(out), w->room, r->cpu_milli / 1000.0, (unsigned long long)(r->memory >> 20));
         return 1;
     }
-
-    if (s->task.nports) {
-        snprintf(out, size, "waiting: %s", w->ports);
-        return 1;
-    }
-    snprintf(out, size, "waiting: the supervisor has not found it a place yet");
     return 0;
 }
 
 /**
- * Names the nodes that a service lists after the reason, as " (a, b)".
- * @param s     the service
- * @param out   the reason
- * @param size  room in out
+ * Finds a constraint of a service that no node of the cluster passes alone,
+ * by its values.
+ * @param v  the view
+ * @param s  the service
+ * @return   the constraint, or NULL if each is passed by some node
  */
-static void name_nodes(const at_service *s, char *out, size_t size) {
-    for (uint32_t i = 0; i < s->nnodes; i++) {
-        size_t len = strlen(out);
-        snprintf(out + len, size - len, "%s%s", i ? ", " : " (", s->nodes[i]);
+const at_constraint *at_plan_unmatched(const at_view *v, const at_service *s) {
+    for (uint32_t i = 0; i < s->nconstraints; i++) {
+        size_t k = 0;
+        while (k < v->nnodes && (v->nodes[k]->info.status == AT_NODE_REMOVED || !at_constraint_admits(&s->constraints[i], &v->nodes[k]->info))) {
+            k++;
+        }
+        if (k == v->nnodes) {
+            return &s->constraints[i];
+        }
     }
-
-    size_t len = strlen(out);
-    snprintf(out + len, size - len, ")");
+    return NULL;
 }
 
 /**
- * Says why there is no place for another copy of a service. One that lists
- * its nodes is only told about those.
+ * Says that no node passes a service's constraints: the first one that no
+ * node in the cluster passes alone, or that they do not all fit together.
  * @param v     the view
  * @param s     the service
  * @param out   set to the reason
  * @param size  room in out
  */
-void at_plan_why_waiting(const at_view *v, const at_service *s, char *out, size_t size) {
-    if (!s->nnodes) {
-        say_why(v, s, &of_all, out, size);
+static void say_no_match(const at_view *v, const at_service *s, char *out, size_t size) {
+    const at_constraint *c = at_plan_unmatched(v, s);
+    char                 what[2 * AT_REGEXP_MAX_PATTERN];
+    if (!c) {
+        snprintf(out, size, "waiting: no node passes all its constraints together");
         return;
     }
+    at_constraint_describe(c, what, sizeof what);
+    snprintf(out, size, "waiting: no node passes %s", what);
+}
 
-    /* A view of only its nodes, of those that the cluster has. */
-    at_view       own = { 0 };
-    at_view_node *nodes[AT_SERVICE_NODES_MAX];
-    own.nodes = nodes;
-    for (size_t i = 0; i < v->nnodes && own.nnodes < AT_SERVICE_NODES_MAX; i++) {
-        if (!at_services_allows(s, v->nodes[i]->info.id)) {
+/**
+ * Says that every node with room is full by a constraint that counts copies,
+ * UNIQUE or MAX_PER, if there is one that they all fail.
+ * @param v     the view
+ * @param on    the copies on each of its nodes, from count_copies
+ * @param own   the nodes that pass the constraints by their values
+ * @param s     the service
+ * @param out   set to the reason
+ * @param size  room in out
+ * @return      nonzero if there is such a constraint
+ */
+static int say_full(const at_view *v, const size_t *on, const at_view *own, const at_service *s, char *out, size_t size) {
+    /* The one constraint that each node with room fails, if they fail one. */
+    const at_constraint *first = NULL;
+    for (size_t i = 0; i < own->nnodes; i++) {
+        if (!at_view_has_room(own->nodes[i], &s->task)) {
             continue;
         }
-        nodes[own.nnodes++] = v->nodes[i];
+
+        const at_constraint *c = full(v, on, s, own->nodes[i]);
+        if (!c || (first && c != first)) {
+            return 0;
+        }
+        first = c;
     }
 
-    if (say_why(&own, s, &of_its_own, out, size)) {
-        name_nodes(s, out, size);
+    if (!first) {
+        return 0;
     }
+
+    if (first->op == AT_UNIQUE) {
+        snprintf(out, size, "waiting: every value of %s has a copy (UNIQUE)", first->field);
+        return 1;
+    }
+    snprintf(out, size, "waiting: every value of %s has %u copies (MAX_PER)", first->field, (unsigned)first->max);
+    return 1;
+}
+
+/**
+ * Says why the nodes that pass a service's constraints have no place for
+ * another copy; the order matters.
+ * @param v     the view
+ * @param on    the copies on each of its nodes, from count_copies
+ * @param own   the nodes that pass the constraints by their values
+ * @param s     the service
+ * @param out   set to the reason
+ * @param size  room in out
+ */
+static void say_waiting(const at_view *v, const size_t *on, const at_view *own, const at_service *s, char *out, size_t size) {
+    const wording *w = s->nconstraints ? &of_its_own : &of_all;
+    if (say_why(own, s, w, out, size) || say_full(v, on, own, s, out, size)) {
+        return;
+    }
+    if (s->task.nports) {
+        snprintf(out, size, "waiting: %s", w->ports);
+        return;
+    }
+    snprintf(out, size, "waiting: the supervisor has not found it a place yet");
+}
+
+/**
+ * Says why there is no place for another copy of a service. One with
+ * constraints is only told about the nodes that pass them.
+ * @param v      the view
+ * @param owner  the supervisor that runs the service
+ * @param s      the service
+ * @param out    set to the reason
+ * @param size   room in out
+ */
+void at_plan_why_waiting(const at_view *v, const char *owner, const at_service *s, char *out, size_t size) {
+    at_view own = { 0 };
+    own.nodes   = at_xcalloc(v->nnodes + 1, sizeof *own.nodes);
+    for (size_t i = 0; i < v->nnodes; i++) {
+        if (!at_services_allows(s, &v->nodes[i]->info)) {
+            continue;
+        }
+        own.nodes[own.nnodes++] = v->nodes[i];
+    }
+
+    size_t *on = count_copies(v, owner, s);
+    if (own.nnodes) {
+        say_waiting(v, on, &own, s, out, size);
+    } else {
+        say_no_match(v, s, out, size);
+    }
+    free(on);
+    free(own.nodes);
 }
 
 /**

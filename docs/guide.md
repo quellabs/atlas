@@ -333,8 +333,9 @@ The cluster stores the description; the file itself is no longer needed.
 - **There are never too many copies.** A new one starts only after the old one has ended, so a
   service with a single copy is briefly away.
 - **It runs where there is room** and where its volumes are. If there is no such place it waits, and
-  `atlas status` says why. A service can also be kept to particular machines with `"nodes"`, such as
-  the one with the large disk or a licence ([services.md](services.md#on-particular-nodes)).
+  `atlas status` says why. A service can also be kept to particular machines, or spread over
+  racks, with `"constraints"`, such as `[["disk", "IS", "ssd"], ["rack", "UNIQUE"]]`, by the
+  attributes that the workers' settings give them ([services.md](services.md#constraints)).
 
 **Reaching a service from another one.** Containers use the network of their server: a service's
 port is a port of the machine it runs on, which the master gives to one task only. Traffic between
@@ -343,7 +344,7 @@ needs protecting. A program can ask the masters where a service runs:
 `GET /api/v1/lookup/db` answers the addresses and ports of its copies. The container mounts
 `atlas.lookup`, which has the certificate for it; [lookup.md](lookup.md) shows how. A program that
 cannot ask needs the address itself: keep the service to one machine and give the others that
-machine's address, which `atlas nodes` shows, and the port: `"nodes": ["storage-1"]` for the
+machine's address, which `atlas nodes` shows, and the port: `"constraints": [["node", "IS", "storage-1"]]` for the
 database, and `"DATABASE_URL": "postgres://10.0.0.5:5432/app"` in the service that uses it. A service
 whose volume only one machine offers stays there already. If that machine's address changes, change
 the file and deploy again.

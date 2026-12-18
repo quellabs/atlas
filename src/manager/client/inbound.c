@@ -6,6 +6,8 @@
 #include "manager/lines.h"
 
 #include <math.h>
+#include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <yyjson.h>
@@ -73,6 +75,43 @@ static const char **texts_of(yyjson_val *v, uint32_t *n) {
 /* ---- the cluster ---- */
 
 /**
+ * Reads the attributes of a node, which the event gives as an object.
+ * @param v  the JSON object
+ * @param n  set to how many
+ * @return   "name=value" for each, to be freed with free_texts
+ */
+static const char **attributes_of(yyjson_val *v, uint32_t *n) {
+    size_t       i, max;
+    yyjson_val  *name, *value;
+    const char **all = at_xcalloc(yyjson_obj_size(v) + 1, sizeof *all);
+    *n               = 0;
+    yyjson_obj_foreach(v, i, max, name, value) {
+        if (!yyjson_is_str(value) || *n == AT_MAX_ATTRIBUTES) {
+            continue;
+        }
+
+        /* "name=value", which the caller frees. */
+        size_t size = yyjson_get_len(name) + yyjson_get_len(value) + 2;
+        char  *pair = at_xcalloc(1, size);
+        all[(*n)++] = pair;
+        snprintf(pair, size, "%s=%s", yyjson_get_str(name), yyjson_get_str(value));
+    }
+    return all;
+}
+
+/**
+ * Frees texts and the list of them.
+ * @param texts  the list
+ * @param n      how many
+ */
+static void free_texts(const char **texts, uint32_t n) {
+    for (uint32_t i = 0; i < n; i++) {
+        free((char *)(uintptr_t)texts[i]);
+    }
+    free(texts);
+}
+
+/**
  * Reads the ports of a node that tasks have, such as "53/udp".
  * @param v  the JSON array
  * @param n  set to how many
@@ -111,8 +150,10 @@ static int read_node(yyjson_val *o, at_buf *out) {
     m.used.memory    = left.memory < m.total.memory ? m.total.memory - left.memory : 0;
     m.volumes        = texts_of(yyjson_obj_get(o, "volumes"), &m.nvolumes);
     m.ports          = taken_ports(yyjson_obj_get(o, "ports"), &m.nports);
+    m.attributes     = attributes_of(yyjson_obj_get(o, "attributes"), &m.nattributes);
 
     int ok = m.status && at_encode_node_info(out, &m) == AT_OK;
+    free_texts(m.attributes, m.nattributes);
     free(m.volumes);
     free(m.ports);
     return ok;

@@ -54,6 +54,8 @@ typedef struct {
     uint64_t     used_cpu, used_memory;
     const char **volumes; /* names, owned by the node */
     uint32_t     nvolumes;
+    const char **attributes; /* "name=value", owned by the node */
+    uint32_t     nattributes;
     char         address[AT_ADDR_MAX + 1];  /* see at_node_report */
     int          joined;                    /* it has been up since the cluster was last recovered */
     char         trusted_by[AT_ID_MAX + 1]; /* the admin who trusts it while it is unverified; or "" */
@@ -212,6 +214,7 @@ int  at_cluster_load(at_cluster *c, int kind, const char *id, uint64_t num, cons
 at_node *at_cluster_add_node(at_cluster *c, const char *id, const char *os, const char *arch);
 int      at_cluster_load_task(at_cluster *c, const at_saved_task *m);
 void     at_cluster_set_volumes(at_node *n, const char *const *volumes, uint32_t nvolumes);
+void     at_cluster_set_attributes(at_node *n, const char *const *attributes, uint32_t nattributes);
 int      at_cluster_set_chain(at_cluster *c, const uint8_t *chain, size_t len);
 
 /* ---- checking the indexes (verify.c) ---- */

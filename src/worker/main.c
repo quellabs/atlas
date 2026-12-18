@@ -61,6 +61,30 @@ static void add_volume(const char *name, const char *path) {
 }
 
 /**
+ * Reads the attributes that the node's settings give it, such as a rack, for
+ * services to choose nodes by. Exits if one is not valid.
+ */
+static void read_attributes(void) {
+    at_worker_settings *s = at_worker_settings_get();
+    for (size_t i = 0; i < at_config_count("attributes"); i++) {
+        const char *name  = NULL;
+        const char *value = at_config_item("attributes", i, &name);
+        if (strcmp(name, "node") == 0 || strcmp(name, "os") == 0 || strcmp(name, "arch") == 0) {
+            at_config_invalid("attributes", "has node, os or arch: every node has those already");
+        }
+
+        /* "name=value", which stays for good. */
+        size_t size = strlen(name) + strlen(value) + 2;
+        char  *pair = at_xcalloc(1, size);
+        snprintf(pair, size, "%s=%s", name, value);
+        if (!at_attribute_valid(pair) || s->nattributes == AT_MAX_ATTRIBUTES) {
+            at_config_invalid("attributes", "has a name or value that is not an ID (small letters, digits, dots, dashes), or too many");
+        }
+        s->attributes[s->nattributes++] = pair;
+    }
+}
+
+/**
  * Reads the settings about what this node offers.
  */
 static void read_offer(void) {
@@ -129,6 +153,7 @@ static void read_settings(void) {
     }
 
     read_offer();
+    read_attributes();
     read_network();
 }
 

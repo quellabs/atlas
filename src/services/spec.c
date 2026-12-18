@@ -96,9 +96,11 @@ static void hash_task(at_service *s) {
         hash = hash_text(hash_text(hash, "restarted"), s->restarted);
     }
 
-    /* In order of name, so that only another set of nodes moves the copies. */
-    for (uint32_t i = 0; i < s->nnodes; i++) {
-        hash = hash_text(hash_text(hash, "node"), s->nodes[i]);
+    /* Only if there are any, so that services without them keep their hash. */
+    for (uint32_t i = 0; i < s->nconstraints; i++) {
+        const at_constraint *c = &s->constraints[i];
+        hash                   = hash_text(hash_text(hash_text(hash, "constraint"), c->field), at_constraint_op_name(c->op));
+        hash                   = hash_text(hash, c->value ? c->value : "");
     }
     snprintf(s->hash, sizeof s->hash, "%08x", (unsigned)hash);
 }
@@ -149,67 +151,6 @@ static int read_restarted(const reader *r, yyjson_val *v) {
 }
 
 /**
- * Tells whether a service lists a node.
- * @param s     the service
- * @param node  the node's ID
- * @return      nonzero if it does
- */
-static int listed(const at_service *s, const char *node) {
-    for (uint32_t i = 0; i < s->nnodes; i++) {
-        if (strcmp(s->nodes[i], node) == 0) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
-/**
- * Orders two names of nodes, for qsort.
- * @param a  one
- * @param b  the other
- * @return   less than, equal to or more than 0
- */
-static int by_name(const void *a, const void *b) {
-    return strcmp(*(const char *const *)a, *(const char *const *)b);
-}
-
-/**
- * Reads the only nodes that a service may run on, if it says so: a list of
- * their IDs, without one twice.
- * @param r  the reader
- * @param v  the JSON value, or NULL
- * @return   nonzero if it is valid
- */
-static int read_nodes(const reader *r, yyjson_val *v) {
-    at_service *s = r->service;
-    size_t      n = yyjson_arr_size(v);
-    if (!v) {
-        return 1;
-    }
-    if (!yyjson_is_arr(v) || !n || n > AT_SERVICE_NODES_MAX) {
-        snprintf(r->error, r->size, "service \"%s\": \"nodes\" is not a list of the names of nodes", s->task.group);
-        return 0;
-    }
-
-    /* yyjson's text stays as long as the services do. */
-    s->nodes = at_xcalloc(n, sizeof *s->nodes);
-
-    size_t      i, max;
-    yyjson_val *item;
-    yyjson_arr_foreach(v, i, max, item) {
-        const char *id = yyjson_get_str(item);
-        if (!id || !at_id_valid(id) || listed(s, id)) {
-            snprintf(r->error, r->size, "service \"%s\": \"nodes\" has \"%s\", which is not the name of a node, or is there twice", s->task.group, id ? id : "something else");
-            return 0;
-        }
-        s->nodes[s->nnodes++] = id;
-    }
-
-    qsort(s->nodes, s->nnodes, sizeof *s->nodes, by_name);
-    return 1;
-}
-
-/**
  * Reads a service.
  * @param r     the reader
  * @param name  the service's name
@@ -217,7 +158,7 @@ static int read_nodes(const reader *r, yyjson_val *v) {
  * @return      nonzero if it is valid
  */
 static int read_service(const reader *r, const char *name, yyjson_val *v) {
-    static const char *const others[] = { "count", "overlap", "restarted", "nodes", NULL };
+    static const char *const others[] = { "count", "overlap", "restarted", "constraints", NULL };
     if (!at_id_valid(name) || strlen(name) > AT_SERVICE_ID_MAX || !yyjson_is_obj(v)) {
         snprintf(r->error, r->size, "\"%s\" is not a valid name for a service, or it is not an object", name);
         return 0;
@@ -230,7 +171,10 @@ static int read_service(const reader *r, const char *name, yyjson_val *v) {
         return 0;
     }
 
-    if (!read_restarted(r, yyjson_obj_get(v, "restarted")) || !read_nodes(r, yyjson_obj_get(v, "nodes"))) {
+    if (!read_restarted(r, yyjson_obj_get(v, "restarted"))) {
+        return 0;
+    }
+    if (!at_constraints_read(yyjson_obj_get(v, "constraints"), &s->constraints, &s->nconstraints, name, r->error, r->size)) {
         return 0;
     }
     hash_task(s);
@@ -327,7 +271,7 @@ int at_services_parse(at_services *out, const char *text, size_t len, char *erro
 void at_services_free(at_services *s) {
     for (size_t i = 0; i < s->n; i++) {
         at_task_release(&s->items[i].task);
-        free(s->items[i].nodes);
+        at_constraints_free(s->items[i].constraints, s->items[i].nconstraints);
     }
     free(s->items);
     yyjson_doc_free(s->doc);
@@ -350,12 +294,17 @@ const at_service *at_services_find(const at_services *s, const char *name) {
 }
 
 /**
- * Tells whether a service may run on a node: it lists that node, or lists
- * none.
- * @param s     the service
- * @param node  the node's ID
- * @return      nonzero if it may
+ * Tells whether a service may run on a node, by the node's values alone: it
+ * passes every constraint, not counting the copies that run.
+ * @param s  the service
+ * @param n  the node
+ * @return   nonzero if it may
  */
-int at_services_allows(const at_service *s, const char *node) {
-    return !s->nnodes || listed(s, node);
+int at_services_allows(const at_service *s, const at_node_info *n) {
+    for (uint32_t i = 0; i < s->nconstraints; i++) {
+        if (!at_constraint_admits(&s->constraints[i], n)) {
+            return 0;
+        }
+    }
+    return 1;
 }

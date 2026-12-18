@@ -10,6 +10,7 @@ comes with Atlas.
 - Mbed TLS 4.1.2         https://github.com/Mbed-TLS/mbedtls           Apache-2.0 (dual-licensed Apache-2.0 OR
   with TF-PSA-Crypto                                                   GPL-2.0-or-later; Atlas uses it under Apache-2.0)
   and its Everest code   https://project-everest.github.io/            Apache-2.0
+- SQLite's regexp.c      https://github.com/sqlite/sqlite              public domain (third_party/regexp)
 
 ================================================================================
 libuv
@@ -182,3 +183,13 @@ Copyright 2016-2018 INRIA and Microsoft Corporation
 
 Licensed under the Apache License, Version 2.0; its text is in the file
 LICENSE.
+
+================================================================================
+SQLite's regexp.c (ext/misc/regexp.c)
+
+The author disclaims copyright to this source code.  In place of
+a legal notice, here is a blessing:
+
+   May you do good and not evil.
+   May you find forgiveness for yourself and forgive others.
+   May you share freely, never taking more than you give.

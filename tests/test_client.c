@@ -135,15 +135,16 @@ static int inbound(const at_buf *line, uint16_t *type, at_buf *msg) {
  * Checks that a node comes through as the master knows it.
  */
 static void test_inbound_node(void) {
-    const char   *volumes[] = { "data" };
-    at_taken_port ports[]   = {
+    const char   *volumes[]    = { "data" };
+    const char   *attributes[] = { "rack=a", "disk=ssd" };
+    at_taken_port ports[]      = {
         { 80, AT_TCP },
         { 53, AT_UDP }
     };
     at_node_info n = {
         1, "n1", AT_NODE_UP, "linux", "amd64", { 4000, 1u << 30 },
              { 1500, 1u << 20 },
-             volumes, 1, ports, 2, "10.0.0.5"
+             volumes, 1, ports, 2, "10.0.0.5", attributes, 2
     };
     at_buf       line = { 0 }, msg = { 0 };
     at_arena     arena = { 0 };
@@ -157,6 +158,7 @@ static void test_inbound_node(void) {
     CHECK(m.total.cpu_milli == 4000 && m.used.cpu_milli == 1500 && m.used.memory == 1u << 20);
     CHECK(m.nvolumes == 1 && strcmp(m.volumes[0], "data") == 0);
     CHECK(m.nports == 2 && m.ports[0].port == 80 && m.ports[1].port == 53 && m.ports[1].protocol == AT_UDP);
+    CHECK(m.nattributes == 2 && strcmp(m.attributes[0], "rack=a") == 0 && strcmp(m.attributes[1], "disk=ssd") == 0);
 
     at_arena_free(&arena);
     at_buf_free(&line);

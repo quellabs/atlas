@@ -65,11 +65,12 @@ by then, tries again.
 - The cost is that some claims are rejected. That is cheap, and rare as long as
   nodes have room.
 
-What a node has is part of that shared state: its resources, its platform, and the names of the
-[volumes](worker.md#volumes) it offers. A claim always names a node, but how a manager picks one is
-its own business. `atlas supervisor` goes by what a service needs, and by the nodes that a service
-may list for itself; `atlas execute` only by what the task needs. The masters do not know about
-either: they check the claim, whatever node it names.
+What a node has is part of that shared state: its resources, its platform, the names of the
+[volumes](worker.md#volumes) it offers, and its [attributes](worker.md#attributes). A claim always
+names a node, but how a manager picks one is its own business. `atlas supervisor` goes by what a
+service needs, and by the [constraints](services.md#constraints) that a service may have;
+`atlas execute` only by what the task needs. The masters do not know about either: they check the
+claim, whatever node it names, and never against the attributes.
 
 ## Rules that the rest follows from
 

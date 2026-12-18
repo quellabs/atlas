@@ -1,6 +1,7 @@
 #include "cli/progress.h"
 
 #include "core/util.h"
+#include "services/plan.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -41,44 +42,99 @@ int at_progress_print(const at_view *v, const char *owner, const at_services *s,
 }
 
 /**
- * Warns about services with ports that have more copies than nodes to run
- * on. Two copies with ports cannot be on one node, so the rest never run.
+ * Warns about a constraint of a service that no node of the cluster passes.
  * @param out  where to
- * @param s    the services
- * @return     how many warnings
+ * @param v    the view of the cluster
+ * @param s    the service
+ * @return     nonzero if there is one
  */
-size_t at_progress_warn_copies(FILE *out, const at_services *s) {
+static int warn_no_match(FILE *out, const at_view *v, const at_service *s) {
+    const at_constraint *c = at_plan_unmatched(v, s);
+    char                 what[2 * AT_REGEXP_MAX_PATTERN];
+    if (!c) {
+        return 0;
+    }
+    at_constraint_describe(c, what, sizeof what);
+    fprintf(out, "warning: %s cannot run: no node passes %s; one may be added later\n", s->task.group, what);
+    return 1;
+}
+
+/**
+ * Counts the values of a field among the nodes that a service may run on.
+ * @param v      the view of the cluster
+ * @param s      the service
+ * @param field  the field
+ * @return       how many different values there are
+ */
+static size_t count_values(const at_view *v, const at_service *s, const char *field) {
     size_t n = 0;
-    for (size_t i = 0; i < s->n; i++) {
-        const at_service *x = &s->items[i];
-        if (!x->task.nports || !x->nnodes || x->count <= x->nnodes) {
+    for (size_t i = 0; i < v->nnodes; i++) {
+        const char *value = at_constraint_value(&v->nodes[i]->info, field);
+        if (v->nodes[i]->info.status == AT_NODE_REMOVED || !at_services_allows(s, &v->nodes[i]->info)) {
             continue;
         }
-        fprintf(out, "warning: %s has ports, %u copies and %u nodes, so %u of its copies can never run: two copies with ports cannot share a node\n", x->task.group, (unsigned)x->count, (unsigned)x->nnodes, (unsigned)(x->count - x->nnodes));
+
+        /* Counted at the first node that has it. */
+        size_t k = 0;
+        while (k < i && (v->nodes[k]->info.status == AT_NODE_REMOVED || !at_services_allows(s, &v->nodes[k]->info) || strcmp(at_constraint_value(&v->nodes[k]->info, field), value) != 0)) {
+            k++;
+        }
+        n += k == i;
+    }
+    return n;
+}
+
+/**
+ * Warns about copies of a service that can never all run on the nodes that
+ * the cluster has now: more than UNIQUE or MAX_PER allow over the values
+ * there are, or more copies with ports than nodes.
+ * @param out  where to
+ * @param v    the view of the cluster
+ * @param s    the service
+ * @return     how many warnings
+ */
+static size_t warn_too_many(FILE *out, const at_view *v, const at_service *s) {
+    size_t n = 0, nodes = count_values(v, s, "node");
+    if (!nodes) {
+        return 0; /* no workers yet, which says nothing */
+    }
+
+    for (uint32_t i = 0; i < s->nconstraints; i++) {
+        const at_constraint *c      = &s->constraints[i];
+        size_t               values = count_values(v, s, c->field);
+        if (!c->max || s->count <= values * c->max) {
+            continue;
+        }
+        fprintf(out, "warning: %s has %u copies, but %s %s allows %zu on the %zu values of %s that its nodes have now\n", s->task.group, (unsigned)s->count, c->field, at_constraint_op_name(c->op), values * c->max, values, c->field);
+        n++;
+    }
+
+    /* Two copies with ports cannot share a node. Without constraints, any
+     * node that is added later will do. */
+    if (s->nconstraints && s->task.nports && s->count > nodes) {
+        fprintf(out, "warning: %s has ports and %u copies, but only %zu nodes that it may run on: two copies with ports cannot share a node\n", s->task.group, (unsigned)s->count, nodes);
         n++;
     }
     return n;
 }
 
 /**
- * Warns about nodes that services list, but that the cluster does not know.
+ * Warns about services whose copies the nodes of the cluster cannot all run,
+ * as far as their constraints and ports tell. Nodes may be added later, so
+ * this does not stop a deploy.
  * @param out  where to
  * @param v    the view of the cluster
  * @param s    the services
  * @return     how many warnings
  */
-size_t at_progress_warn_nodes(FILE *out, const at_view *v, const at_services *s) {
+size_t at_progress_warn(FILE *out, const at_view *v, const at_services *s) {
     size_t n = 0;
-
     for (size_t i = 0; i < s->n; i++) {
         const at_service *x = &s->items[i];
-        for (uint32_t k = 0; k < x->nnodes; k++) {
-            if (at_view_find_node(v, x->nodes[k])) {
-                continue;
-            }
-            fprintf(out, "warning: %s lists the node %s, which the cluster does not know; it may be added later\n", x->task.group, x->nodes[k]);
-            n++;
+        if (!x->count) {
+            continue;
         }
+        n += warn_no_match(out, v, x) ? 1 : warn_too_many(out, v, x);
     }
     return n;
 }

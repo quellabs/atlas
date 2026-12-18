@@ -26,12 +26,14 @@ typedef struct {
     int           start; /* start a copy */
     at_view_task *stop;  /* a copy to stop, or NULL */
     at_view_task *sick;  /* a copy that fails its health check, to stop if none is missing; or NULL */
+    at_view_task *old;   /* a copy out of date, to stop if a missing one has no place; or NULL */
 } at_plan;
 
 at_plan     at_plan_service(const at_view *v, const char *owner, const at_service *s, uint64_t now);
 const char *at_plan_node(const at_view *v, const char *owner, const at_service *s, const at_service_state *state);
 
-void at_plan_why_waiting(const at_view *v, const at_service *s, char *out, size_t size);
+const at_constraint *at_plan_unmatched(const at_view *v, const at_service *s);
+void                 at_plan_why_waiting(const at_view *v, const char *owner, const at_service *s, char *out, size_t size);
 
 int  at_plan_is_healthy(const at_view_task *t);
 int  at_plan_is_current(const at_view_task *t, const at_service *s);

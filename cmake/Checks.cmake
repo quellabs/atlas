@@ -60,14 +60,14 @@ if(CPPCHECK)
     --inline-suppr --quiet --error-exitcode=1
     # A callback's parameters are fixed by the type it is stored in.
     --suppress=unusedStructMember --suppress=constParameterCallback
-    -I include -I src -I tests src tools tests)
+    -I include -I src -I tests -I third_party/regexp src tools tests)
 else()
   message(WARNING "cppcheck not found: skipping it")
 endif()
 
 find_program(CLANG clang HINTS "C:/Program Files/LLVM/bin")
 if(CLANG AND Python3_FOUND)
-  set(flags -std=gnu11 -Iinclude -Isrc -Itests)
+  set(flags -std=gnu11 -Iinclude -Isrc -Itests -Ithird_party/regexp)
   foreach(dep libuv-src/include llhttp-src/include yyjson-src/src mbedtls-src/include
       mbedtls-src/tf-psa-crypto/include mbedtls-src/tf-psa-crypto/drivers/builtin/include)
     list(APPEND flags -isystem ${CMAKE_BINARY_DIR}/_deps/${dep})

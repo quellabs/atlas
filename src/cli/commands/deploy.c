@@ -201,7 +201,8 @@ static void deploy_ready(at_client *c) {
 
 /**
  * Remembers which tasks had ended before this deploy: they do not count
- * against it. Now that the nodes are known, says which listed ones are not.
+ * against it. Now that the nodes are known, warns about copies that they
+ * cannot run.
  */
 static void note_ended(void) {
     at_view *view = at_admin_view();
@@ -209,7 +210,7 @@ static void note_ended(void) {
         return;
     }
 
-    at_progress_warn_nodes(stderr, view, &services);
+    at_progress_warn(stderr, view, &services);
     for (size_t i = 0; i < view->ntasks; i++) {
         view->tasks[i]->ended_before = at_task_final(view->tasks[i]->info.status.state);
     }
@@ -372,7 +373,6 @@ static void read_services(const char *path) {
         fprintf(stderr, "%s: %s\n", path, error);
         exit(1);
     }
-    at_progress_warn_copies(stderr, &services);
 
     document.data = (const uint8_t *)text;
     document.len  = (uint32_t)len;
