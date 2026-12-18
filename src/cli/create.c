@@ -24,6 +24,7 @@ typedef struct {
     const char       *api, *api_advertise;      /* a master: for managers, if they were given */
     char             *ca;                       /* the CA's folder */
     const char       *dns;                      /* addresses, separated by commas; or NULL */
+    const char       *cpu, *memory;             /* a worker: what it offers, as given; or NULL */
     const char       *master;                   /* a manager: a master's API, or NULL */
     at_settings       from;                     /* what this computer remembers */
     at_known_cluster *cluster;                  /* the current one, of which it is */
@@ -76,6 +77,39 @@ static int read_master_option(job *j, const char *name, const char *value) {
 }
 
 /**
+ * Reads an option that only a worker has. What it offers is checked as the
+ * worker checks it, so that the folder never has what the worker refuses.
+ * Exits if a value is not valid.
+ * @param j      the job
+ * @param name   the option
+ * @param value  what follows it
+ * @return       nonzero if it was one
+ */
+static int read_worker_option(job *j, const char *name, const char *value) {
+    if (strcmp(name, "--dns") == 0) {
+        j->dns = value;
+        return 1;
+    }
+
+    if (strcmp(name, "--cpu") == 0) {
+        if (!at_parse_cpu(value)) {
+            at_misuse(j->help, "--cpu is how many CPUs the worker offers, such as --cpu 2 or --cpu 0.5");
+        }
+        j->cpu = value;
+        return 1;
+    }
+
+    if (strcmp(name, "--memory") == 0) {
+        if (!at_parse_memory(value)) {
+            at_misuse(j->help, "--memory is how much memory the worker offers, with k, m or g, such as --memory 4g");
+        }
+        j->memory = value;
+        return 1;
+    }
+    return 0;
+}
+
+/**
  * Reads where a manager reaches a master's API. Exits if that is not an
  * address.
  * @param j      the job
@@ -97,7 +131,7 @@ static void read_api(job *j, const char *value) {
  * @return       1 if it took that as its value, else 0
  */
 static int read_option(job *j, const char *name, const char *value) {
-    static const char *const known[] = { "--new-cluster", "--address", "--api", "--api-advertise", "--dns", "--master", NULL };
+    static const char *const known[] = { "--new-cluster", "--address", "--api", "--api-advertise", "--dns", "--cpu", "--memory", "--master", NULL };
     if (is(j, "master") && strcmp(name, "--new-cluster") == 0) {
         j->new_cluster = 1;
         return 0;
@@ -111,9 +145,7 @@ static int read_option(job *j, const char *name, const char *value) {
         return 1;
     }
 
-    if (value && strcmp(name, "--dns") == 0 && is(j, "worker")) {
-        j->dns = value;
-    } else {
+    if (!value || !is(j, "worker") || !read_worker_option(j, name, value)) {
         at_bad_option(j->help, known, name, value);
     }
     return 1;
@@ -348,6 +380,24 @@ static void add_masters(const job *j, yyjson_mut_doc *doc, yyjson_mut_val *root)
 }
 
 /**
+ * Adds what only a worker has: what it offers, and its DNS servers. Without
+ * --cpu or --memory, it offers what the machine has.
+ * @param j     the job
+ * @param doc   the JSON document
+ * @param root  the settings
+ */
+static void add_offer(const job *j, yyjson_mut_doc *doc, yyjson_mut_val *root) {
+    if (j->cpu) {
+        yyjson_mut_obj_add_str(doc, root, "cpu", j->cpu);
+    }
+    if (j->memory) {
+        yyjson_mut_obj_add_str(doc, root, "memory", j->memory);
+    }
+    yyjson_mut_obj_add_obj(doc, root, "volumes"); /* to be filled in */
+    add_list(doc, root, "dns", j->dns);
+}
+
+/**
  * Writes the settings.
  * @param j  the job
  */
@@ -364,8 +414,7 @@ static void write_settings(const job *j) {
     add_masters(j, doc, root);
 
     if (is(j, "worker")) {
-        yyjson_mut_obj_add_obj(doc, root, "volumes"); /* to be filled in */
-        add_list(doc, root, "dns", j->dns);
+        add_offer(j, doc, root);
     }
     if (is(j, "supervisor")) {
         yyjson_mut_obj_add_bool(doc, root, "standby", 1);

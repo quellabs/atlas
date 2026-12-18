@@ -224,8 +224,9 @@ For every machine that is to run containers:
 atlas worker --create-config node-1
 ```
 
-It knows where the masters are from `atlas cluster`. Copy the folder `node-1` to the server, with
-the program, and start it there:
+It knows where the masters are from `atlas cluster`. It offers the whole machine; `--cpu 4
+--memory 8g` would limit it to that. Copy the folder `node-1` to the server, with the program, and
+start it there:
 
 ```
 atlas worker node-1
@@ -462,7 +463,7 @@ yourself, however you like. `atlas managers` shows the managers. When one is gon
 | Block a certificate that was lost or stolen | `atlas cert block NAME`, see [security.md](security.md#blocking-certificates) |
 
 In `atlas tasks` a task is shown as `OWNER/ID`; for a task `services/web.1a2b3c4d.5e6f7a8b` the
-container is `atlas-services-T-web.1a2b3c4d.5e6f7a8b`. A container that has ended is kept for ten
+container is `atlas-prod-services-T-web.1a2b3c4d.5e6f7a8b`. A container that has ended is kept for ten
 minutes, so that its output can still be read.
 
 **Logs.** Every part writes to its standard error. Under systemd: `journalctl -u atlas-worker`.

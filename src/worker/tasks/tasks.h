@@ -9,7 +9,7 @@
 #include "worker/docker/container.h"
 #include "worker/docker/docker.h"
 
-#define AT_TASK_NAME_MAX (2 * AT_ID_MAX + 16)
+#define AT_TASK_NAME_MAX (3 * AT_ID_MAX + 17) /* atlas-CLUSTER-OWNER-T-ID */
 
 typedef struct at_worker_task {
     struct at_worker_task *next;

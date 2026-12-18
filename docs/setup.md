@@ -331,6 +331,58 @@ identity is: `atlas cluster prod --master 10.0.0.1:7400`, and `atlas admin --use
 The current cluster is the same in every terminal. A script that must not depend on it runs with a
 home directory of its own, in which `atlas cluster` was run once.
 
+## A second cluster on the same machines
+
+Prod and staging work belong in **one cluster**, kept apart by managers: a second supervisor,
+`atlas supervisor --create-config staging`, to which `atlas deploy FILE staging` deploys. The cost is
+that they share the machines' CPU and memory with no quotas or priorities, so a large staging deploy
+can leave prod without room.
+
+A second cluster on the same machines is for testing Atlas itself, such as a new version, before
+prod. Its parts are set up by hand, next to those of the first:
+
+1. **Its master on other ports.** Say where its first master will be, with another port, and give
+   its API another one too. The master listens on the port of its address:
+
+   ```
+   atlas cluster staging --master 10.0.0.1:7410
+   atlas master --create-config m1 --new-cluster --api 10.0.0.1:7411
+   ```
+
+   A master that joins, or one behind NAT, takes `--address HOST:PORT` instead.
+
+2. **The machine split between both clusters' workers**, the first cluster's too: a worker offers
+   the whole machine unless it is limited. On a machine with 8 CPUs and 16 GiB:
+
+   ```
+   atlas worker --create-config node-1 --cpu 4 --memory 8g     # of prod
+   atlas worker --create-config node-1 --cpu 4 --memory 8g     # of staging, in another directory
+   ```
+
+   An existing worker gets `"cpu"` and `"memory"` in its `config.json`, and is restarted.
+
+3. **Its folders and units under other names, and its own copy of the program.** On the server:
+
+   ```
+   sudo mkdir -p /usr/local/lib/atlas-staging
+   sudo cp atlas /usr/local/lib/atlas-staging/
+   sudo cp -r node-1 /etc/atlas/staging-worker
+   cd /etc/atlas/staging-worker
+   sudo mv atlas-worker.service atlas-staging-worker.service
+   ```
+
+   In `atlas-staging-worker.service`, `ExecStart` becomes
+   `/usr/local/lib/atlas-staging/atlas worker /etc/atlas/staging-worker`. Then
+   `sudo systemctl enable --now /etc/atlas/staging-worker/atlas-staging-worker.service`. A master
+   the same way. **The second cluster must not run `/usr/local/bin/atlas`**: an upgrade replaces
+   the program that a part runs, so the two clusters would replace each other's.
+
+4. **Host ports kept apart.** Each cluster's masters check only their own tasks' ports, so the two
+   clusters must not use the same ones.
+
+Each worker names its containers with its cluster (`atlas-staging-services-T-…`), so those of the two
+clusters never clash.
+
 ## What is kept
 
 | Where | What |

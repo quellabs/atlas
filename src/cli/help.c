@@ -417,7 +417,7 @@ static const char worker_help[] =
     "USAGE:\n"
     "   atlas worker [FOLDER] [OPTION]...\n"
     "   atlas worker FOLDER --leave\n"
-    "   atlas worker --create-config NAME [--dns IPS]\n"
+    "   atlas worker --create-config NAME [--cpu N] [--memory SIZE] [--dns IPS]\n"
     "\n"
     "OPTIONS:\n"
     "   --master ADDR       A master; may be repeated; default 127.0.0.1:7400.\n"
@@ -440,11 +440,14 @@ static const char worker_help[] =
     "   --help, -h          Show this help.\n"
     "\n"
     "CREATE-CONFIG OPTIONS:\n"
+    "   --cpu N             The CPUs it offers, such as 2 or 0.5; default all.\n"
+    "   --memory SIZE       The memory it offers, such as 4g; default all.\n"
     "   --dns IPS           The DNS servers that containers ask, separated by\n"
     "                       commas.\n"
     "\n"
     "EXAMPLES:\n"
     "   atlas worker --create-config node-1\n"
+    "   atlas worker --create-config node-1 --cpu 2 --memory 4g\n"
     "   atlas worker node-1\n";
 
 static const char supervisor_help[] =

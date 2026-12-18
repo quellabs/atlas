@@ -298,7 +298,7 @@ execute first --docker-image=$image --command="sleep 600"
 check "atlas execute runs a task" within 15 "^cli/x-[0-9a-f]{16} on e2e-[12]: running" said first
 check "which Atlas named" [ "$(xid first | wc -c)" = 19 ]
 check "in a labelled container, with its limits and the command for the shell" within 1 "^100000000 67108864 \[/bin/sh -c sleep 600\] cli$" \
-    docker inspect -f '{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}} {{.Config.Cmd}} {{index .Config.Labels "atlas.owner"}}' atlas-cli-T-$(xid first)
+    docker inspect -f '{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}} {{.Config.Cmd}} {{index .Config.Labels "atlas.owner"}}' atlas-$cluster-cli-T-$(xid first)
 check "its node shows the usage" within 1 "e2e-[12] .* 0.10 / 1.00 +64 / 512" atlas nodes
 check "the command waits while it runs" kill -0 $xpid_first
 kill -9 $xpid_first; wait $xpid_first 2>/dev/null
@@ -343,7 +343,7 @@ check "and nothing ran" absent 0 "role-manager" atlas tasks --all
 # the test's manager does through the API, as any manager would.
 check "a task pulls its image and runs" within 1 "tester/a on e2e-1: running" tester '{"id": "a", "node": "e2e-1", "image": "'$image'", "args": ["sleep", "600"], "cpu": 0.25, "memory": "32m", "env": {"X": "1"}}'
 check "in a labelled container with limits" within 1 "^250000000 33554432 .*X=1" \
-    docker inspect -f '{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}} {{.Config.Env}}' atlas-tester-T-a
+    docker inspect -f '{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}} {{.Config.Env}}' atlas-$cluster-tester-T-a
 check "the node shows the usage" within 1 "e2e-1 .* 0.25 / 1.00 +32 / 512" atlas nodes
 check "a bad command fails with a reason" within 1 "failed \(.+\)" tester '{"id": "nocmd", "image": "'$image'", "args": ["/no/such/command"]}'
 check "a claim that does not fit is rejected" within 1 "claim rejected: not enough" tester '{"id": "big", "node": "e2e-1", "image": "'$image'", "cpu": 0.9}'
@@ -393,7 +393,7 @@ check "what is not a mount is refused" within 1 "\"nope\" is not a mount" atlas 
 
 tester '{"id": "local", "node": "e2e-2", "image": "'$image'", "memory": "16m", "ports": ["18081:80/local"], '"$(httpd hello-local)"'}' >/dev/null
 check "a local port works" within 5 hello-local curl -s http://127.0.0.1:18081/
-check "and is local" within 1 "^127.0.0.1$" docker inspect -f '{{range .HostConfig.PortBindings}}{{range .}}{{.HostIp}}{{end}}{{end}}' atlas-tester-T-local
+check "and is local" within 1 "^127.0.0.1$" docker inspect -f '{{range .HostConfig.PortBindings}}{{range .}}{{.HostIp}}{{end}}{{end}}' atlas-$cluster-tester-T-local
 atlas stop tester/local >/dev/null
 
 tester '{"id": "stubborn", "node": "e2e-2", "image": "'$image'", "memory": "16m", "stop_timeout": 4, '"$(sh_args 'trap \"\" TERM; while :; do sleep 1; done')"'}' >/dev/null
@@ -422,6 +422,13 @@ check "a folder without settings is of no use" within 1 "there is no ca/config.j
 check "a new one needs a cluster" within 1 "which cluster" person worker --create-config new
 check "and a name" within 1 "needs a name" admin worker --create-config
 check "it is never replaced" within 1 "e2e-1 here already" admin worker --create-config e2e-1
+check "what a worker offers is checked as the worker checks it" within 1 "is how many CPUs" admin worker --create-config lim --cpu x
+check "its memory too" within 1 "is how much memory" admin worker --create-config lim --memory 4q
+admin worker --create-config lim --cpu 2 --memory 4g >/dev/null
+check "and written as given" grep -q '"cpu": "2"' lim/config.json
+check "both of them" grep -q '"memory": "4g"' lim/config.json
+admin worker --create-config plain >/dev/null
+check "without them it offers the whole machine" [ -z "$(grep -E '"(cpu|memory)":' plain/config.json)" ]
 # A master's addresses for managers are only what is given, and have to go together.
 check "a master's folder has no API address unless one is given" within 1 "Made the folder api-1" admin master --create-config api-1 --address 10.0.0.5
 check "none comes from its other address" [ -z "$(grep -E '"api(_advertise)?":' api-1/config.json)" ]
@@ -456,7 +463,7 @@ check "in the same container" within 1 "T-a$" containers
 
 kill -9 $master
 sleep 1
-docker kill atlas-tester-T-a >/dev/null
+docker kill atlas-$cluster-tester-T-a >/dev/null
 start_master
 check "a restarted master remembers" task 10 code "exited .*code 3"
 check "and learns what it missed" task 10 a "exited .*code 137"
@@ -464,7 +471,7 @@ check "nodes reconnect to it" within 10 "e2e-1 +up" atlas nodes
 execute b --docker-image=$image --command="sleep 600"
 check "and it accepts claims" within 15 "^cli/x-.* running" said b
 
-docker rm -f atlas-cli-T-$(xid b) >/dev/null
+docker rm -f atlas-$cluster-cli-T-$(xid b) >/dev/null
 check "a removed container is noticed" task 10 b "lost .*removed"
 
 tester '{"id": "c", "node": "e2e-1", "image": "'$image'", "args": ["sleep", "600"]}' >/dev/null
