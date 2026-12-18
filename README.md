@@ -56,9 +56,9 @@ machine it runs on, a resource like CPU and memory, which the master gives to on
 its healthy copies.
 
 **Keeping running.** Three masters agree through Raft, so one may fail. Each part needs only one
-master's address to start: it asks that master where all masters are, and keeps the list. Workers,
-the `atlas` command, the supervisor and other managers find the leader through it, also while the
-master they were given is down or has been removed. A spare supervisor takes over from the first. If
+master's address to start. The masters keep their list in their journal. Workers, the `atlas` command,
+the supervisor and other managers ask a master for it, keep it, and find the leader through it, also
+while the master they were given is down or has been removed. A spare supervisor takes over from the first. If
 most masters are lost for good, the cluster can be [recovered](docs/recovery.md) from the workers,
 which know what runs.
 
