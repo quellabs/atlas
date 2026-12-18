@@ -39,7 +39,8 @@ static const char overview[] =
     "   stop            Stop a task.\n"
     "\n"
     "THE CLUSTER:\n"
-    "   nodes           List the nodes, or trust one after a recovery.\n"
+    "   pool            Show the cluster as one computer: CPUs, memory, tasks.\n"
+    "   nodes          List the nodes, or trust one after a recovery.\n"
     "   masters         List the masters.\n"
     "   managers        List the managers, and what they use.\n"
     "   remove          Take a node, a master or a manager out of the cluster.\n"
@@ -248,6 +249,18 @@ static const char tasks_help[] =
     "\n"
     "OPTIONS:\n"
     "   --all           Also the tasks that have ended.\n" HELP_LINE;
+
+static const char pool_help[] =
+    "DESCRIPTION:\n"
+    "   Shows the cluster as one computer, as the web page does: the CPUs and\n"
+    "   memory of the nodes that are up, added up, with what is used and free;\n"
+    "   how many tasks are running; and how many nodes there are, and in which\n"
+    "   state.\n"
+    "\n"
+    "USAGE:\n"
+    "   atlas pool\n"
+    "\n"
+    "OPTIONS:\n" HELP_LINE;
 
 static const char nodes_help[] =
     "DESCRIPTION:\n"
@@ -528,6 +541,7 @@ static const struct {
     { "execute",    execute_help    },
     { "stop",       stop_help       },
     { "tasks",      tasks_help      },
+    { "pool",       pool_help       },
     { "nodes",      nodes_help      },
     { "masters",    masters_help    },
     { "managers",   managers_help   },

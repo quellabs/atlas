@@ -444,6 +444,7 @@ yourself, however you like. `atlas managers` shows the managers. When one is gon
 
 | To | Do |
 |---|---|
+| See the whole cluster: CPUs and memory used and free, running tasks, nodes up | `atlas pool` |
 | See the machines and their volumes | `atlas nodes` |
 | See how the services are doing | `atlas status` |
 | See what runs | `atlas tasks`, or with `--all` also what has ended |
