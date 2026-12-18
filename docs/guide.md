@@ -216,11 +216,10 @@ atlas master m1
 
 `--new-cluster` makes `m1` start the cluster: its `config.json` says `"new_cluster": true`. That
 counts only the first time: `m1` keeps in its `cluster.json` which cluster it belongs to, and never
-starts another one, not even when it loses its journal. If `atlas cluster` was given more than one
-master, or none, fill in `"address"` in `m1/config.json` first: where the others reach it.
+starts another one, not even when it loses its journal. If `atlas cluster` was given no master yet, fill in `"address"` in `m1/config.json` first: where the others reach it.
 
 Make the other masters the same way, without `--new-cluster`: `atlas master --create-config m2`.
-Copy the folder, and start it with `atlas master m2`. It asks the masters to let it join, and the
+Copy the folder, and start it with `atlas master m2`. It asks the first master, which its `"master"` names, to let it join, and the
 others reach it at the address it connects from; set `"address"` in its `config.json` when that is
 not where they reach it, as behind NAT. Each gets a vote once it has caught up; `atlas masters` shows it.
 

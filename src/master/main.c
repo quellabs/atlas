@@ -47,6 +47,9 @@ static void on_second(uv_timer_t *timer) {
     }
     at_rollout_tick(leading);
     at_processes_tick(leading);
+
+    /* Should we lose the journal, one master to ask, which may change. */
+    at_members_keep_master();
 }
 
 /**
@@ -90,12 +93,11 @@ static void read_place(void) {
     api_listen                               = read_address("api", api_listen);
     options->api                             = read_address("api_advertise", NULL);
 
-    /* The masters to ask. */
-    for (size_t i = 0; i < at_config_count("masters"); i++) {
-        const char *master = at_config_item("masters", i, NULL);
-        if (!at_addr_valid(master) || !at_members_add_address(master)) {
-            at_config_invalid("masters", "has an address that is not valid");
-        }
+    /* The one master to ask to join: the first of the cluster. The others
+     * come from the journal. */
+    const char *master = at_config_text("master");
+    if (master && (!at_addr_valid(master) || !at_members_add_address(master))) {
+        at_config_invalid("master", "is not a valid address");
     }
 }
 

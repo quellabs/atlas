@@ -266,11 +266,14 @@ static void add_master(job *j) {
         add_text(j, "address", j->address);
     }
 
+    /* The first master starts the cluster; every other one asks it to join,
+     * and learns the other masters from the journal. */
     add_text(j, "journal", "atlas.journal");
     if (j->new_cluster) {
         add_line(j, "new_cluster", "true", NULL);
+    } else {
+        add_text(j, "master", j->cluster->masters[0]);
     }
-    add_masters(j);
     at_buf_add(&j->text, "\n", 1);
 
     /* Without the address, a master that starts the cluster does not start. */
@@ -432,7 +435,7 @@ static void explain(const job *j) {
 
     /* What else to know, which depends on the part. */
     if (is(j, "master") && !j->new_cluster) {
-        printf("\nIt asks the masters to let it join. atlas masters shows it once it is in, and\n");
+        printf("\nIt asks the first master to let it join. atlas masters shows it once it is in, and\n");
         printf("that it has a vote once it has caught up.\n");
     }
 

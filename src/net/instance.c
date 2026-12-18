@@ -400,6 +400,24 @@ static int read_masters(at_instance *in, yyjson_val *list) {
 }
 
 /**
+ * Reads the one master that a master asks to join again.
+ * @param in  what we keep; its master is set
+ * @param v   the JSON string, or NULL
+ * @return    nonzero if it is valid
+ */
+static int read_master(at_instance *in, yyjson_val *v) {
+    const char *addr = yyjson_get_str(v);
+    if (!v) {
+        return 1;
+    }
+    if (!addr || !*addr || strlen(addr) > AT_ADDR_MAX) {
+        return 0;
+    }
+    snprintf(in->master, sizeof in->master, "%s", addr);
+    return 1;
+}
+
+/**
  * Reads the blocks that we keep.
  * @param in    what we keep; its blocks are set
  * @param v     the JSON string, or NULL
@@ -447,7 +465,7 @@ int at_instance_load(at_instance *in, const char *path, char *why, size_t size) 
      * which says how long it must be. */
     ok = ok && read_number(yyjson_obj_get(root, "instance"), &in->instance) && read_number(yyjson_obj_get(root, "from"), &in->from);
     ok = ok && (in->instance || !in->generation) && read_chain(in, yyjson_obj_get(root, "chain"));
-    ok = ok && read_masters(in, yyjson_obj_get(root, "masters"));
+    ok = ok && read_masters(in, yyjson_obj_get(root, "masters")) && read_master(in, yyjson_obj_get(root, "master"));
     ok = ok && read_blocks(in, yyjson_obj_get(root, "blocks"));
     yyjson_doc_free(doc);
     free(text);
@@ -490,7 +508,11 @@ int at_instance_save(const at_instance *in, const char *path) {
     yyjson_mut_obj_add_uint(doc, root, "generation", in->generation);
     add_number(doc, root, "from", in->from);
 
-    yyjson_mut_val *masters = yyjson_mut_obj_add_arr(doc, root, "masters");
+    /* A master keeps one master to ask; the other parts, all of them. */
+    if (in->master[0]) {
+        yyjson_mut_obj_add_strcpy(doc, root, "master", in->master);
+    }
+    yyjson_mut_val *masters = in->nmasters ? yyjson_mut_obj_add_arr(doc, root, "masters") : NULL;
     for (uint32_t i = 0; i < in->nmasters; i++) {
         yyjson_mut_arr_add_strcpy(doc, masters, in->masters[i]);
     }
