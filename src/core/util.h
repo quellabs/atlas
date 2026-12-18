@@ -28,6 +28,7 @@ void *at_xcalloc(size_t n, size_t size);
 void *at_xrealloc(void *p, size_t size);
 
 void at_buf_add(at_buf *b, const void *data, size_t len);
+void at_buf_printf(at_buf *b, const char *format, ...) __attribute__((format(printf, 2, 3)));
 
 uint32_t at_parse_cpu(const char *s);
 uint64_t at_parse_memory(const char *s);

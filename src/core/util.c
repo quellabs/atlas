@@ -350,6 +350,30 @@ void at_buf_add(at_buf *b, const void *data, size_t len) {
 }
 
 /**
+ * Adds text to a buffer, as printf writes it. No zero follows it.
+ * @param b       the buffer
+ * @param format  as for printf
+ * @param ...     the values
+ */
+void at_buf_printf(at_buf *b, const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    int n = vsnprintf(NULL, 0, format, args);
+    va_end(args);
+    if (n <= 0) {
+        return;
+    }
+
+    /* Room for the zero that vsnprintf writes, which is not counted. */
+    char *text = at_xcalloc(1, (size_t)n + 1);
+    va_start(args, format);
+    vsnprintf(text, (size_t)n + 1, format, args);
+    va_end(args);
+    at_buf_add(b, text, (size_t)n);
+    free(text);
+}
+
+/**
  * Creates the network of a program, or exits.
  * @param tls_dir  the directory with its certificates, or NULL
  * @return         the network

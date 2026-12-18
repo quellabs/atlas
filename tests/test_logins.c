@@ -31,7 +31,7 @@ static void test_seal(void) {
 
 /* Applies a change to a document. */
 static int change(at_stored_document *d, const char *registry, const char *username, const char *password) {
-    at_login l   = { registry, username, password };
+    at_login l   = { registry, username, password, AT_LOGIN_PASSWORD };
     at_buf   out = { 0 };
     int      ok  = at_logins_change(d->data ? d : NULL, &l, &out);
     if (ok) {
@@ -65,6 +65,21 @@ static void test_store(void) {
         CHECK(memcmp(d.data + i, "alice", 5) != 0);
     }
 
+    /* Amazon's key is kept as what it is; replaced by a password, it is not. */
+    at_login aws = { "1.dkr.ecr.eu-west-1.amazonaws.com", "AKID", "k", AT_LOGIN_AWS };
+    at_buf   out = { 0 };
+    CHECK(at_logins_change(&d, &aws, &out));
+    free(d.data);
+    d.data                 = out.data;
+    d.len                  = out.len;
+    struct yyjson_doc *all = at_logins_open(&d);
+    CHECK(at_logins_find(all, aws.registry).kind == AT_LOGIN_AWS && at_logins_find(all, "ghcr.io").kind == AT_LOGIN_PASSWORD);
+    at_logins_close(all);
+    CHECK(change(&d, aws.registry, "AWS", "p") && has(&d, aws.registry, "AWS", "p"));
+    all = at_logins_open(&d);
+    CHECK(at_logins_find(all, aws.registry).kind == AT_LOGIN_PASSWORD);
+    at_logins_close(all);
+
     /* The key survives a restart; another one is of no use. */
     at_logins_stop();
     at_logins_start(JOURNAL);
@@ -92,14 +107,14 @@ static void test_registry(void) {
 }
 
 static void test_docker(void) {
-    at_login l    = { "ghcr.io", "al", "x?>" };
+    at_login l    = { "ghcr.io", "al", "x?>", AT_LOGIN_PASSWORD };
     char    *json = at_login_json(&l), *header = at_login_header(&l);
     CHECK(!strcmp(json, "{\"username\":\"al\",\"password\":\"x?>\",\"serveraddress\":\"ghcr.io\"}"));
     CHECK(!strcmp(header, "eyJ1c2VybmFtZSI6ImFsIiwicGFzc3dvcmQiOiJ4Pz4iLCJzZXJ2ZXJhZGRyZXNzIjoiZ2hjci5pbyJ9"));
     free(json);
     free(header);
 
-    l    = (at_login){ "docker.io", "a", "b" };
+    l    = (at_login){ "docker.io", "a", "b", AT_LOGIN_PASSWORD };
     json = at_login_json(&l);
     CHECK(strstr(json, "\"https://index.docker.io/v1/\""));
     free(json);

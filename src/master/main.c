@@ -12,6 +12,7 @@
 #include "core/util.h"
 #include "master/master.h"
 #include "master/members/members.h"
+#include "master/security/passwords.h"
 #include "master/members/version.h"
 #include "master/peers/peers.h"
 #include "master/peers/workers.h"
@@ -196,6 +197,7 @@ static void run(void) {
     at_net_run(at_master_net());
     at_log("stopping");
     at_api_stop();
+    at_passwords_stop();
 
     uv_close((uv_handle_t *)&seconds, NULL);
     uv_close((uv_handle_t *)&sigint, NULL);
@@ -244,6 +246,7 @@ int at_master_main(void) {
     at_replica_stop(at_master_replica());
     at_master_close();
     at_members_free();
+    at_passwords_free();
     at_logins_stop();
     return at_install_status(0);
 }

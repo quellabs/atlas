@@ -368,6 +368,26 @@ nothing is deployed.
 - **Docker Hub** is called `docker.io`.
 - **Use a token** that can only download images, instead of your real password. GitHub, GitLab and
   Docker Hub all have those.
+- **Google, Azure and Amazon** each have a login of their own, which can be in the same list:
+
+```json
+"registries": {
+  "europe-docker.pkg.dev": { "google": "key.json" },
+  "myteam.azurecr.io": { "azure": { "client_id": "...", "client_secret": "..." } },
+  "123456789012.dkr.ecr.eu-west-1.amazonaws.com": { "aws": { "access_key": "AKIA...", "secret_key": "..." } }
+}
+```
+
+  - **Google:** the key file of a service account, as Google's console gives it. A path that is not
+    absolute is in `.atlas`. `atlas deploy` reads it, and gives it as the password, with the
+    username `_json_key`; other commands do not need it.
+  - **Azure:** a service principal: its application (client) ID and its secret. They are the
+    username and the password.
+  - **Amazon:** an access key. Amazon has no password that lasts: the masters ask Amazon for one
+    with the key whenever a machine needs it, and keep it for six hours; it works for twelve. Give
+    the key only the right to download images. The masters must be able to reach Amazon's API,
+    `ecr.REGION.amazonaws.com`. A deploy that gives them a key has them ask Amazon first: a key
+    that Amazon refuses is not stored.
 - **To remove a login**, put `"ghcr.io": false` there, and deploy.
 - **A colleague** who deploys does not need the login too.
 
@@ -531,8 +551,6 @@ master lead the machines and containers that are left: see [recovery.md](recover
 
 - **Following output as it is written.** `atlas logs` shows what there is, and is done.
 - **Updating without a gap**, by starting the new copy first.
-- **Amazon's registry.** Its passwords work for twelve hours, so private images there take a new login
-  for every download after that. Other [private images](#private-images) are no trouble.
 - **Keeping secrets.** Environment variables can be read by every admin and are in the journals. Use
   a file in a volume.
 

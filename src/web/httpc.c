@@ -20,13 +20,14 @@ struct at_httpc {
     void             *ctx;
     at_tls           *certs;
     at_tls_session   *tls;
-    int               secure;  /* the handshake is done; below 0 if it failed */
-    int               ready;   /* requests can go */
-    int               closing; /* no more calls to the handlers */
+    char              name[256]; /* of the server: in Host, and in its certificate */
+    int               secure;    /* the handshake is done; below 0 if it failed */
+    int               ready;     /* requests can go */
+    int               closing;   /* no more calls to the handlers */
 
     llhttp_t parser;
-    char     name[ATLAS_NAME_MAX];
-    size_t   name_len;
+    char     header[ATLAS_NAME_MAX];
+    size_t   header_len;
     char     location[AT_ADDR_MAX + 64];
     at_buf   waiting; /* what is to be sent once the connection is ready */
     char     in[BUFFER];
@@ -157,8 +158,22 @@ static void flush(at_httpc *c) {
  * @param len      its length
  */
 void at_httpc_send(at_httpc *c, const char *method, const char *path, const char *headers, const void *body, size_t len) {
+    at_httpc_send_as(c, method, path, "application/json", headers, body, len);
+}
+
+/**
+ * Sends a request, with a body of some type.
+ * @param c        the connection
+ * @param method   such as "POST"
+ * @param path     what to ask, such as "/"
+ * @param type     the body's Content-Type
+ * @param headers  more headers, each ending in "\r\n"; or ""
+ * @param body     the body
+ * @param len      its length
+ */
+void at_httpc_send_as(at_httpc *c, const char *method, const char *path, const char *type, const char *headers, const void *body, size_t len) {
     char head[8192]; /* a header may hold a certificate */
-    int  n = snprintf(head, sizeof head, "%s %s HTTP/1.1\r\nHost: %s\r\nContent-Type: application/json\r\nContent-Length: %zu\r\n%s\r\n", method, path, AT_MASTER_NAME, len, headers);
+    int  n = snprintf(head, sizeof head, "%s %s HTTP/1.1\r\nHost: %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\n%s\r\n", method, path, c->name, type, len, headers);
     if (n < 0 || (size_t)n >= sizeof head) {
         fail(c, "the request is too large");
         return;
@@ -178,7 +193,7 @@ void at_httpc_send(at_httpc *c, const char *method, const char *path, const char
 static int on_begin(llhttp_t *p) {
     at_httpc *c    = p->data;
     c->location[0] = '\0';
-    c->name_len    = 0;
+    c->header_len  = 0;
     return 0;
 }
 
@@ -191,10 +206,10 @@ static int on_begin(llhttp_t *p) {
  */
 static int on_field(llhttp_t *p, const char *at, size_t n) {
     at_httpc *c = p->data;
-    if (c->name_len + n < sizeof c->name) {
-        memcpy(c->name + c->name_len, at, n);
+    if (c->header_len + n < sizeof c->header) {
+        memcpy(c->header + c->header_len, at, n);
     }
-    c->name_len += n;
+    c->header_len += n;
     return 0;
 }
 
@@ -208,7 +223,7 @@ static int on_field(llhttp_t *p, const char *at, size_t n) {
 static int on_value(llhttp_t *p, const char *at, size_t n) {
     at_httpc *c     = p->data;
     size_t    have  = strlen(c->location);
-    int       is_it = c->name_len == 8 && strncasecmp(c->name, "location", 8) == 0;
+    int       is_it = c->header_len == 8 && strncasecmp(c->header, "location", 8) == 0;
     if (is_it && have + n < sizeof c->location) {
         memcpy(c->location + have, at, n);
         c->location[have + n] = '\0';
@@ -222,8 +237,8 @@ static int on_value(llhttp_t *p, const char *at, size_t n) {
  * @return   0
  */
 static int on_value_end(llhttp_t *p) {
-    at_httpc *c = p->data;
-    c->name_len = 0;
+    at_httpc *c   = p->data;
+    c->header_len = 0;
     return 0;
 }
 
@@ -276,7 +291,7 @@ static int on_end(llhttp_t *p) {
 static void parse(at_httpc *c, const char *data, size_t n) {
     llhttp_errno_t e = llhttp_execute(&c->parser, data, n);
     if (e != HPE_OK && !c->closing) {
-        fail(c, "the master's answer is not valid HTTP");
+        fail(c, "the answer is not valid HTTP");
     }
 }
 
@@ -302,11 +317,11 @@ static void decrypt(at_httpc *c, const char *data, size_t n) {
         parse(c, (const char *)text, (size_t)got);
     }
     if (got < 0) {
-        fail(c, got == AT_TLS_END ? "the master closed the connection" : at_tls_error(c->tls));
+        fail(c, got == AT_TLS_END ? "the other side closed the connection" : at_tls_error(c->tls));
         return;
     }
 
-    /* The master's certificate is not one of this cluster's masters. */
+    /* The certificate is not one of this cluster's masters, or not the name's. */
     if (c->secure < 0) {
         fail(c, at_tls_error(c->tls));
     }
@@ -333,7 +348,7 @@ static void on_room(uv_handle_t *h, size_t size, uv_buf_t *buf) {
 static void on_bytes(uv_stream_t *s, ssize_t n, const uv_buf_t *buf) {
     at_httpc *c = s->data;
     if (n < 0) {
-        fail(c, "the master closed the connection");
+        fail(c, "the other side closed the connection");
         return;
     }
     if (n == 0 || c->closing) {
@@ -381,7 +396,7 @@ static void on_connected(uv_connect_t *req, int status) {
         return;
     }
 
-    c->tls = at_tls_open_to(c->certs, AT_MASTER_NAME);
+    c->tls = at_tls_open_to(c->certs, c->name);
     if (!c->tls) {
         fail(c, "cannot start TLS");
         return;
@@ -401,12 +416,31 @@ static void on_connected(uv_connect_t *req, int status) {
  * @return      the connection, or NULL if the address is not valid
  */
 at_httpc *at_httpc_open(uv_loop_t *loop, const char *addr, at_tls *tls, const at_httpc_handlers *h, void *ctx) {
+    return at_httpc_open_to(loop, addr, AT_MASTER_NAME, tls, h, ctx);
+}
+
+/**
+ * Connects to a server that has a name. Requests may be sent at once: they go
+ * once the connection is ready.
+ * @param loop  the loop
+ * @param addr  where, such as "10.0.0.5:443"
+ * @param name  its name, which its certificate must have, such as
+ *              "ecr.eu-west-1.amazonaws.com"
+ * @param tls   certificates that it must be checked against, or NULL for
+ *              plain HTTP
+ * @param h     what to call
+ * @param ctx   passed to them
+ * @return      the connection, or NULL if the address is not valid
+ */
+at_httpc *at_httpc_open_to(uv_loop_t *loop, const char *addr, const char *name, at_tls *tls, const at_httpc_handlers *h, void *ctx) {
     struct sockaddr_storage sa;
-    if (at_addr_parse(addr, &sa) != AT_OK) {
+    if (at_addr_parse(addr, &sa) != AT_OK || strlen(name) >= sizeof((at_httpc *)NULL)->name) {
         return NULL;
     }
 
-    at_httpc *c     = at_xcalloc(1, sizeof *c);
+    at_httpc *c = at_xcalloc(1, sizeof *c);
+    snprintf(c->name, sizeof c->name, "%s", name);
+
     c->h            = *h;
     c->ctx          = ctx;
     c->certs        = tls;

@@ -72,12 +72,16 @@ add_library(atlas_net STATIC
   src/net/session.c
   src/net/tls.c
   src/net/transport.c
+  src/net/aws.c
   src/raft/log.c
   src/raft/raft.c
 )
 target_compile_definitions(atlas_net PRIVATE ATLAS_RELEASE="${ATLAS_RELEASE}")
 target_include_directories(atlas_net PUBLIC include PRIVATE src)
 target_link_libraries(atlas_net PUBLIC uv_a PRIVATE mbedtls mbedx509 yyjson)
+if(WIN32)
+  target_link_libraries(atlas_net PRIVATE crypt32) # the public CAs: see at_tls_load_public
+endif()
 target_compile_options(atlas_net PRIVATE -Wall -Wextra -Wshadow -Wconversion)
 
 add_executable(netload tools/netload.c)
@@ -150,6 +154,7 @@ add_executable(atlas
   src/master/state/journal.c
   src/master/recovery/census.c
   src/master/security/logins.c
+  src/master/security/passwords.c
   src/master/api/admin.c
   src/master/api/api.c
   src/master/api/lookup.c
@@ -199,7 +204,7 @@ target_link_libraries(atlas PRIVATE atlas_net llhttp_static yyjson at_regexp)
 target_compile_options(atlas PRIVATE -Wall -Wextra -Wshadow)
 
 enable_testing()
-foreach(name test_block test_census test_client test_cluster test_config test_container test_execute test_frame test_instance test_journal test_logins test_manager test_map test_msg test_label test_raft test_register test_services test_session test_settings test_tls test_transport test_web)
+foreach(name test_aws test_block test_census test_client test_cluster test_config test_container test_execute test_frame test_instance test_journal test_logins test_manager test_map test_msg test_label test_raft test_register test_services test_session test_settings test_tls test_transport test_web)
   add_executable(${name} tests/${name}.c)
   target_include_directories(${name} PRIVATE src)
   target_link_libraries(${name} PRIVATE atlas_net)

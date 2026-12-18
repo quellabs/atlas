@@ -191,9 +191,17 @@ static void on_deployed(void) {
  * @param c  the session
  */
 static void deploy_ready(at_client *c) {
+    char error[AT_REGISTRY_MAX + 1100];
     (void)c;
     if (deployed) {
         watch_services();
+        return;
+    }
+
+    /* Key files are read now: the other commands do without them. */
+    if (!at_current_read_keys(error, sizeof error)) {
+        fprintf(stderr, "%s\nNothing has been deployed. The logins are in .atlas/config.json, in your home directory.\n", error);
+        at_admin_finish(1);
         return;
     }
     start_deploy();
