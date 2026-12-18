@@ -114,6 +114,7 @@ add_executable(atlas
   src/cli/current.c
   src/cli/dev.c
   src/cli/files.c
+  src/cli/help.c
   src/cli/main.c
   src/cli/commands/admin.c
   src/cli/commands/certs.c

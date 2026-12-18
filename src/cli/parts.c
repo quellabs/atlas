@@ -3,6 +3,7 @@
 #include "cli/config.h"
 #include "cli/create.h"
 #include "cli/files.h"
+#include "cli/help.h"
 #include "cli/programs.h"
 #include "core/util.h"
 #include "net/instance.h"
@@ -79,24 +80,7 @@ static int leave(const char *part, int manager) {
 }
 
 /**
- * Explains what atlas manager does.
- * @return  the exit status
- */
-static int manager_usage(void) {
-    printf("usage: atlas manager --create-config NAME [--master ADDR]\n"
-           "\n");
-
-    printf("This makes a folder for a manager of your own: a program, in any language, that\n"
-           "decides what runs, through a master's API. Its config.json says the manager's ID, the\n"
-           "folder with its certificate, and the master it reaches; without --master, 127.0.0.1:7401.\n"
-           "The manager reads it itself, and is started however its operator likes: see\n"
-           "docs/managers.md.\n");
-    return 0;
-}
-
-/**
- * Handles atlas manager: making a folder for a manager of one's own, or
- * explaining that.
+ * Handles atlas manager: making a folder for a manager of one's own.
  * @param argc  number of arguments
  * @param argv  "manager", and the rest
  * @return      the exit status
@@ -104,9 +88,6 @@ static int manager_usage(void) {
 static int run_manager(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "--create-config") == 0) {
         return at_create_command("manager", argc - 1, argv + 1);
-    }
-    if (argc > 1 && strcmp(argv[1], "--help") == 0) {
-        return manager_usage();
     }
     at_misuse("atlas manager --help", "a manager of your own runs by itself, with a folder from atlas manager --create-config NAME");
 }
@@ -150,12 +131,18 @@ int at_parts_run(int argc, char **argv) {
         { "dev",        at_dev_main,        0 },
     };
 
-    if (argc > 1 && strcmp(argv[1], "manager") == 0) {
-        return run_manager(argc - 1, argv + 1);
+    /* Help is asked for before the arguments are checked. */
+    const char *name = argc > 1 ? argv[1] : "";
+    if (strcmp(name, "manager") == 0) {
+        return at_help_asked(argc - 2, argv + 1) ? at_help_print(name) : run_manager(argc - 1, argv + 1);
     }
-    for (size_t i = 0; argc > 1 && i < sizeof parts / sizeof *parts; i++) {
-        if (strcmp(argv[1], parts[i].name) != 0) {
+
+    for (size_t i = 0; i < sizeof parts / sizeof *parts; i++) {
+        if (strcmp(name, parts[i].name) != 0) {
             continue;
+        }
+        if (at_help_asked(argc - 2, argv + 1)) {
+            return at_help_print(name);
         }
         at_log_as(parts[i].name);
         return start_part(&parts[i], argc - 1, argv + 1);

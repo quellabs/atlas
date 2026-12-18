@@ -431,7 +431,17 @@ check "both together are fine" within 1 "Made the folder api-4" admin master --c
 check "and are written as they are" [ "$(grep -c '"api": "0.0.0.0:7401"\|"api_advertise": "10.0.0.5:7401"' api-4/config.json)" = 2 ]
 check "a master checks them too" within 0 "it listens on this machine only" timeout 3 "$bin/atlas" master --listen 127.0.0.1:17719 --api-advertise 10.0.0.5:7401 --tls m3 --journal none.journal
 rm -rf api-1 api-2 api-3 api-4
-check "help is there" within 1 "^usage: atlas worker" "$bin/atlas" worker --help
+# Every command explains itself, in the same layout, before it checks anything.
+helped() { # command: its help is there, and the command exits 0
+    _out=$("$bin/atlas" "$@" 2>&1) || return 1
+    echo "$_out" | grep -q "^USAGE:" && echo "$_out" | grep -q "^   --help, -h"
+}
+for c in init cluster admin deploy status services logs execute stop tasks nodes masters managers remove cert upgrade recover version master worker supervisor manager dev; do
+    check "atlas $c --help explains it" helped $c --help
+done
+check "so does -h, anywhere after the command" helped deploy services.json -h
+check "and atlas --help lists them all" within 1 "^   supervisor +Run a supervisor" "$bin/atlas" --help
+check "a command that does not exist has no help" within 1 "there is no command frob" "$bin/atlas" frob --help
 check "nothing is deployed yet" within 1 "nothing has been deployed" atlas status
 
 kill -9 $worker1

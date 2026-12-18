@@ -64,31 +64,6 @@ static void on_signal(uv_signal_t *s, int sig) {
 static const char *const option_names[] = { "--name", "--listen", "--address", "--api", "--api-advertise", "--master", "--tls", "--journal", "--lost-after", "--compact", NULL };
 
 /**
- * Explains the options and exits.
- */
-static void usage(void) {
-    printf("usage: atlas master [FOLDER] [options]\n"
-           "       atlas master --create-config NAME [--new-cluster] [--address ADDR] [--api ADDR] [--api-advertise ADDR]\n"
-           "The first starts a master, with the settings in FOLDER. The second makes such a folder\n"
-           "of the current cluster (see atlas cluster), to copy to a server.\n"
-           "\n");
-
-    printf("  --new-cluster       start a new cluster, if there is no journal yet; without this\n"
-           "                      it asks the masters to let it join theirs\n"
-           "  --master ADDR       where those are; repeatable\n"
-           "  --name ID           this master's ID, as in its certificate; default m1\n"
-           "  --listen ADDR       default 127.0.0.1:7400\n"
-           "  --address ADDR      where others reach it, if that is different\n"
-           "  --api ADDR          where it listens for managers; default 127.0.0.1:7401\n"
-           "  --api-advertise ADDR  where managers reach it, if that is different\n");
-
-    printf("  --tls DIR           certificates\n"
-           "  --journal FILE      default atlas.journal\n"
-           "  --lost-after SECS   declare a disconnected node lost; default 60\n");
-    exit(0);
-}
-
-/**
  * Handles an option that has a value.
  * @param name   the option
  * @param value  its value
@@ -155,10 +130,6 @@ static int set_option(const char *name, const char *value) {
  */
 static void parse_args(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--help") == 0) {
-            usage();
-        }
-
         if (strcmp(argv[i], "--new-cluster") == 0) {
             at_master_options()->new_cluster = 1;
             continue;

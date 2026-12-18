@@ -46,37 +46,6 @@ static int is_ip(const char *s) {
 }
 
 /**
- * Explains the options and exits.
- */
-static void usage(void) {
-    printf("usage: atlas worker [FOLDER] [options]\n"
-           "       atlas worker --create-config NAME\n"
-           "The first starts a worker, with the settings in FOLDER. The second makes such a folder\n"
-           "of the current cluster (see atlas cluster), to copy to a server.\n");
-
-    printf("\n"
-           "  --master ADDR     may be repeated; default 127.0.0.1:7400\n"
-           "  --name NODE       default: the host name\n"
-           "  --tls DIR         certificates\n"
-           "  --docker PATH     Docker's socket or named pipe\n");
-
-    printf("  --cpu N           offer N CPUs; default: all\n"
-           "  --memory SIZE     offer this much memory, e.g. 4g; default: all\n"
-           "  --volume NAME=PATH  offer a file or directory of this machine, by that\n"
-           "                    name; may be repeated\n");
-
-    printf("  --address IP      where other machines reach this one; default: the address that it\n"
-           "                    uses to reach the master\n"
-           "  --dns IP          the DNS server that containers ask, instead of Docker's\n"
-           "                    choice; may be repeated\n");
-
-    printf("  --keep SECS       keep exited containers, and their logs; default 600\n"
-           "  --leave           forget which instance of the cluster this worker belongs to, so\n"
-           "                    that it can join another; see docs/recovery.md. Then stops\n");
-    exit(0);
-}
-
-/**
  * Adds a volume that this node offers.
  * @param arg  the volume, as NAME=PATH
  * @return     nonzero if it is valid
@@ -198,9 +167,6 @@ static void read_option(const char *a, const char *v, const char **docker_path, 
 static void parse_args(int argc, char **argv, const char **docker_path, const char **tls_dir) {
     at_worker_settings *s = at_worker_settings_get();
     for (int i = 1; i < argc; i += 2) {
-        if (strcmp(argv[i], "--help") == 0) {
-            usage();
-        }
         if (i + 1 >= argc) {
             at_bad_option(HELP, options, argv[i], NULL);
         }

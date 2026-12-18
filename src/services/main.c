@@ -644,27 +644,6 @@ static void on_signal(uv_signal_t *s, int sig) {
 static const char *const options[] = { "--master", "--tls", "--id", "--services", NULL };
 
 /**
- * Explains the options and exits.
- */
-static void usage(void) {
-    printf("usage: atlas supervisor [FOLDER] [options]\n"
-           "       atlas supervisor --create-config services [--master ADDR]\n"
-           "The first starts a supervisor, with the settings in FOLDER: it keeps the services running\n"
-           "that were deployed with atlas deploy. The second makes such a folder, to copy to a server.\n"
-           "\n");
-
-    printf("  --master ADDR     the API of a master; default 127.0.0.1:7401\n"
-           "  --tls DIR         certificates\n"
-           "  --id ID           tells supervisors apart; default services. One that starts with an\n"
-           "                    ID that is in use takes over from the other\n"
-           "  --standby         instead, wait until the other is gone\n");
-
-    printf("  --services FILE   run the services in FILE, and follow changes to it, instead of\n"
-           "                    those that were deployed\n");
-    exit(0);
-}
-
-/**
  * Reads the arguments.
  * @param argc  number of arguments
  * @param argv  the arguments
@@ -672,10 +651,6 @@ static void usage(void) {
  */
 static void parse_args(int argc, char **argv, at_upstream_options *o) {
     for (int i = 1; i < argc; i += 2) {
-        if (strcmp(argv[i], "--help") == 0) {
-            usage();
-        }
-
         /* This takes no value, so the next argument is another option. */
         if (strcmp(argv[i], "--standby") == 0) {
             standby = 1;
