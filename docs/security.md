@@ -110,7 +110,7 @@ Each directory has `ca.pem`, `cert.pem` and `key.pem`. Copy it to the machine wh
 it is needed and pass it as `--tls DIR`.
 `atlas admin --create` keeps a copy of the first admin's certificate, with the key, in `.atlas/clusters/NAME` in
 their home directory; an admin whose certificate was made on another computer passes theirs to
-`atlas cluster`, which does the same. On Linux only they can read it. The CA's key is never copied:
+`atlas admin --use`, which does the same. On Linux only they can read it. The CA's key is never copied:
 the commands that need it, `--create-config` and `atlas upgrade`, look for it where `atlas init`
 made it.
 

@@ -1,6 +1,5 @@
 #include "cli/commands/cluster.h"
 
-#include "atlas/tls.h"
 #include "cli/commands/admin.h"
 #include "cli/settings.h"
 #include "core/util.h"
@@ -12,43 +11,33 @@
 
 static at_settings       settings;
 static at_known_cluster *known;
-static const char       *tls_dir;                 /* --tls */
 static const char       *given_addr, *given_name; /* --master, and the name */
 static int               given_leave;             /* --leave */
 
 /**
  * Says which certificate the commands use in the cluster that was named. One
  * that this computer has the CA of can make it.
- * @param path  the file with the settings
  */
-static void say_certificate(const char *path) {
+static void say_certificate(void) {
     char *own = at_settings_identity(known->name);
     if (own) {
         printf("They use your certificate in %s.\n", own);
     } else if (known->ca) {
         printf("You have no certificate for it yet. Make yours with its CA: atlas admin --create YOUR-NAME\n");
     } else {
-        printf("There is no certificate of yours for it, in %s: that works only on this machine.\n", path);
+        printf("You have no certificate for it yet. Take the one you were given: atlas admin --use DIR\n");
     }
     free(own);
 }
 
 /**
- * Remembers where to find the masters of a cluster, with the certificates to
- * use, and makes it the current cluster. Nothing is sent: the commands that
+ * Remembers where to find the masters of a cluster, and makes it the current
+ * cluster. Nothing is sent: the commands that
  * need the cluster connect to it, and check it then.
  * @return  the exit status
  */
 static int remember_where(void) {
     at_settings_read(&settings);
-    if (tls_dir && *tls_dir) {
-        char cluster[AT_ID_MAX + 1];
-        if (!at_cert_ca_cluster(tls_dir, cluster, sizeof cluster) || strcmp(cluster, given_name) != 0) {
-            at_die("%s has no certificates of the cluster %s", tls_dir, given_name);
-        }
-        at_settings_keep_identity(given_name, tls_dir);
-    }
-
     known             = at_settings_add(&settings, given_name);
     known->masters[0] = given_addr;
     known->nmasters   = 1;
@@ -59,7 +48,7 @@ static int remember_where(void) {
     }
 
     printf("%s is now the current cluster. Commands look for its masters at %s first.\n", known->name, given_addr);
-    say_certificate(path);
+    say_certificate();
     for (size_t i = 0; i < settings.nlogins; i++) {
         printf("The next atlas deploy logs the cluster in to %s.\n", settings.logins[i].registry);
     }
@@ -136,25 +125,16 @@ static int use_known(void) {
 }
 
 /**
- * Takes an option that has a value: --master or --tls.
+ * Takes the option that has a value: --master.
  * @param name   the option
  * @param value  its value, or NULL if there is none
  */
 static void take_option(const char *name, const char *value) {
-    static const char *const options[] = { "--master", "--tls", "--leave", NULL };
-    if (!value) {
+    static const char *const options[] = { "--master", "--leave", NULL };
+    if (!value || strcmp(name, "--master") != 0 || given_addr) {
         at_bad_option(AT_HELP, options, name, value);
     }
-
-    if (strcmp(name, "--master") == 0 && !given_addr) {
-        given_addr = value;
-        return;
-    }
-    if (strcmp(name, "--tls") == 0) {
-        tls_dir = value;
-        return;
-    }
-    at_bad_option(AT_HELP, options, name, value);
+    given_addr = value;
 }
 
 /**

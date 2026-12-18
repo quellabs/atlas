@@ -542,7 +542,7 @@ static void run(const char *const *masters, size_t nmasters, const char *tls_dir
     at_client_options o = { .masters = masters, .nmasters = nmasters, .id = id, .role = AT_ROLE_ADMIN, .max_backoff_ms = MAX_BACKOFF_MS, .recover = 1 };
     client              = at_client_start(net, &o, &handlers, NULL);
     if (!client) {
-        at_die("the master's address is not valid; or the master is on another machine, which takes your certificate: atlas cluster NAME --master ADDRESS --tls DIR");
+        at_die("the master's address is not valid; or the master is on another machine, which takes your certificate: atlas admin --use DIR");
     }
     at_ask_open(at_net_loop(net), on_typed);
     uv_timer_init(at_net_loop(net), &connect_timer);

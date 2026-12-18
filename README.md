@@ -104,8 +104,23 @@ atlas deploy services.json
 atlas status
 ```
 
-[The guide](docs/guide.md) goes on from there: a cluster of several servers, services, the web page
-and daily operation.
+A cluster of several servers is set up from your own computer, which keeps the cluster's CA:
+
+```
+atlas init prod                              # the CA of the cluster prod
+atlas cluster prod --master 10.0.0.1:7400    # where its first master will be
+atlas admin --create alice                   # your identity in it
+atlas master --create-config m1 --new-cluster
+atlas worker --create-config node-1
+atlas supervisor --create-config services
+```
+
+Each `--create-config` makes a folder to copy to its server, where `atlas master m1`,
+`atlas worker node-1` or `atlas supervisor services` starts it. Another admin gets an identity from `atlas admin --create bob`, and
+takes it on their own computer with `atlas admin --use bob-prod`.
+
+[The guide](docs/guide.md) goes on from there: services, the web page and daily operation, and
+[setup.md](docs/setup.md) has all of setting up.
 
 ## Where the ideas come from
 
