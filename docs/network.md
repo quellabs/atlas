@@ -8,7 +8,9 @@ Three layers, each with its own header:
 | Session | `atlas/session.h` | Who is at the other end |
 | Messages | `atlas/msg.h` | What is said |
 
-Everyone connects to the master; the master connects to nobody but other masters.
+Everyone connects to the master; the master connects to nobody but other masters, and to Amazon's
+API for the passwords of its registry, if a login for it is one of Amazon's keys
+([security.md](security.md#logins-for-registries)).
 Workers can be behind a firewall that lets nothing in.
 
 ## Transport

@@ -73,6 +73,17 @@ const at_settings *at_current_settings(void) {
 }
 
 /**
+ * Reads the key files that are passwords of logins: only what sends the
+ * logins needs them.
+ * @param error  set to what is wrong
+ * @param size   room in error
+ * @return       nonzero if all could be read
+ */
+int at_current_read_keys(char *error, size_t size) {
+    return at_settings_read_keys(&settings, error, size);
+}
+
+/**
  * Tells the file that says which instance of the cluster the commands know.
  * @return  its path, or NULL if masters were named
  */

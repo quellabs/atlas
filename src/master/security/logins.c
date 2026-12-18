@@ -82,7 +82,8 @@ const uint8_t *at_logins_key(void) {
     return has_key ? key : NULL;
 }
 
-/* ---- the logins: {"ghcr.io": {"username": "...", "password": "..."}} ---- */
+/* ---- the logins: {"ghcr.io": {"username": "...", "password": "..."}};
+ * one of Amazon's also has "kind": "aws" ---- */
 
 /**
  * Decrypts the logins.
@@ -121,8 +122,10 @@ at_login at_logins_find(yyjson_doc *doc, const char *registry) {
     yyjson_val *v        = yyjson_obj_get(yyjson_doc_get_root(doc), registry);
     const char *username = yyjson_get_str(yyjson_obj_get(v, "username"));
     const char *password = yyjson_get_str(yyjson_obj_get(v, "password"));
+    const char *kind     = yyjson_get_str(yyjson_obj_get(v, "kind"));
     int         ok       = username && password;
-    return (at_login){ registry, ok ? username : "", ok ? password : "" };
+    int         aws      = ok && kind && strcmp(kind, "aws") == 0;
+    return (at_login){ registry, ok ? username : "", ok ? password : "", aws ? AT_LOGIN_AWS : AT_LOGIN_PASSWORD };
 }
 
 /**
@@ -143,6 +146,9 @@ int at_logins_change(const at_stored_document *d, const at_login *change, at_buf
         yyjson_mut_val *login = yyjson_mut_obj_add_obj(doc, all, change->registry);
         yyjson_mut_obj_add_str(doc, login, "username", change->username);
         yyjson_mut_obj_add_str(doc, login, "password", change->password);
+        if (change->kind == AT_LOGIN_AWS) {
+            yyjson_mut_obj_add_str(doc, login, "kind", "aws");
+        }
     }
 
     size_t len;

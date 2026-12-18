@@ -15,6 +15,7 @@ typedef struct at_tls_session at_tls_session;
 struct mbedtls_x509_crt;
 
 at_tls *at_tls_load_page(const char *dir);
+at_tls *at_tls_load_public(char *error, size_t size);
 int     at_tls_cluster_of(const struct mbedtls_x509_crt *cert, char *out, size_t size);
 
 /* Who signed something, as their certificate says. */

@@ -1292,6 +1292,7 @@ static void x_login(codec *x, at_login *m) {
     x_str(x, &m->registry, AT_REGISTRY_MAX);
     x_text(x, &m->username);
     x_str(x, &m->password, AT_LOGIN_MAX);
+    x_enum(x, &m->kind, AT_LOGIN_PASSWORD, AT_LOGIN_AWS);
     if (!x->err && !at_registry_valid(m->registry)) {
         fail(x, AT_ERR_INVALID);
     }

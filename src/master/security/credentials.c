@@ -3,9 +3,11 @@
 #include "core/util.h"
 #include "master/master.h"
 #include "master/security/logins.h"
+#include "master/security/passwords.h"
 #include "net/seal.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /**
@@ -97,20 +99,46 @@ static void store_login(at_link *l) {
 }
 
 /**
- * Lets a worker check the login that an admin wants stored.
- * @param l  the admin's link
- * @return   nonzero if there is a worker that does
+ * Lets a worker check a login that an admin wants stored.
+ * @param l      the admin's link
+ * @param login  the encoded login that the worker tries: a username and a
+ *               password
+ * @return       nonzero if there is a worker that does
  */
-static int check_login(at_link *l) {
+static int check_login(at_link *l, const at_buf *login) {
     for (const at_link *w = at_peers_first(); w; w = w->next) {
         if (w->role != AT_ROLE_WORKER || !w->worker.reported || !at_peers_accepted(w)) {
             continue;
         }
         snprintf(l->admin.login_node, sizeof l->admin.login_node, "%s", at_peer_id(w->peer));
-        at_peer_send(w->peer, AT_MSG_LOGIN_CHECK, l->nonce, &l->admin.login);
+        at_peer_send(w->peer, AT_MSG_LOGIN_CHECK, l->nonce, login);
         return 1;
     }
     return 0;
+}
+
+/**
+ * Called with the password that a key got, for an admin who wants the key
+ * stored: a worker tries the password, if one is connected.
+ * @param login  the password, or NULL
+ * @param why    why there is none
+ * @param ctx    the admin's link's nonce
+ */
+static void on_key_tried(const at_login *login, const char *why, void *ctx) {
+    at_link *l = at_peers_asked((uint64_t)(uintptr_t)ctx);
+    at_buf   b = { 0 };
+    if (!l || !l->admin.login.len) {
+        return;
+    }
+    if (!login) {
+        answer_login(l, 0, why);
+        return;
+    }
+
+    if (at_encode_login(&b, login) != AT_OK || !check_login(l, &b)) {
+        store_login(l);
+    }
+    at_buf_free(&b);
 }
 
 /**
@@ -122,7 +150,7 @@ static int check_login(at_link *l) {
 static int has_login(const at_login *m) {
     struct yyjson_doc *all  = at_logins_open(at_cluster_document(at_master_cluster(), AT_LOGINS_DOCUMENT));
     at_login           have = at_logins_find(all, m->registry);
-    int                same = strcmp(have.username, m->username) == 0 && strcmp(have.password, m->password) == 0;
+    int                same = strcmp(have.username, m->username) == 0 && strcmp(have.password, m->password) == 0 && have.kind == m->kind;
     at_logins_close(all);
     return same;
 }
@@ -147,7 +175,13 @@ int at_credentials_set(at_link *l, const at_frame *f, at_arena *arena) {
         answer_login(l, 1, "");
         return 1;
     }
-    if (!*m.username || !check_login(l)) {
+
+    /* A key gets a password first, which is what a worker tries. */
+    if (*m.username && m.kind == AT_LOGIN_AWS) {
+        at_passwords_get(&m, on_key_tried, (void *)(uintptr_t)l->nonce);
+        return 1;
+    }
+    if (!*m.username || !check_login(l, &l->admin.login)) {
         store_login(l);
     }
     return 1;
@@ -180,8 +214,48 @@ int at_credentials_checked(const char *node, const at_frame *f, at_arena *arena)
 }
 
 /**
+ * Sends a worker a login, for the request it made.
+ * @param l        the worker's link
+ * @param request  the request
+ * @param login    the login
+ */
+static void send_login(const at_link *l, uint64_t request, const at_login *login) {
+    at_buf b = { 0 };
+    if (at_encode_login(&b, login) == AT_OK) {
+        at_peer_send(l->peer, AT_MSG_LOGIN, request, &b);
+    }
+    at_buf_free(&b);
+}
+
+/* A worker that waits for the password that a key gets. */
+typedef struct {
+    uint64_t nonce; /* of its link */
+    uint64_t request;
+    char     registry[AT_REGISTRY_MAX + 1];
+} waiting_worker;
+
+/**
+ * Gives a worker the password that a key got, if it is still there. Without
+ * one it gets none, and Docker says that the registry refused.
+ * @param login  the password, or NULL
+ * @param why    why there is none
+ * @param ctx    the waiting_worker, which is freed
+ */
+static void on_password(const at_login *login, const char *why, void *ctx) {
+    waiting_worker *w     = ctx;
+    const at_link  *l     = at_peers_asked(w->nonce);
+    at_login        empty = { w->registry, "", "", AT_LOGIN_PASSWORD };
+    (void)why; /* at_passwords_get has said it */
+    if (l) {
+        send_login(l, w->request, login ? login : &empty);
+    }
+    free(w);
+}
+
+/**
  * Gives a worker the login for the image of one of its tasks. It gets no more
- * than it needs: for a task on another node, an empty one.
+ * than it needs: for a task on another node, an empty one. For a key, it gets
+ * the password that the key gets.
  * @param l      the worker's link
  * @param f      the message
  * @param arena  owns what is decoded
@@ -202,11 +276,16 @@ int at_credentials_give(const at_link *l, const at_frame *f, at_arena *arena) {
     }
 
     at_login login = at_logins_find(all, registry);
-    at_buf   b     = { 0 };
-    if (at_encode_login(&b, &login) == AT_OK) {
-        at_peer_send(l->peer, AT_MSG_LOGIN, f->request_id, &b);
+    if (*login.username && login.kind == AT_LOGIN_AWS) {
+        waiting_worker *w = at_xcalloc(1, sizeof *w);
+        *w                = (waiting_worker){ l->nonce, f->request_id, "" };
+        snprintf(w->registry, sizeof w->registry, "%s", registry);
+        at_passwords_get(&login, on_password, w);
+        at_logins_close(all);
+        return 1;
     }
-    at_buf_free(&b);
+
+    send_login(l, f->request_id, &login);
     at_logins_close(all);
     return 1;
 }

@@ -1,6 +1,7 @@
 #include "cli/settings.h"
 
 #include "cli/files.h"
+#include "net/aws.h"
 #include "core/util.h"
 
 #include <stdio.h>
@@ -96,6 +97,100 @@ static int read_clusters(at_settings *s, yyjson_val *v, char *error, size_t size
 }
 
 /**
+ * Reads two texts of an object that has those and nothing else.
+ * @param v      the object
+ * @param first  the name of the first
+ * @param a      set to the first
+ * @param second the name of the second
+ * @param b      set to the second
+ * @return       nonzero if both are there, not empty and not too long
+ */
+static int read_pair(yyjson_val *v, const char *first, const char **a, const char *second, const char **b) {
+    *a     = yyjson_get_str(yyjson_obj_get(v, first));
+    *b     = yyjson_get_str(yyjson_obj_get(v, second));
+    int ok = *a && *b && **a && **b && yyjson_obj_size(v) == 2;
+    return ok && strlen(*a) <= AT_TEXT_MAX && strlen(*b) <= AT_LOGIN_MAX;
+}
+
+/**
+ * Reads Google's key files of service accounts, which are the passwords with
+ * the username "_json_key". A relative path is in the folder of our settings.
+ * Those that were read are not read again.
+ * @param s      the settings
+ * @param error  set to what is wrong
+ * @param size   room in error
+ * @return       nonzero if all could be read
+ */
+int at_settings_read_keys(at_settings *s, char *error, size_t size) {
+    for (size_t i = 0; i < s->nlogins; i++) {
+        if (!s->key_files[i] || s->files[i]) {
+            continue;
+        }
+
+        char  *where = at_settings_path(s->key_files[i]);
+        size_t len   = 0;
+        char  *text  = at_read_file(where, AT_LOGIN_MAX, &len);
+        if (!text || len == 0 || strlen(text) != len) {
+            snprintf(error, size, "%s: cannot read Google's key file %s", s->logins[i].registry, where);
+            free(where);
+            free(text);
+            return 0;
+        }
+
+        free(where);
+        s->files[i]           = text;
+        s->logins[i].password = text;
+    }
+    return 1;
+}
+
+/**
+ * Reads a login in one of the forms that people write: a username and a
+ * password; Google's key file; Azure's service principal; or Amazon's
+ * access key (docs/guide.md).
+ * @param s      where to keep the path of a key file
+ * @param name   the registry
+ * @param v      the JSON object
+ * @param l      set to the login
+ * @param error  set to what is wrong
+ * @param size   room in error
+ * @return       nonzero if it is valid
+ */
+static int read_form(at_settings *s, const char *name, yyjson_val *v, at_login *l, char *error, size_t size) {
+    yyjson_val *google = yyjson_obj_get(v, "google"), *azure = yyjson_obj_get(v, "azure"), *aws = yyjson_obj_get(v, "aws");
+    const char *a, *b;
+
+    /* Google's key file is read only when it is needed. */
+    if (yyjson_obj_size(v) == 1 && yyjson_is_str(google) && *yyjson_get_str(google)) {
+        s->key_files[s->nlogins] = yyjson_get_str(google);
+        *l                       = (at_login){ name, "_json_key", "", AT_LOGIN_PASSWORD };
+        return 1;
+    }
+    if (yyjson_obj_size(v) == 1 && read_pair(azure, "client_id", &a, "client_secret", &b)) {
+        *l = (at_login){ name, a, b, AT_LOGIN_PASSWORD };
+        return 1;
+    }
+
+    /* Amazon's region is in the name of the registry. */
+    char host[AT_REGISTRY_MAX + 1], region[AT_REGISTRY_MAX + 1];
+    if (yyjson_obj_size(v) == 1 && read_pair(aws, "access_key", &a, "secret_key", &b)) {
+        *l = (at_login){ name, a, b, AT_LOGIN_AWS };
+        if (!at_aws_api(name, region, host)) {
+            snprintf(error, size, "\"%s\" is not one of Amazon's registries, which are called ACCOUNT.dkr.ecr.REGION.amazonaws.com", name);
+            return 0;
+        }
+        return 1;
+    }
+
+    if (!read_pair(v, "username", &a, "password", &b)) {
+        snprintf(error, size, "\"%s\" needs a \"username\" and a \"password\"; or \"google\", \"azure\" or \"aws\" (see docs/guide.md); and nothing else", name);
+        return 0;
+    }
+    *l = (at_login){ name, a, b, AT_LOGIN_PASSWORD };
+    return 1;
+}
+
+/**
  * Reads the login for a registry.
  * @param s      where to put it
  * @param name   the registry
@@ -114,17 +209,11 @@ static int read_login(at_settings *s, const char *name, yyjson_val *v, char *err
         return 0;
     }
 
-    const char *username = yyjson_get_str(yyjson_obj_get(v, "username"));
-    const char *password = yyjson_get_str(yyjson_obj_get(v, "password"));
-    int         remove   = yyjson_is_false(v);
-    int         ok       = username && password && *username && *password && yyjson_obj_size(v) == 2;
-    ok                   = ok && strlen(username) <= AT_TEXT_MAX && strlen(password) <= AT_LOGIN_MAX;
-    if (!ok && !remove) {
-        snprintf(error, size, "\"%s\" needs a \"username\" and a \"password\", and nothing else", name);
+    at_login l = { name, "", "", AT_LOGIN_PASSWORD };
+    if (!yyjson_is_false(v) && !read_form(s, name, v, &l, error, size)) {
         return 0;
     }
-
-    s->logins[s->nlogins++] = (at_login){ name, remove ? "" : username, remove ? "" : password };
+    s->logins[s->nlogins++] = l;
     return 1;
 }
 
@@ -239,6 +328,9 @@ int at_settings_parse(at_settings *s, const char *text, size_t len, char *error,
  */
 void at_settings_free(at_settings *s) {
     yyjson_doc_free(s->doc);
+    for (size_t i = 0; i < AT_MAX_REGISTRIES; i++) {
+        free(s->files[i]);
+    }
     memset(s, 0, sizeof *s);
 }
 

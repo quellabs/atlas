@@ -663,11 +663,19 @@ typedef struct {
     uint32_t       len; /* 0 = there is none */
 } at_document;
 
-/* What a registry wants to know before it gives us images. */
+/* What a registry wants to know before it gives us images: a username and
+ * a password; or a key with which the masters ask for a password that lasts
+ * a while (docs/security.md). */
+enum at_login_kind {
+    AT_LOGIN_PASSWORD,
+    AT_LOGIN_AWS /* username: the access key's ID; password: its secret */
+};
+
 typedef struct {
     const char *registry; /* "ghcr.io" */
     const char *username; /* or "", for none */
     const char *password;
+    uint8_t     kind; /* enum at_login_kind */
 } at_login;
 
 /* Asks for the last lines that a task has written. */

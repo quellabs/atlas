@@ -10,29 +10,37 @@
 #include <string.h>
 #include <time.h>
 
+#ifdef _WIN32
+#include <windows.h> /* before wincrypt.h */
+
+#include <wincrypt.h>
+#endif
+
 #define WARN_DAYS 30 /* before our certificate expires */
 
 struct at_tls {
     mbedtls_x509_crt   ca, cert;
     mbedtls_pk_context key;
     mbedtls_ssl_config client, server;
-    int                page;                   /* for browsers, which have no certificate */
-    char               cluster[AT_ID_MAX + 1]; /* its name, from the CA */
+    int                page;     /* for browsers, which have no certificate */
+    int public;                  /* the public CAs, for servers outside the cluster */
+    char cluster[AT_ID_MAX + 1]; /* its name, from the CA */
 };
 
 struct at_tls_session {
     mbedtls_ssl_context ssl;
     int                 page;
-    const uint8_t      *in; /* received and not yet read by mbedTLS */
-    size_t              in_len;
-    uint8_t             record[7];   /* the header and first two bytes of the last record mbedTLS read */
-    size_t              record_seen; /* bytes of it, the header included */
-    size_t              record_left; /* bytes of it still to come */
-    uint8_t            *out;         /* to be sent */
-    size_t              out_len, out_cap;
-    char                role[AT_TLS_NAME_MAX + 1], id[AT_TLS_NAME_MAX + 1];
-    uint64_t            made; /* when the other side's certificate was */
-    char                error[256];
+    int public;        /* the other side has no role and ID */
+    const uint8_t *in; /* received and not yet read by mbedTLS */
+    size_t         in_len;
+    uint8_t        record[7];   /* the header and first two bytes of the last record mbedTLS read */
+    size_t         record_seen; /* bytes of it, the header included */
+    size_t         record_left; /* bytes of it still to come */
+    uint8_t       *out;         /* to be sent */
+    size_t         out_len, out_cap;
+    char           role[AT_TLS_NAME_MAX + 1], id[AT_TLS_NAME_MAX + 1];
+    uint64_t       made; /* when the other side's certificate was */
+    char           error[256];
 };
 
 /* ---- certificates ---- */
@@ -331,6 +339,63 @@ at_tls *at_tls_load_page(const char *dir) {
 }
 
 /**
+ * Loads the public CAs that this machine trusts: on Windows its store of
+ * roots; elsewhere the file that the system keeps them in, which differs
+ * between Linux distributions.
+ * @param ca  set to them
+ * @return    nonzero if there are any
+ */
+static int load_roots(mbedtls_x509_crt *ca) {
+#ifdef _WIN32
+    HCERTSTORE store = CertOpenSystemStoreW(0, L"ROOT");
+    for (PCCERT_CONTEXT c = store ? CertEnumCertificatesInStore(store, NULL) : NULL; c; c = CertEnumCertificatesInStore(store, c)) {
+        mbedtls_x509_crt_parse_der(ca, c->pbCertEncoded, c->cbCertEncoded); /* one that mbedTLS cannot read is left out */
+    }
+
+    if (store) {
+        CertCloseStore(store, 0);
+    }
+#else
+    static const char *const files[] = { "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem" };
+    for (size_t i = 0; i < sizeof files / sizeof *files && !ca->raw.len; i++) {
+        mbedtls_x509_crt_parse_file(ca, files[i]); /* positive if some of them could not be read */
+    }
+#endif
+    return ca->raw.len > 0;
+}
+
+/**
+ * Loads the public CAs, to connect to servers outside the cluster by name,
+ * as a browser does. We show no certificate of our own.
+ * @param error  set to what is wrong
+ * @param size   room in error
+ * @return       the certificates, or NULL
+ */
+at_tls *at_tls_load_public(char *error, size_t size) {
+    at_tls *t = make_tls();
+    t->public = 1;
+    if (psa_crypto_init() != PSA_SUCCESS || !load_roots(&t->ca)) {
+        snprintf(error, size, "cannot find the public CAs that this machine trusts");
+        at_tls_free(t);
+        return NULL;
+    }
+
+    mbedtls_ssl_config *c = &t->client;
+    if (mbedtls_ssl_config_defaults(c, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT) != 0) {
+        snprintf(error, size, "cannot set up TLS");
+        at_tls_free(t);
+        return NULL;
+    }
+
+    /* As in the cluster: TLS 1.3, and the server's certificate checked. */
+    mbedtls_ssl_conf_min_tls_version(c, MBEDTLS_SSL_VERSION_TLS1_3);
+    mbedtls_ssl_conf_max_tls_version(c, MBEDTLS_SSL_VERSION_TLS1_3);
+    mbedtls_ssl_conf_authmode(c, MBEDTLS_SSL_VERIFY_REQUIRED);
+    mbedtls_ssl_conf_ca_chain(c, &t->ca, NULL);
+    return t;
+}
+
+/**
  * Loads the certificates in a directory.
  * @param dir    the directory
  * @param error  set to what is wrong
@@ -480,7 +545,8 @@ static int on_receive(void *ctx, unsigned char *buf, size_t size) {
 static at_tls_session *open_session(at_tls *t, int server, const char *name) {
     at_tls_session *s = at_xcalloc(1, sizeof *s);
     mbedtls_ssl_init(&s->ssl);
-    s->page = t->page;
+    s->page   = t->page;
+    s->public = t->public;
 
     /* A client that checks no name says so: mbedTLS wants to be told. */
     if (mbedtls_ssl_setup(&s->ssl, server ? &t->server : &t->client) != 0 || (!server && mbedtls_ssl_set_hostname(&s->ssl, name) != 0)) {
@@ -630,7 +696,7 @@ int at_tls_handshake(at_tls_session *s) {
         return failed(s, r);
     }
 
-    if (s->page) {
+    if (s->page || s->public) {
         return 1;
     }
     const mbedtls_x509_crt *cert = mbedtls_ssl_get_peer_cert(&s->ssl);

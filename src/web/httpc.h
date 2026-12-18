@@ -1,6 +1,8 @@
 /* An HTTP/1.1 client connection, over TLS or not: how a manager talks with a
  * master's API. With TLS, the master's certificate must be of the cluster's
- * CA and have the name AT_MASTER_NAME (docs/setup.md).
+ * CA and have the name AT_MASTER_NAME (docs/setup.md). The masters also ask
+ * Amazon for passwords with it, with the public CAs (at_tls_load_public), and
+ * Amazon's name.
  *
  * One request at a time; the connection stays open for the next. What comes
  * back is handed on as it arrives, so that an answer can be a stream. */
@@ -24,7 +26,9 @@ typedef struct {
 } at_httpc_handlers;
 
 at_httpc *at_httpc_open(uv_loop_t *loop, const char *addr, at_tls *tls, const at_httpc_handlers *h, void *ctx);
+at_httpc *at_httpc_open_to(uv_loop_t *loop, const char *addr, const char *name, at_tls *tls, const at_httpc_handlers *h, void *ctx);
 void      at_httpc_send(at_httpc *c, const char *method, const char *path, const char *headers, const void *body, size_t len);
+void      at_httpc_send_as(at_httpc *c, const char *method, const char *path, const char *type, const char *headers, const void *body, size_t len);
 void      at_httpc_close(at_httpc *c);
 int       at_httpc_where(const char *location, char *out, size_t size);
 

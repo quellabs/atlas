@@ -77,6 +77,15 @@ an admin or a manager.
 
 So use a token that can only download images.
 
+**Amazon's key.** For Amazon's registry the masters keep an access key, in the same way, and ask
+Amazon for a password with it: the leader, when a worker needs one. It asks over HTTPS, signed as
+Amazon wants (Signature Version 4), and checks Amazon's certificate against the public CAs that the
+machine trusts: on Windows its store of roots, on Linux the file that the system keeps them in.
+The password is kept in memory only, for six hours, and a worker gets it as any other login.
+Whoever breaks into a master has the key, which works until someone at Amazon disables it; the
+passwords that workers get last twelve hours. So give the key no more than the right to download
+images.
+
 Encrypting logins for the workers, so that even the masters cannot read them, would need workers to
 let new ones in on the secret. That is a lot for something that can only download images.
 

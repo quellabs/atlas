@@ -21,9 +21,17 @@
  *
  *     "registries": {
  *       "ghcr.io":   { "username": "alice", "password": "secret" },
+ *       "europe-docker.pkg.dev": { "google": "key.json" },   Google's key file
+ *       "team.azurecr.io": { "azure": { "client_id": "...", "client_secret": "..." } },
+ *       "123456789012.dkr.ecr.eu-west-1.amazonaws.com":
+ *                    { "aws": { "access_key": "AKIA...", "secret_key": "..." } },
  *       "docker.io": false           remove this one
  *     }
- */
+ *
+ * Google's and Azure's become a username and a password here: Google's key
+ * file is read by at_settings_read_keys, only when the logins are sent, so
+ * that other commands do not need it. Amazon's key goes to the masters, which
+ * ask Amazon for passwords with it. */
 #ifndef ATLAS_SETTINGS_H
 #define ATLAS_SETTINGS_H
 
@@ -43,11 +51,14 @@ typedef struct {
     const char        *current; /* or NULL */
     at_known_cluster   clusters[AT_MAX_KNOWN];
     size_t             nclusters;
-    at_login           logins[AT_MAX_REGISTRIES]; /* those without a username are to be removed */
+    at_login           logins[AT_MAX_REGISTRIES];    /* those without a username are to be removed */
+    const char        *key_files[AT_MAX_REGISTRIES]; /* Google's: the path of the password, or NULL */
+    char              *files[AT_MAX_REGISTRIES];     /* the key files read, to be freed */
     size_t             nlogins;
 } at_settings;
 
 int  at_settings_parse(at_settings *s, const char *text, size_t len, char *error, size_t size);
+int  at_settings_read_keys(at_settings *s, char *error, size_t size);
 void at_settings_free(at_settings *s);
 
 at_known_cluster *at_settings_find(at_settings *s, const char *name);

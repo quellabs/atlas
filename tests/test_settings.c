@@ -1,8 +1,10 @@
 #include "check.h"
 #include "cli/settings.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <uv.h>
 
 static int parse(at_settings *s, const char *text) {
     char error[256] = "";
@@ -55,6 +57,51 @@ static void test_registries(void) {
     CHECK(!at_settings_parse(&s, text, strlen(text), error, sizeof error) && strstr(error, "such as ghcr.io"));
 }
 
+/* Reads settings that should be refused, and says whether the error has a
+ * text in it. */
+static int refused(const char *text, const char *words) {
+    at_settings s;
+    char        error[512] = "";
+    int         ok         = at_settings_parse(&s, text, strlen(text), error, sizeof error);
+    if (ok) {
+        at_settings_free(&s);
+    }
+    return !ok && strstr(error, words);
+}
+
+static void test_clouds(void) {
+    at_settings s;
+    char        cwd[1024], text[2048];
+    size_t      size = sizeof cwd;
+    FILE       *f    = fopen("test_settings_key.json", "wb");
+    CHECK(f && fputs("{\"type\": \"service_account\"}\n", f) >= 0 && fclose(f) == 0 && uv_cwd(cwd, &size) == 0);
+
+    /* Google's key file is the password; Azure's service principal is a
+     * username and password; Amazon's key goes to the masters as it is. */
+    snprintf(text, sizeof text, "{\"registries\": {\"europe-docker.pkg.dev\": {\"google\": \"%s/test_settings_key.json\"}, \"a.azurecr.io\": {\"azure\": {\"client_id\": \"id\", \"client_secret\": \"s\"}}, \"1.dkr.ecr.eu-west-1.amazonaws.com\": {\"aws\": {\"access_key\": \"AKID\", \"secret_key\": \"k\"}}}}", cwd);
+    for (char *p = text; *p; p++) {
+        *p = *p == '\\' ? '/' : *p; /* JSON takes no backslash of Windows */
+    }
+    CHECK(parse(&s, text) && s.nlogins == 3 && !*s.logins[0].password);                                  /* the file is read when it is needed */
+    CHECK(at_settings_read_keys(&s, text, sizeof text) && at_settings_read_keys(&s, text, sizeof text)); /* not twice */
+    CHECK(!strcmp(s.logins[0].username, "_json_key") && !strcmp(s.logins[0].password, "{\"type\": \"service_account\"}\n") && s.logins[0].kind == AT_LOGIN_PASSWORD);
+    CHECK(!strcmp(s.logins[1].username, "id") && !strcmp(s.logins[1].password, "s") && s.logins[1].kind == AT_LOGIN_PASSWORD);
+    CHECK(!strcmp(s.logins[2].username, "AKID") && !strcmp(s.logins[2].password, "k") && s.logins[2].kind == AT_LOGIN_AWS);
+    at_settings_free(&s);
+    remove("test_settings_key.json");
+
+    /* Only what needs the key file misses it. */
+    char error[512] = "";
+    CHECK(parse(&s, "{\"registries\": {\"x.pkg.dev\": {\"google\": \"/there/is/no/such.json\"}}}"));
+    CHECK(!at_settings_read_keys(&s, error, sizeof error) && !strcmp(error, "x.pkg.dev: cannot read Google's key file /there/is/no/such.json"));
+    at_settings_free(&s);
+
+    CHECK(refused("{\"registries\": {\"ghcr.io\": {\"aws\": {\"access_key\": \"a\", \"secret_key\": \"b\"}}}}", "ACCOUNT.dkr.ecr.REGION.amazonaws.com"));
+    CHECK(refused("{\"registries\": {\"a.azurecr.io\": {\"azure\": {\"client_id\": \"a\"}}}}", "\"google\", \"azure\" or \"aws\""));
+    CHECK(refused("{\"registries\": {\"a.azurecr.io\": {\"azure\": {\"client_id\": \"a\", \"client_secret\": \"b\"}, \"username\": \"c\"}}}", "and nothing else"));
+    CHECK(refused("{\"registries\": {\"x.pkg.dev\": {\"google\": 1}}}", "\"google\", \"azure\" or \"aws\""));
+}
+
 static void test_invalid(void) {
     static const char *const files[] = {
         "",
@@ -101,6 +148,7 @@ int main(void) {
     test_valid();
     test_add();
     test_registries();
+    test_clouds();
     test_invalid();
     test_path();
     printf("test_settings ok\n");
