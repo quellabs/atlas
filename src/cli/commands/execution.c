@@ -25,7 +25,7 @@ enum {
  * @return     IMAGE, COMMAND or MOUNT, or OPTIONS if it is no option
  */
 static int option_of(const char *arg, size_t *n) {
-    static const char *const names[OPTIONS] = { "--docker-image", "--command", "--mount" };
+    static const char *const names[OPTIONS] = { "--image", "--command", "--mount" };
     for (int i = 0; i < OPTIONS; i++) {
         *n = strlen(names[i]);
         if (strncmp(arg, names[i], *n) == 0 && (arg[*n] == '=' || arg[*n] == 0)) {
@@ -44,7 +44,7 @@ static int option_of(const char *arg, size_t *n) {
  */
 static int options_valid(const at_execution_options *o, char *why, size_t size) {
     if (!o->image || !*o->image) {
-        snprintf(why, size, "atlas execute needs --docker-image, such as --docker-image=ubuntu:latest");
+        snprintf(why, size, "atlas execute needs --image, such as --image=ubuntu:latest");
         return 0;
     }
     if (o->command && !*o->command) {

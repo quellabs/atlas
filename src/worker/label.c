@@ -1,4 +1,4 @@
-#include "worker/docker/label.h"
+#include "worker/label.h"
 #include "core/util.h"
 #include "net/proof.h"
 

@@ -37,6 +37,7 @@ static const struct {
     { "lost_after",    "m",   TEXT   },
     { "compact",       "m",   TEXT   },
     { "docker",        "w",   TEXT   },
+    { "runtime",       "w",   TEXT   },
     { "cpu",           "w",   TEXT   },
     { "memory",        "w",   TEXT   },
     { "volumes",       "w",   PAIRS  },

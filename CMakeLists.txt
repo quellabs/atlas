@@ -104,10 +104,13 @@ add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/web_files.c
 # One program; src/cli/main.c runs the part that is asked for.
 add_executable(atlas
   src/worker/docker/container.c
+  src/worker/docker/create.c
   src/worker/docker/docker.c
   src/worker/docker/login.c
+  src/worker/docker/runtime.c
   src/worker/main.c
   src/worker/masters.c
+  src/worker/runtime.c
   src/worker/startup.c
   src/worker/worker.c
   src/worker/tasks/launch.c
@@ -116,7 +119,7 @@ add_executable(atlas
   src/worker/tasks/pull.c
   src/worker/tasks/stop.c
   src/worker/tasks/tasks.c
-  src/worker/docker/label.c
+  src/worker/label.c
   src/cli/ask.c
   src/cli/config.c
   src/cli/create.c
@@ -224,7 +227,7 @@ target_sources(test_manager PRIVATE src/core/json.c src/manager/lines.c)
 target_sources(test_register PRIVATE src/core/json.c src/manager/lines.c src/upgrade/register.c)
 target_link_libraries(test_register PRIVATE yyjson)
 target_link_libraries(test_manager PRIVATE yyjson)
-target_sources(test_label PRIVATE src/worker/docker/label.c)
+target_sources(test_label PRIVATE src/worker/label.c)
 target_sources(test_container PRIVATE src/worker/docker/container.c)
 target_sources(test_execute PRIVATE src/cli/commands/execution.c)
 target_sources(test_services PRIVATE src/core/json.c src/services/constraints.c src/services/plan.c src/services/spec.c src/services/status.c src/cli/progress.c)

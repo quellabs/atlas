@@ -2,7 +2,7 @@
 
 #include "atlas/state.h"
 #include "core/util.h"
-#include "worker/docker/label.h"
+#include "worker/label.h"
 #include "worker/tasks/pull.h"
 #include "worker/tasks/stop.h"
 #include "worker/worker.h"
@@ -11,7 +11,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <uv.h>
-#include <yyjson.h>
 
 /**
  * Gives up on starting a task, and removes its container.
@@ -21,19 +20,6 @@
 void at_launch_fail(at_worker_task *t, const char *message) {
     at_tasks_set_state(t, AT_TASK_FAILED, -1, message);
     at_tasks_discard(t);
-}
-
-/**
- * Gives up on starting a task because of what Docker answered.
- * @param t       the task
- * @param status  the HTTP status, or 0 if Docker could not be reached
- * @param body    Docker's response
- * @param len     its length
- */
-void at_launch_fail_docker(at_worker_task *t, int status, const char *body, size_t len) {
-    char text[sizeof t->message];
-    at_docker_error(status, body, len, text, sizeof text);
-    at_launch_fail(t, text);
 }
 
 /**
@@ -50,17 +36,16 @@ int at_launch_stop_wanted(at_worker_task *t) {
 }
 
 /**
- * Called when Docker has started a container. One that was to stop meanwhile
- * is stopped now.
- * @param status  the HTTP status, or 0 if Docker could not be reached
- * @param body    Docker's response
- * @param len     its length
- * @param ctx     the task
+ * Called when the container system has started a container. One that was to
+ * stop meanwhile is stopped now.
+ * @param outcome  an at_runtime_outcome
+ * @param error    what went wrong, or ""
+ * @param ctx      the task
  */
-static void on_started(int status, const char *body, size_t len, void *ctx) {
+static void on_started(int outcome, const char *error, void *ctx) {
     at_worker_task *t = ctx;
-    if (status != 204 && status != 304) {
-        at_launch_fail_docker(t, status, body, len);
+    if (outcome != AT_RUNTIME_OK) {
+        at_launch_fail(t, error);
         return;
     }
 
@@ -72,40 +57,40 @@ static void on_started(int status, const char *body, size_t len, void *ctx) {
 }
 
 /**
- * Called when Docker has created a container, or could not. Starts it, or
- * pulls the image if that was missing.
- * @param status  the HTTP status, or 0 if Docker could not be reached
- * @param body    Docker's response
- * @param len     its length
- * @param ctx     the task
+ * Called when the container system has created a container, or could not.
+ * Starts it, or pulls the image if that was missing.
+ * @param outcome  an at_runtime_outcome
+ * @param error    what went wrong, or ""
+ * @param ctx      the task
  */
-static void on_created(int status, const char *body, size_t len, void *ctx) {
+static void on_created(int outcome, const char *error, void *ctx) {
     at_worker_task *t = ctx;
     if (at_launch_stop_wanted(t)) {
         return;
     }
 
-    if (status == 201 || status == 409) {
-        at_tasks_request(t, "POST", "/start", AT_DOCKER_MS, on_started); /* 409: it exists */
+    if (outcome == AT_RUNTIME_OK) {
+        at_runtime_get()->start(at_tasks_container(t), on_started, t);
         return;
     }
-    if (status == 404 && !t->pulled) {
+    if (outcome == AT_RUNTIME_NO_IMAGE && !t->pulled) {
         at_pull_ask_login(t);
         return;
     }
-    at_launch_fail_docker(t, status, body, len);
+    at_launch_fail(t, outcome == AT_RUNTIME_NO_IMAGE ? "the image is missing" : error);
 }
 
 /**
- * Checks whether a file or directory exists, where Docker would not. Docker
- * Engine refuses a bind mount whose source is not there; Docker Desktop, on
- * any operating system, creates a directory instead. Otherwise only Docker is
- * asked, as a worker in a container cannot see the paths of its machine.
+ * Checks whether a file or directory exists, where the container system would
+ * not. Docker Engine refuses a bind mount whose source is not there; Docker
+ * Desktop, on any operating system, creates a directory instead. Otherwise
+ * only the system is asked, as a worker in a container cannot see the paths
+ * of its machine.
  * @param path  its path
- * @return      nonzero if it does, or if Docker will check it
+ * @return      nonzero if it does, or if the container system will check it
  */
 static int path_exists(const char *path) {
-    if (!at_worker_settings_get()->desktop) {
+    if (!at_worker_settings_get()->makes_paths) {
         return 1;
     }
 
@@ -116,22 +101,23 @@ static int path_exists(const char *path) {
 }
 
 /**
- * Checks whether this node has the volumes that a task needs.
- * @param s      the task
- * @param error  set to what is wrong, if anything
- * @param size   its size
- * @return       nonzero if it has
+ * Finds the paths on this machine of the volumes that a task needs.
+ * @param s        the task
+ * @param sources  set to the path of each of its mounts
+ * @param error    set to what is wrong, if anything
+ * @param size     its size
+ * @return         nonzero if this node has them all
  */
-static int check_volumes(const at_task *s, char *error, size_t size) {
+static int find_volumes(const at_task *s, const char **sources, char *error, size_t size) {
     for (uint32_t i = 0; i < s->nmounts; i++) {
-        const char *path = at_worker_volume(s->mounts[i].volume);
-        if (!path) {
+        sources[i] = at_worker_volume(s->mounts[i].volume);
+        if (!sources[i]) {
             snprintf(error, size, "this node has no volume %s", s->mounts[i].volume);
             return 0;
         }
 
-        if (!path_exists(path)) {
-            snprintf(error, size, "volume %s: %s does not exist", s->mounts[i].volume, path);
+        if (!path_exists(sources[i])) {
+            snprintf(error, size, "volume %s: %s does not exist", s->mounts[i].volume, sources[i]);
             return 0;
         }
     }
@@ -139,173 +125,24 @@ static int check_volumes(const at_task *s, char *error, size_t size) {
 }
 
 /**
- * Describes the volumes a container is to have, and when Docker may kill it.
- * As mounts rather than "Binds": with those Docker would create a directory
- * that does not exist.
- * @param doc   the JSON document
- * @param root  the description of the container
- * @param host  its "HostConfig"
- * @param s     the task
- */
-static void add_mounts(yyjson_mut_doc *doc, yyjson_mut_val *root, yyjson_mut_val *host, const at_task *s) {
-    yyjson_mut_val *mounts = yyjson_mut_obj_add_arr(doc, host, "Mounts");
-    for (uint32_t i = 0; i < s->nmounts; i++) {
-        yyjson_mut_val *m = yyjson_mut_arr_add_obj(doc, mounts);
-        yyjson_mut_obj_add_str(doc, m, "Type", "bind");
-        yyjson_mut_obj_add_str(doc, m, "Source", at_worker_volume(s->mounts[i].volume));
-        yyjson_mut_obj_add_str(doc, m, "Target", s->mounts[i].path);
-        yyjson_mut_obj_add_bool(doc, m, "ReadOnly", s->mounts[i].read_only);
-    }
-
-    /* Docker remembers this, so it also counts after the worker restarts. */
-    uint32_t ms = s->stop_ms ? s->stop_ms : AT_DEFAULT_STOP_MS;
-    yyjson_mut_obj_add_uint(doc, root, "StopTimeout", (ms + 999) / 1000);
-}
-
-/**
- * Describes a task's health check, if it has one. Docker carries it out, and
- * tells the outcome in its list of containers.
- * @param doc     the JSON document
- * @param root    the description of the container
- * @param labels  its "Labels"
- * @param s       the task
- */
-static void add_check(yyjson_mut_doc *doc, yyjson_mut_val *root, yyjson_mut_val *labels, const at_task *s) {
-    if (!s->ncheck) {
-        return;
-    }
-    yyjson_mut_val *check = yyjson_mut_obj_add_obj(doc, root, "Healthcheck");
-    yyjson_mut_val *test  = yyjson_mut_obj_add_arr(doc, check, "Test");
-    yyjson_mut_arr_add_str(doc, test, "CMD");
-    for (uint32_t i = 0; i < s->ncheck; i++) {
-        yyjson_mut_arr_add_str(doc, test, s->check[i]);
-    }
-
-    /* In nanoseconds. At first it checks every second, so that a copy that
-     * starts fast counts as healthy fast; before version 25 Docker ignores
-     * that. */
-    uint64_t second = 1000000000u;
-    yyjson_mut_obj_add_uint(doc, check, "Interval", s->check_ms * (second / 1000));
-    yyjson_mut_obj_add_uint(doc, check, "Timeout", s->check_ms * (second / 1000));
-    yyjson_mut_obj_add_uint(doc, check, "StartPeriod", s->grace_ms * (second / 1000));
-    yyjson_mut_obj_add_uint(doc, check, "StartInterval", second);
-    yyjson_mut_obj_add_uint(doc, check, "Retries", 3);
-
-    /* An image can have a check of its own, which is not ours to act on. */
-    yyjson_mut_obj_add_str(doc, labels, "atlas.check", "1");
-}
-
-/**
- * Describes where a container looks up names.
- * @param doc   the JSON document
- * @param host  its "HostConfig"
- */
-static void add_dns(yyjson_mut_doc *doc, yyjson_mut_val *host) {
-    at_worker_settings *s = at_worker_settings_get();
-    if (!s->ndns) {
-        return;
-    }
-    yyjson_mut_obj_add_val(doc, host, "Dns", yyjson_mut_arr_with_str(doc, s->dns, s->ndns));
-
-    /* If one is away, many programs wait for five seconds before they ask the
-     * next one, each time (resolv.conf(5)). */
-    yyjson_mut_arr_add_str(doc, yyjson_mut_obj_add_arr(doc, host, "DnsOptions"), "timeout:1");
-}
-
-/**
- * Describes the ports of a container: each is exposed, and bound to a port of
- * this machine. A port of the container may be bound to several.
- * @param doc   the JSON document
- * @param root  the description of the container
- * @param host  its "HostConfig"
- * @param s     the task
- */
-static void add_ports(yyjson_mut_doc *doc, yyjson_mut_val *root, yyjson_mut_val *host, const at_task *s) {
-    yyjson_mut_val *exposed  = yyjson_mut_obj_add_obj(doc, root, "ExposedPorts");
-    yyjson_mut_val *bindings = yyjson_mut_obj_add_obj(doc, host, "PortBindings");
-    for (uint32_t i = 0; i < s->nports; i++) {
-        char port[16], host_port[8];
-        snprintf(port, sizeof port, "%u/%s", s->ports[i].container, s->ports[i].protocol == AT_UDP ? "udp" : "tcp");
-        snprintf(host_port, sizeof host_port, "%u", s->ports[i].host);
-
-        /* The first binding of a port also exposes it. */
-        yyjson_mut_val *list = yyjson_mut_obj_get(bindings, port);
-        if (!list) {
-            list = yyjson_mut_arr(doc);
-            yyjson_mut_obj_add(bindings, yyjson_mut_strcpy(doc, port), list);
-            yyjson_mut_obj_add(exposed, yyjson_mut_strcpy(doc, port), yyjson_mut_obj(doc));
-        }
-
-        yyjson_mut_val *binding = yyjson_mut_arr_add_obj(doc, list);
-        yyjson_mut_obj_add_strcpy(doc, binding, "HostPort", host_port);
-        if (s->ports[i].local) {
-            yyjson_mut_obj_add_str(doc, binding, "HostIp", "127.0.0.1");
-        }
-    }
-}
-
-/**
- * Describes a task's container the way Docker wants it.
- * @param t  the task
- * @return   the JSON, to be freed, or NULL if the task contains text that is
- *           not UTF-8
- */
-static char *container_json(const at_worker_task *t) {
-    const at_task  *s    = &t->spec;
-    yyjson_mut_doc *doc  = yyjson_mut_doc_new(NULL);
-    yyjson_mut_val *root = yyjson_mut_obj(doc);
-    yyjson_mut_doc_set_root(doc, root);
-
-    yyjson_mut_obj_add_str(doc, root, "Image", s->image);
-    if (s->nargs) {
-        yyjson_mut_obj_add_val(doc, root, "Cmd", yyjson_mut_arr_with_str(doc, s->args, s->nargs));
-    }
-    if (s->nenv) {
-        yyjson_mut_obj_add_val(doc, root, "Env", yyjson_mut_arr_with_str(doc, s->env, s->nenv));
-    }
-
-    yyjson_mut_val *labels = yyjson_mut_obj_add_obj(doc, root, "Labels");
-    yyjson_mut_obj_add_str(doc, labels, "atlas.cluster", at_worker_cluster());
-    yyjson_mut_obj_add_str(doc, labels, "atlas.node", at_worker_settings_get()->node);
-    yyjson_mut_obj_add_str(doc, labels, "atlas.owner", t->owner);
-    yyjson_mut_obj_add_str(doc, labels, "atlas.task", t->id);
-    yyjson_mut_obj_add_str(doc, labels, "atlas.record", t->record);
-
-    yyjson_mut_val *host = yyjson_mut_obj_add_obj(doc, root, "HostConfig");
-    yyjson_mut_obj_add_uint(doc, host, "NanoCpus", (uint64_t)s->resources.cpu_milli * 1000000u);
-    yyjson_mut_obj_add_uint(doc, host, "Memory", s->resources.memory);
-    add_ports(doc, root, host, s);
-    add_mounts(doc, root, host, s);
-    add_dns(doc, host);
-    add_check(doc, root, labels, s);
-
-    char *json = yyjson_mut_write(doc, 0, NULL);
-    yyjson_mut_doc_free(doc);
-    return json;
-}
-
-/**
  * Creates a task's container, the first step in starting it.
  * @param t  the task
  */
 void at_launch_create(at_worker_task *t) {
-    char error[512];
+    const at_worker_settings *w       = at_worker_settings_get();
+    const char              **sources = at_xcalloc(t->spec.nmounts + 1, sizeof *sources);
+    char                      error[512];
     t->busy = 1;
-    if (!check_volumes(&t->spec, error, sizeof error)) {
+    if (!find_volumes(&t->spec, sources, error, sizeof error)) {
+        free(sources);
         at_launch_fail(t, error);
         return;
     }
 
-    char *json = container_json(t);
-    if (!json) {
-        at_launch_fail(t, "the task contains text that is not UTF-8");
-        return;
-    }
-
-    char path[AT_TASK_NAME_MAX + 64];
-    snprintf(path, sizeof path, "/containers/create?name=%s", t->name);
-    at_docker_request(at_worker_docker(), "POST", path, json, AT_DOCKER_MS, 0, on_created, t);
-    free(json);
+    /* The labels let a later run of the worker find it, and take it over. */
+    at_runtime_spec s = { t->name, at_worker_cluster(), w->node, t->owner, t->id, t->record, &t->spec, sources, w->dns, w->ndns };
+    at_runtime_get()->create(&s, on_created, t);
+    free(sources);
 }
 
 /**

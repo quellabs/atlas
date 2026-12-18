@@ -26,44 +26,25 @@ static void send_log(uint64_t id, int ok, const char *data, size_t len) {
 }
 
 /**
- * Called with the output of a container. Docker sends it in pieces, each after
- * eight bytes: which of the two streams it is from, three zeroes, its length.
- * @param status  the HTTP status, or 0 if Docker could not be reached
- * @param body    Docker's response
- * @param len     its length
- * @param ctx     the request's ID
+ * Called with the output of a container, or why there is none.
+ * @param data   the output
+ * @param len    its length
+ * @param error  what went wrong, or NULL
+ * @param ctx    the ID of the master's request
  */
-static void on_logs(int status, const char *body, size_t len, void *ctx) {
+static void on_logs(const char *data, size_t len, const char *error, void *ctx) {
     uint64_t id = (uint64_t)(uintptr_t)ctx;
-    if (status != 200) {
-        char error[512];
-        at_docker_error(status, body, len, error, sizeof error);
+    if (error) {
         send_log(id, 0, error, strlen(error));
         return;
     }
-
-    char  *out = at_xcalloc(1, len + 1);
-    size_t n   = 0;
-    while (len >= 8) {
-        const uint8_t *head = (const uint8_t *)body;
-        size_t         size = (size_t)head[4] << 24 | (size_t)head[5] << 16 | (size_t)head[6] << 8 | head[7];
-        body += 8;
-        len -= 8;
-
-        /* A piece that is cut off is kept as far as it goes. */
-        size = size < len ? size : len;
-        memcpy(out + n, body, size);
-        n += size;
-        body += size;
-        len -= size;
-    }
-    send_log(id, 1, out, n);
-    free(out);
+    send_log(id, 1, data, len);
 }
 
 /**
- * Asks Docker for the output of a task, or tells the master that there is none.
- * @param id  the request's ID
+ * Asks the container system for the output of a task, or tells the master
+ * that there is none.
+ * @param id  the ID of the master's request
  * @param m   the request
  */
 static void ask_logs(uint64_t id, const at_log_request *m) {
@@ -73,10 +54,7 @@ static void ask_logs(uint64_t id, const at_log_request *m) {
         send_log(id, 0, gone, sizeof gone - 1);
         return;
     }
-
-    char path[AT_TASK_NAME_MAX + 96];
-    snprintf(path, sizeof path, "/containers/%s/logs?stdout=1&stderr=1&tail=%u", at_tasks_container(t), (unsigned)m->lines);
-    at_docker_request(at_worker_docker(), "GET", path, NULL, AT_DOCKER_MS, 0, on_logs, (void *)(uintptr_t)id);
+    at_runtime_get()->logs(at_tasks_container(t), m->lines, on_logs, (void *)(uintptr_t)id);
 }
 
 /**

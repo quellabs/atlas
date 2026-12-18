@@ -1,10 +1,11 @@
-/* atlas worker: runs this node's tasks as Docker containers.
+/* atlas worker: runs this node's tasks as containers, with the container
+ * system that its "runtime" setting names: for now Docker.
  *
  * This file only starts the worker and stops it. worker.c holds what the
- * modules share; startup.c asks Docker about this machine and takes over the
- * containers that a previous run left behind; masters.c is the session with
- * the masters; tasks/ starts, watches and stops the containers; docker/ talks
- * to Docker. */
+ * modules share; startup.c asks the container system about this machine and
+ * takes over the containers that a previous run left behind; masters.c is the
+ * session with the masters; tasks/ starts, watches and stops the containers,
+ * through runtime.h; docker/ is Docker, as one such system. */
 #include "cli/config.h"
 #include "cli/files.h"
 #include "cli/programs.h"
@@ -158,6 +159,21 @@ static void read_settings(void) {
 }
 
 /**
+ * Finds the container system that the settings name, or Docker.
+ * @return  it
+ */
+static const at_runtime *read_runtime(void) {
+    const char       *name = at_config_text("runtime");
+    const at_runtime *r    = at_runtime_find(name ? name : "docker");
+    if (!r) {
+        char why[256];
+        snprintf(why, sizeof why, "is not a container system that Atlas knows: %s", at_runtime_names());
+        at_config_invalid("runtime", why);
+    }
+    return r;
+}
+
+/**
  * Offers the certificate for lookups as the volume atlas.lookup, if the
  * worker's folder has one (docs/lookup.md).
  * @param tls_dir  the worker's certificates, or NULL
@@ -182,7 +198,7 @@ static void offer_lookup(const char *tls_dir) {
  */
 int at_worker_main(void) {
     /* The node is named after the machine, unless its settings say otherwise. */
-    const char *docker_path = at_config_text("docker"), *tls_dir = at_config_path("tls");
+    const char *tls_dir   = at_config_path("tls");
     char        host[256] = "";
     size_t      host_len  = sizeof host;
     uv_os_gethostname(host, &host_len);
@@ -190,7 +206,7 @@ int at_worker_main(void) {
     read_settings();
     offer_lookup(tls_dir);
 
-    at_worker_open(tls_dir, docker_path);
+    at_worker_open(tls_dir, read_runtime());
     uv_loop_t  *loop = at_worker_loop();
     uv_signal_t sigint, sigterm;
     uv_signal_init(loop, &sigint);
@@ -198,7 +214,7 @@ int at_worker_main(void) {
     uv_signal_start(&sigint, on_signal, SIGINT);
     uv_signal_start(&sigterm, on_signal, SIGTERM);
 
-    /* It begins by asking Docker about this machine. */
+    /* It begins by asking the container system about this machine. */
     at_poll_init();
     at_startup_begin();
     at_net_run(at_worker_net());
@@ -207,7 +223,7 @@ int at_worker_main(void) {
     if (at_worker_client()) {
         at_client_stop(at_worker_client());
     }
-    at_docker_close(at_worker_docker());
+    at_runtime_close();
     at_poll_close();
     at_startup_close();
     uv_close((uv_handle_t *)&sigint, NULL);

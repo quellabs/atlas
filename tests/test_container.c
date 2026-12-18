@@ -12,7 +12,7 @@ static void test_states(void) {
     CHECK(at_container_state("restarting") == AT_CONTAINER_RUNNING);
     CHECK(at_container_state("exited") == AT_CONTAINER_STOPPED);
     CHECK(at_container_state("dead") == AT_CONTAINER_STOPPED);
-    CHECK(at_container_state("created") == AT_CONTAINER_STOPPED);
+    CHECK(at_container_state("created") == AT_CONTAINER_CREATED);
 
     /* docker rm -f kills the container first: that is no end of its task. */
     CHECK(at_container_state("removing") == AT_CONTAINER_REMOVING);
