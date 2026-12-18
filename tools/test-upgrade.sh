@@ -91,7 +91,8 @@ start() { # m1, m2, m3, w1, w2, services or standby: each is a server of its own
     services | standby) part=supervisor settings="\"master\": \"$api\", \"standby\": true" ;;
     esac
     case $1 in
-    m? | w?) settings="$settings, \"masters\": [\"127.0.0.1:17801\", \"127.0.0.1:17802\", \"127.0.0.1:17803\"]" ;;
+    m[23]) settings="$settings, \"master\": \"127.0.0.1:17801\"" ;; # the first master
+    w?) settings="$settings, \"masters\": [\"127.0.0.1:17801\", \"127.0.0.1:17802\", \"127.0.0.1:17803\"]" ;;
     esac
     printf '{ "tls": ".", %s }\n' "$settings" >$1/config.json # in place of what --create-config wrote
     (cd $1 && exec ./atlas$exe $part . 2>>log) &

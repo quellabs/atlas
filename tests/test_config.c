@@ -29,6 +29,7 @@ static void test_valid(void) {
     CHECK(parse("worker", "{\"address\": \"a\", \"dns\": [\"b\"]}") && text_is("address", "a") && at_config_count("dns") == 1);
     CHECK(parse("master", "{}") && text_is("listen", NULL) && !at_config_switch("new_cluster"));
     CHECK(parse("master", "{\"compact\": \"4m\", \"new_cluster\": true}") && text_is("compact", "4m") && at_config_switch("new_cluster"));
+    CHECK(parse("master", "{\"master\": \"10.0.0.1:7400\"}") && text_is("master", "10.0.0.1:7400")); /* the first master */
 
     /* Certificates, the journal and the services are next to the file. */
     CHECK(parse("master", "{\"tls\": \".\", \"journal\": \"j\"}") && strcmp(at_config_path("tls"), "/etc/.") == 0 && strcmp(at_config_path("journal"), "/etc/j") == 0);
@@ -58,6 +59,8 @@ static void test_invalid(void) {
     CHECK(!parse("supervisor", "{\"standby\": 1}"));
     CHECK(!parse("supervisor", "{\"web\": false}")); /* there is no such setting */
     CHECK(!parse("master", "{\"compact\": true}"));
+    CHECK(!parse("master", "{\"masters\": [\"10.0.0.1:7400\"]}")); /* one master, not a list: the journal has them */
+    CHECK(!parse("master", "{\"master\": [\"10.0.0.1:7400\"]}"));
 }
 
 int main(void) {

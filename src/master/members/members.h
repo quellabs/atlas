@@ -11,6 +11,7 @@ int         at_members_add_address(const char *address);
 void        at_members_load(void);
 void        at_members_free(void);
 void        at_members_tell(void);
+void        at_members_keep_master(void);
 void        at_members_message(at_peer *p, const at_frame *f);
 void        at_members_list(const at_link *l, const at_frame *f);
 int         at_members_remove(at_link *l, const at_frame *f, at_arena *arena);

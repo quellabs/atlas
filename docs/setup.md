@@ -138,7 +138,8 @@ shows which. After the start, `m1` is a master like the others.
 ## Masters
 
 A master keeps in its `cluster.json`, like the other parts, which instance of the cluster it belongs
-to, and the masters it last heard of.
+to, and one master to ask should it lose its journal. It keeps no list of masters there: that is in
+its journal.
 
 | The master has | It |
 |---|---|
@@ -150,12 +151,19 @@ to, and the masters it last heard of.
 So `new_cluster` counts only the first time. A master that loses its journal later never starts a second
 cluster: it knows that it belongs to one.
 
-Asking means: the master connects to the masters in its folder and in its `cluster.json`, is sent on
-to the leader, and sends `JOIN` with the instance in its `cluster.json`, if any, where the other
+Asking means: the master connects to one master, and is sent on to the leader. The first time, that
+is the master in its settings, `"master"`: the first master of the cluster, as `--create-config`
+writes it. From then on it keeps one master in its `cluster.json`, and keeps it current: the master
+that leads, which is there; and, while it leads itself, one that it hears from. A master that has
+lost its journal asks that one first, and then the one in its settings.
+
+To the leader it sends `JOIN`, with the instance in its `cluster.json`, if any, where the other
 masters reach it, and its API address. Where the others reach it is its `address`, or else the
 address that it connects from, with the port that it listens on. Its API address is always the one it
 advertises: the leader refuses one that is not valid. It asks again every two seconds, until the leader
-has taken it in. The leader decides:
+has taken it in. From then on it knows all masters from its journal.
+
+The leader decides:
 
 | The master that asks | The leader |
 |---|---|
@@ -296,8 +304,8 @@ the certificate of one that may come back: blocks last through a recovery.
 ## After a recovery
 
 Start the new master at an address that the parts know, if you can: then no address has to change. At a
-new address, run `atlas cluster prod --master NEW`, and put the new address in the `masters` of each part's folder, or
-in the `master` of the supervisor. The
+new address, run `atlas cluster prod --master NEW`, and put the new address in the `masters` of each worker's folder, and
+in the `master` of each master's and of the supervisor's. The
 instance is checked as always: a new address lets no master skip that. The parts and the `atlas`
 command accept the new instance by themselves, as the CA signed that it follows theirs; see
 [recovery](recovery.md). Only a part that belongs to an instance off that chain refuses it, and has to

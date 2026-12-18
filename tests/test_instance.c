@@ -176,17 +176,25 @@ static void test_file(void) {
     CHECK(!at_instance_set_masters(&have, old, 2)); /* the same again */
     CHECK(at_instance_set_masters(&have, now, 1) && have.nmasters == 1);
     CHECK(at_instance_save(&have, "inst.json") && at_instance_load(&read, "inst.json", why, sizeof why));
-    CHECK(read.nmasters == 1 && !strcmp(read.masters[0], "10.0.0.3:7400") && read.instance == C);
+    CHECK(read.nmasters == 1 && !strcmp(read.masters[0], "10.0.0.3:7400") && read.instance == C && !read.master[0]);
+    at_instance_free(&read);
+
+    /* A master keeps one master to ask, not a list. */
+    at_instance_set_masters(&have, NULL, 0);
+    snprintf(have.master, sizeof have.master, "%s", "10.0.0.2:7400");
+    CHECK(at_instance_save(&have, "inst.json") && at_instance_load(&read, "inst.json", why, sizeof why));
+    CHECK(!strcmp(read.master, "10.0.0.2:7400") && !read.nmasters && read.instance == C);
     at_instance_free(&read);
 
     /* Leaving forgets the masters too, with the rest. */
     CHECK(at_instance_leave("inst.json", why, sizeof why) && at_instance_load(&read, "inst.json", why, sizeof why));
-    CHECK(!read.instance && !read.nmasters && !read.nchain);
+    CHECK(!read.instance && !read.nmasters && !read.nchain && !read.master[0]);
 
     /* What Atlas did not write is refused. */
     static const char *const bad[] = { "[]", "{\"instance\": 5}", "{\"instance\": \"00000000000000c3\", \"generation\": 2}",
                                        "{\"generation\": 1, \"chain\": []}", "{\"instance\": \"00000000000000c3\", \"generation\": 1, \"chain\": [\"00\"]}",
-                                       "{\"masters\": \"10.0.0.1:7400\"}", "{\"masters\": [1]}" };
+                                       "{\"masters\": \"10.0.0.1:7400\"}", "{\"masters\": [1]}",
+                                       "{\"master\": [\"10.0.0.1:7400\"]}", "{\"master\": \"\"}" };
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
         CHECK(at_replace_file("inst.json", bad[i], strlen(bad[i]), 0600));
         CHECK(!at_instance_load(&read, "inst.json", why, sizeof why) && strstr(why, "inst.json") && !read.instance);

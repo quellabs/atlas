@@ -165,7 +165,9 @@ check "and that it starts the cluster" grep -q '"new_cluster": true' m1/config.j
 for m in 2 3; do admin master --create-config m$m >/dev/null; done
 check "only one starts it" [ -z "$(grep new_cluster m2/config.json)" ]
 check "the others need no address: it is where they connect from" [ -z "$(grep address m2/config.json)" ]
-check "they know where to ask to join" grep -q "$masters" m2/config.json
+check "they know where to ask to join: the first master" grep -q "\"master\": \"$masters\"" m2/config.json
+check "and only that one" [ -z "$(grep '"masters"' m2/config.json)" ]
+check "the first one asks no master" [ -z "$(grep '"master"' m1/config.json)" ]
 admin worker --create-config e2e-1 >/dev/null
 admin worker --create-config e2e-2 >/dev/null
 check "the others know where the masters are" grep -q "$masters" e2e-1/config.json
@@ -713,7 +715,7 @@ m1=$master m2= m3=
 start_m1() { start_master; m1=$master; }
 start_m() { # number: 2 or 3
     settings m$1 "\"name\": \"m$1\", \"tls\": \".\", \"listen\": \"127.0.0.1:$((port + $1 - 1))\", \"api\": \"$(eval echo \$api$1)\",
-        \"masters\": [\"$first\"], \"journal\": \"../m$1.journal\", \"lost_after\": $patience, \"compact\": \"4k\""
+        \"master\": \"$first\", \"journal\": \"../m$1.journal\", \"lost_after\": $patience, \"compact\": \"4k\""
     "$bin/atlas" master "$host/m$1" 2>>"$dir/m$1.log" &
     eval "m$1=$!"
 }
@@ -732,7 +734,7 @@ timeout 3 "$bin/atlas" master "$host/blank" 2>"$dir/blank.log"
 check "a master says where managers reach it" grep -q 'managers could not reach this master ("api" 0.0.0.0:17719, "api_advertise" not given): it listens on every address' "$dir/blank.log"
 # One whose bootstrap address does not answer has not joined: it knows neither
 # the masters nor which one leads.
-settings joining "\"name\": \"m3\", \"tls\": \"../m3\", \"listen\": \"$third\", \"api\": \"127.0.0.1:17719\", \"masters\": [\"127.0.0.1:17798\"], \"journal\": \"../joining.journal\""
+settings joining "\"name\": \"m3\", \"tls\": \"../m3\", \"listen\": \"$third\", \"api\": \"127.0.0.1:17719\", \"master\": \"127.0.0.1:17798\", \"journal\": \"../joining.journal\""
 "$bin/atlas" master "$host/joining" 2>"$dir/joining.log" &
 joining=$!
 check "a master that has not joined does not list the masters" within 5 '^503 .*joining' api_call get 127.0.0.1:17719 apitest /api/v1/masters
@@ -781,6 +783,18 @@ masters_seen() { out=$(atlas masters); printf '%s\n%s\n' "$(date '+%T')" "$out" 
 failed=$failures
 check "so does one that led" within 15 "^m$old .* 127.0.0.1:1772$old +(up|leader) +yes" masters_seen
 [ $failures = $failed ] || sed 's/^/      /' "$dir/masters-led.out"
+
+# Each master keeps one master to ask, should it lose its journal: the one that
+# leads now; the leader, one of the others.
+addr_of() { case $1 in 1) echo $first ;; 2) echo $second ;; 3) echo $third ;; esac; }
+lead=$(leader)
+for i in 1 2 3; do
+    [ $i = "$lead" ] && continue
+    check "master $i keeps the leader as the master to ask" within 5 "\"master\": \"$(addr_of $lead)\"" cat "$dir/m$i/cluster.json"
+done
+check "the leader keeps another one" within 5 '"master": "127' cat "$dir/m$lead/cluster.json"
+check "not itself" [ -z "$(grep "\"master\": \"$(addr_of $lead)\"" "$dir/m$lead/cluster.json")" ]
+check "and no master keeps a list" [ -z "$(grep -l '"masters"' "$dir"/m[123]/cluster.json)" ]
 check "a master that does not lead knows who does" within 1 "e2e-1 +up" enters_at $third nodes
 check "a certificate of a worker does not make a master" [ -z "$(atlas masters | grep e2e)" ]
 
@@ -1289,8 +1303,8 @@ kill_master 1; kill_master 2; kill_master 3
 kill -9 $worker1; wait $worker1 2>/dev/null # this one has to learn it from the containers
 rm -f "$dir"/*.journal "$dir"/*.journal.key
 check "a task ends with no master there" absent 25 T-late containers
-# m1 starts again with an empty journal, and asks the others to let it join: none answers.
-settings m1 "\"tls\": \".\", \"listen\": \"$first\", \"api\": \"$api1\", \"masters\": [\"$second\"], \"journal\": \"../atlas.journal\",
+# m1 starts again with an empty journal, and asks m2 to let it join: it does not answer.
+settings m1 "\"tls\": \".\", \"listen\": \"$first\", \"api\": \"$api1\", \"master\": \"$second\", \"journal\": \"../atlas.journal\",
     \"lost_after\": $patience, \"compact\": \"4k\""
 "$bin/atlas" master "$host/m1" 2>>"$dir/master.log" &
 m1=$!

@@ -16,7 +16,7 @@
 #include <stdio.h>
 #include <string.h>
 
-static const char *masters[2 * AT_MAX_MASTERS]; /* where to ask to join, without a journal */
+static const char *masters[AT_MAX_MASTERS]; /* where to ask to join, without a journal: see at_members_load */
 static size_t      nmasters;
 static const char *instance_file; /* in our folder, if we have one: see docs/setup.md */
 static at_instance kept;          /* what is in it */
@@ -47,12 +47,62 @@ void at_members_load(void) {
     }
     options->instance = kept.instance;
 
-    /* Ask the masters that we were given, and those that we last heard of. */
-    for (uint32_t i = 0; i < kept.nmasters && nmasters < sizeof masters / sizeof *masters; i++) {
-        masters[nmasters++] = kept.masters[i];
+    /* One master to ask: the one we kept current, or else the one in our
+     * settings, which we keep from now on. The list is the journal's. */
+    if (kept.master[0] && (!nmasters || strcmp(kept.master, masters[0]) != 0)) {
+        masters[1] = masters[0];
+        masters[0] = kept.master;
+        nmasters   = nmasters ? 2 : 1;
+    }
+    if (!kept.master[0] && nmasters) {
+        snprintf(kept.master, sizeof kept.master, "%s", masters[0]);
     }
     options->masters  = masters;
     options->nmasters = nmasters;
+}
+
+/**
+ * Chooses the one master to ask to join again: the one that leads, which is
+ * there; or, if we lead, the one we kept while we hear from it, or else
+ * another one that we hear from. Only a leader hears from every master.
+ * @return  its address, or NULL to keep the one we have
+ */
+static const char *choose_master(void) {
+    const at_replica      *r      = at_master_replica();
+    const char            *leader = at_replica_leader_address(r);
+    const at_raft_members *list   = at_replica_members(r);
+    const char            *other  = NULL;
+    if (leader || !at_replica_leading(r)) {
+        return leader;
+    }
+
+    for (size_t i = 0; i < list->n; i++) {
+        const at_raft_member *m = &list->members[i];
+        if (strcmp(m->id, at_master_options()->id) == 0 || !at_replica_heard(r, m->id)) {
+            continue;
+        }
+        if (strcmp(m->addr, kept.master) == 0) {
+            return m->addr;
+        }
+        other = other ? other : m->addr;
+    }
+    return other;
+}
+
+/**
+ * Keeps the one master to ask to join again, should we lose our journal,
+ * current in our folder's cluster.json, once we belong to a cluster.
+ */
+void at_members_keep_master(void) {
+    const char *addr = choose_master();
+    if (!instance_file || !kept.instance || !addr || strcmp(addr, kept.master) == 0) {
+        return;
+    }
+
+    snprintf(kept.master, sizeof kept.master, "%s", addr);
+    if (!at_instance_save(&kept, instance_file)) {
+        at_log("cannot write %s", instance_file);
+    }
 }
 
 /**
@@ -74,9 +124,9 @@ void at_members_tell(void) {
     }
     at_server_set_masters(at_master_server(), all, (uint32_t)list->n);
 
-    /* We keep them too, with the cluster, once the journal has one. */
-    int changed = list->cluster && (at_instance_set_masters(&kept, all, (uint32_t)list->n) || kept.instance != list->cluster);
-    if (!instance_file || !changed) {
+    /* We keep which cluster we belong to, once the journal has one, so that
+     * we never start another. Not the masters: the journal has those. */
+    if (!instance_file || !list->cluster || kept.instance == list->cluster) {
         return;
     }
     kept.instance = list->cluster;

@@ -128,7 +128,7 @@ atlas master m1
 ```
 
 The address is where the others and the workers can reach it. Every other master starts without
-`--new-cluster`, and asks the masters in its folder to let it join, as
+`--new-cluster`, and asks the first master, the one in its settings, to let it join, as
 [setup.md](setup.md#masters) describes:
 
 ```
