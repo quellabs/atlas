@@ -12,7 +12,7 @@
  */
 static void save_node(const at_node *n, at_save_cb save, void *ctx) {
     at_resources none = { 0, 0 }; /* what is used follows from the tasks */
-    at_node_info m    = { 0, n->id, n->status, n->os, n->arch, n->total, none, n->volumes, n->nvolumes, NULL, 0, n->address };
+    at_node_info m    = { 0, n->id, n->status, n->os, n->arch, n->total, none, n->volumes, n->nvolumes, NULL, 0, n->address, n->attributes, n->nattributes };
     at_buf       b    = { 0 };
     if (at_encode_node_info(&b, &m) != AT_OK) {
         at_die("cannot save node %s", n->id);
@@ -166,6 +166,7 @@ static int load_node(at_cluster *c, const uint8_t *data, size_t len) {
         n->total   = m.total;
         snprintf(n->address, sizeof n->address, "%s", m.address);
         at_cluster_set_volumes(n, m.volumes, m.nvolumes);
+        at_cluster_set_attributes(n, m.attributes, m.nattributes);
     }
 
     at_arena_free(&arena);

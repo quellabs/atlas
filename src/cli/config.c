@@ -40,6 +40,7 @@ static const struct {
     { "cpu",           "w",   TEXT   },
     { "memory",        "w",   TEXT   },
     { "volumes",       "w",   PAIRS  },
+    { "attributes",    "w",   PAIRS  },
     { "keep",          "w",   TEXT   },
     { "dns",           "w",   LIST   },
     { "standby",       "s",   SWITCH },

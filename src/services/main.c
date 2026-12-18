@@ -217,7 +217,7 @@ static void start_copy(const at_service *s, at_service_state *state) {
     }
     char why[256];
     state->waiting = 1;
-    at_plan_why_waiting(&view, s, why, sizeof why);
+    at_plan_why_waiting(&view, id, s, why, sizeof why);
     at_log("%s is %s", s->task.group, why);
 }
 
@@ -282,6 +282,12 @@ static void reconcile(void) {
         if (plan.sick && (!plan.start || states[i].waiting)) {
             at_plan_ended(&states[i], plan.sick, now_ms());
             stop(plan.sick, "it fails its health check");
+        }
+
+        /* Neither does an update wait for a place that there is not: a new
+         * copy takes that of an old one. */
+        if (plan.old && !plan.sick && states[i].waiting) {
+            stop(plan.old, "it is out of date");
         }
         if (plan.start) {
             start_copy(s, &states[i]);

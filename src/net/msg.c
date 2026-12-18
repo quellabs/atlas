@@ -312,6 +312,30 @@ int at_id_valid(const char *id) {
 }
 
 /**
+ * Checks an attribute of a node, as "name=value": both are IDs, and the name
+ * is not one that every node has already: node, os or arch.
+ * @param pair  the attribute
+ * @return      nonzero if it is valid
+ */
+int at_attribute_valid(const char *pair) {
+    static const char *const reserved[] = { "node", "os", "arch" };
+    char                     name[AT_ID_MAX + 1];
+    const char              *value = pair ? strchr(pair, '=') : NULL;
+    if (!value || (size_t)(value - pair) > AT_ID_MAX || !at_id_valid(value + 1)) {
+        return 0;
+    }
+
+    memcpy(name, pair, (size_t)(value - pair));
+    name[value - pair] = 0;
+    for (size_t i = 0; i < sizeof reserved / sizeof *reserved; i++) {
+        if (strcmp(name, reserved[i]) == 0) {
+            return 0;
+        }
+    }
+    return at_id_valid(name);
+}
+
+/**
  * Encodes or decodes an ID.
  * @param x  the codec
  * @param s  the string
@@ -319,6 +343,18 @@ int at_id_valid(const char *id) {
 static void x_id(codec *x, const char **s) {
     x_str(x, s, AT_ID_MAX);
     if (!x->err && !at_id_valid(*s)) {
+        fail(x, AT_ERR_INVALID);
+    }
+}
+
+/**
+ * Encodes or decodes an attribute of a node, as "name=value".
+ * @param x  the codec
+ * @param s  the attribute
+ */
+static void x_attribute(codec *x, const char **s) {
+    x_str(x, s, 2 * AT_ID_MAX + 1);
+    if (!x->err && !at_attribute_valid(*s)) {
         fail(x, AT_ERR_INVALID);
     }
 }
@@ -662,6 +698,7 @@ static void x_node_report(codec *x, at_node_report *m) {
     X_LIST(x, m, tasks, ntasks, AT_MAX_REPORTED_TASKS, x_task_status);
     X_LIST(x, m, volumes, nvolumes, AT_MAX_VOLUMES, x_id);
     x_node_address(x, &m->address);
+    X_LIST(x, m, attributes, nattributes, AT_MAX_ATTRIBUTES, x_attribute);
 }
 
 /**
@@ -782,6 +819,7 @@ static void x_node_info(codec *x, at_node_info *m) {
     X_LIST(x, m, volumes, nvolumes, AT_MAX_VOLUMES, x_id);
     X_LIST(x, m, ports, nports, AT_MAX_TAKEN, x_taken_port);
     x_node_address(x, &m->address);
+    X_LIST(x, m, attributes, nattributes, AT_MAX_ATTRIBUTES, x_attribute);
 }
 
 /**

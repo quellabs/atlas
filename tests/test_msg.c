@@ -98,14 +98,27 @@ static void test_round_trips(void) {
     ROUND_TRIP(task_status, &statuses[1], &status2);
     CHECK(status2.health == AT_HEALTH_BAD && status2.exit_code == -1 && status2.state == AT_TASK_EXITED);
 
-    const char    *volumes[] = { "config", "data" };
-    at_resources   total     = { 8000, 1ull << 34 };
-    at_node_report report    = { "linux", "amd64", total, statuses, 2, volumes, 2, "10.0.0.1" }, report2;
+    const char    *volumes[]    = { "config", "data" };
+    at_resources   total        = { 8000, 1ull << 34 };
+    const char    *attributes[] = { "rack=a", "disk=ssd" };
+    at_node_report report       = { "linux", "amd64", total, statuses, 2, volumes, 2, "10.0.0.1", attributes, 2 }, report2;
     ROUND_TRIP(node_report, &report, &report2);
     CHECK(report2.ntasks == 2 && !strcmp(report2.tasks[1].task.id, "job-9"));
     CHECK(report2.nvolumes == 2 && !strcmp(report2.volumes[1], "data"));
-    CHECK(!strcmp(report2.address, "10.0.0.1"));
-    report.ntasks = 0;
+    CHECK(!strcmp(report2.address, "10.0.0.1") && report2.nattributes == 2 && !strcmp(report2.attributes[1], "disk=ssd"));
+
+    /* An attribute is name=value, both IDs, and not one that every node has. */
+    const char *bad_attributes[] = { "rack", "=a", "rack=", "Rack=a", "rack=A", "node=x", "os=linux", "arch=arm64" };
+    for (size_t i = 0; i < sizeof bad_attributes / sizeof *bad_attributes; i++) {
+        at_buf out         = { 0 };
+        report.attributes  = &bad_attributes[i];
+        report.nattributes = 1;
+        CHECK(!at_attribute_valid(bad_attributes[i]) && at_encode_node_report(&out, &report) != AT_OK);
+        at_buf_free(&out);
+    }
+    CHECK(at_attribute_valid("rack=a") && at_attribute_valid("nodes=x.1"));
+    report.nattributes = 0;
+    report.ntasks      = 0;
     ROUND_TRIP(node_report, &report, &report2);
 
     at_task_start start = { "services", sample_task() }, start2;
@@ -149,8 +162,9 @@ static void test_round_trips(void) {
         { 53, AT_UDP },
         { 80, AT_TCP }
     };
-    at_node_info node = { 7, "node-1", AT_NODE_DOWN, "linux", "x86_64", total, used, volumes, 1, taken, 2, "fe80::1" }, node2;
+    at_node_info node = { 7, "node-1", AT_NODE_DOWN, "linux", "x86_64", total, used, volumes, 1, taken, 2, "fe80::1", attributes, 1 }, node2;
     ROUND_TRIP(node_info, &node, &node2);
+    CHECK(node2.nattributes == 1 && !strcmp(node2.attributes[0], "rack=a"));
     CHECK(node2.status == AT_NODE_DOWN && node2.used.cpu_milli == 500);
     CHECK(node2.nports == 2 && node2.ports[0].protocol == AT_UDP && node2.ports[1].port == 80);
     CHECK(!strcmp(node2.address, "fe80::1"));

@@ -40,7 +40,7 @@ static const char overview[] =
     "\n"
     "THE CLUSTER:\n"
     "   pool            Show the cluster as one computer: CPUs, memory, tasks.\n"
-    "   nodes          List the nodes, or trust one after a recovery.\n"
+    "   nodes           List the nodes, or trust one after a recovery.\n"
     "   masters         List the masters.\n"
     "   managers        List the managers, and what they use.\n"
     "   remove          Take a node, a master or a manager out of the cluster.\n"

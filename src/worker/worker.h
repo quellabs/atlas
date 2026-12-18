@@ -22,6 +22,8 @@ typedef struct {
     at_resources total;   /* 0 = ask Docker */
     const char  *volumes[AT_MAX_VOLUMES], *volume_paths[AT_MAX_VOLUMES];
     uint32_t     nvolumes;
+    const char  *attributes[AT_MAX_ATTRIBUTES]; /* "name=value" */
+    uint32_t     nattributes;
     const char  *address;         /* where others reach this machine; NULL = find out */
     const char  *dns[AT_DNS_MAX]; /* what containers ask for names; none = as Docker has it */
     size_t       ndns;

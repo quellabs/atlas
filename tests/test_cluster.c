@@ -32,12 +32,13 @@ static void on_task(const at_cluster_task *t, void *ctx) {
     task_events++;
 }
 
-static const char *volumes[] = { "config", "data" }; /* of nodes that come up now */
-static uint32_t    nvolumes;
+static const char *volumes[]    = { "config", "data" }; /* of nodes that come up now */
+static const char *attributes[] = { "rack=a" };
+static uint32_t    nvolumes, nattributes;
 
 static void up(const char *id, at_task_status *tasks, uint32_t n) {
     at_resources   total = { 4000, 8 * GB };
-    at_node_report r     = { "linux", "amd64", total, tasks, n, volumes, nvolumes, "10.0.0.7" };
+    at_node_report r     = { "linux", "amd64", total, tasks, n, volumes, nvolumes, "10.0.0.7", attributes, nattributes };
     at_cluster_node_up(c, id, &r);
     verify(c);
 }
@@ -510,7 +511,7 @@ static void test_adopting(void) {
     at_cluster_adopt(c, "n6", &start);
     at_node_report report = {
         "linux", "amd64", { 1000, GB },
-          NULL, 0, NULL, 0, ""
+          NULL, 0, NULL, 0, "", NULL, 0
     };
     at_cluster_node_unverified(c, "n6", &report);
     n = at_cluster_node(c, "n6");
@@ -791,9 +792,11 @@ static void reload(snapshot *before, snapshot *after) {
 static void test_snapshot(void) {
     static snapshot before, after;
     setup();
-    nvolumes = 2;
+    nvolumes    = 2;
+    nattributes = 1;
     up("n1", NULL, 0);
     nvolumes        = 0;
+    nattributes     = 0;
     at_placement p  = place("n1", "ports", 100, GB);
     at_port      ps = { 80, 8080, AT_TCP, 0 };
     const char  *a  = "-x";
@@ -825,6 +828,7 @@ static void test_snapshot(void) {
     const at_stored_document *d = at_cluster_document(c, "web");
     CHECK(c->ndocuments == 2 && d && d->len == 2 && !memcmp(d->data, "{}", 2) && !at_cluster_document(c, "none"));
     CHECK(at_cluster_node(c, "n1")->nvolumes == 2 && !strcmp(at_cluster_node(c, "n1")->volumes[1], "data"));
+    CHECK(at_cluster_node(c, "n1")->nattributes == 1 && !strcmp(at_cluster_node(c, "n1")->attributes[0], "rack=a"));
     const at_cluster_task *t = at_cluster_find_task(c, "web", "stopping");
     CHECK(t && t->stop && c->revision == 99 && c->version == AT_STATE_VERSION && before.parts[0].kind == AT_SAVED_VERSION);
     CHECK(at_cluster_node(c, "n1")->used_cpu == 600 && at_cluster_node(c, "n1")->used_memory == 2 * GB);
@@ -946,7 +950,7 @@ static void test_lookup_ports(void) {
 
     /* Nor on a node without an address. */
     at_resources   total = { 4000, 8 * GB };
-    at_node_report r     = { "linux", "amd64", total, NULL, 0, NULL, 0, "" };
+    at_node_report r     = { "linux", "amd64", total, NULL, 0, NULL, 0, "", NULL, 0 };
     at_cluster_node_up(c, "n1", &r);
     CHECK(found("g", "", AT_LOOKUP_FOUND) == 0);
 }
@@ -1141,7 +1145,7 @@ static void random_up(const char *node) {
     }
     at_node_report r = {
         "linux", "amd64", { 1000000, 1024 * GB },
-          s, k, NULL, 0, "10.0.0.9"
+          s, k, NULL, 0, "10.0.0.9", NULL, 0
     };
     at_cluster_node_up(c, node, &r);
     free(s);

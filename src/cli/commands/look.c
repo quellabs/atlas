@@ -24,6 +24,21 @@ static void print_ports(const at_node_info *n) {
 }
 
 /**
+ * Prints the attributes of a node on a line of their own, if it has any.
+ * @param n  the node
+ */
+static void print_attributes(const at_node_info *n) {
+    if (!n->nattributes) {
+        return;
+    }
+    printf("%-20s", "");
+    for (uint32_t k = 0; k < n->nattributes; k++) {
+        printf(" %s", n->attributes[k]);
+    }
+    printf("\n");
+}
+
+/**
  * Prints the nodes.
  */
 static void print_nodes(void) {
@@ -49,6 +64,7 @@ static void print_nodes(void) {
             printf(" %s", n->volumes[k]);
         }
         printf("\n");
+        print_attributes(n);
     }
     at_admin_finish(0);
 }

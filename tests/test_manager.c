@@ -29,19 +29,20 @@ static void test_telling(void) {
     at_line_ready(&out);
     CHECK(told("{\"ready\":{}}\n"));
 
-    const char   *volumes[] = { "data" };
-    at_taken_port ports[]   = {
+    const char   *volumes[]    = { "data" };
+    const char   *attributes[] = { "rack=a" };
+    at_taken_port ports[]      = {
         { 80, AT_TCP },
         { 53, AT_UDP }
     };
     at_node_info node = {
         1, "n1", AT_NODE_UP, "linux", "amd64", { 4000, 1000 },
              { 500,  2000 },
-             volumes, 1, ports, 2, "10.0.0.1"
+             volumes, 1, ports, 2, "10.0.0.1", attributes, 1
     };
     at_line_node(&out, &node);
     CHECK(told("{\"node\":{\"id\":\"n1\",\"status\":\"up\",\"os\":\"linux\",\"arch\":\"amd64\",\"cpu\":4.0,\"memory\":1000,"
-               "\"free\":{\"cpu\":3.5,\"memory\":0},\"volumes\":[\"data\"],\"ports\":[\"80\",\"53/udp\"],\"address\":\"10.0.0.1\"}}\n"));
+               "\"free\":{\"cpu\":3.5,\"memory\":0},\"attributes\":{\"rack\":\"a\"},\"volumes\":[\"data\"],\"ports\":[\"80\",\"53/udp\"],\"address\":\"10.0.0.1\"}}\n"));
 
     at_port open[] = {
         { 8080, 80, AT_TCP, 0 },

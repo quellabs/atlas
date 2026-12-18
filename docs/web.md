@@ -11,7 +11,7 @@ It has four parts, from the big picture to who decides:
   they can run tasks. Masters run no tasks and are not nodes, so their machines add nothing,
   unless a worker runs there too. Volumes and ports are not pooled: a task uses those of its node.
 - **Nodes**: the machines with a worker, which make up the overall machine: whether each is up,
-  down or lost, its CPUs and memory and how much is used, its volumes and the ports in use. A click
+  down or lost, its CPUs and memory and how much is used, its volumes, its attributes and the ports in use. A click
   on its number of tasks lists them.
 - **Tasks**: every service, also one without copies, with its copies under it; and every task that
   is not a copy of a service. [Below](#services) is where services come from.
@@ -84,7 +84,7 @@ and stores the whole description again, as `atlas deploy` would. The supervisor 
 reads any new description, and does the rest. A restart is a change too: the page sets
 `"restarted"` in that service to the time, which gives its copies another hash, so that they are
 replaced one at a time, as with any other change ([services](services.md)). Settings that the
-page does not show, such as `nodes`, stay as they are.
+page does not show, such as `constraints`, stay as they are.
 
 The page says what has happened with it:
 

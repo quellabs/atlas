@@ -64,20 +64,18 @@ static void read_option(job *j, const char *name) {
 
 /**
  * Finds out where a new master can be reached. The one that starts the cluster
- * is where atlas cluster was told it would be; one that joins is where it
- * connects from, unless --address says otherwise. Exits if that is not known.
+ * is where atlas cluster was told it would be, if it was told one master; one
+ * that joins is where it connects from. Otherwise "address" is left for the
+ * person to fill in, and the master listens on the usual port.
  * @param j  the job
  */
 static void find_address(job *j) {
     if (!j->host && j->new_cluster && j->cluster->nmasters == 1) {
         j->host = j->cluster->masters[0];
     }
-    if (!j->host && !j->new_cluster) {
+    if (!j->host) {
         snprintf(j->address, sizeof j->address, ":7400");
         return;
-    }
-    if (!j->host) {
-        at_misuse(j->help, "where will others reach this master? Say it with --address, such as: atlas master --create-config %s --new-cluster --address 10.0.0.1", j->name);
     }
 
     const char *port = strrchr(j->host, ':');
@@ -296,6 +294,8 @@ static void add_worker(job *j) {
     add_line(j, "cpu", "2", "the CPUs it offers; default all");
     add_line(j, "memory", "\"4g\"", "the memory it offers; default all");
     add_line(j, "volumes", "{ \"data\": \"/srv/data\" }", "files or directories it offers, by name");
+    add_line(j, "attributes", "{ \"rack\": \"a\" }", "facts that services choose nodes by");
+
     add_line(j, "address", "\"10.0.0.5\"", "where other machines reach it; default where it reaches the master from");
     add_line(j, "dns", "[\"10.0.0.1\"]", "the DNS servers that containers ask; default Docker's");
     add_line(j, "keep", "600", "seconds to keep containers that ended, and their logs");

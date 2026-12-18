@@ -121,11 +121,12 @@ static void set(at_status *out, int kind, const char *text) {
  * Sets the status of a service from its counts.
  * @param c           the counts
  * @param v           the view
+ * @param owner       the supervisor that runs the service
  * @param s           the service
  * @param supervisor  nonzero if its supervisor is connected
  * @param out         set to the status
  */
-static void describe(const counts *c, const at_view *v, const at_service *s, int supervisor, at_status *out) {
+static void describe(const counts *c, const at_view *v, const char *owner, const at_service *s, int supervisor, at_status *out) {
     /* The first that applies is the status, so the order matters. Trouble
      * with nodes comes first. */
     if (c->unverified) {
@@ -173,7 +174,7 @@ static void describe(const counts *c, const at_view *v, const at_service *s, int
         return;
     }
     out->kind = AT_STATUS_STUCK;
-    at_plan_why_waiting(v, s, out->text, sizeof out->text);
+    at_plan_why_waiting(v, owner, s, out->text, sizeof out->text);
 }
 
 /**
@@ -195,7 +196,7 @@ void at_status_of(const at_view *v, const char *owner, const at_service *s, int 
     }
 
     out->running = c.running;
-    describe(&c, v, s, supervisor, out);
+    describe(&c, v, owner, s, supervisor, out);
 
     /* What still runs of the old version is worth knowing while stuck. */
     if (out->kind == AT_STATUS_STUCK && c.kept) {

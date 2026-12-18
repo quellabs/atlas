@@ -169,11 +169,13 @@ A node:
 
 ```json
 {"node": {"id": "node-1", "status": "up", "os": "linux", "arch": "amd64", "cpu": 4.0, "memory": 8000000000,
-          "free": {"cpu": 3.5, "memory": 7000000000}, "volumes": ["data"], "ports": ["8080", "53/udp"], "address": "10.0.0.1"}}
+          "free": {"cpu": 3.5, "memory": 7000000000}, "attributes": {"rack": "a"}, "volumes": ["data"], "ports": ["8080", "53/udp"],
+          "address": "10.0.0.1"}}
 ```
 
 `status` is `up`, `down`, `lost`, `removed` (a person said that the machine is gone, with `atlas remove node`; it is up again if it comes back) or `unverified` (after a recovery its worker cannot show where its containers come from, and an admin has to decide: see [recovery](recovery.md#workers-that-cannot-show-where-they-come-from); its tasks are not lost); tasks can only be placed on a node that is up. `cpu` is in CPUs,
-`memory` in bytes. `volumes` are those that it offers, `ports` those that are taken. `address` is where other
+`memory` in bytes. `attributes` are what its worker's settings say about it
+([worker.md](worker.md#attributes)); a manager may choose nodes by them, and the master does not. `volumes` are those that it offers, `ports` those that are taken. `address` is where other
 machines reach it, or empty if that is not known.
 
 A task:

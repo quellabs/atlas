@@ -61,6 +61,18 @@ static void task_free(at_cluster_task *t) {
 }
 
 /**
+ * Frees a node.
+ * @param n  the node
+ */
+static void node_free(at_node *n) {
+    at_cluster_set_volumes(n, NULL, 0);
+    at_cluster_set_attributes(n, NULL, 0);
+    free(n->volumes);
+    free(n->attributes);
+    free(n);
+}
+
+/**
  * Frees a cluster.
  * @param c  the cluster
  */
@@ -71,9 +83,7 @@ void at_cluster_free(at_cluster *c) {
 
     /* What each node, task and document owns. */
     for (size_t i = 0; i < c->nnodes; i++) {
-        at_cluster_set_volumes(c->nodes[i], NULL, 0);
-        free(c->nodes[i]->volumes);
-        free(c->nodes[i]);
+        node_free(c->nodes[i]);
     }
     for (size_t i = 0; i < c->ntasks; i++) {
         task_free(c->tasks[i]);
@@ -609,21 +619,42 @@ at_node *at_cluster_add_node(at_cluster *c, const char *id, const char *os, cons
 }
 
 /**
+ * Replaces a list of texts that a node owns by copies of others.
+ * @param list   the node's list
+ * @param count  its length
+ * @param texts  the new texts
+ * @param n      how many
+ */
+static void set_texts(const char ***list, uint32_t *count, const char *const *texts, uint32_t n) {
+    for (uint32_t i = 0; i < *count; i++) {
+        free((char *)(uintptr_t)(*list)[i]);
+    }
+    *list  = at_xrealloc(*list, (n + 1) * sizeof **list);
+    *count = n;
+    for (uint32_t i = 0; i < n; i++) {
+        size_t size = strlen(texts[i]) + 1;
+        (*list)[i]  = memcpy(at_xcalloc(1, size), texts[i], size);
+    }
+}
+
+/**
  * Sets which volumes a node has.
  * @param n         the node
  * @param volumes   their names, which are copied
  * @param nvolumes  how many
  */
 void at_cluster_set_volumes(at_node *n, const char *const *volumes, uint32_t nvolumes) {
-    for (uint32_t i = 0; i < n->nvolumes; i++) {
-        free((char *)(uintptr_t)n->volumes[i]);
-    }
-    n->volumes  = at_xrealloc(n->volumes, (nvolumes + 1) * sizeof *n->volumes);
-    n->nvolumes = nvolumes;
-    for (uint32_t i = 0; i < nvolumes; i++) {
-        size_t size   = strlen(volumes[i]) + 1;
-        n->volumes[i] = memcpy(at_xcalloc(1, size), volumes[i], size);
-    }
+    set_texts(&n->volumes, &n->nvolumes, volumes, nvolumes);
+}
+
+/**
+ * Sets the attributes of a node.
+ * @param n            the node
+ * @param attributes   "name=value", which are copied
+ * @param nattributes  how many
+ */
+void at_cluster_set_attributes(at_node *n, const char *const *attributes, uint32_t nattributes) {
+    set_texts(&n->attributes, &n->nattributes, attributes, nattributes);
 }
 
 /**
@@ -741,6 +772,7 @@ static at_node *describe_node(at_cluster *c, const char *id, const at_node_repor
     snprintf(n->os, sizeof n->os, "%s", r->os);
     snprintf(n->arch, sizeof n->arch, "%s", r->arch);
     at_cluster_set_volumes(n, r->volumes, r->nvolumes);
+    at_cluster_set_attributes(n, r->attributes, r->nattributes);
     snprintf(n->address, sizeof n->address, "%s", r->address ? r->address : "");
     n->total = r->total;
     return n;

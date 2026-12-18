@@ -35,11 +35,21 @@ static void got(const at_node_info *info) {
     at_buf_free(&b);
 }
 
+/* The attributes of the nodes: n1 and n3 share a rack, n2 and n3 have SSDs,
+ * and n4 has no rack. */
+static const char *const attributes[][2] = {
+    { "rack=a",   "disk=hdd" },
+    { "rack=b",   "disk=ssd" },
+    { "rack=a",   "disk=ssd" },
+    { "disk=ssd", ""         },
+};
+
 static void node(const char *id, uint8_t status, uint64_t used_mb) {
     at_resources total = { 4000, 1024 * MB };
     at_resources used  = { 0, used_mb * MB };
     const char  *data  = "data";
-    at_node_info info  = { 1, id, status, "linux", "amd64", total, used, &data, !strcmp(id, "n2"), NULL, 0, "" };
+    const char **attrs = (const char **)attributes[id[1] - '1'];
+    at_node_info info  = { 1, id, status, "linux", "amd64", total, used, &data, !strcmp(id, "n2"), NULL, 0, "", attrs, id[1] == '4' ? 1 : 2 };
     got(&info);
 }
 
@@ -118,13 +128,13 @@ static void test_parse(void) {
 
     use(WEB(""));
     CHECK(services.items[0].count == 1 && services.items[0].task.resources.cpu_milli == 100);
-    CHECK(!services.items[0].nnodes && at_services_allows(&services.items[0], "n9"));
+    CHECK(!services.items[0].nconstraints);
 
-    /* Its nodes, in order of name. */
-    use(WEB(", \"nodes\": [\"n2\", \"n1\"]"));
-    const at_service *pinned = &services.items[0];
-    CHECK(pinned->nnodes == 2 && !strcmp(pinned->nodes[0], "n1") && !strcmp(pinned->nodes[1], "n2"));
-    CHECK(at_services_allows(pinned, "n2") && !at_services_allows(pinned, "n3"));
+    /* Its constraints, in the order given. */
+    use(WEB(", \"constraints\": [[\"disk\", \"IS\", \"ssd\"], [\"rack\", \"UNIQUE\"], [\"rack\", \"MAX_PER\", \"2\"], [\"node\", \"LIKE\", \"n1|n2\"]]"));
+    const at_constraint *c = services.items[0].constraints;
+    CHECK(services.items[0].nconstraints == 4 && c[0].op == AT_IS && !strcmp(c[0].field, "disk") && !strcmp(c[0].value, "ssd"));
+    CHECK(c[1].op == AT_UNIQUE && c[1].max == 1 && !c[1].value && c[2].op == AT_MAX_PER && c[2].max == 2 && c[3].op == AT_LIKE && c[3].re);
 
     at_services none;
     CHECK(parse(&none, "{\"services\": {}}") && none.n == 0);
@@ -188,13 +198,25 @@ static void test_invalid(void) {
         WEB(", \"stop_timeout\": 3601"),
         WEB(", \"stop_timeout\": \"10\""),
         WEB(", \"node\": \"n1\""),
-        WEB(", \"nodes\": \"n1\""),
-        WEB(", \"nodes\": []"),
-        WEB(", \"nodes\": [1]"),
-        WEB(", \"nodes\": [\"\"]"),
-        WEB(", \"nodes\": [\"N1\"]"),
-        WEB(", \"nodes\": [\"n1\", \"n1\"]"),
-        WEB(", \"nodes\": null"),
+        WEB(", \"nodes\": [\"n1\"]"),
+        WEB(", \"constraints\": null"),
+        WEB(", \"constraints\": [\"rack\", \"UNIQUE\"]"),
+        WEB(", \"constraints\": [[\"rack\"]]"),
+        WEB(", \"constraints\": [[\"rack\", \"UNIQUE\", \"a\", \"b\"]]"),
+        WEB(", \"constraints\": [[\"rack\", \"CLUSTER\"]]"),
+        WEB(", \"constraints\": [[\"rack\", \"unique\"]]"),
+        WEB(", \"constraints\": [[\"Rack\", \"UNIQUE\"]]"),
+        WEB(", \"constraints\": [[\"rack\", \"UNIQUE\", \"a\"]]"),
+        WEB(", \"constraints\": [[\"rack\", \"GROUP_BY\", \"3\"]]"),
+        WEB(", \"constraints\": [[\"rack\", \"IS\"]]"),
+        WEB(", \"constraints\": [[\"rack\", \"IS\", \"\"]]"),
+        WEB(", \"constraints\": [[\"rack\", \"IS\", 1]]"),
+        WEB(", \"constraints\": [[\"rack\", \"MAX_PER\", \"0\"]]"),
+        WEB(", \"constraints\": [[\"rack\", \"MAX_PER\", \"2x\"]]"),
+        WEB(", \"constraints\": [[\"rack\", \"MAX_PER\", 2]]"),
+        WEB(", \"constraints\": [[\"rack\", \"LIKE\", \"(a\"]]"),
+        WEB(", \"constraints\": [[\"rack\", \"UNLIKE\", \"a[\"]]"),
+        WEB(", \"constraints\": [[\"rack\", \"LIKE\", \"*\"]]"),
         WEB(", \"health\": \"\""),
         WEB(", \"health\": 1"),
         WEB(", \"health\": []"),
@@ -240,8 +262,12 @@ static void test_hash(void) {
         WEB(", \"health\": [\"a\"]"),
         WEB(", \"health\": {\"command\": \"a\", \"every\": 9}"),
         WEB(", \"health\": {\"command\": \"a\", \"grace\": 9}"),
-        WEB(", \"nodes\": [\"n1\"]"),
-        WEB(", \"nodes\": [\"n1\", \"n2\"]"),
+        WEB(", \"constraints\": [[\"rack\", \"UNIQUE\"]]"),
+        WEB(", \"constraints\": [[\"rack\", \"GROUP_BY\"]]"),
+        WEB(", \"constraints\": [[\"disk\", \"UNIQUE\"]]"),
+        WEB(", \"constraints\": [[\"disk\", \"IS\", \"ssd\"]]"),
+        WEB(", \"constraints\": [[\"disk\", \"IS\", \"hdd\"]]"),
+        WEB(", \"constraints\": [[\"disk\", \"IS\", \"ssd\"], [\"rack\", \"UNIQUE\"]]"),
     };
     char hashes[COUNT(different)][AT_HASH_LEN + 1];
     for (size_t i = 0; i < COUNT(different); i++) {
@@ -252,11 +278,9 @@ static void test_hash(void) {
         }
     }
 
-    /* Another count needs no new copies, nor the same nodes in another order. */
+    /* Another count needs no new copies. */
     use(WEB(", \"count\": 9, \"cpu\": 0.1"));
     CHECK(!strcmp(services.items[0].hash, hashes[0]));
-    use(WEB(", \"nodes\": [\"n2\", \"n1\"]"));
-    CHECK(!strcmp(services.items[0].hash, hashes[COUNT(different) - 1]));
 }
 
 static void test_count(void) {
@@ -360,13 +384,87 @@ static void test_place(void) {
     reset(WEB(", \"mounts\": [\"data:/a\", \"other:/b\"]"));
     CHECK(placed_on(""));
 
-    /* Only on its nodes, even when another has more room. */
-    reset(WEB(", \"count\": 2, \"nodes\": [\"n2\"]"));
+    /* Only on the nodes that pass, even when another has more room. */
+    reset(WEB(", \"count\": 2, \"constraints\": [[\"node\", \"IS\", \"n2\"]]"));
     CHECK(placed_on("n2"));
     copy(NULL, "a", "n2", AT_TASK_RUNNING);
     CHECK(placed_on("n2"));
     node("n2", AT_NODE_DOWN, 0);
     CHECK(placed_on(""));
+}
+
+/* Checks the operators that look only at a node's values. */
+static void test_place_values(void) {
+    reset(WEB(", \"constraints\": [[\"disk\", \"IS\", \"ssd\"]]"));
+    CHECK(placed_on("n2"));
+    reset(WEB(", \"constraints\": [[\"node\", \"LIKE\", \"n[13]\"]]"));
+    CHECK(placed_on("n1"));
+    reset(WEB(", \"constraints\": [[\"node\", \"LIKE\", \"n\"]]")); /* the whole value */
+    CHECK(placed_on(""));
+    reset(WEB(", \"constraints\": [[\"rack\", \"UNLIKE\", \"a\"]]"));
+    CHECK(placed_on("n2"));
+    reset(WEB(", \"constraints\": [[\"os\", \"IS\", \"linux\"], [\"arch\", \"LIKE\", \"amd.*\"]]"));
+    CHECK(placed_on("n1"));
+
+    /* A node without the field passes only UNLIKE. */
+    reset(WEB(", \"constraints\": [[\"rack\", \"UNLIKE\", \"a|b\"]]"));
+    CHECK(placed_on(""));
+    node("n4", AT_NODE_UP, 0);
+    CHECK(placed_on("n4"));
+    reset(WEB(", \"constraints\": [[\"rack\", \"LIKE\", \".*\"]]"));
+    node("n4", AT_NODE_UP, 0);
+    node("n1", AT_NODE_UP, 900);
+    CHECK(placed_on("n2"));
+}
+
+/* Checks that a service short of copies still offers its old ones for
+ * replacement, one at a time, while the others are well. */
+static void test_update_short(void) {
+    reset(WEB(", \"count\": 3, \"constraints\": [[\"rack\", \"UNIQUE\"]]"));
+    copy(NULL, "a", "n1", AT_TASK_RUNNING);
+    at_view_task *old = copy("00000000", "b", "n2", AT_TASK_RUNNING);
+    CHECK(placed_on("") && plan().start && plan().old == old && !plan().stop);
+    old->stopping = 1;
+    CHECK(plan().start && !plan().old);
+    old->stopping = 0;
+    copy(NULL, "a", "n1", AT_TASK_STARTING);
+    CHECK(!plan().old); /* the new one is not well yet */
+    copy(NULL, "a", "n1", AT_TASK_RUNNING);
+    copy("00000000", "b", "n2", AT_TASK_EXITED);
+    CHECK(placed_on("n2") && !plan().old);
+}
+
+/* Checks the operators that count the copies on each value. */
+static void test_place_counts(void) {
+    reset(WEB(", \"count\": 3, \"constraints\": [[\"rack\", \"UNIQUE\"]]"));
+    node("n3", AT_NODE_UP, 0);
+    copy(NULL, "a", "n3", AT_TASK_RUNNING);
+    CHECK(placed_on("n2")); /* rack a has a copy, on n3 */
+    copy(NULL, "b", "n2", AT_TASK_RUNNING);
+    CHECK(placed_on(""));
+    copy(NULL, "a", "n3", AT_TASK_EXITED);
+    CHECK(placed_on("n1"));
+
+    reset(WEB(", \"count\": 4, \"constraints\": [[\"rack\", \"MAX_PER\", \"2\"]]"));
+    node("n3", AT_NODE_UP, 0);
+    copy(NULL, "a", "n1", AT_TASK_RUNNING);
+    copy(NULL, "b", "n3", AT_TASK_RUNNING);
+    CHECK(placed_on("n2"));
+    copy(NULL, "c", "n2", AT_TASK_RUNNING);
+    copy(NULL, "d", "n2", AT_TASK_RUNNING);
+    CHECK(placed_on(""));
+
+    /* GROUP_BY goes to the rack with the fewest copies first, though n1 has
+     * fewer copies itself, and more free memory. */
+    reset(WEB(", \"count\": 4, \"constraints\": [[\"rack\", \"GROUP_BY\"]]"));
+    node("n3", AT_NODE_UP, 0);
+    copy(NULL, "a", "n3", AT_TASK_RUNNING);
+    CHECK(placed_on("n2"));
+    copy(NULL, "b", "n2", AT_TASK_RUNNING);
+    copy(NULL, "c", "n2", AT_TASK_RUNNING);
+    CHECK(placed_on("n1"));
+    node("n1", AT_NODE_UP, 1000); /* no room: the next best rack */
+    CHECK(placed_on("n3"));
 }
 
 static int status_is(int kind, uint32_t running, const char *text) {
@@ -549,23 +647,39 @@ static void test_status(void) {
 }
 
 /**
- * Checks why a copy of a service that lists its nodes waits: the reason is
- * about those nodes, and names them.
+ * Checks why a copy of a service with constraints waits: the reason is about
+ * the nodes that pass them, or names the constraint.
  */
-static void test_status_pinned(void) {
-    reset(WEB(", \"nodes\": [\"n2\", \"n3\"]"));
+static void test_status_constraints(void) {
+    reset(WEB(", \"constraints\": [[\"disk\", \"IS\", \"ssd\"]]"));
     node("n2", AT_NODE_DOWN, 0);
-    CHECK(placed_on("") && status_is(AT_STATUS_STUCK, 0, "waiting: none of its nodes is connected (n2, n3)"));
-    reset(WEB(", \"nodes\": [\"n1\"], \"mounts\": [\"data:/a\"]"));
-    CHECK(status_is(AT_STATUS_STUCK, 0, "waiting: none of its nodes has the volume data (n1)"));
-    reset(WEB(", \"nodes\": [\"n2\"], \"memory\": \"1000m\""));
-    CHECK(status_is(AT_STATUS_STUCK, 0, "waiting: none of its nodes has room for 0.10 CPU and 1000 MiB (n2)"));
+    CHECK(placed_on("") && status_is(AT_STATUS_STUCK, 0, "waiting: no node that passes its constraints is connected"));
+    reset(WEB(", \"constraints\": [[\"disk\", \"IS\", \"hdd\"]], \"mounts\": [\"data:/a\"]"));
+    CHECK(status_is(AT_STATUS_STUCK, 0, "waiting: no node that passes its constraints has the volume data"));
+    reset(WEB(", \"constraints\": [[\"disk\", \"IS\", \"ssd\"]], \"memory\": \"1000m\""));
+    CHECK(status_is(AT_STATUS_STUCK, 0, "waiting: no node that passes its constraints has room for 0.10 CPU and 1000 MiB"));
 
     /* n1 has a free port, but the service may not run there. */
-    reset(WEB(", \"nodes\": [\"n2\"], \"ports\": [\"80:1\"]"));
+    reset(WEB(", \"constraints\": [[\"node\", \"IS\", \"n2\"]], \"ports\": [\"80:1\"]"));
     at_taken_port http = { 80, AT_TCP };
     taken("n2", http, 1);
-    CHECK(placed_on("") && status_is(AT_STATUS_STUCK, 0, "waiting: its ports are taken on each of its nodes that has room (n2)"));
+    CHECK(placed_on("") && status_is(AT_STATUS_STUCK, 0, "waiting: its ports are taken on every node that passes its constraints and has room"));
+
+    /* No node passes one, or all together. */
+    reset(WEB(", \"constraints\": [[\"disk\", \"IS\", \"nvme\"]]"));
+    CHECK(status_is(AT_STATUS_STUCK, 0, "waiting: no node passes disk IS nvme"));
+    reset(WEB(", \"constraints\": [[\"disk\", \"IS\", \"ssd\"], [\"rack\", \"LIKE\", \"a\"]]"));
+    CHECK(status_is(AT_STATUS_STUCK, 0, "waiting: no node passes all its constraints together"));
+
+    /* Every value has its copies. */
+    reset(WEB(", \"count\": 3, \"constraints\": [[\"rack\", \"UNIQUE\"]]"));
+    copy(NULL, "a", "n1", AT_TASK_RUNNING);
+    copy(NULL, "b", "n2", AT_TASK_RUNNING);
+    CHECK(status_is(AT_STATUS_STUCK, 2, "waiting: every value of rack has a copy (UNIQUE)"));
+    reset(WEB(", \"count\": 3, \"constraints\": [[\"rack\", \"MAX_PER\", \"1\"]]"));
+    copy(NULL, "a", "n1", AT_TASK_RUNNING);
+    copy(NULL, "b", "n2", AT_TASK_RUNNING);
+    CHECK(status_is(AT_STATUS_STUCK, 2, "waiting: every value of rack has 1 copies (MAX_PER)"));
 }
 
 static void test_progress(void) {
@@ -602,40 +716,39 @@ static void read_warned(FILE *f) {
     fclose(f);
 }
 
-static void warn_copies(const char *file) {
-    FILE *f = tmpfile();
-    CHECK(f);
-    use(file);
-    nwarned = at_progress_warn_copies(f, &services);
-    read_warned(f);
-}
-
-static void warn_nodes(const char *file) {
+static void warn(const char *file) {
     FILE *f = tmpfile();
     CHECK(f);
     reset(file);
-    nwarned = at_progress_warn_nodes(f, &view, &services);
+    nwarned = at_progress_warn(f, &view, &services);
     read_warned(f);
 }
 
 static void test_warnings(void) {
     /* Copies with ports that cannot all have a node of their own. */
-    warn_copies(WEB(", \"count\": 3, \"ports\": [\"80:80\"], \"nodes\": [\"n1\", \"n2\"]"));
-    CHECK(nwarned == 1 && warns("warning: web has ports, 3 copies and 2 nodes, so 1 of its copies can never run"));
-    warn_copies(WEB(", \"count\": 2, \"ports\": [\"80:80\"], \"nodes\": [\"n1\", \"n2\"]"));
+    warn(WEB(", \"count\": 3, \"ports\": [\"80:80\"], \"constraints\": [[\"os\", \"IS\", \"linux\"]]"));
+    CHECK(nwarned == 1 && warns("warning: web has ports and 3 copies, but only 2 nodes that it may run on"));
+    warn(WEB(", \"count\": 2, \"ports\": [\"80:80\"], \"constraints\": [[\"os\", \"IS\", \"linux\"]]"));
     CHECK(nwarned == 0 && !*warned);
-    warn_copies(WEB(", \"count\": 3, \"nodes\": [\"n1\"]")); /* no ports: they can share it */
+    warn(WEB(", \"count\": 3, \"constraints\": [[\"os\", \"IS\", \"linux\"]]")); /* no ports: they can share them */
     CHECK(nwarned == 0);
-    warn_copies(WEB(", \"count\": 3, \"ports\": [\"80:80\"]")); /* any node: the cluster may grow */
+    warn(WEB(", \"count\": 3, \"ports\": [\"80:80\"]")); /* any node: the cluster may grow */
     CHECK(nwarned == 0);
 
-    /* Nodes that the cluster does not know. */
-    warn_nodes(WEB(", \"nodes\": [\"n1\", \"n7\", \"n9\"]"));
-    CHECK(nwarned == 2 && warns("warning: web lists the node n7, which the cluster does not know; it may be added later") && warns("node n9"));
-    warn_nodes(WEB(", \"nodes\": [\"n2\"]"));
+    /* More copies than the values allow. */
+    warn(WEB(", \"count\": 3, \"constraints\": [[\"rack\", \"UNIQUE\"]]"));
+    CHECK(nwarned == 1 && warns("warning: web has 3 copies, but rack UNIQUE allows 2 on the 2 values of rack that its nodes have now"));
+    warn(WEB(", \"count\": 4, \"constraints\": [[\"rack\", \"MAX_PER\", \"2\"]]"));
     CHECK(nwarned == 0);
+
+    /* A constraint that no node passes. */
+    warn(WEB(", \"constraints\": [[\"disk\", \"IS\", \"nvme\"], [\"rack\", \"UNIQUE\"]]"));
+    CHECK(nwarned == 1 && warns("warning: web cannot run: no node passes disk IS nvme; one may be added later"));
+    warn(WEB(", \"count\": 0, \"constraints\": [[\"disk\", \"IS\", \"nvme\"]]")); /* switched off */
+    CHECK(nwarned == 0);
+    reset(WEB(", \"constraints\": [[\"node\", \"IS\", \"n2\"]]"));
     node("n2", AT_NODE_LOST, 0); /* lost, but known */
-    CHECK(at_progress_warn_nodes(stdout, &view, &services) == 0);
+    CHECK(at_progress_warn(stdout, &view, &services) == 0);
 }
 
 int main(void) {
@@ -646,12 +759,15 @@ int main(void) {
     test_overlap();
     test_update();
     test_place();
+    test_place_values();
+    test_place_counts();
+    test_update_short();
     test_backoff();
     test_health();
     test_health_backoff();
     test_health_status();
     test_status();
-    test_status_pinned();
+    test_status_constraints();
     test_progress();
     test_warnings();
     at_view_clear(&view);

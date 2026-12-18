@@ -19,7 +19,7 @@ it that way.
       "overlap": false,          // replace a copy only once it is known to be gone; default true
       "health": { "command": "wget -qO- localhost", "every": 10, "grace": 30 },
       "restarted": "2026-12-16T10:00:00Z", // any text; a change replaces every copy
-      "nodes":  ["disk-1", "disk-2"] // the only nodes it may run on; default: any
+      "constraints": [["disk", "IS", "ssd"], ["rack", "UNIQUE"]] // see below; default: none
     }
   }
 }
@@ -88,8 +88,8 @@ Without `"standby": true`, a new instance takes over at once and the older one s
   that is how **Restart** on the [web page](web.md#changing-a-service) works, which sets it to the
   time. It can be left out.
 
-- `nodes` lists the only nodes the service may run on, by the names the workers have (as
-  `atlas nodes` shows them). Leave it out to let it run on any node. See [below](#on-particular-nodes).
+- `constraints` says on which nodes the copies may run, and how they are spread, by the nodes'
+  names, platforms and attributes. Leave it out to let it run on any node. See [below](#constraints).
 
 ## How it works
 
@@ -104,46 +104,69 @@ It makes one claim at a time, so that each one can see what the one before it to
 
 ## Where copies go
 
-Only to nodes that have all the volumes the service mounts, its ports free, and room for it. Of those, to the
-one with the fewest copies of that service, and if that is a tie, the most free
-memory. Two copies that need the same port cannot share a node. A node that turned out to have
+Only to nodes that pass its [constraints](#constraints), have all the volumes the service mounts,
+its ports free, and room for it. Of those, to the one with the fewest copies of that service, and if
+that is a tie, the most free memory. Two copies that need the same port cannot share a node. A node that turned out to have
 no room is left alone for 10 seconds.
 
 If no node will do, the service waits, and `atlas status` says why.
 
-### On particular nodes
+### Constraints
 
-Usually a service says only what it needs, and any node that has it will do. When one machine is
-different, such as the one with the large disk, a licence that is tied to it, or a place in a
-particular network, `nodes` keeps a service to it:
+Usually a service says only what it needs, and any node that has it will do. When nodes differ,
+such as the ones with SSDs, a licence that is tied to a machine, or racks that should each have a
+copy, `constraints` says so, by the nodes' fields:
 
 ```jsonc
-"reports": { "image": "reports:2.1", "nodes": ["storage-1"] }
+"db":      { "image": "postgres:17", "count": 3, "constraints": [["disk", "IS", "ssd"], ["rack", "UNIQUE"]] },
+"reports": { "image": "reports:2.1", "constraints": [["node", "IS", "storage-1"]] }
 ```
 
-The copies then run only on the nodes that it lists, and go there by the same rules as above. It is
-a requirement, not a preference: while none of them will do, the copies wait, even when other nodes
-have room, and `atlas status`, and so `atlas deploy`, say why and name the nodes, such as
-`waiting: none of its nodes is connected (storage-1)`. A node in the list that is not part of the
-cluster is not an error: it may be added later.
+Each is `[field, operator]` or `[field, operator, value]`, and a node must pass all of them. A field
+is `node` (the node's name), `os`, `arch`, or an [attribute](worker.md#attributes) that a worker's
+settings give its node. The operators are Marathon's:
+
+| Operator | Value | A copy may go to a node |
+|---|---|---|
+| `IS` | text | whose field is this |
+| `LIKE` | pattern | whose field matches it as a whole: `"disk-1\|disk-2"`, `"web-.*"` |
+| `UNLIKE` | pattern | whose field does not match it, or that has no such field |
+| `UNIQUE` | none | whose value of the field has no copy yet |
+| `MAX_PER` | number, as text: `"2"` | whose value of the field has fewer copies than that |
+| `GROUP_BY` | none | of any value, but those with the fewest copies go first |
+
+A node without the field passes only `UNLIKE`. A pattern is a regular expression: `|`, `()`, `*`,
+`+`, `?`, `{2,3}`, `[a-z]`, `.`, `\d`, `\w` and `\s`. `GROUP_BY` spreads the copies over the values
+that the nodes passing the other constraints have, which the supervisor sees all of; it never makes a
+copy wait.
+
+They are requirements, not preferences: while no node will do, the copies wait, even when other
+nodes have room, and `atlas status`, and so `atlas deploy`, say why, such as
+`waiting: no node passes disk IS nvme` or `waiting: every value of rack has a copy (UNIQUE)`. A
+constraint that no node passes is not an error: such a node may be added later.
 
 Two copies that need the same port cannot share a node, so a service with ports and `"count": 3`
-needs three nodes in its list; with fewer, the rest of the copies wait.
+needs three nodes that pass; with fewer, the rest of the copies wait.
 
-`atlas deploy` warns about both, without stopping the deploy: a service with ports that has more
-copies than nodes, whose other copies can never run, and a node in a list that the cluster does not
-know, which may be added later. The second needs the state of the cluster, so `--no-wait` does not
-give it.
+`atlas deploy` warns about what the nodes that the cluster has now cannot run, without stopping the
+deploy: a constraint that no node passes, more copies than `UNIQUE` or `MAX_PER` allow over the
+values there are, and a service with constraints and ports that has more copies than nodes to run
+on. That needs the state of the cluster, so `--no-wait` does not give it.
 
-The list is part of the service's [hash](#how-it-works), so changing it replaces the copies one at a
-time, as any other change does, and moves them to the nodes that it lists now. Its order does not
-matter.
+The constraints are part of the service's [hash](#how-it-works), so changing them replaces the copies
+one at a time, as any other change does, and moves them where the constraints allow now. Changing a
+node's attributes moves nothing: constraints count when a copy is placed.
 
 ## Updates
 
 Copies are replaced one at a time: stop one, start another, wait until it has run for 5 seconds
 and is healthy, and go on to the next. If any copy is not well, nothing more is stopped. So a bad version costs
 one copy, and the others keep working.
+
+A service that has fewer copies than it should, because no node has a place for another, is updated
+too: while its other copies are well, an old copy is stopped, and a new one takes its place. Without
+that, a service with three copies and `["rack", "UNIQUE"]` over two racks would keep its old copies
+for good.
 
 There are never more copies than wanted. A copy that is stopping counts as one until it has
 really ended, so its replacement starts only then, however long that takes. If its node is

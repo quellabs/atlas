@@ -55,7 +55,7 @@ static void send_report(at_client *c) {
     /* Where others reach this machine, unless --address said so. */
     char found[64];
     find_address(c, found, sizeof found);
-    at_node_report report = { s->os, s->arch, s->total, list, (uint32_t)n, s->volumes, s->nvolumes, s->address ? s->address : found };
+    at_node_report report = { s->os, s->arch, s->total, list, (uint32_t)n, s->volumes, s->nvolumes, s->address ? s->address : found, s->attributes, s->nattributes };
 
     at_buf b = { 0 };
     int    r = at_encode_node_report(&b, &report);

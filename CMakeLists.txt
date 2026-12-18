@@ -47,6 +47,11 @@ FetchContent_Declare(mbedtls # supported until March 2029
 )
 FetchContent_MakeAvailable(libuv llhttp yyjson mbedtls)
 
+# SQLite's regular expressions, which the constraints of services use. The file
+# is vendored, as SQLite has no library of it alone: see third_party/regexp.
+add_library(at_regexp STATIC third_party/regexp/regexp.c)
+target_include_directories(at_regexp PUBLIC third_party/regexp)
+
 add_library(atlas_net STATIC
   src/core/cluster.c
   src/core/lookup.c
@@ -175,6 +180,7 @@ add_executable(atlas
   src/services/edit.c
   src/services/main.c
   src/services/plan.c
+  src/services/constraints.c
   src/services/spec.c
   src/services/status.c
   src/upgrade/fetch.c
@@ -189,7 +195,7 @@ add_executable(atlas
   ${CMAKE_BINARY_DIR}/web_files.c
 )
 target_include_directories(atlas PRIVATE src)
-target_link_libraries(atlas PRIVATE atlas_net llhttp_static yyjson)
+target_link_libraries(atlas PRIVATE atlas_net llhttp_static yyjson at_regexp)
 target_compile_options(atlas PRIVATE -Wall -Wextra -Wshadow)
 
 enable_testing()
@@ -216,12 +222,12 @@ target_link_libraries(test_manager PRIVATE yyjson)
 target_sources(test_label PRIVATE src/worker/docker/label.c)
 target_sources(test_container PRIVATE src/worker/docker/container.c)
 target_sources(test_execute PRIVATE src/cli/commands/execution.c)
-target_sources(test_services PRIVATE src/core/json.c src/services/plan.c src/services/spec.c src/services/status.c src/cli/progress.c)
-target_link_libraries(test_services PRIVATE yyjson)
+target_sources(test_services PRIVATE src/core/json.c src/services/constraints.c src/services/plan.c src/services/spec.c src/services/status.c src/cli/progress.c)
+target_link_libraries(test_services PRIVATE yyjson at_regexp)
 target_sources(test_config PRIVATE src/cli/config.c src/cli/files.c)
 target_link_libraries(test_config PRIVATE yyjson)
-target_sources(test_web PRIVATE src/core/json.c src/services/edit.c src/services/spec.c src/web/cluster.c src/web/http.c)
-target_link_libraries(test_web PRIVATE llhttp_static yyjson)
+target_sources(test_web PRIVATE src/core/json.c src/services/constraints.c src/services/edit.c src/services/spec.c src/web/cluster.c src/web/http.c)
+target_link_libraries(test_web PRIVATE llhttp_static yyjson at_regexp)
 target_sources(test_settings PRIVATE src/cli/files.c src/cli/settings.c)
 target_link_libraries(test_settings PRIVATE yyjson)
 

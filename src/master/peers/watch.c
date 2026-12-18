@@ -27,11 +27,13 @@ static int encode_node(at_buf *b, const at_node *n) {
     m.used     = (at_resources){ (uint32_t)n->used_cpu, n->used_memory };
 
     /* What it offers, and the ports that its tasks have taken. */
-    m.volumes  = n->volumes;
-    m.nvolumes = n->nvolumes;
-    m.address  = n->address;
-    m.ports    = ports;
-    m.nports   = (uint32_t)(count < AT_MAX_TAKEN ? count : AT_MAX_TAKEN);
+    m.volumes     = n->volumes;
+    m.nvolumes    = n->nvolumes;
+    m.address     = n->address;
+    m.attributes  = n->attributes;
+    m.nattributes = n->nattributes;
+    m.ports       = ports;
+    m.nports      = (uint32_t)(count < AT_MAX_TAKEN ? count : AT_MAX_TAKEN);
 
     int ok = at_encode_node_info(b, &m) == AT_OK;
     free(ports);

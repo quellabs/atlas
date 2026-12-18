@@ -46,7 +46,7 @@ mkdir "$dir/data"
 worker_masters="\"$masters\"" # those that the workers know, as JSON
 start_worker() { # number, and how many seconds it keeps an ended container: 4 if not given
     settings e2e-$1 "\"name\": \"e2e-$1\", \"tls\": \".\", \"masters\": [$worker_masters],
-        \"cpu\": 1, \"memory\": \"512m\", \"keep\": ${2:-4}, \"address\": \"10.9.0.$1\",
+        \"cpu\": 1, \"memory\": \"512m\", \"keep\": ${2:-4}, \"address\": \"10.9.0.$1\", \"attributes\": { \"rack\": \"r$1\" },
         \"volumes\": { $([ $1 = 1 ] || echo "\"e2e-data\": \"$host/data\", \"e2e-gone\": \"$host/gone\"") }"
     "$bin/atlas" worker e2e-$1 2>>"$dir/worker$1.log" &
     eval "worker$1=$!"
@@ -70,15 +70,19 @@ versions() { docker inspect -f '{{.Config.Env}}' $(containers | grep T-web); }
 # $entry, and from then on know where its masters are.
 entry=$masters
 winpath() { cygpath -w "$1" 2>/dev/null || echo "$1"; }
+# A home is kept only once it is set up: one asked for before its certificates
+# exist is tried again next time, so that the first failure does not spread.
 home_of() { # certificates, and optionally another master to enter at: prints that home, made the first time
     _h="$dir/as-${1:-none}${2:+-at-${2##*:}}"
     if [ ! -d "$_h" ]; then
-        mkdir "$_h"
+        rm -rf "$_h.new"; mkdir "$_h.new"
         case $1 in stranger) _c=other ;; *) _c=$cluster ;; esac # whose CA made them
-        HOME=$(winpath "$_h") USERPROFILE=$(winpath "$_h") "$bin/atlas" cluster $_c --master ${2:-$entry} >/dev/null
-        [ -z "$1" ] || HOME=$(winpath "$_h") USERPROFILE=$(winpath "$_h") "$bin/atlas" admin --use "$host/$1" >/dev/null
+        if HOME=$(winpath "$_h.new") USERPROFILE=$(winpath "$_h.new") "$bin/atlas" cluster $_c --master ${2:-$entry} >/dev/null &&
+            { [ -z "$1" ] || HOME=$(winpath "$_h.new") USERPROFILE=$(winpath "$_h.new") "$bin/atlas" admin --use "$host/$1" >/dev/null; }; then
+            mv "$_h.new" "$_h"
+        fi
     fi
-    winpath "$_h"
+    if [ -d "$_h" ]; then winpath "$_h"; else winpath "$_h.new"; fi
 }
 as() { # certificates, command...
     _home=$(home_of "$1"); shift
@@ -173,6 +177,10 @@ cp -r ca-$cluster ca-third
 check "but refuses the CA of another cluster" within 0 "not the CA of the cluster third" admin init third
 admin init other >/dev/null
 check "another cluster does not become the current one" within 0 "^\* $cluster" admin cluster
+admin cluster other >/dev/null
+check "without a master known, a new cluster's master has its address to fill in" within 0 'First fill in "address"' admin master --create-config m0 --new-cluster
+check "and it is commented out" grep -q '// "address"' m0/config.json
+rm -rf m0
 # A person of the other cluster, which never runs: its CA makes them.
 admin cluster other --master 127.0.0.1:1 >/dev/null
 admin admin --create me >/dev/null
@@ -557,19 +565,28 @@ check "a service moves off a dead node" within 25 "copies: 3" copies e2e-2
 start_worker 1
 check "its old copies are stopped" absent 30 "T-web" sh -c "docker ps --filter '$label' --filter label=atlas.node=e2e-1 --format '{{.Names}}'"
 
-# A service that may only run on the nodes that it lists.
-service 2 $image one ', "nodes": ["e2e-1"]'
+# A service that may only run on the nodes that pass its constraints.
+service 2 $image one ', "constraints": [["node", "IS", "e2e-1"]]'
 check "a service with nodes runs on those" within 40 "copies: 2" copies e2e-1
 check "and nowhere else" within 30 "copies: 0" copies e2e-2
-service 2 $image one ', "nodes": ["e2e-2"]'
+service 2 $image one ', "constraints": [["node", "IS", "e2e-2"]]'
 check "changing its nodes moves it" within 40 "copies: 2" copies e2e-2
 check "off the others" within 30 "copies: 0" copies e2e-1
 kill -9 $worker2; wait $worker2 2>/dev/null
-service 3 $image one ', "nodes": ["e2e-2"]'
-check "it waits while its node is down, and says why" within 10 "web is waiting: none of its nodes is connected \(e2e-2\)" cat "$dir/services.log"
+service 3 $image one ', "constraints": [["node", "IS", "e2e-2"]]'
+check "it waits while its node is down, and says why" within 10 "web is waiting: no node that passes its constraints is connected" cat "$dir/services.log"
 check "rather than run elsewhere" within 1 "copies: 0" copies e2e-1
 start_worker 2
 check "and runs there once it is back" within 30 "copies: 3" copies e2e-2
+
+# Two racks, one per node: UNIQUE allows a copy in each, and no third.
+check "a node shows its attributes" within 1 "^ +rack=r1$" atlas nodes
+service 3 $image one ', "constraints": [["rack", "UNIQUE"]]'
+check "a service with UNIQUE has one copy per rack" within 40 "copies: 1" copies e2e-1
+check "in each rack" within 30 "copies: 1" copies e2e-2
+check "and says why the third waits" within 10 "web is waiting: every value of rack has a copy \(UNIQUE\)" cat "$dir/services.log"
+service 3 $image one ', "constraints": [["node", "IS", "e2e-2"]]'
+check "dropping it brings the copies back" within 40 "copies: 3" copies e2e-2
 
 kill -9 $master; wait $master 2>/dev/null # its port must be free
 start_master
@@ -612,7 +629,7 @@ with open(output, "w") as out:
             traceback.print_exc(file=out)
 END
 db() { # node
-    echo '{ "services": { "db": { "image": "'$image'", "memory": "16m", "ports": ["18095:5432", "18096:9000/local"], "nodes": ["'$1'"],
+    echo '{ "services": { "db": { "image": "'$image'", "memory": "16m", "ports": ["18095:5432", "18096:9000/local"], "constraints": [["node", "IS", "'$1'"]],
         "args": ["sh", "-c", "trap exit TERM; while :; do sleep 0.2; done"] } } }' >"$dir/services.json"
 }
 look_command="python /data/lookup.py /run/atlas /data/lookup.out $reach /api/v1/lookup/db /api/v1/lookup/nothing /api/v1/masters 'POST /api/v1/manager'"
@@ -847,11 +864,12 @@ sleep 2
 check "and changes nothing" [ "$(containers | grep T-web | sort)" = "$before" ]
 echo '{ "services": { "web": { "count": 1 } } }' >"$dir/bad.json"
 check "a file with a mistake is not deployed" within 1 "bad.json: .*image" atlas deploy bad.json
-# It leaves out web, so nothing is deployed without --prune; the warning comes first.
-echo '{ "services": { "pair": { "image": "'$image'", "count": 2, "ports": ["18090:80"], "nodes": ["e2e-1"] } } }' >"$dir/pair.json"
-check "a deploy warns about copies that can never run" within 1 "warning: pair has ports, 2 copies and 1 nodes, so 1 of its copies can never run" atlas deploy pair.json
+# web as it is, and pair, which the nodes cannot all run: the deploy says so
+# once it knows the nodes.
+sed 's/} } }$/}, "pair": { "image": "'$image'", "count": 2, "memory": "16m", "ports": ["18090:80"], "constraints": [["node", "IS", "e2e-1"]] } } }/' "$dir/services.json" >"$dir/pair.json"
+check "a deploy warns about copies that can never run" within 1 "warning: pair has ports and 2 copies, but only 1 nodes that it may run on" atlas deploy pair.json
 service 2 $image deployed
-atlas deploy services.json >/dev/null
+atlas deploy --prune services.json >/dev/null
 deployed() { echo "deployed: $(versions | grep -c V=deployed)"; }
 check "a change is carried out" within 40 "deployed: 2" deployed
 check "deploying it again has nothing to wait for" within 1 "all is well" atlas deploy services.json

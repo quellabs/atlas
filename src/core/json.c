@@ -510,12 +510,19 @@ int at_manager_status_parse(const char *word) {
 }
 
 /**
- * Adds the volumes that a node offers, and its ports that are taken.
+ * Adds the attributes of a node, the volumes that it offers, and its ports
+ * that are taken.
  * @param doc  the JSON
  * @param o    where to add them
  * @param n    the node
  */
 void at_json_add_offers(yyjson_mut_doc *doc, yyjson_mut_val *o, const at_node_info *n) {
+    yyjson_mut_val *attributes = yyjson_mut_obj_add_obj(doc, o, "attributes");
+    for (uint32_t i = 0; i < n->nattributes; i++) {
+        const char *pair = n->attributes[i], *value = strchr(pair, '=');
+        yyjson_mut_obj_add(attributes, yyjson_mut_strncpy(doc, pair, (size_t)(value - pair)), yyjson_mut_strcpy(doc, value + 1));
+    }
+
     yyjson_mut_val *volumes = yyjson_mut_obj_add_arr(doc, o, "volumes");
     for (uint32_t i = 0; i < n->nvolumes; i++) {
         yyjson_mut_arr_add_str(doc, volumes, n->volumes[i]);

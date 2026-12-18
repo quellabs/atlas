@@ -126,7 +126,7 @@ static void got_task(at_view *v, const char *owner, const char *id, uint8_t stat
 static void test_cluster_state(void) {
     at_view      view = { 0 };
     at_resources r    = { 4000, 1 << 30 };
-    at_node_info node = { 1, "node-1", AT_NODE_UP, "linux", "amd64", r, r, NULL, 0, NULL, 0, "10.0.0.1" };
+    at_node_info node = { 1, "node-1", AT_NODE_UP, "linux", "amd64", r, r, NULL, 0, NULL, 0, "10.0.0.1", NULL, 0 };
     at_buf       b    = { 0 };
     CHECK(at_encode_node_info(&b, &node) == AT_OK);
     at_frame f = { AT_MSG_NODE, 0, 0, b.data, b.len };
