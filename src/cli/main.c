@@ -20,6 +20,7 @@
 #include "cli/commands/tail.h"
 #include "cli/commands/upgrade.h"
 #include "cli/files.h"
+#include "cli/help.h"
 #include "cli/parts.h"
 #include "core/util.h"
 #include "net/program.h"
@@ -30,96 +31,6 @@
 #include <string.h>
 
 /**
- * Explains the commands.
- * @param out  where to
- */
-static void print_usage(FILE *out) {
-    fprintf(out, "usage: atlas COMMAND\n");
-
-    fprintf(out, "\n"
-                 "Clusters, on your own computer:\n"
-                 "  init NAME                  make the CA of the cluster NAME\n"
-                 "  cluster NAME --master ADDR the masters of NAME are at ADDR: make it the current\n"
-                 "                             cluster, which all commands work on\n"
-                 "  admin --create NAME        make the identity of an admin of the current cluster,\n"
-                 "                             with its CA: the first is yours, others to give away\n");
-
-    fprintf(out, "  admin --use DIR            your identity in the current cluster is in DIR, made\n"
-                 "                             on another computer\n"
-                 "  cluster NAME               make another cluster that you know the current one\n"
-                 "  cluster NAME --leave       forget which instance of NAME it is, after a new start\n"
-                 "  cluster                    which clusters you know, and which is current\n");
-
-    fprintf(out, "\n"
-                 "Services, which keep running:\n"
-                 "  deploy [--no-wait] [--replace] [--prune] FILE [ID]\n"
-                 "                             run these services, and wait until they do; ID is\n"
-                 "                             their supervisor's, default services; with --replace\n"
-                 "                             even if they were changed on the web page; with\n"
-                 "                             --prune remove the ones that are not in FILE\n");
-
-    fprintf(out, "  status [ID]                how the services are doing\n"
-                 "  logs [--lines N] NAME      what a service or task has written; default 100 lines\n"
-                 "  services [ID]              print what was deployed\n");
-
-    fprintf(out, "\n"
-                 "Tasks, which run once:\n"
-                 "  execute --docker-image=IMAGE [--command=COMMAND] [--mount=VOLUME:PATH[:ro]]...\n"
-                 "                             run IMAGE once, with 0.1 CPU and 64 MiB, on the node\n"
-                 "                             with the most free memory that offers the volumes;\n"
-                 "                             /bin/sh -c runs COMMAND, or else the image's own.\n"
-                 "                             Waits until it has ended, and exits with its code; if\n"
-                 "                             interrupted, the task goes on\n");
-
-    fprintf(out, "  stop TASK                  as shown by atlas tasks\n"
-                 "  tasks [--all]              list the tasks; with --all also those that ended\n");
-
-    fprintf(out, "\n"
-                 "The cluster:\n"
-                 "  nodes                      list the nodes\n"
-                 "  nodes trust ID [--yes]     take over the containers of an unverified node, after\n"
-                 "                             a recovery: see docs/recovery.md\n"
-                 "  masters                    list the masters\n"
-                 "  managers                   list the managers, and what they use\n");
-
-    fprintf(out, "  remove node ID             forget a machine that is gone; its tasks are lost\n"
-                 "  remove master ID           take a master out; a new one joins by itself\n"
-                 "  remove manager ID          stop the tasks of a manager that is gone, and forget it\n"
-                 "  cert block ID              one was lost or stolen: none that was made for ID until\n"
-                 "                             now works any more; a new one does\n"
-                 "  cert unblock ID\n"
-                 "  cert blocked [--all]       which are; with --all everything that was done\n");
-
-    fprintf(out, "  upgrade FILE               replace Atlas on all servers by the program FILE, one\n"
-                 "                             server at a time, signed with the cluster's CA\n"
-                 "  upgrade                    which Atlas every server has\n");
-
-    fprintf(out, "  recover --master ADDR [--yes]\n"
-                 "                             the masters are lost: make the one at ADDR lead the\n"
-                 "                             cluster again, with the CA's key; see docs/recovery.md\n"
-                 "  recover [--master ADDR] --done\n"
-                 "                             the recovery is done: accept claims again\n"
-                 "  version                    which Atlas this is\n");
-
-    fprintf(out, "\n"
-                 "These keep running, on servers:\n"
-                 "  master FOLDER      keeps the state of the cluster\n"
-                 "  worker FOLDER      runs containers\n"
-                 "  supervisor FOLDER  keeps the services running\n");
-
-    fprintf(out, "The FOLDER has its settings. These make one of the current cluster, to copy to the\n"
-                 "server:\n"
-                 "  master --create-config NAME [--new-cluster] [--address ADDR]\n"
-                 "  worker --create-config NAME [--cpu N] [--memory SIZE]\n"
-                 "  supervisor --create-config services\n"
-                 "  manager --create-config NAME   a manager of your own, which starts itself; see\n"
-                 "                                 atlas manager --help\n");
-
-    fprintf(out, "For their options: atlas worker --help, and so on. All three, to try Atlas on this\n"
-                 "machine, without a FOLDER: atlas dev [WORKER OPTION]...\n");
-}
-
-/**
  * Reads what comes before the command: only a request for help. Which cluster
  * the command works on comes from atlas cluster.
  * @param argc  number of arguments
@@ -128,12 +39,10 @@ static void print_usage(FILE *out) {
  */
 static int parse_options(int argc, char **argv) {
     if (argc > 1 && (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0)) {
-        print_usage(stdout);
-        exit(0);
+        exit(at_help_print(NULL));
     }
     if (argc < 2) {
-        print_usage(stderr);
-        exit(2);
+        at_misuse(AT_HELP, "which command? Such as: atlas nodes");
     }
 
     if (argv[1][0] == '-') {
@@ -213,7 +122,15 @@ int main(int argc, char **argv) {
         return at_keeper_run(part, argv);
     }
 
-    int i   = parse_options(argc, argv);
+    /* Help is asked for before the arguments are checked. */
+    int i = parse_options(argc, argv);
+    if (at_help_asked(argc - i - 1, argv + i)) {
+        if (at_help_print(argv[i]) != 0) {
+            at_misuse(AT_HELP, "there is no command %s", argv[i]);
+        }
+        return 0;
+    }
+
     int own = run_own(argc - i - 1, argv + i);
     if (own >= 0) {
         return own;
@@ -221,10 +138,6 @@ int main(int argc, char **argv) {
 
     /* The other commands: cluster only changes the settings on this computer,
      * the rest talk to the masters. */
-    if (i + 1 < argc && strcmp(argv[i + 1], "--help") == 0) {
-        print_usage(stdout);
-        exit(0);
-    }
     if (strcmp(argv[i], "cluster") == 0) {
         return at_cluster_command(argc - i - 1, argv + i);
     }
