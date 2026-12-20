@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <uv.h>
 
 #ifdef _WIN32
 #include <windows.h> /* before wincrypt.h */
@@ -289,7 +290,7 @@ static int configure(at_tls *t, mbedtls_ssl_config *c, int endpoint) {
     mbedtls_ssl_conf_max_tls_version(c, MBEDTLS_SSL_VERSION_TLS1_3);
 
     /* Required on both sides: this is what makes it mutual. Not of a browser:
-     * the person who uses it has a password. */
+     * the person who uses the web page logs in with a password. */
     if (t->page) {
         mbedtls_ssl_conf_authmode(c, MBEDTLS_SSL_VERIFY_NONE);
     } else {
@@ -314,12 +315,73 @@ static at_tls *make_tls(void) {
 }
 
 /**
- * Loads the certificate of the web page, as at_cert_make_page has made it.
- * @param dir  the directory it is in
- * @return     the certificate, or NULL if there is none that is good for
- *             another month
+ * Reads an IP address.
+ * @param name  the text, such as "10.0.0.2" or "::1"
+ * @param out   set to its bytes
+ * @return      how many: 4 or 16; 0 if it is not an IP address
  */
-at_tls *at_tls_load_page(const char *dir) {
+size_t at_tls_ip_of(const char *name, unsigned char out[16]) {
+    if (uv_inet_pton(AF_INET, name, out) == 0) {
+        return 4;
+    }
+    return uv_inet_pton(AF_INET6, name, out) == 0 ? 16 : 0;
+}
+
+/**
+ * Checks whether a certificate is for an address or name.
+ * @param cert  the certificate
+ * @param name  the address or name
+ * @return      nonzero if it is
+ */
+static int has_name(const mbedtls_x509_crt *cert, const char *name) {
+    unsigned char ip[16];
+    size_t        len  = at_tls_ip_of(name, ip);
+    int           type = len ? MBEDTLS_X509_SAN_IP_ADDRESS : MBEDTLS_X509_SAN_DNS_NAME;
+    const void   *want = len ? (const void *)ip : (const void *)name;
+    len                = len ? len : strlen(name);
+
+    for (const mbedtls_x509_sequence *at = &cert->subject_alt_names; at && at->buf.p; at = at->next) {
+        mbedtls_x509_subject_alternative_name san;
+        if (mbedtls_x509_parse_subject_alt_name(&at->buf, &san) != 0) {
+            continue;
+        }
+
+        /* An IP address is its bytes, a DNS name its text. */
+        int same = san.type == type && san.san.unstructured_name.len == len && memcmp(san.san.unstructured_name.p, want, len) == 0;
+        mbedtls_x509_free_subject_alt_name(&san);
+        if (same) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/**
+ * Checks whether a certificate is for all of some addresses and names.
+ * @param cert   the certificate
+ * @param names  the addresses and names
+ * @param n      how many
+ * @return       nonzero if it is
+ */
+static int has_names(const mbedtls_x509_crt *cert, const char *const *names, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        if (!has_name(cert, names[i])) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/**
+ * Loads the certificate of a master's web page, as at_cert_make_page has made
+ * it.
+ * @param dir    the directory it is in
+ * @param names  the addresses and names that it must be for
+ * @param n      how many
+ * @return       the certificate, or NULL if there is none that is for all of
+ *               them and good for another month
+ */
+at_tls *at_tls_load_page(const char *dir, const char *const *names, size_t n) {
     char              cert[1024], key[1024];
     mbedtls_x509_time soon;
     at_tls           *t = make_tls();
@@ -328,7 +390,7 @@ at_tls *at_tls_load_page(const char *dir) {
     snprintf(key, sizeof key, "%s/" AT_PAGE_KEY, dir);
 
     int ok = psa_crypto_init() == PSA_SUCCESS && mbedtls_x509_crt_parse_file(&t->cert, cert) == 0 && mbedtls_pk_parse_keyfile(&t->key, key, NULL) == 0;
-    ok     = ok && mbedtls_pk_check_pair(&t->cert.pk, &t->key) == 0;
+    ok     = ok && mbedtls_pk_check_pair(&t->cert.pk, &t->key) == 0 && has_names(&t->cert, names, n);
     ok     = ok && mbedtls_x509_time_gmtime(time(NULL) + WARN_DAYS * 86400, &soon) == 0 && mbedtls_x509_time_cmp(&t->cert.valid_to, &soon) > 0;
     ok     = ok && configure(t, &t->server, MBEDTLS_SSL_IS_SERVER);
     if (!ok) {
@@ -795,17 +857,4 @@ const char *at_tls_peer_id(const at_tls_session *s) {
  */
 uint64_t at_tls_peer_made(const at_tls_session *s) {
     return s->made;
-}
-
-/**
- * Gives the certificate of the other end, as it was received, after the
- * handshake. It lasts as long as the session.
- * @param s    the session
- * @param len  set to its length; 0 if there is none
- * @return     the certificate, or NULL
- */
-const uint8_t *at_tls_peer_cert(const at_tls_session *s, size_t *len) {
-    const mbedtls_x509_crt *cert = s->page ? NULL : mbedtls_ssl_get_peer_cert(&s->ssl);
-    *len                         = cert ? cert->raw.len : 0;
-    return cert ? cert->raw.p : NULL;
 }

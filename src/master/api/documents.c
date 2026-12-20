@@ -29,12 +29,13 @@ static pending *waiting;
 
 /**
  * Answers with a manager's document and its hash, as the page compares it
- * with the state: {"manager", "hash", "text"}.
+ * with the state: {"manager", "hash", "text"}. Not the cluster's own, such as
+ * the accounts.
  * @param r        the request
  * @param manager  the manager's ID
  */
 void at_documents_get(at_http_request *r, const char *manager) {
-    const at_stored_document *d = at_id_valid(manager) ? at_cluster_document(at_master_cluster(), manager) : NULL;
+    const at_stored_document *d = at_id_valid(manager) && !at_managers_is_reserved(manager) ? at_cluster_document(at_master_cluster(), manager) : NULL;
     char                      hash[17];
     if (!d) {
         at_admin_error(r, 404, "not_found", "that manager has no document", NULL);
@@ -52,7 +53,7 @@ void at_documents_get(at_http_request *r, const char *manager) {
 
     char *json = yyjson_mut_write(doc, YYJSON_WRITE_ALLOW_INVALID_UNICODE, &len);
     yyjson_mut_doc_free(doc);
-    at_http_answer(r, json ? 200 : 500, JSON, AT_HTTP_BROWSER, json ? json : "{}", json ? len : 2);
+    at_http_answer(r, json ? 200 : 500, JSON, "", json ? json : "{}", json ? len : 2);
     free(json);
 }
 
@@ -161,7 +162,7 @@ void at_documents_stored(uint64_t nonce, int ok, const char *hash) {
 
         if (p->r && ok) {
             int n = snprintf(json, sizeof json, "{\"hash\":\"%s\"}", hash);
-            at_http_answer(p->r, 200, JSON, AT_HTTP_BROWSER, json, (size_t)n);
+            at_http_answer(p->r, 200, JSON, "", json, (size_t)n);
         } else if (p->r) {
             at_admin_error(p->r, 409, "changed", "someone else has changed it in the meantime; look at it again", NULL);
         }

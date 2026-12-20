@@ -414,10 +414,17 @@ needs those, or more memory, is run by a [manager](managers.md).
 
 ## The web page
 
-You can also see the cluster in a browser, and change the services there. Open the address of any
-master, the one that managers use: with `atlas dev` that is `http://127.0.0.1:7401`. With
-certificates, the browser connects with your admin certificate: [web.md](web.md#opening-it) says
-how to give it to the browser.
+You can also see the cluster in a browser, and change the services there. Every master serves the
+page at its `web` setting: with `atlas dev` that is `http://127.0.0.1:7402`. With certificates you
+log in with an account, which an admin adds:
+
+```
+atlas account add alice
+```
+
+Set `web` to an address the browser can reach, such as `"0.0.0.0:7402"`, and open
+`https://10.0.0.2:7402`. The browser warns about the master's certificate, which the master made
+itself; [web.md](web.md#opening-it) says how to trust it.
 
 The page shows the overall machine, its nodes, every service with its copies and every other task,
 and the managers. A service can be changed, restarted and removed there, and each task's logs read
@@ -426,11 +433,6 @@ and the task stopped. A change waits while the supervisor is away, and the page 
 If services were changed on the page, `atlas deploy` does not undo that by accident: it shows what
 differs, and stops. `atlas services > services.json` gets the latest, and `atlas deploy --replace`
 goes ahead; if that removes services, such as one added on the page, `--prune` is needed as well.
-
-The masters have a page too, for admins: the whole cluster, every manager's tasks, and a button to
-stop any of them. Open the address of a master's API, such as `https://10.0.0.2:7401`; with
-`atlas dev` it is `http://127.0.0.1:7401`. The browser uses your admin certificate:
-[web.md](web.md#opening-it) says how to give it one.
 
 ## Your own managers
 
@@ -477,6 +479,7 @@ yourself, however you like. `atlas managers` shows the managers. When one is gon
 | See how the services are doing | `atlas status` |
 | See what runs | `atlas tasks`, or with `--all` also what has ended |
 | See the cluster in a browser, change services, and stop any task | [The web page](#the-web-page) |
+| Let someone log in to the web page | `atlas account add NAME` |
 | See the masters, and which one leads | `atlas masters` |
 | See the managers, and what they use | `atlas managers` |
 | Remove a manager that is gone, and stop its tasks | `atlas remove manager NAME` |

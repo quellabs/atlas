@@ -282,6 +282,7 @@ static void add_master(job *j) {
     }
     add_line(j, "api", "\"0.0.0.0:7401\"", "where it listens for managers; default 127.0.0.1:7401");
     add_line(j, "api_advertise", "\"10.0.0.1:7401\"", "where managers reach it, if that is different");
+    add_line(j, "web", "\"0.0.0.0:7402\"", "where it serves the web page; default 127.0.0.1:7402");
     add_line(j, "lost_after", "60", "seconds until a node that is away is lost");
     add_line(j, "compact", "\"4m\"", "compact the journal once it is larger than this");
 }

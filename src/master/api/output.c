@@ -137,7 +137,7 @@ static void answer(at_http_request *r, const at_log_lines *m) {
     char *json = yyjson_mut_write(doc, YYJSON_WRITE_ALLOW_INVALID_UNICODE, &len);
     yyjson_mut_doc_free(doc);
 
-    at_http_answer(r, 200, JSON, AT_HTTP_BROWSER, json ? json : "{}", json ? len : 2);
+    at_http_answer(r, 200, JSON, "", json ? json : "{}", json ? len : 2);
     free(json);
 }
 

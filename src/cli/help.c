@@ -45,6 +45,8 @@ static const char overview[] =
     "   managers        List the managers, and what they use.\n"
     "   remove          Take a node, a master or a manager out of the cluster.\n"
     "   cert            Block or unblock certificates.\n"
+    "   account         Add or remove an account of the web page.\n"
+    "   accounts        List the accounts of the web page.\n"
     "   upgrade         Replace Atlas on all servers, or show which one they have.\n"
     "   recover         Make one master lead again, after the masters were lost.\n"
     "   version         Show which Atlas this is.\n"
@@ -330,6 +332,34 @@ static const char cert_help[] =
     "OPTIONS:\n"
     "   --all           With blocked: everything that was done.\n" HELP_LINE;
 
+static const char account_help[] =
+    "DESCRIPTION:\n"
+    "   Adds an account that logs in to the web page, or removes one. Adding one\n"
+    "   asks for its password, twice at a keyboard, or else reads the first line\n"
+    "   of what comes in; adding one that is there gives it a new password. The\n"
+    "   password is scrambled on this computer. Every account may do everything\n"
+    "   on the page. See docs/web.md.\n"
+    "\n"
+    "USAGE:\n"
+    "   atlas account add NAME\n"
+    "   atlas account remove NAME\n"
+    "\n"
+    "COMMANDS:\n"
+    "   add NAME        Add the account NAME, or give it a new password.\n"
+    "   remove NAME     Remove it: it cannot log in any more, and its sessions\n"
+    "                   end.\n"
+    "\n"
+    "OPTIONS:\n" HELP_LINE;
+
+static const char accounts_help[] =
+    "DESCRIPTION:\n"
+    "   Lists the accounts that log in to the web page.\n"
+    "\n"
+    "USAGE:\n"
+    "   atlas accounts\n"
+    "\n"
+    "OPTIONS:\n" HELP_LINE;
+
 static const char upgrade_help[] =
     "DESCRIPTION:\n"
     "   Replaces Atlas on all servers by the program FILE, one server at a time,\n"
@@ -510,6 +540,8 @@ static const struct {
     { "managers",   managers_help   },
     { "remove",     remove_help     },
     { "cert",       cert_help       },
+    { "account",    account_help    },
+    { "accounts",   accounts_help   },
     { "upgrade",    upgrade_help    },
     { "recover",    recover_help    },
     { "version",    version_help    },

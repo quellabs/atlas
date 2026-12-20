@@ -8,6 +8,7 @@
 #include "cli/config.h"
 #include "cli/programs.h"
 #include "master/api/api.h"
+#include "master/api/page.h"
 #include "master/api/processes.h"
 #include "core/util.h"
 #include "master/master.h"
@@ -30,6 +31,7 @@
 
 static const char *listen_addr = "127.0.0.1:7400";
 static const char *api_listen  = AT_API_LISTEN; /* for managers */
+static const char *web_listen  = AT_WEB_LISTEN; /* for the web page */
 static const char *tls_dir;
 static uint64_t    lost_ms = 60000;
 
@@ -93,6 +95,7 @@ static void read_place(void) {
     options->address = options->join_address = read_address("address", NULL);
     api_listen                               = read_address("api", api_listen);
     options->api                             = read_address("api_advertise", NULL);
+    web_listen                               = read_address("web", web_listen);
 
     /* The one master to ask to join: the first of the cluster. The others
      * come from the journal. */
@@ -127,8 +130,8 @@ static void read_settings(void) {
 }
 
 /**
- * Checks the addresses for managers. Every master's record says where they
- * reach it, so it has to be one that they can.
+ * Checks the addresses for managers, and for the web page. Every master's
+ * record says where managers reach it, so it has to be one that they can.
  */
 static void check_api(void) {
     const at_net       *net     = at_master_net();
@@ -147,6 +150,11 @@ static void check_api(void) {
     }
     if (!at_addr_allowed(net, options->api)) {
         at_die("%s is not a valid address", options->api);
+    }
+
+    /* The web page, too, may be elsewhere than this machine only with TLS. */
+    if (!at_addr_allowed(net, web_listen)) {
+        at_die("cannot serve the web page on %s: it is not valid, or it is not on this machine only, which takes \"tls\"", web_listen);
     }
 }
 
@@ -196,6 +204,7 @@ static void run(void) {
     at_log("master %s of cluster %s listening on %s", at_master_options()->id, at_net_cluster(at_master_net()), listen_addr);
     at_net_run(at_master_net());
     at_log("stopping");
+    at_page_stop();
     at_api_stop();
     at_passwords_stop();
 
@@ -217,8 +226,13 @@ static void start(void) {
         at_die("cannot listen on %s", listen_addr);
     }
     at_master_set_server(server);
+
+    /* Managers, and the web page. */
     if (!at_api_start(api_listen)) {
         at_die("cannot listen for managers on %s", api_listen);
+    }
+    if (!at_page_start(web_listen)) {
+        at_die("cannot serve the web page on %s", web_listen);
     }
 
     at_members_load();

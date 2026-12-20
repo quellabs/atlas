@@ -11,11 +11,31 @@
 
 <header>
   <h1>Atlas <span id="cluster"></span></h1>
+  <div id="who" class="who" hidden>
+    <span id="who-name"></span>
+    <button id="logout" type="button">Log out</button>
+  </div>
 </header>
 
 <p id="notice" class="notice" role="status" hidden></p>
 
-<main id="page">
+<section id="login" class="card login" hidden>
+  <form id="login-form">
+    <h2>Log in</h2>
+    <label>Name
+      <input id="l-name" required autocomplete="username" autocapitalize="none" spellcheck="false">
+    </label>
+    <label>Password
+      <input id="l-password" type="password" required autocomplete="current-password">
+    </label>
+    <p id="login-error" class="error" role="alert" hidden></p>
+    <div class="buttons">
+      <button class="main">Log in</button>
+    </div>
+  </form>
+</section>
+
+<main id="page" hidden>
   <section id="machine">
     <h2>Overall machine</h2>
     <div id="whole" class="card whole"></div>

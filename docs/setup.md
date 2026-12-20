@@ -69,14 +69,17 @@ atlas supervisor services
 
 ### A master's addresses
 
-A master has two addresses, each with a port of its own:
+A master has three addresses, each with a port of its own:
 
 | Address | Settings | Who uses it | How |
 |---|---|---|---|
 | Its address | `listen`, `address` | The other masters, the workers and the `atlas` command | Atlas's own binary protocol, also for Raft |
 | Its API address | `api`, `api_advertise` | Managers | The [manager API](managers.md): HTTP |
+| Its web address | `web` | People, in a browser | The [web page](web.md): HTTPS, with an account |
 
-Neither is worked out from the other: each is set on its own, and the list of masters has both.
+None is worked out from another: each is set on its own. The list of masters has the first two.
+`web` is `127.0.0.1:7402` unless set, on this machine only; set it to an address that browsers can
+reach, such as `"0.0.0.0:7402"`, to open the page from elsewhere.
 
 Nobody has to type a master's address twice:
 

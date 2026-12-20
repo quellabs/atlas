@@ -4,11 +4,12 @@
 #include "master/api/documents.h"
 #include "master/api/forward.h"
 #include "master/api/output.h"
+#include "master/api/sessions.h"
 #include "master/master.h"
 #include "master/peers/managers.h"
 #include "master/peers/statuses.h"
 #include "master/peers/watch.h"
-#include "net/tls.h"
+#include "master/security/accounts.h"
 #include "web/cluster.h"
 #include "web/files.h"
 
@@ -24,15 +25,19 @@
 #define LOGS   "/admin/logs?task=" /* owner/id */
 #define DOC    "/admin/document"
 #define DOC_OF DOC "?manager="
+#define LOGIN  "/admin/login"
+#define LOGOUT "/admin/logout"
+#define ME     "/admin/me"
 #define JSON   "application/json"
-#define LOCAL  "local" /* Atlas-Admin without TLS: the follower's own machine asks */
+#define LOCAL  "local" /* Atlas-Account without TLS: the follower's own machine asks */
 
 /* What a request of the page is. */
 enum {
     NONE,
     HOME,
     FILE_,
-    ASK
+    SESSION, /* logging in or out, or who is logged in: the master that was opened answers */
+    ASK      /* what only the leader answers */
 };
 
 /* ---- answering ---- */
@@ -64,7 +69,7 @@ void at_admin_error(at_http_request *r, int status, const char *code, const char
     size_t len;
     char  *json = yyjson_mut_write(doc, 0, &len);
     yyjson_mut_doc_free(doc);
-    at_http_answer(r, status, JSON, location[0] ? location : AT_HTTP_BROWSER, json, len);
+    at_http_answer(r, status, JSON, location, json, len);
     free(json);
 }
 
@@ -75,31 +80,34 @@ void at_admin_error(at_http_request *r, int status, const char *code, const char
  */
 static void send_file(at_http_request *r) {
     if (strcmp(r->url, "/") == 0) {
-        at_http_answer(r, 302, "text/plain", "Location: " PAGE "\r\n" AT_HTTP_BROWSER, "", 0);
+        at_http_answer(r, 302, "text/plain", "Location: " PAGE "\r\n", "", 0);
     } else if (strcmp(r->url, PAGE) == 0) {
-        at_http_answer(r, 200, "text/html; charset=utf-8", AT_HTTP_BROWSER, at_web_page_html, at_web_page_html_len);
+        at_http_answer(r, 200, "text/html; charset=utf-8", "", at_web_page_html, at_web_page_html_len);
     } else if (strcmp(r->url, "/page.css") == 0) {
-        at_http_answer(r, 200, "text/css; charset=utf-8", AT_HTTP_BROWSER, at_web_page_css, at_web_page_css_len);
+        at_http_answer(r, 200, "text/css; charset=utf-8", "", at_web_page_css, at_web_page_css_len);
     } else {
-        at_http_answer(r, 200, "text/javascript; charset=utf-8", AT_HTTP_BROWSER, at_web_page_js, at_web_page_js_len);
+        at_http_answer(r, 200, "text/javascript; charset=utf-8", "", at_web_page_js, at_web_page_js_len);
     }
 }
 
 /* ---- who asks ---- */
 
 /**
- * Tells what a request is: for one of the page's files, or the page asking
- * the master something.
+ * Tells what a request is: for one of the page's files, about the session,
+ * or the page asking the master something.
  * @param r  the request
- * @return   NONE if it is not the page's at all, HOME, FILE_ or ASK
+ * @return   NONE if it is not the page's at all, HOME, FILE_, SESSION or ASK
  */
 static int kind_of(const at_http_request *r) {
-    int get = strcmp(r->method, "GET") == 0;
+    int get = strcmp(r->method, "GET") == 0, post = strcmp(r->method, "POST") == 0;
     if (get && strcmp(r->url, "/") == 0) {
         return HOME;
     }
     if (get && (strcmp(r->url, PAGE) == 0 || strcmp(r->url, "/page.css") == 0 || strcmp(r->url, "/page.js") == 0)) {
         return FILE_;
+    }
+    if ((get && strcmp(r->url, ME) == 0) || (post && (strcmp(r->url, LOGIN) == 0 || strcmp(r->url, LOGOUT) == 0))) {
+        return SESSION;
     }
 
     /* What the page asks: the state, the output of a task, a document, a
@@ -107,7 +115,7 @@ static int kind_of(const at_http_request *r) {
     if (get && (strcmp(r->url, STATE) == 0 || strncmp(r->url, LOGS, strlen(LOGS)) == 0 || strncmp(r->url, DOC_OF, strlen(DOC_OF)) == 0)) {
         return ASK;
     }
-    if (strcmp(r->method, "POST") == 0 && (strcmp(r->url, STOP) == 0 || strcmp(r->url, DOC) == 0)) {
+    if (post && (strcmp(r->url, STOP) == 0 || strcmp(r->url, DOC) == 0)) {
         return ASK;
     }
     return NONE;
@@ -130,51 +138,37 @@ static int is_member(const char *id) {
 }
 
 /**
- * Checks an admin's certificate that another master passes on: our CA made
- * it, it is an admin's, valid now, and not blocked. The other master has
- * seen that whoever connected to it holds its key; that we cannot see.
- * @param hex  the certificate, in hex
- * @return     NULL, or why not
- */
-static const char *forwarded_admin_may_not(const char *hex) {
-    uint8_t   der[(AT_HTTP_ADMIN_MAX - 1) / 2];
-    size_t    len = strlen(hex) / 2;
-    at_signer who;
-    if (len > sizeof der || !at_from_hex(der, len, hex)) {
-        return "Atlas-Admin is not a certificate";
-    }
-
-    if (!at_tls_check_cert(at_net_tls(at_master_net()), der, len, &who) || !at_tls_signer_valid(&who, (uint64_t)time(NULL))) {
-        return "the admin's certificate is not valid";
-    }
-    if (strcmp(who.role, "admin") != 0) {
-        return "this takes the certificate of an admin";
-    }
-    return at_cluster_is_blocked(at_master_cluster(), who.id, who.made) ? "this certificate has been blocked" : NULL;
-}
-
-/**
- * Checks who asks, with TLS. That is an admin, whose certificate has not been
- * blocked; or a master of the cluster that passes on what an admin asks.
+ * Checks who passes on what the page asks, with TLS: a master that belongs to
+ * the cluster now, for an account that is still there. That master has
+ * checked the person's session; we cannot.
  * @param r  the request
  * @return   NULL, or why not
  */
-static const char *who_may_not_secure(const at_http_request *r) {
-    if (!r->admin[0]) {
-        if (strcmp(r->role, "admin") != 0) {
-            return "this takes the certificate of an admin";
-        }
-        return at_cluster_is_blocked(at_master_cluster(), r->id, r->made) ? "this certificate has been blocked" : NULL;
-    }
-
-    /* Only a master that belongs to the cluster now may speak for an admin. */
+static const char *forwarder_may_not_secure(const at_http_request *r) {
+    char hash[AT_PASSWORD_HASH];
     if (strcmp(r->role, "master") != 0 || !is_member(r->id)) {
-        return "only a master of this cluster passes on what an admin asks";
+        return "only a master of this cluster passes on what the page asks";
     }
     if (at_cluster_is_blocked(at_master_cluster(), r->id, r->made)) {
         return "this certificate has been blocked";
     }
-    return forwarded_admin_may_not(r->admin);
+    return at_accounts_hash(r->account, hash) ? NULL : "there is no such account";
+}
+
+/**
+ * Checks who passes on what the page asks. Without TLS that is a master on
+ * this machine, as only this machine can connect.
+ * @param r  the request
+ * @return   NULL, or why not
+ */
+static const char *forwarder_may_not(const at_http_request *r) {
+    if (at_net_tls(at_master_net())) {
+        return forwarder_may_not_secure(r);
+    }
+    if (!r->loopback) {
+        return "without TLS, only this machine may connect";
+    }
+    return strcmp(r->account, LOCAL) != 0 ? "Atlas-Account is not \"" LOCAL "\" without TLS" : NULL;
 }
 
 /**
@@ -195,22 +189,20 @@ static int names_this_machine(const char *host) {
 }
 
 /**
- * Checks who asks. Without TLS that is anyone on this machine, as anyone
- * there may use atlas; with TLS see who_may_not_secure.
+ * Checks who may use the page without TLS: anyone on this machine, as anyone
+ * there may use atlas, at an address that names it. With TLS anyone may load
+ * it, and has to log in.
  * @param r  the request
  * @return   NULL, or why not
  */
-static const char *who_may_not(const at_http_request *r) {
+static const char *browser_may_not(const at_http_request *r) {
     if (at_net_tls(at_master_net())) {
-        return who_may_not_secure(r);
+        return NULL;
     }
     if (!r->loopback) {
         return "without TLS, only this machine may connect";
     }
-    if (!r->admin[0] && !names_this_machine(r->host)) {
-        return "without TLS, open the page at localhost or 127.0.0.1";
-    }
-    return r->admin[0] && strcmp(r->admin, LOCAL) != 0 ? "Atlas-Admin is not \"" LOCAL "\" without TLS" : NULL;
+    return names_this_machine(r->host) ? NULL : "without TLS, open the page at localhost or 127.0.0.1";
 }
 
 /* ---- what is asked ---- */
@@ -255,7 +247,7 @@ static void send_state(at_http_request *r) {
         at_admin_error(r, 500, "internal", "the state could not be written", NULL);
         return;
     }
-    at_http_answer(r, 200, JSON, AT_HTTP_BROWSER, json, len);
+    at_http_answer(r, 200, JSON, "", json, len);
     free(json);
 }
 
@@ -284,7 +276,7 @@ static void stop_ref(at_http_request *r, const at_task_ref *m) {
     }
     at_managers_admin_stop(b.data, b.len);
     at_buf_free(&b);
-    at_http_answer(r, 202, JSON, AT_HTTP_BROWSER, "{}", 2);
+    at_http_answer(r, 202, JSON, "", "{}", 2);
 }
 
 /**
@@ -326,46 +318,10 @@ static void send_output(at_http_request *r) {
 }
 
 /**
- * Passes what the page asks on to the leader, with the certificate that the
- * admin connected with.
+ * Answers what the page asks, as the leader.
  * @param r  the request
  */
-static void pass_on(at_http_request *r) {
-    char hex[AT_HTTP_ADMIN_MAX];
-    if (r->cert_len * 2 >= sizeof hex) {
-        at_admin_error(r, 400, "invalid", "the certificate is too large to pass on", NULL);
-        return;
-    }
-    at_to_hex(hex, r->cert, r->cert_len);
-    at_forward(r, r->cert_len ? hex : LOCAL);
-}
-
-/**
- * Handles what the page asks, which only the leader answers. A follower
- * passes it on; one that gets it passed on sends it to the leader instead,
- * so that it goes no further.
- * @param r  the request
- */
-static void ask(at_http_request *r) {
-    const char *leader = at_replica_leader_api(at_master_replica());
-    if (at_replica_removed(at_master_replica())) {
-        at_admin_error(r, 410, "removed", "this master was removed from the cluster: open the page of another master", NULL);
-        return;
-    }
-    if (at_master_stopping()) {
-        at_admin_error(r, 503, "stopping", "this master is stopping; try again in a moment", NULL);
-        return;
-    }
-
-    if (!at_master_leading() && r->admin[0]) {
-        at_admin_error(r, leader ? 307 : 503, leader ? "not_leader" : "no_leader", leader ? "this master is not the leader" : "no master leads at the moment; try again", leader);
-        return;
-    }
-    if (!at_master_leading()) {
-        pass_on(r);
-        return;
-    }
-
+static void answer_ask(at_http_request *r) {
     /* What changes something. */
     if (strcmp(r->url, STOP) == 0) {
         stop_task(r);
@@ -387,15 +343,119 @@ static void ask(at_http_request *r) {
 }
 
 /**
- * Handles a request of the admins' page, if it is one: checks who asks, and
- * answers.
+ * Handles what the page asks, which only the leader answers. A follower
+ * passes it on, for the account; one that gets it passed on sends it to the
+ * leader instead, so that it goes no further.
+ * @param r          the request
+ * @param account    who asks: an account, or "local" without TLS
+ * @param forwarded  whether another master passed it on
+ */
+static void ask(at_http_request *r, const char *account, int forwarded) {
+    const char *leader = at_replica_leader_api(at_master_replica());
+    if (at_replica_removed(at_master_replica())) {
+        at_admin_error(r, 410, "removed", "this master was removed from the cluster: open the page of another master", NULL);
+        return;
+    }
+    if (at_master_stopping()) {
+        at_admin_error(r, 503, "stopping", "this master is stopping; try again in a moment", NULL);
+        return;
+    }
+
+    if (!at_master_leading() && forwarded) {
+        at_admin_error(r, leader ? 307 : 503, leader ? "not_leader" : "no_leader", leader ? "this master is not the leader" : "no master leads at the moment; try again", leader);
+        return;
+    }
+    if (!at_master_leading()) {
+        at_forward(r, account);
+        return;
+    }
+    answer_ask(r);
+}
+
+/**
+ * Answers who is logged in: {"account": name}; {"account": null} without
+ * TLS, where nobody logs in.
  * @param r  the request
- * @return   nonzero if it was one, and has been answered or passed on
+ */
+static void send_me(at_http_request *r) {
+    char account[64], body[128];
+    if (!at_net_tls(at_master_net())) {
+        at_http_answer(r, 200, JSON, "", "{\"account\":null}", 16);
+        return;
+    }
+    if (!at_sessions_account(r, account)) {
+        at_admin_error(r, 401, "log_in", "Log in first.", NULL);
+        return;
+    }
+
+    int n = snprintf(body, sizeof body, "{\"account\":\"%s\"}", account);
+    at_http_answer(r, 200, JSON, "", body, (size_t)n);
+}
+
+/**
+ * Handles logging in or out, or the question who is logged in.
+ * @param r  the request
+ */
+static void session_request(at_http_request *r) {
+    if (strcmp(r->url, ME) == 0) {
+        send_me(r);
+    } else if (!at_net_tls(at_master_net())) {
+        at_admin_error(r, 404, "no_login", "without TLS, nobody logs in to the page", NULL);
+    } else if (strcmp(r->url, LOGIN) == 0) {
+        at_sessions_login(r);
+    } else {
+        at_sessions_logout(r);
+    }
+}
+
+/**
+ * Handles what a browser asks of the web page: its files, logging in, and
+ * what the page asks the cluster, for the account that is logged in.
+ * @param r  the request
+ */
+void at_admin_page(at_http_request *r) {
+    int         kind = kind_of(r);
+    const char *why  = browser_may_not(r);
+    char        account[64];
+    if (kind == NONE || why) {
+        at_admin_error(r, why ? 403 : 404, why ? "denied" : "not_found", why ? why : "there is nothing here", NULL);
+        return;
+    }
+
+    /* Anyone may load the page itself: it asks to log in. */
+    if (kind == HOME || kind == FILE_) {
+        send_file(r);
+        return;
+    }
+
+    /* What a browser asks must come from the page itself: other sites cannot
+     * add the header X-Atlas without asking first, and are not allowed to. */
+    if (!at_http_from_page(r, at_net_tls(at_master_net()) != NULL)) {
+        at_admin_error(r, 403, "denied", "that did not come from this page", NULL);
+        return;
+    }
+    if (kind == SESSION) {
+        session_request(r);
+        return;
+    }
+
+    /* With TLS, someone who has logged in. */
+    if (at_net_tls(at_master_net()) && !at_sessions_account(r, account)) {
+        at_admin_error(r, 401, "log_in", "Log in first.", NULL);
+        return;
+    }
+    ask(r, at_net_tls(at_master_net()) ? account : LOCAL, 0);
+}
+
+/**
+ * Handles what another master passes on of what the page asks, if it is
+ * that: it has the header Atlas-Account.
+ * @param r  the request, at the manager API
+ * @return   nonzero if it was that, and has been answered
  */
 int at_admin_request(at_http_request *r) {
-    int         kind = kind_of(r);
-    const char *why  = kind != NONE ? who_may_not(r) : NULL;
-    if (kind == NONE) {
+    const char *why = r->account[0] ? forwarder_may_not(r) : NULL;
+    if (!r->account[0]) {
         return 0;
     }
     if (why) {
@@ -403,23 +463,11 @@ int at_admin_request(at_http_request *r) {
         return 1;
     }
 
-    /* Another master passes on only what the page asks. */
-    if (kind != ASK && r->admin[0]) {
-        at_admin_error(r, 403, "denied", "only what the page asks is passed on", NULL);
+    /* Only what the leader answers is passed on. */
+    if (kind_of(r) != ASK) {
+        at_admin_error(r, 403, "denied", "only what the page asks of the leader is passed on", NULL);
         return 1;
     }
-    if (kind != ASK) {
-        send_file(r);
-        return 1;
-    }
-
-    /* What a browser asks must come from the page itself: other sites cannot
-     * add the header X-Atlas without asking first, and are not allowed to.
-     * A master that passes it on has checked that. */
-    if (!r->admin[0] && !at_http_from_page(r, at_net_tls(at_master_net()) != NULL)) {
-        at_admin_error(r, 403, "denied", "that did not come from this page", NULL);
-        return 1;
-    }
-    ask(r);
+    ask(r, r->account, 1);
     return 1;
 }

@@ -32,6 +32,7 @@ static const struct {
     { "address",       "mw",  TEXT   },
     { "api",           "m",   TEXT   },
     { "api_advertise", "m",   TEXT   },
+    { "web",           "m",   TEXT   },
     { "journal",       "m",   PATH   },
     { "new_cluster",   "m",   SWITCH },
     { "lost_after",    "m",   TEXT   },
