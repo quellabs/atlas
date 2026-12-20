@@ -14,7 +14,8 @@ typedef struct at_tls_session at_tls_session;
 
 struct mbedtls_x509_crt;
 
-at_tls *at_tls_load_page(const char *dir);
+at_tls *at_tls_load_page(const char *dir, const char *const *names, size_t n);
+size_t  at_tls_ip_of(const char *name, unsigned char out[16]);
 at_tls *at_tls_load_public(char *error, size_t size);
 int     at_tls_cluster_of(const struct mbedtls_x509_crt *cert, char *out, size_t size);
 
@@ -39,10 +40,9 @@ int      at_tls_read(at_tls_session *s, uint8_t *buf, size_t size);
 int      at_tls_write(at_tls_session *s, const uint8_t *data, size_t n);
 uint8_t *at_tls_take(at_tls_session *s, size_t *n);
 
-const char    *at_tls_error(const at_tls_session *s);
-const char    *at_tls_peer_role(const at_tls_session *s);
-const char    *at_tls_peer_id(const at_tls_session *s);
-uint64_t       at_tls_peer_made(const at_tls_session *s);
-const uint8_t *at_tls_peer_cert(const at_tls_session *s, size_t *len);
+const char *at_tls_error(const at_tls_session *s);
+const char *at_tls_peer_role(const at_tls_session *s);
+const char *at_tls_peer_id(const at_tls_session *s);
+uint64_t    at_tls_peer_made(const at_tls_session *s);
 
 #endif

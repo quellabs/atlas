@@ -6,6 +6,7 @@
 #include "master/peers/managers.h"
 #include "master/recovery/joining.h"
 #include "master/recovery/recover.h"
+#include "master/security/accounts.h"
 #include "master/security/blocks.h"
 #include "master/security/credentials.h"
 
@@ -132,6 +133,13 @@ int at_admins_message(at_link *l, const at_frame *f, at_arena *arena) {
 
     case AT_MSG_LOGIN_SET:
         return at_credentials_set(l, f, arena);
+
+    case AT_MSG_ACCOUNT_SET:
+        return at_accounts_set(l, f, arena);
+
+    case AT_MSG_ACCOUNTS:
+        at_accounts_list(l, f);
+        return 1;
 
     case AT_MSG_CENSUS:
         at_recover_census(l, f);

@@ -1,5 +1,5 @@
-/* A small web server, on the event loop of the rest: for the supervisor's page
- * and for the masters' manager API. One request at a time on a connection; an
+/* A small web server, on the event loop of the rest: for the masters' web page
+ * and for their manager API. One request at a time on a connection; an
  * answer may be a stream that lasts as long as the connection. */
 #ifndef ATLAS_WEB_HTTP_H
 #define ATLAS_WEB_HTTP_H
@@ -17,10 +17,6 @@ struct uv_loop_s;
     "X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n" \
     "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n"
 
-/* Room for the header Atlas-Admin: an admin's certificate, in hex, that
- * another master passes on (docs/web.md). */
-#define AT_HTTP_ADMIN_MAX 4097
-
 typedef struct at_http at_http;
 
 /* Valid until it is answered, or on_gone. */
@@ -29,18 +25,16 @@ typedef struct {
     const char          *method;
     char                 url[1024];
     char                 host[256], origin[256], cookie[2048];
-    char                 mark[8];                  /* the header X-Atlas, which other sites cannot send */
-    char                 stream[48];               /* the header Atlas-Stream-Id */
-    char                 admin[AT_HTTP_ADMIN_MAX]; /* the header Atlas-Admin */
-    char                 from[64];                 /* the address of who sent it */
-    char                *body;                     /* NUL-terminated; or NULL */
+    char                 mark[8];     /* the header X-Atlas, which other sites cannot send */
+    char                 stream[48];  /* the header Atlas-Stream-Id */
+    char                 account[64]; /* the header Atlas-Account */
+    char                 from[64];    /* the address of who sent it */
+    char                *body;        /* NUL-terminated; or NULL */
     size_t               len;
     /* What the client's certificate says, with mutual TLS; or empty. */
-    char           role[AT_TLS_NAME_MAX + 1], id[AT_TLS_NAME_MAX + 1];
-    uint64_t       made; /* when the certificate was made, in seconds since 1970 */
-    const uint8_t *cert; /* the certificate itself, as it was received */
-    size_t         cert_len;
-    int            loopback; /* it comes from this machine */
+    char     role[AT_TLS_NAME_MAX + 1], id[AT_TLS_NAME_MAX + 1];
+    uint64_t made;     /* when the certificate was made, in seconds since 1970 */
+    int      loopback; /* it comes from this machine */
 } at_http_request;
 
 typedef struct {

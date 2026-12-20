@@ -1,21 +1,28 @@
 """The admins' web page of the end-to-end test: asks a master what the page
-asks, with the certificate in a folder, as a browser does (docs/web.md). It
-checks the master's certificate against the cluster's CA and the name
-atlas-master.
+asks, as a browser does, after logging in with an account (docs/web.md).
 
-  e2e-admin.py get ADDR FOLDER PATH [NAME=VALUE ...]
-  e2e-admin.py post ADDR FOLDER PATH BODY [NAME=VALUE ...]
+  e2e-admin.py get WEB ACCOUNT PATH [NAME=VALUE ...]
+  e2e-admin.py post WEB ACCOUNT PATH BODY [NAME=VALUE ...]
                       as the page does, with X-Atlas: 1; more headers may be
                       given, and "bare" leaves X-Atlas out
-  e2e-admin.py pass ADDR FOLDER ADMIN PATH [BODY]
-                      as a master that passes on what an admin asks: with the
-                      certificate in the folder ADMIN in Atlas-Admin; or with
-                      what follows "=" there as it is
-  e2e-admin.py change ADDR FOLDER MANAGER SERVICE JSON [BASE]
+  e2e-admin.py change WEB ACCOUNT MANAGER SERVICE JSON [BASE]
                       changes a service as the page does: reads the manager's
                       document, sets the service to JSON ("null" removes it,
                       "restart" restarts it, "same" leaves it), and stores it
                       over the one it read, or over the one with the hash BASE
+  e2e-admin.py login WEB NAME PASSWORD
+                      only logs in
+  e2e-admin.py trust WEB FOLDER
+                      connects as a browser that trusts the page's
+                      certificate in a master's FOLDER, and checks that it is
+                      for the address in WEB
+  e2e-admin.py pass API FOLDER ACCOUNT PATH [BODY]
+                      as a master that passes on what the page asks: at the
+                      manager API, with the certificate in FOLDER, and ACCOUNT
+                      in Atlas-Account
+
+WEB is a master's web address, API its manager API. ACCOUNT is NAME:PASSWORD,
+or "-" to ask without logging in.
 
 Prints "status CODE LOCATION", and on the next line the body. A connection
 that is refused is "status refused".
@@ -31,51 +38,78 @@ import time
 NAME = "atlas-master"
 
 
-def context(folder):
-    """The TLS settings of whoever has the certificate in a folder."""
+def browser():
+    """The TLS settings of a browser whose person has clicked past the warning
+    about the page's certificate, which the master signs itself."""
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    return ctx
+
+
+def master(folder):
+    """The TLS settings of a master, with the certificate in a folder."""
     ctx = ssl.create_default_context(cafile=os.path.join(folder, "ca.pem"))
     ctx.load_cert_chain(os.path.join(folder, "cert.pem"), os.path.join(folder, "key.pem"))
     return ctx
 
 
-def certificate(admin):
-    """What Atlas-Admin says: the certificate in a folder, in hex."""
-    if admin.startswith("="):
-        return admin[1:]
-    with open(os.path.join(admin, "cert.pem")) as f:
-        return ssl.PEM_cert_to_DER_cert(f.read()).hex()
-
-
-def fetch(addr, folder, method, path, body, headers):
-    """Sends a request. Returns the status, Location and body; or None if it
-    was refused."""
+def fetch(addr, ctx, name, method, path, body, headers):
+    """Sends a request. Returns the status, Location, Set-Cookie and body; or
+    None if it was refused."""
     host, port = addr.rsplit(":", 1)
     try:
         conn = http.client.HTTPConnection(host, int(port), timeout=20)
-        conn.sock = context(folder).wrap_socket(socket.create_connection((host, int(port)), timeout=20), server_hostname=NAME)
+        conn.sock = ctx.wrap_socket(socket.create_connection((host, int(port)), timeout=20), server_hostname=name)
         conn.request(method, path, body, headers)
         r = conn.getresponse()
-        return r.status, r.getheader("Location", ""), r.read().decode(errors="replace")
+        return r.status, r.getheader("Location", ""), r.getheader("Set-Cookie", ""), r.read().decode(errors="replace")
     except (OSError, ssl.SSLError, http.client.HTTPException):
         return None
 
 
-def ask(addr, folder, method, path, body, headers):
-    """Sends a request, and prints how it is answered."""
-    got = fetch(addr, folder, method, path, body, headers)
+def show(got, path):
+    """Prints how a request was answered."""
     if not got:
         print("status refused")
         return
     print("status", got[0], got[1])
-    print(got[2] if path != "/admin/" else got[2][:15])
+    print(got[3] if path != "/admin/" else got[3][:15])
 
 
-def change(addr, folder, manager, name, service, base):
+def log_in(web, name, password):
+    """Logs in. Returns the answer, and the cookie of the session, if any."""
+    body = json.dumps({"name": name, "password": password})
+    got = fetch(web, browser(), None, "POST", "/admin/login", body, {"X-Atlas": "1", "Content-Type": "application/json"})
+    cookie = got[2].split(";", 1)[0] if got and got[0] == 200 else ""
+    return got, cookie
+
+
+def session(web, account):
+    """The headers of a browser that has logged in with an account, or of one
+    that has not, for "-"."""
+    if account == "-":
+        return {}
+    name, password = account.split(":", 1)
+    got, cookie = log_in(web, name, password)
+    if not cookie:
+        show(got, "/admin/login")
+        sys.exit(0)
+    return {"Cookie": cookie}
+
+
+def ask(web, account, method, path, body, headers):
+    """Asks as a browser, and prints how it is answered."""
+    headers = dict(session(web, account), **headers)
+    show(fetch(web, browser(), None, method, path, body, headers), path)
+
+
+def change(web, account, manager, name, service, base):
     """Changes one service in a manager's document, as page.js does: with its
     first line, which atlas deploy looks for."""
-    headers = {"X-Atlas": "1"}
-    got = fetch(addr, folder, "GET", "/admin/document?manager=" + manager, None, headers)
-    doc = json.loads(got[2]) if got and got[0] == 200 else {"hash": "cbf29ce484222325", "text": '{"services": {}}'}
+    headers = dict(session(web, account), **{"X-Atlas": "1"})
+    got = fetch(web, browser(), None, "GET", "/admin/document?manager=" + manager, None, headers)
+    doc = json.loads(got[3]) if got and got[0] == 200 else {"hash": "cbf29ce484222325", "text": '{"services": {}}'}
     lines = [l for l in doc["text"].splitlines() if not l.lstrip().startswith("//")]
     description = json.loads("\n".join(lines))
     if service == "null":
@@ -87,29 +121,45 @@ def change(addr, folder, manager, name, service, base):
     else:
         description["services"][name] = json.loads(service)
 
-    mark = "// Changed on the Atlas page at " + time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()) + " UTC. Keep this line: atlas deploy looks at it.\n"
+    who = " by " + account.split(":", 1)[0] if account != "-" else ""
+    mark = "// Changed on the Atlas page at " + time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()) + " UTC" + who + ". Keep this line: atlas deploy looks at it.\n"
     text = mark + json.dumps(description, indent=2) + "\n"
     body = json.dumps({"manager": manager, "base": base or doc["hash"], "text": text})
-    ask(addr, folder, "POST", "/admin/document", body, dict(headers, **{"Content-Type": "application/json"}))
+    show(fetch(web, browser(), None, "POST", "/admin/document", body, dict(headers, **{"Content-Type": "application/json"})), "/admin/document")
+
+
+def trust(web, folder):
+    """Connects as a browser that trusts the page's certificate of a master,
+    and checks it for the address that it connects to."""
+    ctx = ssl.create_default_context(cafile=os.path.join(folder, "page-cert.pem"))
+    host = web.rsplit(":", 1)[0]
+    got = fetch(web, ctx, host, "GET", "/admin/", None, {})
+    print("trusted" if got and got[0] == 200 else "not trusted")
 
 
 def main():
-    what, addr, folder = sys.argv[1:4]
+    what = sys.argv[1]
     if what == "change":
-        change(addr, folder, sys.argv[4], sys.argv[5], sys.argv[6], sys.argv[7] if len(sys.argv) > 7 else None)
+        change(*sys.argv[2:7], sys.argv[7] if len(sys.argv) > 7 else None)
+        return
+    if what == "login":
+        show(log_in(*sys.argv[2:5])[0], "/admin/login")
+        return
+    if what == "trust":
+        trust(*sys.argv[2:4])
         return
     if what == "pass":
-        admin, path = sys.argv[4:6]
+        api, folder, account, path = sys.argv[2:6]
         body = sys.argv[6] if len(sys.argv) > 6 else None
-        ask(addr, folder, "POST" if body else "GET", path, body, {"Atlas-Admin": certificate(admin)})
+        show(fetch(api, master(folder), NAME, "POST" if body else "GET", path, body, {"Atlas-Account": account}), path)
         return
 
-    path = sys.argv[4]
+    web, account, path = sys.argv[2:5]
     body = sys.argv[5] if what == "post" else None
     more = sys.argv[6 if what == "post" else 5:]
     headers = {} if "bare" in more else {"X-Atlas": "1"}
     headers.update(dict(m.split("=", 1) for m in more if m != "bare"))
-    ask(addr, folder, "POST" if what == "post" else "GET", path, body, headers)
+    ask(web, account, "POST" if what == "post" else "GET", path, body, headers)
 
 
 main()

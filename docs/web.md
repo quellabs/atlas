@@ -1,8 +1,9 @@
 # The web page
 
-The masters serve one page, for admins. It shows the cluster as what Atlas makes of it, one large
-computer, and everything that runs on it: services and other tasks alike. An admin can change
-services there, read the logs of any task and stop it.
+The masters serve one page, for the people who run the cluster, each with an account. It shows
+the cluster as what Atlas makes of it, one large computer, and everything that runs on it:
+services and other tasks alike. Anyone who has logged in can change services there, read the logs
+of any task and stop it.
 
 It has four parts, from the big picture to who decides:
 
@@ -39,26 +40,33 @@ It has four parts, from the big picture to who decides:
 
 ## Opening it
 
-Open the address of any master's API, the one that managers use (its `api` setting), in a browser:
-`https://10.0.0.2:7401`. With `atlas dev` it is `http://127.0.0.1:7401`, and that is all.
+Every master serves the page at its own address, its `web` setting: `127.0.0.1:7402` unless set.
+To reach it from other machines, set it to an address they can reach, such as `"0.0.0.0:7402"`,
+and open `https://10.0.0.2:7402`. With `atlas dev` it is `http://127.0.0.1:7402`, without a login.
 
-With certificates the browser connects with your admin certificate, the one that `atlas` uses,
-from `.atlas/clusters/NAME` in your home directory. Nothing new is made for the page: no account,
-no password, no other certificate. Browsers want the certificate and its key in one file, which
-`openssl` makes:
+With certificates you log in with an account: a name and a password, one per person. Admins manage
+accounts with `atlas`, which uses the admin certificate:
 
 ```
-cd ~/.atlas/clusters/NAME
-openssl pkcs12 -export -in cert.pem -inkey key.pem -out admin.p12
+atlas account add alice       # asks for the password; at least 10 characters
+atlas accounts                # the names
+atlas account remove alice    # also ends its sessions
 ```
 
-Import `admin.p12` into the browser, or into the computer's certificates, which Chrome and Edge
-use. Keep it as safe as `key.pem`: whoever has it is an admin of the cluster. The browser asks
-which certificate to use when you open the page.
+`atlas account add` with a name that has an account sets a new password. `atlas` scrambles the
+password before it sends it, so no master ever has it. Accounts are kept in the
+cluster's state, so every master knows them. Every account may do everything on the page. The
+admin certificate does not open the page, and an account does not work with `atlas`.
 
-The browser does not know the master's own certificate: the cluster's CA made it, and it has the
-name `atlas-master`, not the master's address, so that a master can move without a new one
-([setup](setup.md)). The browser warns about that.
+A session lasts 12 hours, in a cookie that only the page can read, and only on the master where you
+logged in. A master forgets its sessions when it stops.
+
+Each master makes its own certificate for the page, `page-cert.pem` in its folder, for its names
+and addresses: `localhost`, `127.0.0.1`, `::1`, its host name and the address in `web`, or every
+address of the machine if `web` listens on all of them. It makes a new one when one of those is
+missing or the certificate ends within 30 days, and logs that. Browsers warn about it, as it is
+signed by nobody they know. To stop the warning, trust `page-cert.pem` in the browser or the
+computer; that is optional, and a new certificate has to be trusted again.
 
 ## Services
 
@@ -129,14 +137,13 @@ connected to it and what they have published, and only it can store a document, 
 ask a node for a task's logs. So a master that does not lead passes what the page asks on to the
 leader, and answers with what the leader answered:
 
-1. The browser connects to the master with the admin's certificate. That master checks it: the
-   cluster's CA made it, it is an admin's, and it has not been [blocked](security.md#blocking-certificates).
-2. It connects to the leader, with its own master certificate, and sends the request, with the
-   admin's certificate in the header `Atlas-Admin`.
+1. The browser sends its session cookie to the master where it logged in. That master checks it.
+2. It connects to the leader's manager API, with its own master certificate, and sends the
+   request, with the account in the header `Atlas-Account`.
 3. The leader lets that header count only from a master that belongs to the cluster now: not
-   from a removed one, not from a manager, an admin or a worker. Then it checks the admin's
-   certificate again, with its own list of blocks, which is the one that counts.
-4. It answers as it would have answered the admin, and the first master hands that on.
+   from a removed one, not from a manager, an admin or a worker. Then it checks that the account
+   is there, which is the one check that counts once an account is removed.
+4. It answers as it would have answered the browser, and the first master hands that on.
 
 If leadership has just moved, the old leader names the new one, and the request goes there. If the
 leader cannot be reached, the master tries the one that leads by then; while none does, the page
@@ -154,24 +161,34 @@ Only the page's requests are passed on:
 | `GET /admin/logs?task=OWNER/ID` | The last lines of a task's container |
 | `POST /admin/stop` | `{"owner", "id"}`: stop a task |
 
-The page's files come from the master itself. Managers are not passed on: they are sent to the
+Logging in and out (`POST /admin/login`, `POST /admin/logout`, `GET /admin/me`) stays with the
+master that you opened, as do the page's files. Managers are not passed on: they are sent to the
 leader, and connect to it themselves ([managers](managers.md#connecting)).
 
 If the master that you opened is down, open another one.
 
 ## How it is kept safe
 
-Other websites that are open in the same browser cannot use it: every request must have a header
-that only the page itself can send, and without TLS only this machine may connect, at an address
-that names it. Everything from the cluster is shown as text, never as HTML.
+A password is kept as PBKDF2-HMAC-SHA-256 with 600,000 rounds and a random salt, never as the
+password itself. A master checks one login at a time, a few thousand rounds at a time, so it goes
+on with its other work meanwhile; logins that come while it is busy wait, and more than 16 are
+turned away. A name without an account takes as long as a wrong password, so the answer does not
+say which names have one. After 3 wrong passwords from one address, that address waits 1 second
+before the next try, then 2, 4 and so on, up to 15 minutes; a right password ends the wait.
+
+The cookie is `Secure`, `HttpOnly` and `SameSite=Strict`. Other websites that are open in the same
+browser cannot use it either: every request must have a header that only the page itself can send.
+Without TLS only this machine may connect, at an address that names it. Everything from the cluster
+is shown as text, never as HTML. The page cannot read the cluster's own documents, such as the
+accounts.
 
 The server is small: one thread, at most 64 connections, requests of at most about a megabyte.
 
 ## Choices
 
-**One page, on the masters.** The masters already check admins' certificates, decide what an admin
-may do, and hold the state that the page shows. A page elsewhere would have to be given an admin's
-rights, or ask the masters for each thing on an admin's behalf.
+**One page, on the masters.** The masters hold the state that the page shows, and decide what may
+be done to it. A page elsewhere would have to be given an admin's rights, or ask the masters for
+each thing on an admin's behalf.
 
 **Services from what a manager stores and publishes, not from asking it.** The masters never ask a
 manager for anything, and the page needs no connection to the supervisor. What a manager wants
@@ -192,20 +209,24 @@ document, without how they are doing.
 **Passed on by a master, not sent to the leader.** The browser stays at the one address that was
 opened, connects only there, and needs to know nothing of leaders. Sending the browser to the
 leader, as managers are, would make it connect to every master in turn, and find another one
-when the leader is gone. The cost is that the leader takes a master's word that an admin
-connected to it with that certificate: the master has seen the admin's key at work, the leader
-cannot. A master could already do more than that: it can be elected leader, and then change
-anything.
+when the leader is gone. The cost is that the leader takes a master's word that someone logged
+in with that account. A master could already do more than that: it can be elected leader, and
+then change anything.
 
-**The admin's own certificate.** No password, account or second certificate for the page: an admin
-is an admin, with the same rights in the browser as with `atlas`, and a blocked certificate is
-kept out of both at once. So changing services on the page takes an admin's certificate, as
-`atlas deploy` does.
+**An account per person, not the admin certificate.** A browser needs nothing installed to log in,
+so the page can be opened from any computer that reaches a master. The certificate stays with
+`atlas`, which needs it for more than the page. Each person has their own account, so one can be
+removed without the others, and the page notes on a change who made it.
+
+**Its own port, and its own certificate.** The manager API asks every client for a certificate of
+the cluster; the page asks for none. A certificate made by each master for its own addresses lets
+a browser check the master it connects to, once it trusts it, without the cluster's CA.
 
 ## What it does not do
 
 - **Choose a machine.** As everywhere, Atlas does that.
-- **Different rights for different people.** Every admin may do what any admin may.
+- **Different rights for different people.** Every account may do what any account may.
+- **Single sign-on.** Accounts are Atlas's own.
 - **Change other managers' tasks**, other than stopping them: they decide what runs. Running
   tasks, blocking certificates and the like are for `atlas`.
 - **A task's command, when it started or how long it has run.** The masters do not keep those.

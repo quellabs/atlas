@@ -31,7 +31,9 @@ typedef struct {
     mbedtls_pk_context *key, *issuer_key;
     int                 is_ca, is_server;
     int                 days;
-    const char         *dns; /* a name to add, or NULL */
+    const char         *dns;    /* a name to add, or NULL */
+    const char *const  *names;  /* or these: addresses or names */
+    size_t              nnames; /* how many */
 } request;
 
 /**
@@ -114,23 +116,42 @@ static int set_usage(mbedtls_x509write_cert *w, const request *q) {
 }
 
 /**
- * Adds the name that a certificate is checked against, if it has one: that
- * of masters, for clients that check names, as HTTPS ones do.
+ * Makes an entry of the names that a certificate is checked against: an IP
+ * address if it is one, or else a DNS name.
+ * @param name  the address or name
+ * @param san   set to the entry
+ * @param ip    room for the address, which the entry points to
+ */
+static void make_san(const char *name, mbedtls_x509_san_list *san, unsigned char ip[16]) {
+    size_t len = at_tls_ip_of(name, ip);
+    memset(san, 0, sizeof *san);
+    san->node.type                      = len ? MBEDTLS_X509_SAN_IP_ADDRESS : MBEDTLS_X509_SAN_DNS_NAME;
+    san->node.san.unstructured_name.p   = len ? ip : (unsigned char *)(uintptr_t)name;
+    san->node.san.unstructured_name.len = len ? len : strlen(name);
+}
+
+/**
+ * Adds the names that a certificate is checked against, if it has any: that
+ * of masters, for clients that check names, as HTTPS ones do; or the
+ * addresses of a master's web page.
  * @param w  the certificate
  * @param q  the request
  * @return   nonzero on success
  */
 static int set_name(mbedtls_x509write_cert *w, const request *q) {
-    mbedtls_x509_san_list san;
-    if (!q->dns) {
-        return 1;
+    mbedtls_x509_san_list san[AT_PAGE_NAMES_MAX];
+    unsigned char         ip[AT_PAGE_NAMES_MAX][16];
+    size_t                n = q->dns ? 1 : q->nnames;
+    if (!n || n > AT_PAGE_NAMES_MAX) {
+        return !n;
     }
 
-    memset(&san, 0, sizeof san);
-    san.node.type                      = MBEDTLS_X509_SAN_DNS_NAME;
-    san.node.san.unstructured_name.p   = (unsigned char *)(uintptr_t)q->dns;
-    san.node.san.unstructured_name.len = strlen(q->dns);
-    return mbedtls_x509write_crt_set_subject_alternative_name(w, &san) == 0;
+    /* A list, each entry pointing to the next. */
+    for (size_t i = 0; i < n; i++) {
+        make_san(q->dns ? q->dns : q->names[i], &san[i], ip[i]);
+        san[i].next = i + 1 < n ? &san[i + 1] : NULL;
+    }
+    return mbedtls_x509write_crt_set_subject_alternative_name(w, san) == 0;
 }
 
 /**
@@ -284,16 +305,20 @@ int at_cert_ca_cluster(const char *dir, char *out, size_t size) {
 }
 
 /**
- * Makes the certificate of the web page, in place of any that is there.
- * @param dir    the directory to put it in
- * @param error  set to what is wrong
- * @param size   room in error
- * @return       nonzero on success
+ * Makes the certificate of a master's web page, signed by itself, in place of
+ * any that is there.
+ * @param dir      the directory to put it in
+ * @param subject  who it is, such as "CN=Atlas master m1"
+ * @param names    the addresses and names that it is for
+ * @param n        how many; at most AT_PAGE_NAMES_MAX
+ * @param error    set to what is wrong
+ * @param size     room in error
+ * @return         nonzero on success
  */
-int at_cert_make_page(const char *dir, char *error, size_t size) {
+int at_cert_make_page(const char *dir, const char *subject, const char *const *names, size_t n, char *error, size_t size) {
     static const char *const files[] = { AT_PAGE_CERT, AT_PAGE_KEY };
     report                   r       = { error, size };
-    request                  q       = { .subject = "CN=Atlas page", .issuer = "CN=Atlas page", .is_server = 1, .days = AT_CERT_DAYS };
+    request                  q       = { .subject = subject, .issuer = subject, .is_server = 1, .days = AT_CERT_DAYS, .names = names, .nnames = n };
     if (psa_crypto_init() != PSA_SUCCESS) {
         return fail(&r, "cannot initialize", "cryptography");
     }

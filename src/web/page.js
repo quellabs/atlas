@@ -1,7 +1,8 @@
 "use strict";
 
-// The web page of Atlas, which the masters serve to admins at /admin/. Everything that comes from the cluster is put on the page as
-// text, never as HTML.
+// The web page of Atlas, which the masters serve to admins at /admin/. With TLS, people log in with an account; the master keeps
+// their session in a cookie that scripts cannot read. Everything that comes from the cluster is put on the page as text, never as
+// HTML.
 //
 // Services are not the masters' business: a supervisor reads them from its document, which an admin may change, and publishes how
 // they are doing as its status (docs/web.md). The page changes a service by storing a changed document, and only if nobody else has
@@ -18,8 +19,9 @@ const NO_DOCUMENT = "cbf29ce484222325";
 // The first line of a document that the page has written. atlas deploy looks for it, so that a file does not undo a change made
 // here by accident (src/services/edit.c).
 const MARK = "// Changed on the Atlas page at ";
-const MARK_REST = " UTC. Keep this line: atlas deploy looks at it.";
+const MARK_REST = " Keep this line: atlas deploy looks at it.";
 
+let me = null;         // the account that has logged in; null without TLS, where nobody does
 let state = null;      // as the masters last told
 let shown = "";        // the same as text, to notice changes
 let timer = 0;
@@ -68,6 +70,9 @@ async function call(url, body) {
   }
 
   const text = await response.text();
+  if (response.status === 401 && url !== "/admin/login") {
+    showLogin();
+  }
   if (!response.ok) {
     let why = text;
     try {
@@ -176,9 +181,12 @@ async function refresh() {
     }
     notice();
   } catch (e) {
-    complain(e, POLL_MS * 2);
+    if (e.status !== 401) {
+      complain(e, POLL_MS * 2);
+    }
   }
-  if (!document.hidden) {
+  // Not while the form to log in shows: the page asks again once someone has.
+  if (!document.hidden && !$("page").hidden) {
     timer = setTimeout(refresh, POLL_MS);
   }
 }
@@ -600,7 +608,7 @@ function drawTasks(name, id) {
 /* ---- changing services ---- */
 
 // The first line of what the page writes, with the time in UTC.
-const mark = () => MARK + new Date().toISOString().slice(0, 19).replace("T", " ") + MARK_REST;
+const mark = () => MARK + new Date().toISOString().slice(0, 19).replace("T", " ") + (me ? " UTC by " + me + "." : " UTC.") + MARK_REST;
 
 // Changes a manager's document: apply() gets a copy of its description to change. It is stored only over the one with the hash base,
 // which the admin was looking at, so that nobody's change is lost. Its manager takes it up when it reads it; if it is away, that
@@ -827,6 +835,68 @@ for (const id of ["task-search", "task-state", "task-sort"]) {
   $(id).addEventListener(id === "task-search" ? "input" : "change", () => drawTaskManager());
 }
 
+/* ---- logging in ---- */
+
+// Shows the form to log in, in place of the page, which stops asking the masters.
+function showLogin() {
+  clearTimeout(timer);
+  timer = 0;
+  me = null;
+  state = null;
+  shown = "";
+  documents.clear();
+  document.querySelectorAll("dialog[open]").forEach((d) => d.close());
+  $("page").hidden = true;
+  $("who").hidden = true;
+  $("login").hidden = false;
+  $("l-password").value = "";
+  $("l-name").focus();
+}
+
+// Shows the page, for the account that has logged in, or for nobody without TLS.
+function showPage(account) {
+  me = account;
+  $("who-name").textContent = account || "";
+  $("who").hidden = !account;
+  $("login").hidden = true;
+  $("page").hidden = false;
+  refresh();
+}
+
+$("login-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  setError("login-error", "");
+  const button = event.submitter;
+  button.disabled = true;
+  try {
+    const text = await call("/admin/login", { name: $("l-name").value.trim(), password: $("l-password").value });
+    $("l-password").value = "";
+    showPage(JSON.parse(text).account);
+  } catch (e) {
+    setError("login-error", e.message);
+  }
+  button.disabled = false;
+});
+
+$("logout").addEventListener("click", async () => {
+  try {
+    await call("/admin/logout", {});
+  } catch { /* the session is gone either way */ }
+  showLogin();
+});
+
+// Asks who has logged in: nobody yet shows the form, which call() does.
+async function start() {
+  try {
+    showPage(JSON.parse(await call("/admin/me")).account);
+  } catch (e) {
+    if (e.status !== 401) {
+      complain(e, POLL_MS * 2);
+      setTimeout(start, POLL_MS);
+    }
+  }
+}
+
 document.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => b.closest("dialog").close()));
-document.addEventListener("visibilitychange", () => document.hidden || refresh());
-refresh();
+document.addEventListener("visibilitychange", () => document.hidden || $("page").hidden || refresh());
+start();

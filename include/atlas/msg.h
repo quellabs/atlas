@@ -52,6 +52,7 @@
 #define AT_MAX_ENTRIES        1024           /* of Raft's log, in a message */
 #define AT_ADDR_MAX           63
 #define AT_API_LISTEN         "127.0.0.1:7401"               /* where a master listens for managers, unless told */
+#define AT_WEB_LISTEN         "127.0.0.1:7402"               /* where a master serves the web page, unless told */
 #define AT_MAX_RECORD         (AT_FRAME_MAX_PAYLOAD - 4096u) /* a claim or such; a little less than fits in a frame, so that it fits in other messages */
 #define AT_MAX_DOCUMENT       (512u * 1024u)
 #define AT_MAX_STATUS         (64u * 1024u) /* what a manager publishes of itself */
@@ -157,6 +158,10 @@ enum at_msg_type {
      * with an at_claim_result. */
     AT_MSG_EXECUTE        = 0x0414, /* admin -> master */
     AT_MSG_EXECUTE_RESULT = 0x0415, /* and back */
+    /* The accounts of the web page: see docs/web.md. */
+    AT_MSG_ACCOUNT_SET = 0x0416, /* admin -> master: an at_document named after the account, with its
+                                  * scrambled password; without data to remove it. An at_master_result back */
+    AT_MSG_ACCOUNTS    = 0x0417, /* admin -> master (empty); and an at_document back: the names, one on each line */
     /* Masters */
     AT_MSG_RAFT = 0x0500, /* an at_raft_message */
     AT_MSG_KEY  = 0x0501, /* the leader -> the others: the key of the logins */
@@ -192,6 +197,10 @@ enum at_role {
 
 /* The one with the logins for registries, encrypted. */
 #define AT_LOGINS_DOCUMENT "atlas.logins"
+
+/* The one with the accounts of the web page: JSON, each name with its
+ * scrambled password. */
+#define AT_ACCOUNTS_DOCUMENT "atlas.accounts"
 
 /* A program, such as this one. */
 typedef struct {

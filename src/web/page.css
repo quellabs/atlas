@@ -204,3 +204,8 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
   .users th, .users td { padding-right: .75rem; }
   .actions { justify-content: flex-start; }
 }
+
+/* Logging in, and who has. */
+.login { max-width: 22rem; margin: 3rem auto 0; }
+.login h2 { margin-bottom: .5rem; }
+.who { display: flex; align-items: center; gap: .6rem; color: var(--soft); font-size: .9rem; }

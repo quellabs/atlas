@@ -464,8 +464,8 @@ static int on_value(llhttp_t *p, const char *at, size_t n) {
     if (strcasecmp(c->name, "atlas-stream-id") == 0) {
         return add_text(c, r->stream, sizeof r->stream, at, n);
     }
-    if (strcasecmp(c->name, "atlas-admin") == 0) {
-        return add_text(c, r->admin, sizeof r->admin, at, n);
+    if (strcasecmp(c->name, "atlas-account") == 0) {
+        return add_text(c, r->account, sizeof r->account, at, n);
     }
 
     /* Other headers are not kept, but they count. */
@@ -558,7 +558,6 @@ static void tell_who(conn *c) {
     snprintf(c->r.role, sizeof c->r.role, "%s", role);
     snprintf(c->r.id, sizeof c->r.id, "%s", id);
     c->r.made = at_tls_peer_made(c->tls);
-    c->r.cert = at_tls_peer_cert(c->tls, &c->r.cert_len);
 }
 
 /**

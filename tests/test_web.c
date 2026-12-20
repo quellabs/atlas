@@ -1,11 +1,14 @@
-/* The web page: changes to services, the cluster as it shows it, and the web
- * server. */
+/* The web page: changes to services, the cluster as it shows it, passwords of
+ * accounts, and the web server. */
 #include "check.h"
+#include "core/util.h"
+#include "net/password.h"
 #include "services/edit.h"
 #include "services/spec.h"
 #include "web/cluster.h"
 #include "web/http.h"
 
+#include <psa/crypto.h>
 #include <string.h>
 #include <uv.h>
 #include <yyjson.h>
@@ -188,7 +191,7 @@ static void on_request(at_http_request *r) {
         held = r;
         return;
     }
-    snprintf(body, sizeof body, "%s %s host=%s mark=%s admin=%s len=%zu from=%s|", r->method, r->url, r->host, r->mark, r->admin, r->len, r->from);
+    snprintf(body, sizeof body, "%s %s host=%s mark=%s account=%s len=%zu from=%s|", r->method, r->url, r->host, r->mark, r->account, r->len, r->from);
     if (strcmp(r->url, "/stream") == 0) {
         snprintf(body, sizeof body, "stream=%d|", at_http_can_stream(r));
     }
@@ -269,7 +272,7 @@ static const char *say(const char *text, const char *want) {
 
 static void test_http(void) {
     dial();
-    CHECK(strstr(say("GET /a HTTP/1.1\r\nHost: h\r\nX-Atlas: 1\r\n\r\n", "|"), "GET /a host=h mark=1 admin= len=0 from=127.0.0.1|"));
+    CHECK(strstr(say("GET /a HTTP/1.1\r\nHost: h\r\nX-Atlas: 1\r\n\r\n", "|"), "GET /a host=h mark=1 account= len=0 from=127.0.0.1|"));
     CHECK(strncmp(got, "HTTP/1.1 200 OK\r\n", 17) == 0 && strstr(got, "X-More: 1\r\n") && strstr(got, "X-Frame-Options: DENY"));
 
     /* Again on the same connection, and in pieces. */
@@ -279,8 +282,8 @@ static void test_http(void) {
     say("st: so", NULL);
     say("me\r\nContent-Length: 5\r\n\r\nab", NULL);
     CHECK(ngot == 0);
-    CHECK(strstr(say("cde", "|"), "POST /b?c host=some mark= admin= len=5 "));
-    CHECK(strstr(say("GET /c HTTP/1.1\r\nAtlas-Admin: 3082\r\n\r\n", "|"), "GET /c host= mark= admin=3082 "));
+    CHECK(strstr(say("cde", "|"), "POST /b?c host=some mark= account= len=5 "));
+    CHECK(strstr(say("GET /c HTTP/1.1\r\nAtlas-Account: alice\r\n\r\n", "|"), "GET /c host= mark= account=alice "));
     CHECK(strstr(say("GET / HTTP/1.1\r\nConnection: close\r\n\r\n", "|"), "Connection: close"));
     go();
     CHECK(closed);
@@ -365,8 +368,75 @@ static void test_late(void) {
     hang_up();
 }
 
+/* ---- passwords ---- */
+
+/* PBKDF2-HMAC-SHA-256 for one block, as RFC 7914 gives it (section 11), and as
+ * mbedTLS computes it. */
+static void test_derive(void) {
+    uint8_t out[32], psa[32];
+    char    hex[65];
+
+    CHECK(at_password_derive("passwd", (const uint8_t *)"salt", 4, 1, out));
+    at_to_hex(hex, out, sizeof out);
+    CHECK(strcmp(hex, "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc") == 0);
+    CHECK(at_password_derive("Password", (const uint8_t *)"NaCl", 4, 80000, out));
+    at_to_hex(hex, out, sizeof out);
+    CHECK(strcmp(hex, "4ddcd8f60b98be21830cee5ef22701f9641a4418d04c0414aeff08876b34ab56") == 0);
+
+    /* The same as mbedTLS's own, with a password longer than a block of SHA-256. */
+    static const char              long_one[] = "a password that is longer than the sixty-four bytes of a block of SHA-256";
+    static const uint8_t           salt[16]   = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 };
+    psa_key_derivation_operation_t op         = PSA_KEY_DERIVATION_OPERATION_INIT;
+    CHECK(psa_crypto_init() == PSA_SUCCESS && psa_key_derivation_setup(&op, PSA_ALG_PBKDF2_HMAC(PSA_ALG_SHA_256)) == PSA_SUCCESS);
+    CHECK(psa_key_derivation_input_integer(&op, PSA_KEY_DERIVATION_INPUT_COST, 1000) == PSA_SUCCESS);
+    CHECK(psa_key_derivation_input_bytes(&op, PSA_KEY_DERIVATION_INPUT_SALT, salt, sizeof salt) == PSA_SUCCESS);
+    CHECK(psa_key_derivation_input_bytes(&op, PSA_KEY_DERIVATION_INPUT_PASSWORD, (const uint8_t *)long_one, strlen(long_one)) == PSA_SUCCESS);
+    CHECK(psa_key_derivation_output_bytes(&op, psa, sizeof psa) == PSA_SUCCESS);
+    psa_key_derivation_abort(&op);
+    CHECK(at_password_derive(long_one, salt, sizeof salt, 1000, out) && memcmp(out, psa, sizeof out) == 0);
+    CHECK(!at_password_derive("", salt, sizeof salt, 1, out));
+}
+
+/* Checks a password in steps of a few rounds, as a master does. */
+static int check_in_steps(const char *hash, const char *password, int *steps) {
+    at_password_check *c = at_password_check_start(hash, password);
+    int                right;
+    *steps = 0;
+    while ((right = at_password_check_step(c, 50000)) < 0) {
+        (*steps)++;
+    }
+    at_password_check_free(c);
+    return right;
+}
+
+/* A scrambled password is checked in steps; a decoy takes as many, and is
+ * never right. */
+static void test_passwords(void) {
+    char hash[AT_PASSWORD_HASH], decoy[AT_PASSWORD_HASH], other[AT_PASSWORD_HASH];
+    int  steps, right_steps, decoy_steps;
+
+    CHECK(at_password_hash("correct horse battery", hash));
+    CHECK(at_password_valid(hash) && strncmp(hash, "pbkdf2-sha256 600000 ", 21) == 0);
+    CHECK(at_password_hash("correct horse battery", other) && strcmp(hash, other) != 0);
+    CHECK(check_in_steps(hash, "correct horse battery", &right_steps) == 1 && right_steps > 1);
+    CHECK(check_in_steps(hash, "correct horse batterY", &steps) == 0);
+    CHECK(check_in_steps(hash, "", &steps) == 0);
+
+    at_password_decoy(decoy);
+    CHECK(at_password_valid(decoy));
+    CHECK(check_in_steps(decoy, "correct horse battery", &decoy_steps) == 0 && decoy_steps == right_steps);
+
+    /* Only what at_password_hash writes. */
+    CHECK(!at_password_valid("pbkdf2-sha256 600000 00 00"));
+    CHECK(!at_password_valid("pbkdf2-sha256 0 00000000000000000000000000000000 0000000000000000000000000000000000000000000000000000000000000000"));
+    CHECK(!at_password_valid("pbkdf2-sha256 600000 00000000000000000000000000000000 0000000000000000000000000000000000000000000000000000000000000000 "));
+    CHECK(check_in_steps("nonsense", "x", &steps) == 0 && steps == 0);
+}
+
 int main(void) {
     const at_http_handlers h = { on_request, on_gone, 1 };
+    test_derive();
+    test_passwords();
     test_undone();
     test_removed();
     test_restarted();

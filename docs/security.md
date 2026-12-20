@@ -12,8 +12,8 @@ which gives everyone a certificate with two things in it:
 |---|---|
 | `worker` | Connect as the node in its certificate, and report on that node's tasks. The first time it may also say [which tasks it has](worker.md#when-the-masters-have-lost-everything) |
 | `manager` | Connect with the ID in its certificate, claim resources, stop its own tasks and read their output, replace its own document, and publish its own status |
-| `admin` | Run a task (`atlas execute`, as `cli`), stop any task, deploy services (also on the [web page](web.md)), read the output of any task, set the logins for registries, add and remove masters, and block certificates |
-| `master` | Be connected to, take part in Raft, and pass on to the leader what an admin asks on the masters' web page |
+| `admin` | Run a task (`atlas execute`, as `cli`), stop any task, deploy services, read the output of any task, set the logins for registries, manage the accounts of the [web page](web.md), add and remove masters, and block certificates |
+| `master` | Be connected to, take part in Raft, and pass on to the leader what is asked on the masters' web page |
 | `lookup` | Ask any master where a service can be reached, and where the masters are; nothing else. Every worker's folder has the same one, for its containers ([lookup.md](lookup.md#the-certificate)) |
 
 Replacing the Atlas program on the servers takes the CA's key, which none of these have: see
@@ -35,19 +35,22 @@ Host names are not checked: addresses change, and what matters is the role.
 
 ## The web page
 
-The masters' [web page](web.md) is for admins only, and uses what `atlas` uses: the browser connects
-with the admin's own certificate, and the master checks it as it checks the certificate of `atlas`,
-blocks included. Stopping a task there is the same as `atlas stop`, with the same record; reading
-its logs the same as `atlas logs`; changing a service is storing the supervisor's document, as
-`atlas deploy` does. No other certificate, account, password or key is made for it.
+The masters' [web page](web.md) takes no certificate: people log in with an account, a name and a
+password, which admins add and remove with `atlas`. Every account may do everything on the page.
+Stopping a task there is the same as `atlas stop`, with the same record; reading its logs the same
+as `atlas logs`; changing a service is storing the supervisor's document, as `atlas deploy` does.
+The admin certificate does not open the page, and an account does not work with `atlas`.
+
+The page has its own port, apart from the manager API, and each master makes its own certificate
+for it. A password is kept only scrambled, in the cluster's state; [web.md](web.md#how-it-is-kept-safe)
+says how, and how wrong passwords are slowed down.
 
 A master that does not lead [passes](web.md#any-master-will-do) what the page asks on to the
-leader, over its own TLS connection, with the admin's certificate in the header `Atlas-Admin`. The
-leader lets that header count only from a master that belongs to the cluster now, and checks the
-certificate itself: its CA, its role, its dates, and the blocks. What it cannot check is that the
-admin held the key: it takes the other master's word for that. A master that someone has broken
-into can therefore stop tasks and change documents as an admin; it could already do much more, as
-it can be elected leader.
+leader's manager API, over its own TLS connection, with the account in the header `Atlas-Account`.
+The leader lets that header count only from a master that belongs to the cluster now, and checks
+that the account is there. What it cannot check is the password: it takes the other master's word
+for that. A master that someone has broken into can therefore stop tasks and change documents as
+any account; it could already do much more, as it can be elected leader.
 
 The supervisor plays no part in any of this, and has no rights for it: it publishes its status as
 any manager may, and reads its document as any manager does. The masters never ask a manager for

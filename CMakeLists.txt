@@ -73,6 +73,7 @@ add_library(atlas_net STATIC
   src/net/tls.c
   src/net/transport.c
   src/net/aws.c
+  src/net/password.c
   src/raft/log.c
   src/raft/raft.c
 )
@@ -128,6 +129,8 @@ add_executable(atlas
   src/cli/files.c
   src/cli/help.c
   src/cli/main.c
+  src/cli/password.c
+  src/cli/commands/accounts.c
   src/cli/commands/admin.c
   src/cli/commands/certs.c
   src/cli/commands/cluster.c
@@ -156,6 +159,7 @@ add_executable(atlas
   src/manager/lines.c
   src/master/state/journal.c
   src/master/recovery/census.c
+  src/master/security/accounts.c
   src/master/security/logins.c
   src/master/security/passwords.c
   src/master/api/admin.c
@@ -166,7 +170,9 @@ add_executable(atlas
   src/master/api/events.c
   src/master/api/forward.c
   src/master/api/output.c
+  src/master/api/page.c
   src/master/api/processes.c
+  src/master/api/sessions.c
   src/master/main.c
   src/master/master.c
   src/master/members/members.c
@@ -235,7 +241,7 @@ target_link_libraries(test_services PRIVATE yyjson at_regexp)
 target_sources(test_config PRIVATE src/cli/config.c src/cli/files.c)
 target_link_libraries(test_config PRIVATE yyjson)
 target_sources(test_web PRIVATE src/core/json.c src/services/constraints.c src/services/edit.c src/services/spec.c src/web/cluster.c src/web/http.c)
-target_link_libraries(test_web PRIVATE llhttp_static yyjson at_regexp)
+target_link_libraries(test_web PRIVATE llhttp_static yyjson at_regexp mbedtls)
 target_sources(test_settings PRIVATE src/cli/files.c src/cli/settings.c)
 target_link_libraries(test_settings PRIVATE yyjson)
 

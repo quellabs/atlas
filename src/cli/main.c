@@ -5,6 +5,7 @@
  * parts that keep running; commands/ has a module for each group of commands,
  * and commands/admin.c is the session with the masters that most of them
  * use. */
+#include "cli/commands/accounts.h"
 #include "cli/commands/admin.h"
 #include "cli/commands/certs.h"
 #include "cli/commands/cluster.h"
@@ -60,8 +61,8 @@ static int parse_options(int argc, char **argv) {
  */
 static const at_command *parse_command(int argc, char **argv) {
     typedef const at_command *parser(int argc, char **argv);
-    static parser *const      parsers[]  = { at_look_parse, at_execute_parse, at_stop_parse, at_deploy_parse, at_tail_parse, at_certs_parse, at_membership_parse, at_upgrade_parse };
-    static const char *const  commands[] = { "pool", "nodes", "tasks", "masters", "managers", "remove", "cert", "services", "status", "logs", "execute", "stop", "deploy", "cluster", "upgrade", "master", "worker", "supervisor", "manager", "dev" };
+    static parser *const      parsers[]  = { at_look_parse, at_execute_parse, at_stop_parse, at_deploy_parse, at_tail_parse, at_certs_parse, at_membership_parse, at_upgrade_parse, at_accounts_parse };
+    static const char *const  commands[] = { "pool", "nodes", "tasks", "masters", "managers", "remove", "cert", "account", "accounts", "services", "status", "logs", "execute", "stop", "deploy", "cluster", "upgrade", "master", "worker", "supervisor", "manager", "dev" };
     for (size_t i = 0; i < sizeof parsers / sizeof *parsers; i++) {
         const at_command *cmd = parsers[i](argc, argv);
         if (cmd) {

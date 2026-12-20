@@ -19,8 +19,8 @@ typedef struct forward {
     at_http_request *r; /* what the browser asked; NULL once it has gone */
     at_httpc        *c; /* the connection to the leader, or NULL */
     uv_timer_t       timer;
-    char             header[AT_HTTP_ADMIN_MAX + 32]; /* Atlas-Admin */
-    char             tried[AT_ADDR_MAX + 1];         /* where it went last */
+    char             header[128];            /* Atlas-Account */
+    char             tried[AT_ADDR_MAX + 1]; /* where it went last */
     int              tries, status;
     char             where[AT_ADDR_MAX + 1]; /* where a redirect leads */
     at_buf           answer;
@@ -63,7 +63,7 @@ static void forget(forward *f) {
  */
 static void answer(forward *f) {
     if (f->r) {
-        at_http_answer(f->r, f->status, JSON, AT_HTTP_BROWSER, f->answer.data, f->answer.len);
+        at_http_answer(f->r, f->status, JSON, "", f->answer.data, f->answer.len);
     }
     forget(f);
 }
@@ -195,10 +195,10 @@ static void on_timeout(uv_timer_t *timer) {
 /**
  * Passes a request of the page on to the leader, and answers with what the
  * leader answers.
- * @param r      the request
- * @param admin  the admin's certificate in hex; or "local" without TLS
+ * @param r        the request
+ * @param account  who has logged in; or "local" without TLS
  */
-void at_forward(at_http_request *r, const char *admin) {
+void at_forward(at_http_request *r, const char *account) {
     const char *leader = at_replica_leader_api(at_master_replica());
     if (!leader) {
         at_admin_error(r, 503, "no_leader", "no master leads at the moment; try again", NULL);
@@ -209,7 +209,7 @@ void at_forward(at_http_request *r, const char *admin) {
     f->r       = r;
     f->next    = waiting;
     waiting    = f;
-    snprintf(f->header, sizeof f->header, "Atlas-Admin: %s\r\n", admin);
+    snprintf(f->header, sizeof f->header, "Atlas-Account: %s\r\n", account);
 
     uv_timer_init(at_net_loop(at_master_net()), &f->timer);
     f->timer.data = f;

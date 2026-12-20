@@ -10,6 +10,7 @@
 #include "master/peers/watch.h"
 #include "master/peers/workers.h"
 #include "master/recovery/recover.h"
+#include "master/security/accounts.h"
 #include "master/security/blocks.h"
 #include "master/security/credentials.h"
 
@@ -234,13 +235,18 @@ static void apply_seen(const at_record *r) {
 
 /**
  * Applies R_DOCUMENT: stores it, and tells whoever sent it and the manager it
- * is for. The logins for registries are a document too.
+ * is for. The logins for registries and the accounts of the web page are
+ * documents too.
  * @param r  the record
  */
 static void apply_document(const at_record *r) {
     at_cluster_set_document(at_master_cluster(), r->id, r->data, r->len);
     if (strcmp(r->id, AT_LOGINS_DOCUMENT) == 0) {
         at_credentials_stored(r->num);
+        return;
+    }
+    if (strcmp(r->id, AT_ACCOUNTS_DOCUMENT) == 0) {
+        at_accounts_stored(r->num);
         return;
     }
 
