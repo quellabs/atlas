@@ -53,8 +53,10 @@ atlas accounts                # the names
 atlas account remove alice    # also ends its sessions
 ```
 
-`atlas account add` with a name that has an account sets a new password. `atlas` scrambles the
-password before it sends it, so no master ever has it. Accounts are kept in the
+`atlas account add` with a name that has an account sets a new password, which ends the sessions
+that logged in with the old one. `atlas` scrambles the password before it sends it, so no master
+ever has it. If two admins change the accounts at the same moment, the second is refused and is
+told to try again, rather than undo the first. Accounts are kept in the
 cluster's state, so every master knows them. Every account may do everything on the page. The
 admin certificate does not open the page, and an account does not work with `atlas`.
 
@@ -173,8 +175,10 @@ A password is kept as PBKDF2-HMAC-SHA-256 with 600,000 rounds and a random salt,
 password itself. A master checks one login at a time, a few thousand rounds at a time, so it goes
 on with its other work meanwhile; logins that come while it is busy wait, and more than 16 are
 turned away. A name without an account takes as long as a wrong password, so the answer does not
-say which names have one. After 3 wrong passwords from one address, that address waits 1 second
-before the next try, then 2, 4 and so on, up to 15 minutes; a right password ends the wait.
+say which names have one. After 3 tries without a right password from one address, it waits 1
+second before the next one, then 2, 4 and so on, up to 15 minutes; a right password ends the wait.
+A try counts as soon as it is in line, not when it has been checked, so sending many at once gains
+nothing.
 
 The cookie is `Secure`, `HttpOnly` and `SameSite=Strict`. Other websites that are open in the same
 browser cannot use it either: every request must have a header that only the page itself can send.
