@@ -1090,6 +1090,10 @@ check "with what the supervisor publishes, also at a follower" within 5 'atlas.s
 check "only to someone who has logged in" within 0 "^status 401" web get $follower_web - /admin/state
 check "not with a wrong password" within 0 "^status 401" web login $lead_web page wrong
 check "nor with a name that has no account" within 0 "^status 401" web login $lead_web nobody "a password for the page"
+# Tries count when they come in, so that sending them at once gains nothing:
+# after 3, the next has to wait. Another master, which has seen no wrong ones.
+check "logins sent at once from one address count before they are checked" within 0 "^status 429" web logins $follower_web page wrong 5
+check "a right password ends the wait" within 5 '"account":"page"' web login $follower_web page "a password for the page"
 check "only the page itself asks" within 0 "^status 403" web get $lead_web "$who" /admin/state bare
 check "not another site" within 0 "^status 403" web get $follower_web "$who" /admin/state Origin=https://evil.example
 check "a master of the cluster may pass on what the page asks" within 0 '"name":"e2e-1"' web pass $lead_api m$follower page /admin/state
@@ -1103,8 +1107,32 @@ check "only what the leader answers is passed on" within 0 "^status 403" web pas
 check "one that does not lead sends it to the leader, and no further" within 0 "^status 307 https://$lead_api/admin/state" web pass $follower_api m$lead page /admin/state
 check "another account is added" within 0 "^gone can log in" add_account gone "another password for the page"
 check "atlas accounts lists them" within 0 "^gone$" atlas accounts
+cookie=$(web cookie $lead_web gone "another password for the page")
+check "it logs in, and its session works" within 0 '"name":"e2e-1"' web get $lead_web "$cookie" /admin/state
+check "it gets a new password" within 0 "^gone can log in" add_account gone "a new password for gone"
+check "which ends the session that logged in with the old one" within 0 "^status 401" web get $lead_web "$cookie" /admin/state
+check "the new password logs in" within 0 '"account":"gone"' web login $lead_web gone "a new password for gone"
 check "one that is removed" within 0 "^gone removed" atlas account remove gone
-check "cannot log in any more" within 0 "^status 401" web login $lead_web gone "another password for the page"
+check "cannot log in any more" within 0 "^status 401" web login $lead_web gone "a new password for gone"
+
+# Accounts added at the same time: each is either stored, or refused and told
+# to try again; none is lost because another was stored at that moment.
+accounts_kept() { # names
+    list=$(atlas accounts)
+    for n in "$@"; do
+        if grep -q "^$n can log in" add-$n.out; then
+            echo "$list" | grep -qx "$n" || { echo "lost $n"; return; }
+        else
+            grep -q "try again" add-$n.out || { echo "neither $n"; return; }
+        fi
+    done
+    echo kept
+}
+pids=
+for n in c1 c2 c3 c4; do add_account $n "a password for $n" >add-$n.out 2>&1 & pids="$pids $!"; done
+wait $pids
+check "accounts added at the same time: none is lost" within 0 "^kept$" accounts_kept c1 c2 c3 c4
+for n in $(atlas accounts | grep -x 'c[1-4]'); do atlas account remove $n >/dev/null; done
 check "the page cannot read the accounts" within 0 "^status 404" web get $lead_web "$who" "/admin/document?manager=atlas.accounts"
 
 # Stopping a task, at a follower: any task, as atlas stop does.

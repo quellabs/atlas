@@ -12,6 +12,12 @@ asks, as a browser does, after logging in with an account (docs/web.md).
                       over the one it read, or over the one with the hash BASE
   e2e-admin.py login WEB NAME PASSWORD
                       only logs in
+  e2e-admin.py cookie WEB NAME PASSWORD
+                      logs in, and prints only the cookie of the session, to
+                      be given as ACCOUNT later
+  e2e-admin.py logins WEB NAME PASSWORD COUNT
+                      logs in that many times at once, and prints the status
+                      of each answer, one on each line
   e2e-admin.py trust WEB FOLDER
                       connects as a browser that trusts the page's
                       certificate in a master's FOLDER, and checks that it is
@@ -22,7 +28,8 @@ asks, as a browser does, after logging in with an account (docs/web.md).
                       in Atlas-Account
 
 WEB is a master's web address, API its manager API. ACCOUNT is NAME:PASSWORD,
-or "-" to ask without logging in.
+the cookie of a session that "cookie" printed, or "-" to ask without logging
+in.
 
 Prints "status CODE LOCATION", and on the next line the body. A connection
 that is refused is "status refused".
@@ -33,6 +40,7 @@ import os
 import socket
 import ssl
 import sys
+import threading
 import time
 
 NAME = "atlas-master"
@@ -90,6 +98,8 @@ def session(web, account):
     that has not, for "-"."""
     if account == "-":
         return {}
+    if account.startswith("atlas_session="):
+        return {"Cookie": account}
     name, password = account.split(":", 1)
     got, cookie = log_in(web, name, password)
     if not cookie:
@@ -128,6 +138,18 @@ def change(web, account, manager, name, service, base):
     show(fetch(web, browser(), None, "POST", "/admin/document", body, dict(headers, **{"Content-Type": "application/json"})), "/admin/document")
 
 
+def log_ins(web, name, password, count):
+    """Logs in several times at once, and prints the status of each answer."""
+    statuses = []
+    threads = [threading.Thread(target=lambda: statuses.append(log_in(web, name, password)[0])) for _ in range(int(count))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    for got in statuses:
+        print("status", got[0] if got else "refused")
+
+
 def trust(web, folder):
     """Connects as a browser that trusts the page's certificate of a master,
     and checks it for the address that it connects to."""
@@ -144,6 +166,12 @@ def main():
         return
     if what == "login":
         show(log_in(*sys.argv[2:5])[0], "/admin/login")
+        return
+    if what == "cookie":
+        print(log_in(*sys.argv[2:5])[1])
+        return
+    if what == "logins":
+        log_ins(*sys.argv[2:6])
         return
     if what == "trust":
         trust(*sys.argv[2:4])
