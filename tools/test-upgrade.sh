@@ -85,8 +85,8 @@ within() { # seconds, pattern, command...
 }
 start() { # m1, m2, m3, w1, w2, services or standby: each is a server of its own, with its own program
     case $1 in
-    m1) part=master settings="\"name\": \"m1\", \"new_cluster\": true, \"listen\": \"127.0.0.1:17801\", \"api\": \"$api\"" ;;
-    m?) part=master settings="\"name\": \"$1\", \"listen\": \"127.0.0.1:1780${1#m}\", \"api\": \"127.0.0.1:1781${1#m}\"" ;;
+    m1) part=master settings="\"name\": \"m1\", \"new_cluster\": true, \"listen\": \"127.0.0.1:17801\", \"api\": \"$api\", \"web\": \"127.0.0.1:17821\"" ;;
+    m?) part=master settings="\"name\": \"$1\", \"listen\": \"127.0.0.1:1780${1#m}\", \"api\": \"127.0.0.1:1781${1#m}\", \"web\": \"127.0.0.1:1782${1#m}\"" ;; # each master its own web page
     w?) part=worker settings="\"name\": \"$1\", \"keep\": 600" ;;
     services | standby) part=supervisor settings="\"master\": \"$api\", \"standby\": true" ;;
     esac
