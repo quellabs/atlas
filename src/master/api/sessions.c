@@ -26,13 +26,14 @@
 typedef struct {
     char     token[2 * TOKEN + 1]; /* the key in the cookie, in hex; "" if the slot is free */
     char     account[AT_ID_MAX + 1];
-    uint64_t until; /* when it ends, by the event loop's clock */
+    char     hash[AT_PASSWORD_HASH]; /* the scrambled password it logged in with: a new one ends it */
+    uint64_t until;                  /* when it ends, by the event loop's clock */
 } session;
 
-/* An address that gave wrong passwords. */
+/* An address that tried to log in without a right password. */
 typedef struct {
     char     from[64];
-    unsigned wrong; /* how many, one after the other */
+    unsigned wrong; /* how many tries, one after the other, none of them right */
     uint64_t until; /* before then, it may not try again */
     uint64_t last;  /* when it last tried */
 } place;
@@ -42,7 +43,7 @@ typedef struct login {
     struct login      *next;
     at_http_request   *r;
     char               account[AT_ID_MAX + 1];
-    int                known; /* there is such an account */
+    char               hash[AT_PASSWORD_HASH]; /* what it is checked against: the account's, or a decoy */
     at_password_check *check;
 } login;
 
@@ -131,7 +132,8 @@ static session *find_session(const at_http_request *r) {
 
 /**
  * Tells which account a request comes from: one with a valid session, whose
- * account is still there. A session whose account has been removed ends.
+ * account is still there with the same password. A session whose account has
+ * been removed, or has a new password, ends.
  * @param r    the request
  * @param out  set to the account
  * @return     nonzero if there is one
@@ -142,7 +144,7 @@ int at_sessions_account(const at_http_request *r, char out[64]) {
     if (!s) {
         return 0;
     }
-    if (!at_accounts_hash(s->account, hash)) {
+    if (!at_accounts_hash(s->account, hash) || strcmp(hash, s->hash) != 0) {
         memset(s, 0, sizeof *s);
         return 0;
     }
@@ -155,9 +157,10 @@ int at_sessions_account(const at_http_request *r, char out[64]) {
  * Starts a session: in a free slot, or else in place of the one that ends
  * first.
  * @param account  who has logged in
+ * @param hash     the scrambled password that they logged in with
  * @return         the session, or NULL if no key can be made
  */
-static session *start_session(const char *account) {
+static session *start_session(const char *account, const char *hash) {
     uint8_t  key[TOKEN];
     session *s = &sessions[0];
     for (size_t i = 0; i < SESSIONS && s->token[0]; i++) {
@@ -170,6 +173,7 @@ static session *start_session(const char *account) {
     }
     at_to_hex(s->token, key, sizeof key);
     snprintf(s->account, sizeof s->account, "%s", account);
+    snprintf(s->hash, sizeof s->hash, "%s", hash);
     s->until = now_ms() + LIFE_S * 1000u;
     return s;
 }
@@ -203,11 +207,13 @@ static place *find_place(const char *from, int add) {
 }
 
 /**
- * Notes a wrong password from an address: after a few, it waits before it
- * may try again, twice as long each time.
+ * Notes a try from an address, which counts as a wrong password until it
+ * turns out right: after a few, it waits before it may try again, twice as
+ * long each time. It counts before it is checked, so that the tries that
+ * wait in line count too.
  * @param from  the address
  */
-static void note_wrong(const char *from) {
+static void note_try(const char *from) {
     place *p = find_place(from, 1);
     p->last  = now_ms();
     p->wrong++;
@@ -243,11 +249,17 @@ static void next_login(void) {
  * @param right  whether the password was right
  */
 static void answer_login(login *l, int right) {
-    char           hash[AT_PASSWORD_HASH], body[128], headers[256];
-    const session *s = right && l->known && at_accounts_hash(l->account, hash) ? start_session(l->account) : NULL;
-    if (!s) {
-        note_wrong(l->r->from);
+    char hash[AT_PASSWORD_HASH], body[128], headers[256];
+
+    /* Right for the password the account has now: it may have been removed, or
+     * set anew, while this was checked. A decoy is never an account's. */
+    if (!right || !at_accounts_hash(l->account, hash) || strcmp(hash, l->hash) != 0) {
         at_admin_error(l->r, 401, "wrong", "That name and password are not right.", NULL);
+        return;
+    }
+    const session *s = start_session(l->account, l->hash);
+    if (!s) {
+        at_admin_error(l->r, 500, "internal", "no key could be made for the session", NULL);
         return;
     }
 
@@ -287,15 +299,14 @@ static void on_step(uv_timer_t *timer) {
  * @param password  the password that was given
  */
 static void queue_login(at_http_request *r, const char *account, const char *password) {
-    char   hash[AT_PASSWORD_HASH];
     login *l = at_xcalloc(1, sizeof *l);
     l->r     = r;
-    l->known = at_id_valid(account) && at_accounts_hash(account, hash);
-    if (!l->known) {
-        at_password_decoy(hash);
+    if (!at_id_valid(account) || !at_accounts_hash(account, l->hash)) {
+        at_password_decoy(l->hash);
     }
     snprintf(l->account, sizeof l->account, "%s", account);
-    l->check = at_password_check_start(hash, password);
+    l->check = at_password_check_start(l->hash, password);
+    note_try(r->from);
 
     /* At the end of the line. */
     login **end = &logins;

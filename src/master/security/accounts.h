@@ -11,7 +11,7 @@
 
 int  at_accounts_set(const at_link *l, const at_frame *f, at_arena *arena);
 void at_accounts_list(const at_link *l, const at_frame *f);
-void at_accounts_stored(uint64_t nonce);
+void at_accounts_stored(uint64_t nonce, int ok);
 int  at_accounts_hash(const char *name, char out[AT_PASSWORD_HASH]);
 
 int at_accounts_change(const at_stored_document *d, const char *name, const char *hash, at_buf *out);

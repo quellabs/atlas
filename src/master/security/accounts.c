@@ -96,7 +96,6 @@ int at_accounts_hash(const char *name, char out[AT_PASSWORD_HASH]) {
 int at_accounts_set(const at_link *l, const at_frame *f, at_arena *arena) {
     at_document m;
     char        hash[AT_PASSWORD_HASH] = "";
-    at_buf      b                      = { 0 };
     if (at_decode_document(arena, f->data, f->len, &m) != AT_OK || !at_id_valid(m.name) || m.len >= sizeof hash) {
         return 0;
     }
@@ -105,22 +104,34 @@ int at_accounts_set(const at_link *l, const at_frame *f, at_arena *arena) {
         return 0;
     }
 
-    if (!at_accounts_change(at_cluster_document(at_master_cluster(), AT_ACCOUNTS_DOCUMENT), m.name, m.len ? hash : NULL, &b)) {
+    /* R_DOCUMENT_IF, made from the accounts as they are: of two changes made
+     * from the same accounts, the second would drop the first. */
+    const at_stored_document *d = at_cluster_document(at_master_cluster(), AT_ACCOUNTS_DOCUMENT);
+    at_buf                    b = { 0 };
+    char                      base[17];
+    at_text_hash(d ? d->data : NULL, d ? d->len : 0, base);
+    at_buf_add(&b, base, 16);
+
+    if (!at_accounts_change(d, m.name, m.len ? hash : NULL, &b)) {
         at_peers_outcome(l, AT_MSG_ACCOUNT_SET, f->request_id, 0, "there is no such account");
+        at_buf_free(&b);
         return 1;
     }
+
     at_log("%s the account %s", m.len ? "setting" : "removing", m.name);
-    at_master_commit(R_DOCUMENT, AT_ACCOUNTS_DOCUMENT, l->nonce, b.data, b.len);
+    at_master_commit(R_DOCUMENT_IF, AT_ACCOUNTS_DOCUMENT, l->nonce, b.data, b.len);
     at_buf_free(&b);
     return 1;
 }
 
 /**
- * Tells an admin that the account is set or removed, once that is committed.
+ * Tells an admin whether the account is set or removed, once that is
+ * committed.
  * @param nonce  the nonce that the record carries
+ * @param ok     zero if the accounts had changed in the meantime
  */
-void at_accounts_stored(uint64_t nonce) {
-    at_peers_tell_asker(nonce, AT_MSG_ACCOUNT_SET, 1, "");
+void at_accounts_stored(uint64_t nonce, int ok) {
+    at_peers_tell_asker(nonce, AT_MSG_ACCOUNT_SET, ok, ok ? "" : "the accounts were changed at the same time; try again");
 }
 
 /**

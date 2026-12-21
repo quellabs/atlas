@@ -18,11 +18,11 @@
 #include <string.h>
 #include <uv.h>
 
-#define NAME_MAX 256 /* of a host */
+#define HOST_MAX 256 /* of a host */
 
 /* The addresses and names that the page's certificate is for. */
 typedef struct {
-    char   names[AT_PAGE_NAMES_MAX][NAME_MAX];
+    char   names[AT_PAGE_NAMES_MAX][HOST_MAX];
     size_t n;
 } names;
 
@@ -36,7 +36,7 @@ static at_http *server;
  * @param name  the address or name
  */
 static void add_name(names *all, const char *name) {
-    if (!*name || all->n == AT_PAGE_NAMES_MAX || strlen(name) >= NAME_MAX) {
+    if (!*name || all->n == AT_PAGE_NAMES_MAX || strlen(name) >= HOST_MAX) {
         return;
     }
     for (size_t i = 0; i < all->n; i++) {
@@ -44,7 +44,7 @@ static void add_name(names *all, const char *name) {
             return;
         }
     }
-    snprintf(all->names[all->n++], NAME_MAX, "%s", name);
+    snprintf(all->names[all->n++], HOST_MAX, "%s", name);
 }
 
 /**
@@ -82,7 +82,7 @@ static void add_interfaces(names *all) {
  * @param all   set to the addresses and names
  */
 static void find_names(const char *addr, names *all) {
-    char host[NAME_MAX];
+    char host[HOST_MAX];
     add_name(all, "localhost");
     add_name(all, "127.0.0.1");
     add_name(all, "::1");
