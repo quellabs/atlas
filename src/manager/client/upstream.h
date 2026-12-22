@@ -29,8 +29,9 @@ typedef struct {
     void (*on_ready)(at_upstream *u, void *ctx); /* subscribed; what the cluster is follows */
     void (*on_message)(at_upstream *u, const at_frame *f, void *ctx);
     void (*on_down)(at_upstream *u, const char *why, void *ctx); /* it connects again */
-    /* Refused for good: another instance has taken over, or the certificate
-     * is blocked. The manager must stop acting. */
+    /* Refused for good: another instance has taken over from one that does
+     * not stand by, or the certificate is blocked. The manager must stop
+     * acting. */
     void (*on_fatal)(at_upstream *u, const char *why, void *ctx);
 } at_upstream_handlers;
 
