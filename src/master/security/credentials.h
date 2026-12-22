@@ -9,7 +9,7 @@
 
 void at_credentials_send_key(const at_link *l);
 void at_credentials_send_keys(void);
-void at_credentials_stored(uint64_t nonce);
+void at_credentials_stored(uint64_t nonce, int ok);
 int  at_credentials_set(at_link *l, const at_frame *f, at_arena *arena);
 int  at_credentials_checked(const char *node, const at_frame *f, at_arena *arena);
 int  at_credentials_give(const at_link *l, const at_frame *f, at_arena *arena);

@@ -65,6 +65,7 @@ who keep them as one of their documents. It is encrypted, with AES-256-GCM.
 read. The leader makes it when it gets the first login, and gives it to the other masters over TLS,
 before they get the login itself. So a copy of a journal is of no use without that file: do not put
 the two in the same backup. If the key is lost, deploying again repairs it.
+If two admins change the logins at the same moment, the second is refused and is told to try again.
 
 **Who gets a login.** Only a worker, for a task that the masters have given it, for the registry of
 that task's image, and only when Docker does not have the image yet. The worker keeps it in memory

@@ -51,15 +51,21 @@ static void answer_login(at_link *l, int ok, const char *message) {
 }
 
 /**
- * Tells an admin that their login has been stored, once that is committed.
+ * Tells an admin whether their login has been stored, once that is committed.
  * @param nonce  the nonce that the record carries
+ * @param ok     zero if the logins had changed in the meantime
  */
-void at_credentials_stored(uint64_t nonce) {
+void at_credentials_stored(uint64_t nonce, int ok) {
     at_link *l                              = at_peers_asked(nonce);
     char     message[AT_REGISTRY_MAX + 128] = "";
     at_arena arena                          = { 0 };
     at_login m;
     if (!l) {
+        return;
+    }
+
+    if (!ok) {
+        answer_login(l, 0, "the logins were changed at the same time; try again");
         return;
     }
 
@@ -80,20 +86,30 @@ void at_credentials_stored(uint64_t nonce) {
  */
 static void store_login(at_link *l) {
     at_arena arena = { 0 };
-    at_buf   b     = { 0 };
+    at_buf   b = { 0 }, sealed = { 0 };
     at_login m;
     if (!at_logins_key() && at_logins_make_key()) {
         at_credentials_send_keys();
     }
 
-    int ok = at_decode_login(&arena, l->admin.login.data, l->admin.login.len, &m) == AT_OK;
-    ok     = ok && at_logins_change(at_cluster_document(at_master_cluster(), AT_LOGINS_DOCUMENT), &m, &b);
+    /* R_DOCUMENT_IF, made from the logins as they are: of two changes made
+     * from the same logins, the second would drop the first. */
+    const at_stored_document *d = at_cluster_document(at_master_cluster(), AT_LOGINS_DOCUMENT);
+    char                      base[17];
+    at_text_hash(d ? d->data : NULL, d ? d->len : 0, base);
+    at_buf_add(&b, base, 16);
+
+    int ok = at_decode_login(&arena, l->admin.login.data, l->admin.login.len, &m) == AT_OK && at_logins_change(d, &m, &sealed);
+
     if (ok) {
+        at_buf_add(&b, sealed.data, sealed.len);
         at_log("storing the login for %s", m.registry);
-        at_master_commit(R_DOCUMENT, AT_LOGINS_DOCUMENT, l->nonce, b.data, b.len);
+        at_master_commit(R_DOCUMENT_IF, AT_LOGINS_DOCUMENT, l->nonce, b.data, b.len);
     } else {
         answer_login(l, 0, "the master cannot encrypt it");
     }
+
+    at_buf_free(&sealed);
     at_buf_free(&b);
     at_arena_free(&arena);
 }
