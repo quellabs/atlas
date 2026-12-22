@@ -43,6 +43,8 @@ static char               complaint[256]; /* what went wrong last, so that it is
 
 /* The registration. */
 static at_httpc  *stream;
+static at_httpc  *before; /* the one that it takes the place of, until it is registered; or NULL */
+static int        told;   /* it says that the process does its work */
 static int        status, redirects, registered;
 static at_buf     in;
 static uint64_t   heard, retry_ms = RETRY_MS;
@@ -78,10 +80,35 @@ static void on_retry(uv_timer_t *timer) {
 }
 
 /**
+ * Closes the registration that another one took the place of, if there is one.
+ */
+static void close_before(void) {
+    if (before) {
+        at_httpc_close(before);
+    }
+    before = NULL;
+}
+
+/**
+ * Registers again, as something has changed. The registration so far stays
+ * until the leader has the new one, which takes its place there: without one,
+ * the process would be away for a moment.
+ */
+static void register_again(void) {
+    close_before();
+    before     = stream;
+    registered = 0;
+    redirects  = 0;
+    at_buf_free(&in);
+    open_stream();
+}
+
+/**
  * Ends the registration, and registers again after a while.
  * @param why  what happened
  */
 static void drop(const char *why) {
+    close_before();
     if (stream) {
         at_httpc_close(stream);
     }
@@ -138,7 +165,9 @@ static void handle_line(const char *line, size_t len) {
         retry_ms     = RETRY_MS;
         complaint[0] = '\0';
         turn         = 0;
+
         snprintf(leader, sizeof leader, "%s", target);
+        close_before();
     } else if ((v = yyjson_obj_get(root, "upgrade"))) {
         ordered(v);
     }
@@ -200,15 +229,19 @@ static void on_stream_head(at_httpc *c, int code, const char *location, void *ct
 }
 
 /**
- * Called with part of the answer: lines, or why it was refused.
+ * Called with part of the answer: lines, or why it was refused. The process may
+ * have begun to do its work while it was registering, which the leader is told
+ * once it is registered: of two registrations under way, either could be last.
  * @param c     the connection
  * @param data  the part
  * @param n     its length
  * @param ctx   not used
  */
 static void on_stream_body(at_httpc *c, const char *data, size_t n, void *ctx) {
-    (void)c;
     (void)ctx;
+    if (c == before) {
+        return;
+    }
     heard = uv_now(loop);
 
     if (in.len + n > ATLAS_LINE_MAX) {
@@ -219,6 +252,9 @@ static void on_stream_body(at_httpc *c, const char *data, size_t n, void *ctx) {
     if (status == 200) {
         handle_lines();
     }
+    if (registered && !stopped && told != ready) {
+        register_again();
+    }
 }
 
 /**
@@ -228,8 +264,11 @@ static void on_stream_body(at_httpc *c, const char *data, size_t n, void *ctx) {
  * @param ctx  not used
  */
 static void on_stream_end(at_httpc *c, void *ctx) {
-    (void)c;
     (void)ctx;
+    if (c == before) {
+        close_before();
+        return;
+    }
     if (status == 200) {
         drop("the master ended it");
         return;
@@ -253,8 +292,12 @@ static void on_stream_end(at_httpc *c, void *ctx) {
  */
 static void on_stream_gone(at_httpc *c, const char *why, void *ctx) {
     char text[300];
-    (void)c;
     (void)ctx;
+    if (c == before) {
+        before = NULL;
+        return;
+    }
+
     stream = NULL;
     snprintf(text, sizeof text, "lost the master at %s: %s", target, why);
     drop(text);
@@ -269,9 +312,11 @@ static void open_stream(void) {
     at_buf                         body     = { 0 };
     at_register_request(&body, at_keeper_process(), at_install_self(), ready);
 
+    told   = ready;
     status = 0;
     heard  = uv_now(loop);
     stream = at_httpc_open(loop, target, tls, &handlers, NULL);
+
     if (stream) {
         at_httpc_send(stream, "POST", AT_REGISTER_PATH, "", body.data, body.len);
     }
@@ -491,17 +536,16 @@ void at_upgrades_start(at_net *n, const char *addr, const at_identity *masts) {
 
 /**
  * Says that the process does its work: it is subscribed, or stands by. The
- * leader hears so at once, as an upgrade waits for that.
+ * leader hears so at once, as an upgrade waits for that; or once the process
+ * is registered: see on_stream_body.
  */
 void at_upgrades_ready(void) {
     if (ready || stopped) {
         return;
     }
     ready = 1;
-    if (stream) {
-        at_httpc_close(stream);
-        stream = NULL;
-        open_stream();
+    if (registered) {
+        register_again();
     }
 }
 
@@ -514,6 +558,7 @@ void at_upgrades_stop(void) {
     }
     stopped = 1;
 
+    close_before();
     if (stream) {
         at_httpc_close(stream);
     }
