@@ -102,10 +102,6 @@ start() { # m1, m2, m3, w1, w2, services or standby: each is a server of its own
 stop() { eval "kill \$pid_$1; wait \$pid_$1" 2>/dev/null; }
 leader() { atlas masters | sed -n 's/^\(m[123]\) .* leader .*/\1/p'; }
 unharmed() { containers >now; diff before now; }
-# A supervisor process that a newer instance has replaced stops, as when the
-# leader changes; systemd starts it again (Restart=always), and so does this,
-# not from within a check, which runs in a subshell.
-revive() { for p in services standby; do eval "kill -0 \$pid_$p" 2>/dev/null || start $p; done; }
 all_have() { # version, state
     list=$(atlas upgrade); echo "$list"
     [ $(echo "$list" | grep -c " $1 .*${2:-up to date}") = 7 ] && echo "all seven"
@@ -178,7 +174,7 @@ check "which changes nothing" all_have $vnew
 check "an upgrade" atlas upgrade "$next"
 cat check.log; cp check.log upgrade.log
 check "both supervisor processes, with the numbers they had" kept_numbers
-sleep 5; revive # after the leader's own upgrade
+sleep 5 # after the leader's own upgrade
 check "of everything" within 20 "all seven" all_have $vnext
 check "no container has noticed" unharmed
 check "tasks run" runs after
@@ -218,7 +214,7 @@ check "a server that is away is left out" grep -Eq "w2 .*not connected" away.log
 check "a process that was not there is not known" processes 1
 cat away.log
 start w2; start standby
-sleep 5; revive
+sleep 5
 check "and upgraded when it returns" within 40 "w2 .* $vnew .*up to date" atlas upgrade
 check "as is a process that registers" within 40 "all seven" all_have $vnew
 check "so that all are the same again" within 20 "all seven" all_have $vnew
@@ -231,7 +227,7 @@ stop $first
 check "the leader can go" within 15 "^m. .* leader" atlas masters
 start $first
 check "and return" within 15 "^$first .* up +yes" atlas masters
-sleep 5; revive
+sleep 5
 check "and everything is still the same" within 20 "all seven" all_have $vnew
 check "no container has noticed" unharmed
 
