@@ -30,8 +30,8 @@ Nothing changes it directly:
 | `CLAIM` | A manager wants to start tasks; or an admin one task, for `cli` (`atlas execute`) |
 | `TASK_STOP` | A manager wants to stop one |
 | `TASK_SEEN` | A manager knows how one has ended |
-| `DOCUMENT` | An admin, or a manager itself, stores its text. The encrypted logins for registries are one too |
-| `DOCUMENT_IF` | An admin stores a manager's text on the [web page](web.md#changing-a-service), only if the one there is still the one it was made from |
+| `DOCUMENT` | An admin, or a manager itself, stores its text |
+| `DOCUMENT_IF` | An admin stores a manager's text on the [web page](web.md#changing-a-service), only if the one there is still the one it was made from. The encrypted logins for registries and the accounts of the page are stored so too |
 | `REMOVE` | An admin removes a [manager](managers.md#listing-and-removing-managers), its tasks and its texts |
 | `BLOCK` | An admin [blocks certificates](security.md#blocking-certificates), or undoes that: what the admin signed, with their certificate |
 

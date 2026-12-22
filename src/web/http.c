@@ -206,6 +206,9 @@ static const char *status_name(int status) {
 
     case 404:
         return "Not Found";
+    case 405:
+        return "Method Not Allowed";
+
     case 409:
         return "Conflict";
     case 410:
@@ -215,6 +218,11 @@ static const char *status_name(int status) {
 
     case 500:
         return "Internal Server Error";
+    case 502:
+        return "Bad Gateway";
+
+    case 504:
+        return "Gateway Timeout";
     case 505:
         return "HTTP Version Not Supported";
 

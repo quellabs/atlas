@@ -4,10 +4,13 @@
 #include "manager/client/masters.h"
 #include "manager/client/inbound.h"
 #include "manager/client/outbound.h"
+#include "manager/client/upstream.h"
 #include "manager/lines.h"
+#include "web/http.h"
 
 #include <stdio.h>
 #include <string.h>
+#include <uv.h>
 #include <yyjson.h>
 
 #define A 0xaaaaaaaaaaaaaaaaull
@@ -319,6 +322,183 @@ static void test_outbound_others(void) {
     at_buf_free(&call);
 }
 
+/* ---- a manager that is replaced ---- */
+
+#define API "127.0.0.1:17430"
+
+/* What the master answers to each subscription, in turn. */
+enum {
+    LOSE,   /* lets it in, and loses the connection */
+    FENCE,  /* lets it in, and then another instance takes over */
+    FENCED, /* refuses it, as another instance has taken over */
+    BUSY    /* refuses it, as another instance is connected */
+};
+
+static struct {
+    const int *answers;
+    int        n, asked, with_epoch[4]; /* of each: whether it showed an epoch */
+    int        ready, fatal, waiting;
+    at_net    *net;
+} run;
+
+/**
+ * Lets a manager in, and ends its stream.
+ * @param q       the subscription
+ * @param fenced  whether the last event says that another has taken over
+ */
+static void let_in(at_http_request *q, int fenced) {
+    const uint64_t       history[] = { A };
+    at_line_subscription s         = { "s1", "web", 7, "atlas", A, 0, history, 1 };
+    at_buf               b         = { 0 };
+    at_line_subscribed(&b, &s);
+    if (fenced) {
+        at_line_error(&b, "fenced", "a newer instance has taken over", NULL);
+    }
+
+    at_http_stream(q, "application/x-ndjson");
+    at_http_send(q, b.data, b.len);
+    at_http_end(q);
+    at_buf_free(&b);
+}
+
+/**
+ * Answers a manager as the master would.
+ * @param q  the request
+ */
+static void on_request(at_http_request *q) {
+    if (strcmp(q->method, "POST") != 0 || run.asked == run.n) {
+        at_http_answer(q, 404, "application/json", "", "{}", 2);
+        return;
+    }
+
+    int answer                  = run.answers[run.asked];
+    run.with_epoch[run.asked++] = strstr(q->body, "\"epoch\":7") != NULL;
+    if (answer == LOSE || answer == FENCE) {
+        let_in(q, answer == FENCE);
+        return;
+    }
+
+    at_buf b = { 0 };
+    at_line_error(&b, answer == BUSY ? "busy" : "fenced", "another instance", NULL);
+    at_http_answer(q, 409, "application/json", "", b.data, b.len);
+    at_buf_free(&b);
+}
+
+/**
+ * Called when a request is gone.
+ * @param q  not used
+ */
+static void on_request_gone(at_http_request *q) {
+    (void)q;
+}
+
+/**
+ * Counts how often the manager was let in.
+ * @param u    not used
+ * @param ctx  not used
+ */
+static void on_ready(at_upstream *u, void *ctx) {
+    (void)u;
+    (void)ctx;
+    run.ready++;
+}
+
+/**
+ * Called with an event, which this master does not send.
+ * @param u    not used
+ * @param f    not used
+ * @param ctx  not used
+ */
+static void on_message(at_upstream *u, const at_frame *f, void *ctx) {
+    (void)u;
+    (void)f;
+    (void)ctx;
+}
+
+/**
+ * Called when the stream has ended.
+ * @param u       not used
+ * @param reason  not used
+ * @param ctx     not used
+ */
+static void on_down(at_upstream *u, const char *reason, void *ctx) {
+    (void)u;
+    (void)reason;
+    (void)ctx;
+}
+
+/**
+ * Counts how often the manager was told to stop.
+ * @param u       not used
+ * @param reason  not used
+ * @param ctx     not used
+ */
+static void on_fatal(at_upstream *u, const char *reason, void *ctx) {
+    (void)u;
+    (void)reason;
+    (void)ctx;
+    run.fatal++;
+}
+
+/**
+ * Ends a run.
+ * @param t  the timer
+ */
+static void on_end(uv_timer_t *t) {
+    run.waiting = at_upstream_waiting(t->data);
+    at_net_stop(run.net);
+}
+
+/**
+ * Runs a manager against a master.
+ * @param standby  whether it stands by
+ * @param answers  what the master answers, in turn
+ * @param n        how many
+ * @param ms       how long
+ */
+static void run_manager(int standby, const int *answers, int n, uint64_t ms) {
+    static const at_http_handlers     web      = { on_request, on_request_gone, 0 };
+    static const at_upstream_handlers handlers = { on_ready, on_message, on_down, on_fatal };
+    at_upstream_options               o        = { API, "web", standby, NULL };
+    uv_timer_t                        end;
+    memset(&run, 0, sizeof run);
+    run.answers = answers;
+    run.n       = n;
+    run.net     = at_net_create(NULL);
+
+    at_http     *server = at_http_start(at_net_loop(run.net), API, NULL, &web);
+    at_upstream *u      = at_upstream_start(run.net, &o, &handlers, NULL, why, sizeof why);
+    CHECK(server && u);
+    uv_timer_init(at_net_loop(run.net), &end);
+    end.data = u;
+    uv_timer_start(&end, on_end, ms, 0);
+    at_net_run(run.net);
+
+    uv_close((uv_handle_t *)&end, NULL);
+    at_upstream_stop(u);
+    at_http_stop(server);
+    at_net_destroy(run.net);
+}
+
+/**
+ * Checks that a manager that stands by goes on standing by, as a new
+ * instance, once another one has replaced it; and that any other stops.
+ */
+static void test_replaced(void) {
+    const int refused[] = { LOSE, FENCED, BUSY }, ended[] = { FENCE, BUSY };
+    run_manager(1, refused, 3, 5000); /* it tries again after 1 and 2 s */
+    CHECK(run.fatal == 0 && run.ready == 1 && run.asked == 3 && run.waiting);
+    CHECK(!run.with_epoch[0] && run.with_epoch[1] && !run.with_epoch[2]);
+
+    run_manager(1, ended, 2, 2000);
+    CHECK(run.fatal == 0 && run.ready == 1 && run.asked == 2 && run.waiting && !run.with_epoch[1]);
+
+    run_manager(0, refused, 3, 2500);
+    CHECK(run.fatal == 1 && run.asked == 2);
+    run_manager(0, ended, 2, 2000);
+    CHECK(run.fatal == 1 && run.asked == 1);
+}
+
 /**
  * Runs the tests.
  * @return  0
@@ -332,6 +512,7 @@ int main(void) {
     test_inbound_others();
     test_outbound_claim();
     test_outbound_others();
+    test_replaced();
     puts("test_client ok");
     return 0;
 }

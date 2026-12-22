@@ -235,17 +235,12 @@ static void apply_seen(const at_record *r) {
 
 /**
  * Applies R_DOCUMENT: stores it, and tells whoever sent it and the manager it
- * is for. The logins for registries are a document too; the accounts of the
- * web page come as R_DOCUMENT_IF.
+ * is for. The logins for registries and the accounts of the web page are
+ * documents too, but come as R_DOCUMENT_IF.
  * @param r  the record
  */
 static void apply_document(const at_record *r) {
     at_cluster_set_document(at_master_cluster(), r->id, r->data, r->len);
-    if (strcmp(r->id, AT_LOGINS_DOCUMENT) == 0) {
-        at_credentials_stored(r->num);
-        return;
-    }
-
     const at_link *l     = at_peers_asked(r->num);
     at_buf         empty = { 0 };
     if (l) {
@@ -257,7 +252,7 @@ static void apply_document(const at_record *r) {
 /**
  * Applies R_DOCUMENT_IF: stores the document only if the one there has the
  * hash that it was made from, and tells who asked: the web page, or an admin
- * who changed the accounts of the web page.
+ * who changed the logins for registries or the accounts of the web page.
  * @param r  the record
  */
 static void apply_document_if(const at_record *r) {
@@ -270,11 +265,16 @@ static void apply_document_if(const at_record *r) {
         at_text_hash((const uint8_t *)r->data + 16, r->len - 16, now);
     }
 
-    /* The accounts are the cluster's own: no manager watches them. */
+    /* These are the cluster's own: no manager watches them. */
+    if (strcmp(r->id, AT_LOGINS_DOCUMENT) == 0) {
+        at_credentials_stored(r->num, ok);
+        return;
+    }
     if (strcmp(r->id, AT_ACCOUNTS_DOCUMENT) == 0) {
         at_accounts_stored(r->num, ok);
         return;
     }
+
     at_documents_stored(r->num, ok, now);
     if (ok) {
         at_watch_document_changed(r->id);

@@ -158,6 +158,17 @@ static void fatal(at_upstream *u, const char *why) {
     u->h.on_fatal(u, why, u->ctx);
 }
 
+/**
+ * Stands by while another instance is active, also after that one has
+ * replaced this one: from then on this is a new instance, without an epoch.
+ * @param u  the connection
+ */
+static void stand_by(at_upstream *u) {
+    u->epoch   = 0;
+    u->waiting = 1;
+    drop(u, "another instance of this manager is active; standing by");
+}
+
 /* ---- answers ---- */
 
 /**
@@ -197,9 +208,9 @@ static void removed(at_upstream *u) {
 }
 
 /**
- * Handles a refused subscription: one that only stands by waits, one that a
- * newer instance has replaced or that may not stop, and anything else is
- * tried again.
+ * Handles a refused subscription: one that only stands by waits, also if a
+ * newer instance has replaced it; any other that was replaced stops, as does
+ * one that may not subscribe; and anything else is tried again.
  * @param u  the connection
  */
 static void refused(at_upstream *u) {
@@ -207,13 +218,13 @@ static void refused(at_upstream *u) {
     char        message[256], why[400];
     read_error(&u->in, &code, message, sizeof message, u->other);
     snprintf(why, sizeof why, "the master refused this manager: %s", message);
-    if (u->status == 409 && strcmp(code, "busy") == 0) {
-        u->waiting = 1;
-        drop(u, "another instance of this manager is active; standing by");
+
+    int fenced = u->status == 409 && strcmp(code, "fenced") == 0;
+    if ((u->status == 409 && strcmp(code, "busy") == 0) || (fenced && u->standby)) {
+        stand_by(u);
         return;
     }
-
-    if (u->status == 403 || (u->status == 409 && strcmp(code, "fenced") == 0)) {
+    if (u->status == 403 || fenced) {
         fatal(u, why);
         return;
     }
@@ -380,7 +391,8 @@ static void subscribed(at_upstream *u, yyjson_val *o) {
 
 /**
  * Handles the last event of a stream that the master ends: one that a newer
- * instance has taken over, or whose certificate is blocked, stops.
+ * instance has taken over stands by, if it may, or stops; one whose
+ * certificate is blocked stops.
  * @param u  the connection
  * @param o  what "error" says
  */
@@ -389,6 +401,12 @@ static void stream_error(at_upstream *u, yyjson_val *o) {
     const char *message = yyjson_get_str(yyjson_obj_get(o, "message"));
     char        why[300];
     snprintf(why, sizeof why, "the master ended the stream: %s", message ? message : "");
+
+    if (code && strcmp(code, "fenced") == 0 && u->standby) {
+        u->other[0] = '\0'; /* the master does not say where it is */
+        stand_by(u);
+        return;
+    }
     if (code && (strcmp(code, "fenced") == 0 || strcmp(code, "denied") == 0)) {
         fatal(u, why);
         return;

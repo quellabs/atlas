@@ -23,7 +23,9 @@ typedef struct {
     void             *ctx;
 } waiter;
 
-/* A registry's password, and the asking for one. */
+/* The password that a key got for a registry, and the asking for one. A
+ * registry has more than one only if its key changed while Amazon was asked
+ * with the one before. */
 typedef struct entry {
     struct entry *next;
     char          registry[AT_REGISTRY_MAX + 1];
@@ -237,20 +239,22 @@ static void on_resolved(uv_getaddrinfo_t *req, int status, struct addrinfo *res)
  * @param e  the registry's entry
  */
 static void ask(entry *e) {
-    char region[AT_REGISTRY_MAX + 1], why[512];
+    char       region[AT_REGISTRY_MAX + 1], why[512];
+    uv_loop_t *loop = at_net_loop(at_master_net());
+
+    /* First, as finish stops the timer, whatever goes wrong. */
+    if (!e->timer_open) {
+        uv_timer_init(loop, &e->timer);
+        e->timer.data = e;
+        e->timer_open = 1;
+    }
+
     e->asking = 1;
     e->status = 0;
     e->tls    = at_tls_load_public(why, sizeof why);
     if (!e->tls || !at_aws_api(e->registry, region, e->host)) {
         finish(e, e->tls ? "it is not one of Amazon's registries" : why);
         return;
-    }
-
-    uv_loop_t *loop = at_net_loop(at_master_net());
-    if (!e->timer_open) {
-        uv_timer_init(loop, &e->timer);
-        e->timer.data = e;
-        e->timer_open = 1;
     }
     uv_timer_start(&e->timer, on_timeout, TIMEOUT_MS, 0);
 
@@ -270,15 +274,34 @@ static void ask(entry *e) {
 }
 
 /**
- * Finds a registry's entry, and forgets its password if the key has changed.
+ * Finds the entry of a registry and a key. Without one, it is an entry of the
+ * registry that can be given another key: one that is not asking, as what is
+ * asked with a key belongs to that key.
+ * @param key  the key
+ * @return     the entry, or NULL if there is none
+ */
+static entry *find(const at_login *key) {
+    entry *idle = NULL;
+    for (entry *e = entries; e; e = e->next) {
+        if (strcmp(e->registry, key->registry) != 0) {
+            continue;
+        }
+        if (strcmp(e->key_id, key->username) == 0 && strcmp(e->secret, key->password) == 0) {
+            return e;
+        }
+        idle = e->asking ? idle : e;
+    }
+    return idle;
+}
+
+/**
+ * Finds the entry of a registry and a key, or makes one. An entry that gets
+ * another key forgets its password.
  * @param key  the key
  * @return     the entry
  */
-static entry *find(const at_login *key) {
-    entry *e = entries;
-    while (e && strcmp(e->registry, key->registry) != 0) {
-        e = e->next;
-    }
+static entry *entry_of(const at_login *key) {
+    entry *e = find(key);
     if (!e) {
         e = at_xcalloc(1, sizeof *e);
         snprintf(e->registry, sizeof e->registry, "%s", key->registry);
@@ -306,7 +329,7 @@ static entry *find(const at_login *key) {
  * @param ctx   passed to it
  */
 void at_passwords_get(const at_login *key, at_passwords_done done, void *ctx) {
-    entry   *e   = find(key);
+    entry   *e   = entry_of(key);
     uint64_t now = uv_now(at_net_loop(at_master_net()));
     if (e->password && now - e->got < RENEW_MS) {
         at_login login = { e->registry, e->username, e->password, AT_LOGIN_PASSWORD };
