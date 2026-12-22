@@ -959,6 +959,7 @@ static void dial_later(at_client *c) {
         uint32_t r = 0;
         uv_random(NULL, NULL, &r, sizeof r, 0, NULL);
         c->redirect[0] = 0;
+        c->redirects   = 0; /* after the wait, there may be another leader to follow to */
         delay          = at_backoff_next(&c->backoff, r);
     }
     uv_timer_start(&c->timer, on_dial_timer, delay, 0);

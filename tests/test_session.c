@@ -29,6 +29,7 @@ static struct {
     int      hellos, closes, messages;
     int      reject_first; /* reject this many hellos as "no leader yet" */
     int      redirect;     /* the first server sends everyone to the second */
+    int      astray;       /* before that, it sends this many to a master that does not lead: itself */
     int      defer;        /* leave hellos unanswered */
     int      busy;         /* turn away those that stand by */
     at_peer *last;         /* most recent hello */
@@ -51,6 +52,9 @@ static void on_hello(at_peer *p, uint64_t epoch, void *ctx) {
     }
     if (m.busy && at_peer_standby(p)) {
         at_peer_reject(p, AT_REJECT_BUSY, NULL, "busy");
+    } else if (m.astray > 0) {
+        m.astray--;
+        at_peer_reject(p, AT_REJECT_NOT_LEADER, ADDR, NULL);
     } else if (m.redirect && which == 1) {
         at_peer_reject(p, AT_REJECT_NOT_LEADER, ADDR2, NULL);
     } else if (m.reject_first > 0) {
@@ -309,6 +313,17 @@ static void test_redirect(void) {
     CHECK(!m.with_blocks[0] && !m.with_blocks[1]);
 }
 
+/* More redirects in a row than are followed at once, as while the masters
+ * choose another leader: after a wait it follows them again. */
+static void test_redirect_after_many(void) {
+    setup();
+    m.redirect = 1;
+    m.astray   = 6;
+    start(&a, 0);
+    finish(4000); /* backoff: at most 0.5 + 1 s */
+    CHECK(before_a.ready == 1 && m.accepted_by == 2 && m.hellos == 8);
+}
+
 static void test_no_leader_yet(void) {
     setup();
     m.reject_first = 3;
@@ -539,6 +554,7 @@ int main(void) {
     test_reconnect();
     test_half_open();
     test_redirect();
+    test_redirect_after_many();
     test_no_leader_yet();
     test_deferred_accept();
     test_gone_before_accept();
