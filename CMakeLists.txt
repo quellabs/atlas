@@ -256,12 +256,16 @@ if(ATLAS_FUZZ)
     target_link_options(fuzz_${name} PRIVATE -fsanitize=fuzzer,address,undefined)
   endforeach()
 
-  # The parser is compiled with it, so that the fuzzer sees its way through that too.
+  # The libraries that read the input are compiled with these, so that the fuzzer
+  # sees its way through them too.
   add_executable(fuzz_http tests/fuzz_http.c src/web/http.c ${llhttp_SOURCE_DIR}/src/api.c ${llhttp_SOURCE_DIR}/src/http.c ${llhttp_SOURCE_DIR}/src/llhttp.c)
-  target_include_directories(fuzz_http PRIVATE src ${llhttp_SOURCE_DIR}/include)
-  target_link_libraries(fuzz_http PRIVATE atlas_net)
-  target_compile_options(fuzz_http PRIVATE -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)
-  target_link_options(fuzz_http PRIVATE -fsanitize=fuzzer,address,undefined)
+  add_executable(fuzz_json tests/fuzz_json.c src/core/json.c src/core/util.c src/manager/lines.c src/services/constraints.c src/services/spec.c src/upgrade/register.c third_party/regexp/regexp.c ${yyjson_SOURCE_DIR}/src/yyjson.c)
+  foreach(name http json)
+    target_include_directories(fuzz_${name} PRIVATE src third_party/regexp ${llhttp_SOURCE_DIR}/include ${yyjson_SOURCE_DIR}/src)
+    target_link_libraries(fuzz_${name} PRIVATE atlas_net)
+    target_compile_options(fuzz_${name} PRIVATE -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)
+    target_link_options(fuzz_${name} PRIVATE -fsanitize=fuzzer,address,undefined)
+  endforeach()
   foreach(function uv_tcp_init uv_tcp_bind uv_listen uv_accept uv_tcp_getpeername uv_read_start uv_write uv_timer_init uv_timer_start uv_timer_stop uv_close at_tls_open at_tls_free)
     target_compile_definitions(fuzz_http PRIVATE ${function}=fuzz_${function}) # the target has its own
   endforeach()

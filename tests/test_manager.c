@@ -123,6 +123,10 @@ static void test_claims(void) {
     at_buf b    = { 0 };
     CHECK(at_encode_claim(&b, &a.claim) == AT_OK);
     at_buf_free(&b);
+
+    /* No digit of a large number is lost. */
+    CHECK(ask("{\"claim\":{\"id\":1,\"tasks\":[{\"id\":\"j1\",\"node\":\"n1\",\"image\":\"x\",\"cpu\":1234.567}]}}"));
+    CHECK(a.claim.placements[0].task.resources.cpu_milli == 1234567);
 }
 
 static void test_asking(void) {
