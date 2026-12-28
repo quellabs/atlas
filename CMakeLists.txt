@@ -255,6 +255,16 @@ if(ATLAS_FUZZ)
     target_compile_options(fuzz_${name} PRIVATE -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)
     target_link_options(fuzz_${name} PRIVATE -fsanitize=fuzzer,address,undefined)
   endforeach()
+
+  # The parser is compiled with it, so that the fuzzer sees its way through that too.
+  add_executable(fuzz_http tests/fuzz_http.c src/web/http.c ${llhttp_SOURCE_DIR}/src/api.c ${llhttp_SOURCE_DIR}/src/http.c ${llhttp_SOURCE_DIR}/src/llhttp.c)
+  target_include_directories(fuzz_http PRIVATE src ${llhttp_SOURCE_DIR}/include)
+  target_link_libraries(fuzz_http PRIVATE atlas_net)
+  target_compile_options(fuzz_http PRIVATE -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)
+  target_link_options(fuzz_http PRIVATE -fsanitize=fuzzer,address,undefined)
+  foreach(function uv_tcp_init uv_tcp_bind uv_listen uv_accept uv_tcp_getpeername uv_read_start uv_write uv_timer_init uv_timer_start uv_timer_stop uv_close at_tls_open at_tls_free)
+    target_compile_definitions(fuzz_http PRIVATE ${function}=fuzz_${function}) # the target has its own
+  endforeach()
 endif()
 
 option(ATLAS_CHECKS "Check style, run static analysis and look for copies before compiling" ON)

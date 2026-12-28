@@ -56,11 +56,11 @@
       ]
     },
     "fuzz": {
-      "name": "Fuzzing: ${{ matrix.decoder }}",
+      "name": "Fuzzing: ${{ matrix.target }}",
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 30,
       "if": "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'",
-      "strategy": { "fail-fast": false, "matrix": { "decoder": ["frame", "msg"] } },
+      "strategy": { "fail-fast": false, "matrix": { "target": ["frame", "msg", "http"] } },
       "steps": [
         { "uses": "actions/checkout@v7" },
         {
@@ -72,22 +72,22 @@
           "uses": "actions/cache@v6",
           "with": {
             "path": "~/corpus",
-            "key": "fuzz-${{ matrix.decoder }}-${{ github.run_id }}",
-            "restore-keys": "fuzz-${{ matrix.decoder }}-"
+            "key": "fuzz-${{ matrix.target }}-${{ github.run_id }}",
+            "restore-keys": "fuzz-${{ matrix.target }}-"
           }
         },
         {
           "name": "Build",
-          "run": "CC=clang-23 cmake -B build -G Ninja -DATLAS_CHECKS=OFF -DATLAS_FUZZ=ON\ncmake --build build --target fuzz_${{ matrix.decoder }}"
+          "run": "CC=clang-23 cmake -B build -G Ninja -DATLAS_CHECKS=OFF -DATLAS_FUZZ=ON\ncmake --build build --target fuzz_${{ matrix.target }}"
         },
         {
           "name": "Fuzz for five minutes; an input that fails is kept",
-          "run": "mkdir -p ~/corpus \"$RUNNER_TEMP/fuzz\"\nbuild/fuzz_${{ matrix.decoder }} -max_total_time=300 -max_len=4096 -artifact_prefix=\"$RUNNER_TEMP/fuzz/\" ~/corpus"
+          "run": "mkdir -p ~/corpus \"$RUNNER_TEMP/fuzz\"\ndict=tests/fuzz_${{ matrix.target }}.dict\nif [ -f $dict ]; then set -- -dict=$dict; fi\nbuild/fuzz_${{ matrix.target }} \"$@\" -max_total_time=300 -max_len=20000 -artifact_prefix=\"$RUNNER_TEMP/fuzz/\" ~/corpus"
         },
         {
           "if": "failure()",
           "uses": "actions/upload-artifact@v7",
-          "with": { "name": "fuzz-${{ matrix.decoder }}", "path": "${{ runner.temp }}/fuzz", "retention-days": 30, "if-no-files-found": "ignore" }
+          "with": { "name": "fuzz-${{ matrix.target }}", "path": "${{ runner.temp }}/fuzz", "retention-days": 30, "if-no-files-found": "ignore" }
         }
       ]
     },
