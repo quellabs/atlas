@@ -140,6 +140,25 @@ own limit on open files as far as the system allows (`ulimit -Hn`), so usually t
 out after all, nobody else can connect, and its log says so. Then raise that limit: with systemd,
 `LimitNOFILE=` in the master's service file.
 
+## When the network or a disk fails
+
+Two tests let a running cluster of three masters meet these. Both run on one computer, and every night
+in CI:
+
+```
+python tools/test-network.py build
+python tools/test-disk.py build
+```
+
+`test-network.py` cuts the network with proxies between the programs, with real workers and containers,
+so it needs Docker. It cuts off the leader from everyone, all masters from each other, and a worker from
+all masters, and mends it again. `test-disk.py` fills the disk of the leading master and then of one
+that follows, with simulated workers. On Linux it makes a small disk itself; on Windows it takes a folder
+on one, with `--disk`.
+
+They do not show a network that is slow or loses packets, one that works in one direction only, or a
+full disk of a worker.
+
 ## Where things are
 
 | Directory | Contents |
@@ -152,4 +171,4 @@ out after all, nobody else can connect, and its log says so. Then raise that lim
 | `src/master`, `src/worker`, `src/services`, `src/cli` | The parts, and the commands |
 | `src/manager` | The JSON of the [managers' API](managers.md), and the client of it that the supervisor uses |
 | `src/web` | HTTP, for the managers' API and the [web page](web.md) that the masters serve to admins |
-| `tests` | Unit tests; `tools/e2e.sh` tests everything with real containers |
+| `tests` | Unit tests; `tools/e2e.sh` tests everything with real containers, and [others](#when-the-network-or-a-disk-fails) what happens when the network or a disk fails |

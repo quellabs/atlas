@@ -140,6 +140,35 @@
         }
       ]
     },
+    "faults": {
+      "name": "Cut networks and full disks, with Docker Engine",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 30,
+      "if": "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'",
+      "steps": [
+        { "uses": "actions/checkout@v7" },
+        { "run": "sudo apt-get update && sudo apt-get install -y ninja-build" },
+        {
+          "name": "Build; the checks run in the other job",
+          "run": "cmake -B build -G Ninja -DATLAS_CHECKS=OFF\ncmake --build build --target atlas simworkers\nmkdir \"$RUNNER_TEMP/faults\""
+        },
+        {
+          "name": "Fill the disk of a master; as root, since users may not make namespaces here",
+          "run": "sudo TMPDIR=\"$RUNNER_TEMP/faults\" python3 tools/test-disk.py build"
+        },
+        {
+          "name": "Cut the network between masters and workers",
+          "if": "!cancelled()",
+          "run": "TMPDIR=\"$RUNNER_TEMP/faults\" python3 tools/test-network.py build"
+        },
+        { "if": "failure()", "run": "sudo chown -R \"$USER\" \"$RUNNER_TEMP/faults\"" },
+        {
+          "if": "failure()",
+          "uses": "actions/upload-artifact@v7",
+          "with": { "name": "faults", "path": "${{ runner.temp }}/faults/**/*.log", "retention-days": 7, "if-no-files-found": "ignore" }
+        }
+      ]
+    },
     "upgrade": {
       "name": "Rolling upgrade, with Docker Engine",
       "runs-on": "ubuntu-24.04",
