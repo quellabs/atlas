@@ -3,6 +3,9 @@
 #include "atlas/tls.h"
 #include "certs.h"
 #include "check.h"
+#include "core/util.h"
+#include "net/block.h"
+#include "net/instance.h"
 #include "net/program.h"
 #include "net/tls.h"
 
@@ -432,6 +435,109 @@ static void test_named(void) {
     CHECK(nnamed == 1);
 }
 
+/* ---- a master whose certificate is blocked ---- */
+
+#define KEPT "tls-instance.json"
+
+static at_buf to_send; /* the blocks that the master sends a worker, or empty */
+
+/* An admin blocks the certificates of m1, or undoes that. */
+static void block_m1(at_buf *out, int blocked, uint64_t at) {
+    uint8_t      signature[AT_MAX_SIGNATURE];
+    at_buf       mine = { 0 };
+    at_block     b    = { "test", "m1", (uint8_t)blocked, blocked ? at : 0, at, { 0 }, NULL, 0 };
+    at_block_set s    = { &b, 1, NULL, 1 };
+    CHECK(at_cert_read("tls-admin", &mine));
+    at_cert cert = { mine.data, (uint32_t)mine.len };
+    s.certs      = &cert;
+    out->len     = 0;
+    CHECK(at_block_sign(&b, &cert, "tls-admin", signature) && at_encode_block_set(out, &s) == AT_OK);
+    at_buf_free(&mine);
+}
+
+/* As a leader does, it sends the blocks right after WELCOME. */
+static void welcome_with_blocks(at_peer *p, uint64_t epoch, void *ctx) {
+    on_hello(p, epoch, ctx);
+    if (to_send.len) {
+        CHECK(at_peer_send(p, AT_MSG_BLOCK_SET, 0, &to_send) == AT_OK);
+    }
+}
+
+static void just_ready(at_client *c, void *ctx) {
+    (void)c;
+    (void)ctx;
+    seen.ready++;
+}
+
+static void any_message(at_client *c, const at_frame *f, void *ctx) {
+    (void)c;
+    (void)f;
+    (void)ctx;
+    seen.received++;
+}
+
+/* Lets a worker, with the blocks that it keeps, connect to m1 for a while. */
+static void meet_m1(void) {
+    static const at_server_handlers sh        = { welcome_with_blocks, on_peer_message, on_peer_close };
+    static const at_client_handlers ch        = { just_ready, any_message, on_down, on_fatal, NULL };
+    static const char *const        masters[] = { ADDR };
+    memset(&seen, 0, sizeof seen);
+    server_net          = make_net("tls-master");
+    client_net          = make_net("tls-worker");
+    pair_server         = at_server_start(server_net, ADDR, &sh, NULL);
+    at_client_options o = { .masters = masters, .nmasters = 1, .id = "node-1", .role = AT_ROLE_WORKER, .instance_file = KEPT };
+    CHECK(pair_server);
+    at_server_set_instance(pair_server, 0xa1, 0, NULL);
+    pair_client = at_client_start(client_net, &o, &ch, NULL);
+    CHECK(pair_client);
+
+    /* Once it has said hello, whatever follows does so at once. */
+    for (int i = 0, after = 0; i < 400 && after < 60 && !seen.received; i++) {
+        turn();
+        after += seen.hellos > 0;
+    }
+    close_pair();
+}
+
+/* Reads what the worker keeps on disk. */
+static void check_kept(uint64_t instance, const at_buf *blocks) {
+    at_instance kept;
+    char        why[256];
+    CHECK(at_instance_load(&kept, KEPT, why, sizeof why) && kept.instance == instance);
+    CHECK(kept.blocks.len == blocks->len && !memcmp(kept.blocks.data, blocks->data, blocks->len));
+    at_instance_free(&kept);
+}
+
+static void test_blocked_master(void) {
+    uint64_t    now    = (uint64_t)time(NULL);
+    at_instance have   = { 0 };
+    at_buf      blocks = { 0 };
+    block_m1(&blocks, 1, now);
+    CHECK(at_instance_set_blocks(&have, blocks.data, blocks.len) && at_instance_save(&have, KEPT));
+    at_instance_free(&have);
+
+    /* It is welcomed, but the master may not lead it, or tell it anything. */
+    meet_m1();
+    CHECK(seen.hellos >= 1 && !seen.ready && !seen.received && !seen.fatal);
+    check_kept(0, &blocks);
+
+    /* Sending the block, or none, does not help the master. */
+    block_m1(&to_send, 1, now);
+    meet_m1();
+    CHECK(seen.hellos >= 1 && !seen.ready && !seen.received);
+    check_kept(0, &blocks);
+
+    /* An admin has undone it while the worker was away: it connects again at
+     * once, and stays. */
+    block_m1(&to_send, 0, now);
+    meet_m1();
+    CHECK(seen.hellos == 2 && seen.ready == 1 && seen.received == 1 && !seen.fatal);
+    check_kept(0xa1, &to_send);
+    at_buf_free(&blocks);
+    at_buf_free(&to_send);
+    remove(KEPT);
+}
+
 int main(void) {
     clean_up();
     test_certificates();
@@ -441,6 +547,7 @@ int main(void) {
     test_refused();
     test_signatures();
     test_passed_on();
+    test_blocked_master();
     clean_up();
     puts("test_tls ok");
     return 0;

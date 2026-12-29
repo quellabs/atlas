@@ -364,3 +364,126 @@ int at_block_history(at_tls *tls, const char *cluster, const at_block_set *sets,
     free(all);
     return at_block_set_fits(out);
 }
+
+/* ---- what a worker does with the blocks it keeps ---- */
+
+/**
+ * Finds the last block for an ID that an admin really signed. Whoever sent the
+ * set may be the one that is to be refused, so nothing else in it counts.
+ * @param tls      our certificates
+ * @param cluster  our cluster's name
+ * @param s        the blocks
+ * @param id       the ID
+ * @param now      the time now
+ * @param who      set to who signed it
+ * @return         the block, or NULL if there is none
+ */
+static const at_block *last_signed(at_tls *tls, const char *cluster, const at_block_set *s, const char *id, uint64_t now, at_signer *who) {
+    const at_block *last = NULL;
+    for (uint32_t i = 0; i < s->nblocks; i++) {
+        const at_block *b = &s->blocks[i];
+        at_signer       signer;
+        if (strcmp(b->id, id) != 0 || (last && b->at < last->at)) {
+            continue;
+        }
+
+        if (!at_block_check(tls, cluster, b, at_block_cert(s, b), &signer) || !at_block_in_time(b, &signer, now)) {
+            continue;
+        }
+        last = b;
+        *who = signer;
+    }
+    return last;
+}
+
+/**
+ * Tells whether a block blocks a certificate.
+ * @param b     the block, or NULL
+ * @param made  when the certificate was made
+ * @return      nonzero if it does
+ */
+static int covers(const at_block *b, uint64_t made) {
+    return b && b->blocked && b->until >= made;
+}
+
+/**
+ * Checks whether the blocks that a worker keeps block a certificate.
+ * @param tls      our certificates
+ * @param cluster  our cluster's name
+ * @param kept     the blocks, encoded; empty if there are none
+ * @param id       the certificate's ID
+ * @param made     when it was made
+ * @param now      the time now
+ * @return         nonzero if it is blocked
+ */
+int at_block_refuses(at_tls *tls, const char *cluster, const at_buf *kept, const char *id, uint64_t made, uint64_t now) {
+    at_arena     arena = { 0 };
+    at_block_set s;
+    at_signer    who;
+    int          refused = kept->len && at_decode_block_set(&arena, kept->data, kept->len, &s) == AT_OK && covers(last_signed(tls, cluster, &s, id, now, &who), made);
+    at_arena_free(&arena);
+    return refused;
+}
+
+/**
+ * Puts one block in the place of those that a set has for the same ID.
+ * @param s     the set
+ * @param b     the block
+ * @param cert  the certificate of who signed it
+ * @param out   set to the new set, encoded
+ * @return      nonzero on success
+ */
+static int replace_in(const at_block_set *s, const at_block *b, const at_cert *cert, at_buf *out) {
+    at_block_set merged = { at_xcalloc(s->nblocks + 1, sizeof *s->blocks), 0, at_xcalloc(s->ncerts + 1, sizeof *s->certs), 0 };
+    for (uint32_t i = 0; i < s->nblocks; i++) {
+        if (strcmp(s->blocks[i].id, b->id) == 0) {
+            continue;
+        }
+        merged.blocks[merged.nblocks++] = s->blocks[i];
+    }
+    merged.blocks[merged.nblocks++] = *b;
+
+    /* The certificate may be there already, as that admin signed others. */
+    for (uint32_t i = 0; i < s->ncerts; i++) {
+        merged.certs[merged.ncerts++] = s->certs[i];
+    }
+    if (!at_block_cert(s, b)) {
+        merged.certs[merged.ncerts++] = *cert;
+    }
+
+    int ok = at_encode_block_set(out, &merged) == AT_OK && out->len <= AT_MAX_BLOCK_SET;
+    at_block_set_free(&merged);
+    return ok;
+}
+
+/**
+ * Checks whether what a refused master brings undoes the block of its
+ * certificate: it has a later one for that ID, which an admin signed who is
+ * not blocked, as far as we know. Nothing else that it brings is taken.
+ * @param tls      our certificates
+ * @param cluster  our cluster's name
+ * @param kept     the blocks that we keep, encoded
+ * @param brought  those that the master sent, encoded
+ * @param id       the ID in its certificate
+ * @param made     when its certificate was made
+ * @param now      the time now
+ * @param out      an empty buffer, set to what to keep from now on; to be freed
+ * @return         nonzero if the block is undone
+ */
+int at_block_lift(at_tls *tls, const char *cluster, const at_buf *kept, const at_buf *brought, const char *id, uint64_t made, uint64_t now, at_buf *out) {
+    at_arena     arena = { 0 };
+    at_block_set ours, theirs;
+    at_signer    who, admin;
+    int          lifted = 0;
+    if (at_decode_block_set(&arena, kept->data, kept->len, &ours) == AT_OK && at_decode_block_set(&arena, brought->data, brought->len, &theirs) == AT_OK) {
+        const at_block *was = last_signed(tls, cluster, &ours, id, now, &who);
+        const at_block *is  = last_signed(tls, cluster, &theirs, id, now, &admin);
+
+        /* Times are in seconds: a block may be undone within the same one. */
+        lifted = is && !covers(is, made) && (!was || is->at >= was->at);
+        lifted = lifted && !covers(last_signed(tls, cluster, &ours, admin.id, now, &who), admin.made);
+        lifted = lifted && replace_in(&ours, is, at_block_cert(&theirs, is), out);
+    }
+    at_arena_free(&arena);
+    return lifted;
+}

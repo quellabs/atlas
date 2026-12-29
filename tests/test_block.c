@@ -141,6 +141,81 @@ static void test_time(void) {
     at_buf_free(&e);
 }
 
+/* Encodes blocks as a master sends them to a worker. */
+static void encode(at_buf *out, signed_block *const *blocks, uint32_t n) {
+    at_block     b[4];
+    at_cert      c[4];
+    at_block_set s = { b, n, c, n };
+    for (uint32_t i = 0; i < n; i++) {
+        s.blocks[i] = blocks[i]->b;
+        s.certs[i]  = blocks[i]->cert;
+    }
+    out->len = 0;
+    CHECK(at_encode_block_set(out, &s) == AT_OK);
+}
+
+/* A worker refuses a master by the blocks it keeps, if an admin signed them. */
+static void test_refusing(void) {
+    signed_block block, forged, other;
+    at_buf       kept = { 0 };
+    CHECK(!at_block_refuses(tls, "prod", &kept, "m1", now, now));
+    sign(&block, "blk-alice", &alice, "m1", 1, now, now);
+    sign(&other, "blk-bob", &bob, "node-1", 1, now, now);
+
+    /* Not one that was made after it, nor another master. */
+    encode(&kept, (signed_block *[]){ &other, &block }, 2);
+    CHECK(at_block_refuses(tls, "prod", &kept, "m1", now, now) && !at_block_refuses(tls, "prod", &kept, "m1", now + 1, now));
+    CHECK(!at_block_refuses(tls, "prod", &kept, "m2", now, now) && !at_block_refuses(tls, "other", &kept, "m1", now, now));
+
+    /* A thief cannot make a worker refuse the real masters. */
+    sign(&forged, "blk-node", &node, "m2", 1, now, now);
+    encode(&kept, (signed_block *[]){ &forged }, 1);
+    CHECK(!at_block_refuses(tls, "prod", &kept, "m2", now, now));
+    block.b.id = "m3";
+    encode(&kept, (signed_block *[]){ &block }, 1);
+    CHECK(!at_block_refuses(tls, "prod", &kept, "m3", now, now));
+    at_buf_free(&kept);
+}
+
+/* Tells whether what a refused m1 brings undoes its block. What is kept then
+ * has that, and still the block of node-1. */
+static int lifts(const at_buf *kept, signed_block *brought) {
+    at_buf sent = { 0 }, keep = { 0 };
+    encode(&sent, &brought, 1);
+    int ok = at_block_lift(tls, "prod", kept, &sent, "m1", now - 50, now, &keep);
+    CHECK(!ok || (!at_block_refuses(tls, "prod", &keep, "m1", now - 50, now) && at_block_refuses(tls, "prod", &keep, "node-1", now - 50, now)));
+    at_buf_free(&sent);
+    at_buf_free(&keep);
+    return ok;
+}
+
+static void test_lifting(void) {
+    signed_block block, node_1, undone, old, forged, again, no_bob;
+    at_buf       kept = { 0 };
+    sign(&block, "blk-alice", &alice, "m1", 1, now - 20, now - 20);
+    sign(&node_1, "blk-alice", &alice, "node-1", 1, now - 20, now - 20);
+    encode(&kept, (signed_block *[]){ &block, &node_1 }, 2);
+
+    /* A later one that an admin signed, also within the same second. */
+    sign(&undone, "blk-bob", &bob, "m1", 0, now - 10, 0);
+    CHECK(lifts(&kept, &undone));
+    sign(&undone, "blk-alice", &alice, "m1", 0, now - 20, 0);
+    CHECK(lifts(&kept, &undone));
+
+    /* Not one from before the block, one that a thief made, one for another ID, or another block. */
+    sign(&old, "blk-bob", &bob, "m1", 0, now - 30, 0);
+    sign(&forged, "blk-node", &node, "m1", 0, now - 10, 0);
+    sign(&again, "blk-bob", &bob, "m1", 1, now - 10, now - 10);
+    CHECK(!lifts(&kept, &old) && !lifts(&kept, &forged) && !lifts(&kept, &again) && !lifts(&kept, &node_1));
+
+    /* Nor from an admin who is blocked. */
+    sign(&no_bob, "blk-alice", &alice, "bob", 1, now, now + 100);
+    encode(&kept, (signed_block *[]){ &block, &node_1, &no_bob }, 3);
+    sign(&undone, "blk-bob", &bob, "m1", 0, now - 10, 0);
+    CHECK(!lifts(&kept, &undone));
+    at_buf_free(&kept);
+}
+
 static void test_proofs(void) {
     static uint8_t signature[AT_MAX_SIGNATURE];
     const char    *args[] = { "--secret" };
@@ -197,6 +272,8 @@ int main(void) {
     test_order();
     test_blocked_admin();
     test_time();
+    test_refusing();
+    test_lifting();
     at_tls_free(tls);
     at_buf_free(&alice);
     at_buf_free(&bob);

@@ -1206,6 +1206,14 @@ check "nor removed" within 0 "too few of the other masters" atlas remove master 
 check "that master takes no part any more" within 10 "^m$other .* down" atlas masters
 check "the others do not talk to it" grep -q "the certificate of master m$other has been blocked" "$(log_of $lead)" "$(log_of $third_one)"
 check "nor it to them" within 10 "refused us: this certificate has been blocked" cat "$(log_of $other)"
+# A worker that knows only that master, with the blocks that e2e-1 keeps.
+check "workers have the block" within 10 "00026d3$other" cat "$dir/e2e-1/cluster.json"
+mkdir "$dir/wary"
+cp "$dir"/e2e-1/*.pem "$dir/wary/"
+$python -c 'import json, sys; d = json.load(open(sys.argv[1])); d.pop("masters", None); json.dump(d, open(sys.argv[2], "w"))' e2e-1/cluster.json wary/cluster.json
+settings wary "\"name\": \"e2e-1\", \"tls\": \".\", \"masters\": [\"127.0.0.1:$((port + other - 1))\"], \"keep\": 600"
+timeout 5 "$bin/atlas" worker wary 2>"$dir/wary.log"
+check "nor does a worker" grep -q "refusing the master at .*: the certificate of master m$other has been blocked" "$dir/wary.log"
 kill_master $other
 (cd again && admin master --create-config m$other >/dev/null)
 cp again/m$other/*.pem m$other/

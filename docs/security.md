@@ -159,9 +159,9 @@ it, and survives like everything else. It holds the ID and a time: what was made
 blocked. That time never goes back, not even when it is unblocked and blocked again: the leader refuses
 a block whose time is earlier than the last one, which only happens when your clock is behind.
 
-The masters send every worker the blocks, the last one for each ID, and workers keep them. They never
-use them; they exist so that a [recovery](recovery.md#blocks) does not lose them when all masters are
-lost. So that a worker can always send them, the leader refuses a block once they would take more
+The masters send every worker the blocks, the last one for each ID, and workers keep them. They use
+them to refuse a blocked master, and to bring them to a [recovery](recovery.md#blocks) when all masters
+are lost. So that a worker can always send them, the leader refuses a block once they would take more
 than 512 KiB.
 
 Every master checks the certificate of whoever connects, before anything else, and that of every master
@@ -172,6 +172,13 @@ leader, and one that cannot reach most masters is not the leader.
 **A master** can be blocked when there are enough without it, and it does not lead. It then gets no
 more records or keys, and its vote does not count. If it will not come back, also remove it:
 `atlas remove master`.
+
+A worker that has the block refuses that master too: it takes nothing from it, and tries the others.
+Only blocks that an admin has signed count, so nobody else can make a worker refuse a master. A worker
+that was away when the block was undone refuses the master until it sees that: from another leader, or
+from this one if it leads, as the undoing is signed by an admin as well. That does not work if the admin
+who signed it has been blocked since, or if their clock was behind that of the one who made the block. Then
+give the master a new certificate.
 
 **Who did what** is on record: for each block, the ID in the admin's certificate, when that
 certificate was made, and the time, all signed by the admin. Of the last 4096 only those that still
@@ -191,9 +198,10 @@ made after the block works anyway. See [recovery](recovery.md#after-a-recovery).
 
 ## What it does not do yet
 
-- **Only the masters check which certificates are [blocked](#blocking-certificates).** Workers keep
-  the blocks, but only for a recovery; they and people do not check them. So whoever has a stolen certificate of a *master*, and can also change where the
-  network leads to, can pose as a master to them. Only a new CA helps against that.
+- **Only masters and workers check which certificates are [blocked](#blocking-certificates).** Managers
+  and people do not. So whoever has a stolen certificate of a *master*, and can also change where the
+  network leads to, can pose as a master to them, and to a worker that has not received the block: a new
+  one, one that was away, or one that was connected to them already. Only a new CA helps against that.
 - **On Windows, key files are not protected** beyond what their directory is. On
   Linux only their owner can read them.
 - **Secrets are stored as they are.** Environment variables, in tasks and in what was
