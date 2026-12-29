@@ -1,11 +1,13 @@
 #include "atlas/session.h"
 
 #include "core/util.h"
+#include "net/block.h"
 #include "net/instance.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <uv.h>
 
 #define HANDSHAKE_MS      5000
@@ -604,7 +606,8 @@ struct at_client {
     char              *instance_file; /* or NULL */
     char              *leave;         /* how to forget the instance; or NULL */
     at_instance        instance;      /* of the cluster, that we belong to */
-    char               refused[256];  /* why the last master was not ours, or "" */
+    char               refused[512];  /* why the last master was refused, or "" */
+    int                suspect;       /* the certificate of the master we are connected to is blocked */
 };
 
 /**
@@ -614,6 +617,35 @@ struct at_client {
  */
 const at_conn *at_client_conn(const at_client *c) {
     return c->conn;
+}
+
+/**
+ * Writes down why a master is refused, unless that was the last thing.
+ * @param c    the client
+ * @param why  why
+ */
+static void refuse(at_client *c, const char *why) {
+    if (strcmp(why, c->refused) != 0) {
+        at_log("refusing the master at %s: %s", c->addr, why);
+    }
+    snprintf(c->refused, sizeof c->refused, "%s", why);
+}
+
+/**
+ * Checks whether the certificate of the master that we are connected to is
+ * blocked, as far as we know: only workers keep the blocks. Such a master may
+ * not lead us, but we still say hello: if the block has been undone since, it
+ * can show that. See docs/security.md.
+ * @param c  the client
+ */
+static void check_blocked(at_client *c) {
+    const char *id = at_conn_peer_id(c->conn); /* NULL without TLS */
+    c->suspect     = id && at_block_refuses(at_net_tls(c->net), at_net_cluster(c->net), &c->instance.blocks, id, at_conn_peer_made(c->conn), (uint64_t)time(NULL));
+    if (c->suspect) {
+        char why[256];
+        snprintf(why, sizeof why, "the certificate of master %s has been blocked", id);
+        refuse(c, why);
+    }
 }
 
 /**
@@ -636,6 +668,8 @@ static void cli_open(at_conn *conn, void *ctx) {
         at_close(conn);
         return;
     }
+
+    check_blocked(c);
 
     /* The master has HANDSHAKE_MS to welcome us. The hello tells what we know
      * of our instance of the cluster. */
@@ -727,10 +761,9 @@ static int accept_instance(at_client *c, const at_welcome *w) {
     char why[256] = "";
     int  answer   = c->instance_file ? at_instance_check(at_net_tls(c->net), at_net_cluster(c->net), &c->instance, w, why, sizeof why) : AT_INSTANCE_SAME;
     if (answer == AT_INSTANCE_REFUSED) {
-        if (strcmp(why, c->refused) != 0) {
-            at_log("refusing the master at %s: %s. To move this one to another cluster: %s", c->addr, why, c->leave ? c->leave : "--leave");
-        }
-        snprintf(c->refused, sizeof c->refused, "%s", why);
+        char full[512];
+        snprintf(full, sizeof full, "%s. To move this one to another cluster: %s", why, c->leave ? c->leave : "--leave");
+        refuse(c, full);
         return 0;
     }
     c->refused[0] = 0;
@@ -922,6 +955,30 @@ static int handle_session_frame(at_client *c, const at_frame *f) {
 }
 
 /**
+ * Handles a frame from a master whose certificate is blocked. The only thing
+ * taken from it is the proof that an admin has undone the block, which is in
+ * the blocks that a leader sends after WELCOME; then we connect to it again.
+ * @param c  the client
+ * @param f  the frame
+ * @return   nonzero to stay connected
+ */
+static int handle_suspect(at_client *c, const at_frame *f) {
+    if (f->type != AT_MSG_BLOCK_SET) {
+        return f->type == AT_MSG_WELCOME;
+    }
+
+    at_buf      brought = { (uint8_t *)(uintptr_t)f->data, f->len, f->len }, keep = { 0 };
+    const char *id = at_conn_peer_id(c->conn);
+    if (at_block_lift(at_net_tls(c->net), at_net_cluster(c->net), &c->instance.blocks, &brought, id, at_conn_peer_made(c->conn), (uint64_t)time(NULL), &keep)) {
+        at_log("the certificate of master %s is not blocked any more", id);
+        at_client_set_blocks(c, keep.data, keep.len);
+        strcpy(c->redirect, c->addr);
+    }
+    at_buf_free(&keep);
+    return 0;
+}
+
+/**
  * Handles a frame from the master.
  * @param conn  the connection
  * @param f     the frame
@@ -929,6 +986,13 @@ static int handle_session_frame(at_client *c, const at_frame *f) {
  */
 static void cli_frame(at_conn *conn, const at_frame *f, void *ctx) {
     at_client *c = ctx;
+    if (c->suspect) {
+        if (!handle_suspect(c, f)) {
+            at_close(conn);
+        }
+        return;
+    }
+
     if (f->type >= AT_MSG_APP_FIRST && c->ready) {
         c->h.on_message(c, f, c->ctx);
     } else if (!handle_session_frame(c, f)) {

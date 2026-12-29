@@ -26,8 +26,9 @@ typedef struct at_instance {
     /* Master: the one master to ask to join again, should it lose its
      * journal, kept current; or "". See docs/setup.md. */
     char master[AT_ADDR_MAX + 1];
-    /* Worker: the blocks it keeps, an encoded at_block_set, in case all
-     * masters are lost. See docs/recovery.md. */
+    /* Worker: the blocks it keeps, an encoded at_block_set, to refuse a
+     * master that is blocked, and in case all masters are lost. See
+     * docs/recovery.md. */
     at_buf blocks;
 } at_instance;
 

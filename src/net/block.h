@@ -1,9 +1,9 @@
 /* Blocks of certificates that admins sign with their own keys, and the block
  * history that a recovery starts from. See docs/recovery.md.
  *
- * The masters own the blocks. Workers keep a copy, for each ID the last block,
- * only so that a recovery can put the history together again when all masters
- * are lost. */
+ * The masters own the blocks. Workers keep a copy, for each ID the last block:
+ * to refuse a master whose certificate is blocked, and so that a recovery can
+ * put the history together again when all masters are lost. */
 #ifndef ATLAS_BLOCK_H
 #define ATLAS_BLOCK_H
 
@@ -24,5 +24,7 @@ int            at_block_set_fits(const at_block_set *s);
 int            at_block_history(at_tls *tls, const char *cluster, const at_block_set *sets, size_t n, uint64_t now, at_block_set *out, uint32_t *records);
 int            at_block_set_blocks(const at_block_set *s, const char *id, uint64_t made);
 void           at_block_set_free(at_block_set *s);
+int            at_block_refuses(at_tls *tls, const char *cluster, const at_buf *kept, const char *id, uint64_t made, uint64_t now);
+int            at_block_lift(at_tls *tls, const char *cluster, const at_buf *kept, const at_buf *brought, const char *id, uint64_t made, uint64_t now, at_buf *out);
 
 #endif

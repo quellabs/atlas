@@ -462,8 +462,13 @@ keeps none, and only such a `HELLO` counts: until it arrives, the worker is not 
 reached the master. So a recovery never looks complete while the blocks of a worker it lists are
 still on their way.
 
-The masters own the blocks. The workers' copies exist only because all masters can be lost, and they
-are never used while a master knows them.
+The masters own the blocks, and decide what is blocked. A worker uses its copy for two things: to
+bring it to a recovery, and to [refuse a master](security.md#blocking-certificates) whose certificate is
+blocked.
+
+It refuses such a master in a recovery too, and is then not among those that reached it. So recover with
+a master whose certificate is not blocked, or give it a new one first. The worker's log says when it
+refuses one.
 
 ### After a recovery
 
