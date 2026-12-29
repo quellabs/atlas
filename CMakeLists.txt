@@ -179,6 +179,7 @@ add_executable(atlas
   src/master/api/page.c
   src/master/api/processes.c
   src/master/api/sessions.c
+  src/master/files.c
   src/master/main.c
   src/master/master.c
   src/master/members/members.c
@@ -219,7 +220,7 @@ target_link_libraries(atlas PRIVATE atlas_net llhttp_static yyjson at_regexp)
 target_compile_options(atlas PRIVATE -Wall -Wextra -Wshadow)
 
 enable_testing()
-foreach(name test_aws test_block test_census test_client test_cluster test_config test_container test_execute test_frame test_instance test_journal test_logins test_manager test_map test_msg test_label test_passwords test_raft test_register test_services test_session test_settings test_tls test_transport test_web)
+foreach(name test_aws test_block test_census test_client test_cluster test_config test_container test_execute test_files test_frame test_instance test_journal test_logins test_manager test_map test_msg test_label test_passwords test_raft test_register test_services test_session test_settings test_tls test_transport test_web)
   add_executable(${name} tests/${name}.c)
   target_include_directories(${name} PRIVATE src)
   target_link_libraries(${name} PRIVATE atlas_net)
@@ -232,6 +233,7 @@ target_sources(test_census PRIVATE src/master/recovery/census.c)
 target_sources(test_client PRIVATE src/core/json.c src/manager/lines.c src/manager/client/identity.c src/manager/client/inbound.c src/manager/client/masters.c src/manager/client/outbound.c src/manager/client/upstream.c src/web/http.c src/web/httpc.c)
 target_link_libraries(test_client PRIVATE yyjson llhttp_static)
 target_link_libraries(test_tls PRIVATE mbedx509 mbedtls)
+target_sources(test_files PRIVATE src/master/files.c)
 target_sources(test_journal PRIVATE src/master/state/journal.c)
 target_sources(test_logins PRIVATE src/cli/files.c src/master/security/logins.c src/worker/docker/login.c)
 target_link_libraries(test_logins PRIVATE yyjson)

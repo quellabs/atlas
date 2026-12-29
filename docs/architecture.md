@@ -135,9 +135,10 @@ Linux (in WSL) and an AMD Ryzen 5 3600, which ran three masters and all the work
 
 Larger clusters have not been tried. Nor does this show a real network, slow disks or containers.
 
-A master keeps a connection to each worker, and each takes an open file. With a limit of 1,024, which is
-common on Linux (`ulimit -n`), no more than about 1,000 workers can connect. Raise it for a larger cluster:
-with systemd, `LimitNOFILE=` in the master's service file.
+A master keeps a connection to each worker, and each takes an open file. When it starts, it raises its
+own limit on open files as far as the system allows (`ulimit -Hn`), so usually there is nothing to set. If it runs
+out after all, nobody else can connect, and its log says so. Then raise that limit: with systemd,
+`LimitNOFILE=` in the master's service file.
 
 ## Where things are
 

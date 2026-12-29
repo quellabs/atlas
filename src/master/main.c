@@ -11,6 +11,7 @@
 #include "master/api/page.h"
 #include "master/api/processes.h"
 #include "core/util.h"
+#include "master/files.h"
 #include "master/master.h"
 #include "master/members/members.h"
 #include "master/security/passwords.h"
@@ -48,8 +49,10 @@ static void on_second(uv_timer_t *timer) {
         at_workers_find_lost(uv_now(timer->loop), lost_ms);
         at_version_raise(uv_now(timer->loop));
     }
+
     at_rollout_tick(leading);
     at_processes_tick(leading);
+    at_files_tick(uv_now(timer->loop));
 
     /* Should we lose the journal, one master to ask, which may change. */
     at_members_keep_master();
@@ -246,6 +249,8 @@ static void start(void) {
  * @return      the exit status
  */
 int at_master_main(void) {
+    at_files_raise();
+
     read_settings();
     at_master_open(tls_dir);
     at_peers_start();
