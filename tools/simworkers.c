@@ -1,6 +1,6 @@
 /* Pretends to be many workers, for tools/cluster-load.py, which starts it.
  *
- *   simworkers certs DIR WORKERS MASTERS   makes a CA and every certificate, in DIR
+ *   simworkers certs DIR CLUSTER WORKERS MASTERS   makes the CA of a cluster and every certificate, in DIR
  *   simworkers run DIR FIRST COUNT MASTER...
  *
  * Each worker has a session with the masters of its own, with its own
@@ -22,7 +22,6 @@
 #include <string.h>
 #include <uv.h>
 
-#define CLUSTER        "load"
 #define DAYS           60
 #define TURN_MS        5    /* between two looks at every worker */
 #define START_MS       200  /* what creating a container takes */
@@ -56,15 +55,16 @@ static void issue(const char *dir, const char *role, const char *id) {
     }
 }
 
-static int make_certs(const char *dir, int workers, int masters) {
+static int make_certs(const char *dir, const char *cluster, int workers, int masters) {
     char ca[512], id[32], error[512];
     snprintf(ca, sizeof ca, "%s/ca", dir);
-    if (!at_cert_create_ca(ca, CLUSTER, error, sizeof error)) {
+    if (!at_cert_create_ca(ca, cluster, error, sizeof error)) {
         at_die("%s: %s", ca, error);
     }
 
     issue(dir, "manager", "load");
     issue(dir, "manager", "watcher");
+    issue(dir, "admin", "admin");
     for (int i = 1; i <= masters; i++) {
         snprintf(id, sizeof id, "m%d", i);
         issue(dir, "master", id);
@@ -272,13 +272,13 @@ static int run(const char *dir, int first, int count, const char *const *masters
 }
 
 int main(int argc, char **argv) {
-    if (argc == 5 && strcmp(argv[1], "certs") == 0) {
-        return make_certs(argv[2], atoi(argv[3]), atoi(argv[4]));
+    if (argc == 6 && strcmp(argv[1], "certs") == 0) {
+        return make_certs(argv[2], argv[3], atoi(argv[4]), atoi(argv[5]));
     }
     if (argc >= 6 && strcmp(argv[1], "run") == 0 && atoi(argv[4]) > 0) {
         return run(argv[2], atoi(argv[3]), atoi(argv[4]), (const char *const *)&argv[5], argc - 5);
     }
-    fprintf(stderr, "usage: simworkers certs DIR WORKERS MASTERS\n"
+    fprintf(stderr, "usage: simworkers certs DIR CLUSTER WORKERS MASTERS\n"
                     "       simworkers run DIR FIRST COUNT MASTER...\n");
     return 2;
 }
