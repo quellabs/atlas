@@ -394,6 +394,59 @@ nothing is deployed.
 The masters keep it encrypted, and it is never shown.
 [security.md](security.md#logins-for-registries) has the details.
 
+### Secrets
+
+A password in `env` can be read by every admin, and is in the masters' journals. Keep it in a file on the
+machine instead, and offer that file as a [volume](worker.md#volumes): the masters then only know the volume's name.
+For example, the password of a database.
+
+**1. Make the file**, on every machine that may run the service:
+
+```
+sudo mkdir -p /etc/atlas/secrets
+sudo install -m 600 /dev/null /etc/atlas/secrets/db-password
+sudo nano /etc/atlas/secrets/db-password
+```
+
+Only root can read it now. That is enough for images whose program starts as root, as that of Postgres does. If the
+program runs as another user, give the file to the number of that user: `sudo chown 1000 ...`.
+
+**2. Offer it**, in the `config.json` of the worker there, and restart the worker. Its containers keep running:
+
+```jsonc
+"volumes": { "db-data": "/srv/db", "db-password": "/etc/atlas/secrets/db-password" },
+```
+
+**3. Use it**, in `services.json`. Many images read a password from a file if you say which:
+
+```json
+{
+  "services": {
+    "db": {
+      "image": "postgres:17",
+      "memory": "512m",
+      "env": { "POSTGRES_PASSWORD_FILE": "/run/secrets/db-password" },
+      "mounts": ["db-data:/var/lib/postgresql/data", "db-password:/run/secrets/db-password:ro"]
+    }
+  }
+}
+```
+
+The service only goes to machines that offer the volume. A program that takes its password only from the environment
+can get it from the file as it starts, if its image has a shell and no entrypoint of its own:
+
+```jsonc
+"args": ["sh", "-c", "DB_PASSWORD=$(cat /run/secrets/db-password) exec ./my-app"]
+```
+
+**To change a secret**, replace the file on every machine, and then the copies of the service: a container that runs
+may keep seeing the old file. Press **Restart** on the [web page](#the-web-page), or put another text in the service's
+`"restarted"`, such as the date, and deploy. (Postgres uses this file only to create a new database; after that,
+change the password in Postgres itself.)
+
+**What this does not do:** whoever may run tasks can mount the volume, and so read the secret. The file is not
+encrypted, and Atlas does not copy it to other machines.
+
 ### One-off tasks
 
 For instance a database migration, before a deploy, with the [volumes](worker.md#volumes) that the
@@ -555,7 +608,7 @@ master lead the machines and containers that are left: see [recovery.md](recover
 - **Following output as it is written.** `atlas logs` shows what there is, and is done.
 - **Updating without a gap**, by starting the new copy first.
 - **Keeping secrets.** Environment variables can be read by every admin and are in the journals. Use
-  a file in a volume.
+  [a file in a volume](#secrets).
 
 Anyone who may run tasks has to be trusted with the machines. See
 [security.md](security.md).

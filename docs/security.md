@@ -206,7 +206,7 @@ made after the block works anyway. See [recovery](recovery.md#after-a-recovery).
   Linux only their owner can read them.
 - **Secrets are stored as they are.** Environment variables, in tasks and in what was
   deployed, are in the masters' journals and can be read by any admin. Secrets are better
-  kept in a file that a [volume](worker.md#volumes) offers.
+  kept in a file that a [volume](worker.md#volumes) offers: see [the guide](guide.md#secrets).
 - **There are no separate permissions for admins.** An admin may do everything.
 - **Tasks are not kept from the Docker host** beyond what Docker itself does. Whoever
   may run tasks has to be trusted with the nodes. They can only mount the volumes a node
