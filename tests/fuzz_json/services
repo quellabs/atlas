@@ -1,0 +1,6 @@
+1// Changed on the Atlas page
+{"services": {
+  "web": {"image": "x", "count": 2, "overlap": false, "restarted": "now", "cpu": 0.5, "memory": "1g", "ports": ["80:80"], "health": "true",
+          "constraints": [["disk", "IS", "ssd"], ["disk", "LIKE", "s.*"], ["disk", "UNLIKE", "(a|b)+"], ["rack", "UNIQUE"], ["rack", "GROUP_BY"], ["rack", "MAX_PER", "2"]]},
+  "db": {"image": "y", "mounts": ["data:/srv"], "stop_timeout": 60, "env": {"A": "b",},},
+}}

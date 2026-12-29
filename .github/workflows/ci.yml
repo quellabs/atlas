@@ -41,6 +41,56 @@
         { "name": "Unit tests", "run": "ctest --test-dir build --output-on-failure" }
       ]
     },
+    "sanitizers": {
+      "name": "Linux: tests with sanitizers",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 45,
+      "steps": [
+        { "uses": "actions/checkout@v7" },
+        { "run": "sudo apt-get update && sudo apt-get install -y ninja-build" },
+        {
+          "name": "Build with AddressSanitizer and UBSan; the checks run in the other job",
+          "run": "cmake -B build -G Ninja -DATLAS_CHECKS=OFF -DATLAS_SANITIZE=ON\ncmake --build build"
+        },
+        { "name": "Unit tests; a leak fails them too", "run": "ctest --test-dir build --output-on-failure" }
+      ]
+    },
+    "fuzz": {
+      "name": "Fuzzing: ${{ matrix.target }}",
+      "runs-on": "ubuntu-24.04",
+      "timeout-minutes": 30,
+      "if": "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'",
+      "strategy": { "fail-fast": false, "matrix": { "target": ["frame", "msg", "http", "json"] } },
+      "steps": [
+        { "uses": "actions/checkout@v7" },
+        {
+          "name": "Install Ninja, and clang 23 with libFuzzer from apt.llvm.org",
+          "run": "sudo install -d /etc/apt/keyrings\ncurl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/keyrings/llvm.asc >/dev/null\necho 'deb [signed-by=/etc/apt/keyrings/llvm.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-23 main' | sudo tee /etc/apt/sources.list.d/llvm.list\nsudo apt-get update\nsudo apt-get install -y ninja-build clang-23 libclang-rt-23-dev"
+        },
+        {
+          "name": "Cache the inputs found so far, so that each night goes on from the last",
+          "uses": "actions/cache@v6",
+          "with": {
+            "path": "~/corpus",
+            "key": "fuzz-${{ matrix.target }}-${{ github.run_id }}",
+            "restore-keys": "fuzz-${{ matrix.target }}-"
+          }
+        },
+        {
+          "name": "Build",
+          "run": "CC=clang-23 cmake -B build -G Ninja -DATLAS_CHECKS=OFF -DATLAS_FUZZ=ON\ncmake --build build --target fuzz_${{ matrix.target }}"
+        },
+        {
+          "name": "Fuzz for five minutes; an input that fails is kept",
+          "run": "mkdir -p ~/corpus \"$RUNNER_TEMP/fuzz\"\ndict=tests/fuzz_${{ matrix.target }}.dict\nif [ -f $dict ]; then set -- -dict=$dict; fi\nexamples=$(ls -d tests/fuzz_${{ matrix.target }} 2>/dev/null || true)\nbuild/fuzz_${{ matrix.target }} \"$@\" -max_total_time=300 -max_len=20000 -artifact_prefix=\"$RUNNER_TEMP/fuzz/\" ~/corpus $examples"
+        },
+        {
+          "if": "failure()",
+          "uses": "actions/upload-artifact@v7",
+          "with": { "name": "fuzz-${{ matrix.target }}", "path": "${{ runner.temp }}/fuzz", "retention-days": 30, "if-no-files-found": "ignore" }
+        }
+      ]
+    },
     "windows": {
       "name": "Windows: tests",
       "runs-on": "windows-2025",

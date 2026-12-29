@@ -31,7 +31,7 @@ static int read_cpu(const at_task_reader *r, yyjson_val *v) {
     char        number[32];
     const char *text = yyjson_get_str(v);
     if (yyjson_is_num(v)) {
-        snprintf(number, sizeof number, "%g", yyjson_get_num(v));
+        snprintf(number, sizeof number, "%.17g", yyjson_get_num(v)); /* every digit of a double */
         text = number;
     }
 

@@ -189,6 +189,7 @@ static void test_file(void) {
     /* Leaving forgets the masters too, with the rest. */
     CHECK(at_instance_leave("inst.json", why, sizeof why) && at_instance_load(&read, "inst.json", why, sizeof why));
     CHECK(!read.instance && !read.nmasters && !read.nchain && !read.master[0]);
+    at_instance_free(&read);
 
     /* What Atlas did not write is refused. */
     static const char *const bad[] = { "[]", "{\"instance\": 5}", "{\"instance\": \"00000000000000c3\", \"generation\": 2}",

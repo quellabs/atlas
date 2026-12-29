@@ -1,0 +1,6 @@
+0{"claim": {"id": 1, "tasks": [
+  {"id": "a", "node": "n", "group": "g", "image": "x", "cpu": "1234.567", "memory": "64m", "args": ["a", "b"], "env": {"A": "b"},
+   "ports": ["8080:80", "53:53/udp/local"], "mounts": ["data:/srv", "conf:/etc/x:ro"], "stop_timeout": 60,
+   "health": {"command": ["a"], "every": 10, "grace": 30}},
+  {"id": "b", "node": "n", "image": "x", "cpu": 0.5, "memory": 67108864, "health": "true"}],
+ "unless": [{"node": "n", "group": "g"}]}}
