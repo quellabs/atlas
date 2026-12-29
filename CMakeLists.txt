@@ -95,6 +95,12 @@ target_link_libraries(e2e-session PRIVATE atlas_net)
 target_include_directories(e2e-session PRIVATE src)
 target_compile_options(e2e-session PRIVATE -Wall -Wextra)
 
+# Many workers without containers, for tools/cluster-load.py.
+add_executable(simworkers tools/simworkers.c)
+target_link_libraries(simworkers PRIVATE atlas_net)
+target_include_directories(simworkers PRIVATE src)
+target_compile_options(simworkers PRIVATE -Wall -Wextra)
+
 # The web page is part of the program.
 set(web_files ${CMAKE_SOURCE_DIR}/src/web/page.html ${CMAKE_SOURCE_DIR}/src/web/page.css ${CMAKE_SOURCE_DIR}/src/web/page.js)
 add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/web_files.c
