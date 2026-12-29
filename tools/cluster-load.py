@@ -227,15 +227,14 @@ def usage(pid):
 
 def raise_limit():
     """Every simulated worker takes some files, so this process and those that it starts may open more.
-    Returns what gives a master the limit that we were started with, as it takes one for each worker: a
-    server may well have a limit too."""
+    Returns what gives a master the limits that we were started with: it takes one for each worker, and
+    raises its own limit as far as it may."""
     if sys.platform == "win32":
         return None
     import resource
     given = resource.getrlimit(resource.RLIMIT_NOFILE)
     if given[0] < 65536:
         resource.setrlimit(resource.RLIMIT_NOFILE, (min(65536, given[1]), given[1]))
-        print(f"note: a master may open {given[0]} files (ulimit -n), and takes one for each worker")
     return lambda: resource.setrlimit(resource.RLIMIT_NOFILE, given)
 
 
