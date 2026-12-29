@@ -112,6 +112,33 @@ C11, and four libraries, all built from source at a fixed version:
 
 Linux is the main platform; Windows works too.
 
+## How large a cluster can be
+
+`tools/cluster-load.py` measures it: real masters, with TLS and a journal on disk, and simulated workers
+that have no containers. It needs no Docker:
+
+```
+python tools/cluster-load.py build --workers 1000 --tasks 10
+```
+
+It lets all workers connect at once, starts the tasks, replaces 20 of them a second, and then kills the
+leading master. It fails if a node or task is lost, or a task is started twice. On one computer with
+Linux (in WSL) and an AMD Ryzen 5 3600, which ran three masters and all the workers:
+
+| | 1,000 workers, 10,000 tasks | 3,000 workers, 30,000 tasks |
+|---|---|---|
+| All workers connected | 5 s | 17 s |
+| All tasks running | 9 s | 41 s |
+| Leader while nothing happens | under 1% of a CPU, 58 MB | 2% of a CPU, 170 MB |
+| Leader while 20 tasks a second are replaced | 8% of a CPU | 13% of a CPU |
+| All workers back after the leader was killed | 8 s | 23 s |
+
+Larger clusters have not been tried. Nor does this show a real network, slow disks or containers.
+
+A master keeps a connection to each worker, and each takes an open file. With a limit of 1,024, which is
+common on Linux (`ulimit -n`), no more than about 1,000 workers can connect. Raise it for a larger cluster:
+with systemd, `LimitNOFILE=` in the master's service file.
+
 ## Where things are
 
 | Directory | Contents |
