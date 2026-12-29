@@ -34,7 +34,9 @@ def enter_namespace():
     if sys.platform == "win32":
         sys.exit("Windows cannot make a small disk for a test: give a folder on one with --disk")
     os.environ[NAMESPACE] = "1"
-    os.execvp("unshare", ["unshare", "--map-root-user", "--mount", sys.executable, os.path.abspath(__file__), *sys.argv[1:]])
+    # Root needs no namespace of users; in one it could not even read the files of others.
+    user = [] if os.geteuid() == 0 else ["--map-root-user"]
+    os.execvp("unshare", ["unshare", *user, "--mount", sys.executable, os.path.abspath(__file__), *sys.argv[1:]])
 
 
 def make_disk(folder):
